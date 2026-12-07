@@ -2,7 +2,6 @@ package dev.pampa.fluidweather.feature.home
 
 import kotlinx.coroutines.delay
 import dev.pampa.fluidweather.strings.dataAgeLabel
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Shadow
@@ -37,19 +36,20 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Air
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Insights
-import androidx.compose.material.icons.rounded.Nightlight
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.WaterDrop
-import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import dev.antigravity.fluidengine.ui.fluid.FluidSheetDetent
+import dev.antigravity.fluidengine.ui.fluid.icons.CalendarMonth
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.GridView
+import dev.antigravity.fluidengine.ui.fluid.icons.Insights
+import dev.antigravity.fluidengine.ui.fluid.icons.Nightlight
+import dev.antigravity.fluidengine.ui.fluid.icons.Schedule
+import dev.antigravity.fluidengine.ui.fluid.icons.Speed
+import dev.antigravity.fluidengine.ui.fluid.icons.WbSunny
+import dev.pampa.fluidweather.core.ui.icons.Air
+import dev.pampa.fluidweather.core.ui.icons.WaterDrop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -160,6 +160,9 @@ fun HomeScreen(
    * guardare, e il cielo con le registrazioni di vetro a schermo intero devono fermarsi.
    */
   coveredByPage: Boolean = false,
+  /** Fogli di dettaglio esterni (Benchmark, Segnalazione) ospitati dentro l'host di vetro della Home. */
+  externalSheetKey: Any? = null,
+  sheets: @Composable (onDetentChange: (FluidSheetDetent) -> Unit) -> Unit = {},
   /** Cio' che sta sopra tutto (l'overlay dell'assistente), col backdrop della chrome per il vetro. */
   overlay: @Composable BoxScope.(GlassBackdropState) -> Unit = {},
 ) {
@@ -234,6 +237,8 @@ fun HomeScreen(
       onHomeRequestConsumed = onHomeRequestConsumed,
       onWidgetConsumed = onWidgetConsumed,
       coveredByPage = coveredByPage,
+      externalSheetKey = externalSheetKey,
+      sheets = sheets,
       overlay = overlay,
     )
   }
@@ -260,6 +265,8 @@ private fun HomeShell(
   onHomeRequestConsumed: (Long) -> Unit,
   onWidgetConsumed: () -> Unit,
   coveredByPage: Boolean,
+  externalSheetKey: Any?,
+  sheets: @Composable (onDetentChange: (FluidSheetDetent) -> Unit) -> Unit,
   overlay: @Composable BoxScope.(GlassBackdropState) -> Unit,
 ) {
   val haptics = rememberFluidHaptics()
@@ -323,13 +330,17 @@ private fun HomeShell(
   // La pillola e il suo pannello: il pannello nasce dal rettangolo della pillola.
   var locationOpen by remember { mutableStateOf(false) }
   var summaryOpen by remember { mutableStateOf(false) }
+  var widgetSheetLarge by remember { mutableStateOf(false) }
+  var externalSheetLarge by remember { mutableStateOf(false) }
+  LaunchedEffect(selectedWidget) { widgetSheetLarge = false }
+  LaunchedEffect(externalSheetKey) { externalSheetLarge = false }
   var pillBounds by remember { mutableStateOf<Rect?>(null) }
   val modalHost = rememberFluidGlassModalHostState()
 
-  // Quando un foglio nero o il pannello dei posti copre la home, sotto non c'e' niente da
-   // guardare: la scena si ferma, e con lei le registrazioni del vetro che ne dipendono. E'
-   // esattamente il fotogramma in cui la pagina di un widget sta componendo migliaia di nodi.
-  val covered = selectedWidget != null || locationOpen || coveredByPage
+  // Con FluidGlassSheet a detent (D-04), a Medium il foglio e' vetro liquido che rifrange il cielo
+  // animato sotto: il cielo si ferma solo quando il foglio sale a Large (opaco) o la Home e'
+  // coperta da una pagina di navigazione.
+  val covered = widgetSheetLarge || externalSheetLarge || locationOpen || coveredByPage
   // Durante lo scorrimento le sorgenti si congelano: il riflesso nella barra non insegue piu' il
   // contenuto per la durata del fling, e in cambio non si ri-registra due volte per fotogramma
   // tutto quello che c'e' sullo schermo. Coperta da una pagina di navigazione, la home resta
@@ -402,15 +413,20 @@ private fun HomeShell(
         generation = deps.dataGeneration,
         onDismiss = { summaryOpen = false },
         onOpenAiSettings = onOpenAiSettings,
-        active = !coveredByPage && selectedWidget == null && !locationOpen && assistant?.active != true,
+        active = !coveredByPage && selectedWidget == null && externalSheetKey == null && !locationOpen && assistant?.active != true,
       )
 
       WidgetSheetHost(
         selected = selectedWidget,
         state = state,
         deps = deps,
-        onDismiss = { selectedWidget = null },
+        onDetentChange = { detent -> widgetSheetLarge = detent == FluidSheetDetent.Large },
+        onDismiss = {
+          widgetSheetLarge = false
+          selectedWidget = null
+        },
       )
+      sheets { detent -> externalSheetLarge = detent == FluidSheetDetent.Large }
 
       val morphMenu = rememberFluidMorphMenuState()
       HomeFloatingBar(
@@ -485,13 +501,15 @@ private fun HomeShell(
         busy = gridState.isScrollInProgress,
         // Con un foglio o il pannello dei posti aperti la home e' coperta: un callout qui sotto
         // verrebbe segnato come visto senza che nessuno l'abbia visto davvero.
-        loading = state.loading || selectedWidget != null || locationOpen,
+        loading = state.loading || selectedWidget != null || externalSheetKey != null || locationOpen,
         hidden = if (state.verdict == null || state.verdict?.level == AlertLevel.QUIETE) setOf("home_alert_row") else emptySet(),
       )
-      // Ultimo nella scatola: il pannello di vetro sta sopra la barra e sopra il menu'.
-      FluidGlassModalHost(state = modalHost, backdrop = chromeBackdrop)
-      // Sopra tutto, l'overlay dell'assistente (fase 19): aureola, barra, card.
+      // L'overlay dell'assistente (aureola, pillola compressa, card) sta sotto l'host dei fogli
+      // modali cosi' un foglio aperto da un chip non viene mai coperto dalla pillola in cima.
       overlay(chromeBackdrop)
+      // Ultimo nella scatola: i fogli di vetro (dettaglio, Benchmark, Segnalazione, LocationPane)
+      // stanno sopra la barra, il menu' e la pillola compressa dell'assistente.
+      FluidGlassModalHost(state = modalHost, backdrop = chromeBackdrop)
     }
   }
 }
@@ -645,15 +663,15 @@ private fun HomeGrid(
 }
 
 private fun widgetIcon(widget: HomeWidget) = when (widget) {
-  HomeWidget.NOWCAST -> Icons.Rounded.Insights
-  HomeWidget.HOURLY -> Icons.Rounded.Schedule
-  HomeWidget.DAILY -> Icons.Rounded.CalendarMonth
-  HomeWidget.PRECIPITATION -> Icons.Rounded.WaterDrop
-  HomeWidget.PRESSURE -> Icons.Rounded.Speed
-  HomeWidget.AIR_QUALITY -> Icons.Rounded.Air
-  HomeWidget.SUN -> Icons.Rounded.WbSunny
-  HomeWidget.MOON -> Icons.Rounded.Nightlight
-  HomeWidget.DETAILS -> Icons.Rounded.GridView
+  HomeWidget.NOWCAST -> FluidIcons.Insights
+  HomeWidget.HOURLY -> FluidIcons.Schedule
+  HomeWidget.DAILY -> FluidIcons.CalendarMonth
+  HomeWidget.PRECIPITATION -> FluidIcons.WaterDrop
+  HomeWidget.PRESSURE -> FluidIcons.Speed
+  HomeWidget.AIR_QUALITY -> FluidIcons.Air
+  HomeWidget.SUN -> FluidIcons.WbSunny
+  HomeWidget.MOON -> FluidIcons.Nightlight
+  HomeWidget.DETAILS -> FluidIcons.GridView
 }
 
 // ------------------------------------------------------------------------------------ testata
@@ -704,11 +722,17 @@ private fun HomeWeatherHero(state: HomeUiState, gridState: LazyGridState, collap
       style = MaterialTheme.typography.titleLarge.copy(shadow = shadow),
       color = Color.White,
     )
+    val heroDisplay = MaterialTheme.typography.displayLarge
+    // In `FluidType` displayLarge vale 34sp (non 57sp M3): i fattori 2.59 / 3.18 preservano
+    // esattamente 88sp in orizzontale e 108sp in verticale scalando con `textScale`, con
+    // `lineHeight` proporzionale così le cifre non debordano mai dal proprio box.
+    val heroSize = heroDisplay.fontSize * (if (landscape) 2.59f else 3.18f)
     Text(
       text = state.temperatureC?.let { units.degrees(it) } ?: "—",
-      fontSize = if (landscape) 88.sp else 108.sp,
+      fontSize = heroSize,
+      lineHeight = heroSize * 1.05f,
       fontWeight = FontWeight.ExtraLight,
-      style = MaterialTheme.typography.displayLarge.copy(fontFamily = MaterialTheme.typography.bodyLarge.fontFamily, shadow = shadow),
+      style = heroDisplay.copy(fontFamily = MaterialTheme.typography.bodyLarge.fontFamily, shadow = shadow),
       color = Color.White,
     )
     Text(
@@ -792,22 +816,22 @@ private fun CompactHeader(
 /** La riga d'allerta del barometro: compare solo quando il barometro ha qualcosa da dire. */
 @Composable
 private fun BarometerAlertRow(verdict: NowcastVerdict) {
+  val strongest = verdict.windows.maxByOrNull { it.probability }
   GlassTile {
     Row(verticalAlignment = Alignment.CenterVertically) {
       Icon(
-        imageVector = Icons.Rounded.Speed,
+        imageVector = FluidIcons.Speed,
         contentDescription = null,
         tint = MaterialTheme.colorScheme.primary,
         modifier = Modifier.size(18.dp),
       )
       Spacer(Modifier.size(8.dp))
-      Column {
+      Column(Modifier.weight(1f)) {
         Text(
           text = if (verdict.level == AlertLevel.ALLERTA) stringResource(R.string.notif_nowcast_title) else stringResource(R.string.level_watch),
           style = MaterialTheme.typography.titleSmall,
           color = MaterialTheme.colorScheme.onSurface,
         )
-        val strongest = verdict.windows.maxByOrNull { it.probability }
         if (strongest != null) {
           Text(
             text = stringResource(R.string.home_banner_rain, stringResource(windowLabelRes(strongest.window)).lowercase(), (strongest.probability * 100).toInt()),

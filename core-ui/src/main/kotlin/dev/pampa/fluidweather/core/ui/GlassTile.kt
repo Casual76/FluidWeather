@@ -51,13 +51,11 @@ fun GlassTile(
       // di cielo, tenuto per sempre. Da fuori si vedeva come "il vetro si e' fermato", e su una
       // tessera riciclata dalla griglia come "questa tessera non ha il vetro".
       sampleOnce = false,
-      // Ma non a ogni fotogramma: nove tessere vive costavano 17 ms in piu' per fotogramma
-      // (misurato sul telefono). A 30 Hz — il passo con cui si muove anche il cielo — la
-      // rifrazione non e' mai piu' vecchia di un fotogramma di scena, quindi non si vedono
-      // scatti, e resta un quarto del costo di una cattura per fotogramma. Il risparmio grosso
-      // durante lo scorrimento lo fa la qualita' che scende col dito (`FluidGlassQuality`):
-      // lente, dispersione e bordi si assottigliano, la sfocatura resta.
-      resampleIntervalMillis = 33L,
+      // Engine 4.0 (F7.38): con uno sfondo vivo che avanza piano a 30 Hz, il vetro lo ricampiona
+      // a 10 Hz (100 ms). Sotto la smerigliatura e la rifrazione AGSL uno spostamento di pochi
+      // pixel ogni 100 ms e' impercettibile, ma taglia di due terzi il lavoro di cattura sulle
+      // nove tessere simultanee della Home (in aggiunta al congelamento in scorrimento).
+      resampleIntervalMillis = 100L,
     )
   } else {
     Modifier.background(

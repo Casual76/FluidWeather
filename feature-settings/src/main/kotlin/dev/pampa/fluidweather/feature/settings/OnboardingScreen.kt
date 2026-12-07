@@ -26,11 +26,11 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import dev.antigravity.fluidengine.ui.fluid.icons.Check
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -358,7 +358,7 @@ private fun Page(eyebrow: String, title: String, body: String, actions: @Composa
 private fun PermissionActions(granted: Boolean, grantLabel: String, onGrant: () -> Unit, onNext: () -> Unit) {
   if (granted) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp)) {
-      Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White)
+      Icon(FluidIcons.Check, contentDescription = null, tint = Color.White)
       Spacer(Modifier.width(8.dp))
       Text(stringResource(R.string.onb_granted), style = MaterialTheme.typography.bodyMedium, color = Color.White)
     }
@@ -408,7 +408,7 @@ private fun ChoiceRow(title: String, subtitle: String, selected: Boolean, enable
       Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White.copy(alpha = if (enabled) 1f else 0.5f))
       Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = if (enabled) 0.75f else 0.4f))
     }
-    if (selected) Icon(Icons.Rounded.Check, contentDescription = stringResource(R.string.common_chosen), tint = Color.White)
+    if (selected) Icon(FluidIcons.Check, contentDescription = stringResource(R.string.common_chosen), tint = Color.White)
   }
 }
 

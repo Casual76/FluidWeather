@@ -20,16 +20,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Insights
-import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.Radar
-import androidx.compose.material.icons.rounded.RateReview
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import dev.antigravity.fluidengine.ui.fluid.icons.AutoAwesome
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Insights
+import dev.antigravity.fluidengine.ui.fluid.icons.Menu
+import dev.antigravity.fluidengine.ui.fluid.icons.Settings
+import dev.pampa.fluidweather.core.ui.icons.Radar
+import dev.pampa.fluidweather.core.ui.icons.RateReview
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -123,9 +123,9 @@ internal fun HomeFloatingBar(
   val settingsLabel = stringResource(R.string.settings_title)
   val menuActions = {
     listOf(
-      FluidContextAction(benchmarkLabel, Icons.Rounded.Insights) { onOpenBenchmark() },
-      FluidContextAction(reportLabel, Icons.Rounded.RateReview) { onOpenReport() },
-      FluidContextAction(settingsLabel, Icons.Rounded.Settings) { onOpenSettings() },
+      FluidContextAction(benchmarkLabel, FluidIcons.Insights) { onOpenBenchmark() },
+      FluidContextAction(reportLabel, FluidIcons.RateReview) { onOpenReport() },
+      FluidContextAction(settingsLabel, FluidIcons.Settings) { onOpenSettings() },
     )
   }
 
@@ -137,7 +137,7 @@ internal fun HomeFloatingBar(
     horizontalArrangement = Arrangement.spacedBy(BarGap),
   ) {
     BarIconButton(
-      icon = Icons.Rounded.Radar,
+      icon = FluidIcons.Radar,
       contentDescription = stringResource(R.string.radar_title),
       backdrop = backdrop,
       onClick = onOpenRadar,
@@ -181,10 +181,10 @@ internal fun HomeFloatingBar(
         actions = menuActions,
         onClick = {
           menuBounds?.let { bounds ->
-            menuState.open(bounds, null, Icons.Rounded.Menu, menuActions())
+            menuState.open(bounds, null, FluidIcons.Menu, menuActions())
           }
         },
-        icon = Icons.Rounded.Menu,
+        icon = FluidIcons.Menu,
         backdrop = backdrop,
         modifier = Modifier
           .size(HomeBarHeight)
@@ -252,7 +252,7 @@ private fun AssistantButton(
   )
   val description = stringResource(R.string.a11y_assistant_button)
   BarIconButton(
-    icon = Icons.Rounded.AutoAwesome,
+    icon = FluidIcons.AutoAwesome,
     contentDescription = description,
     backdrop = backdrop,
     onClick = onTap,
@@ -263,7 +263,7 @@ private fun AssistantButton(
     haptic = null,
   ) {
     Icon(
-      imageVector = Icons.Rounded.AutoAwesome,
+      imageVector = FluidIcons.AutoAwesome,
       contentDescription = description,
       tint = MaterialTheme.colorScheme.primary,
       modifier = Modifier

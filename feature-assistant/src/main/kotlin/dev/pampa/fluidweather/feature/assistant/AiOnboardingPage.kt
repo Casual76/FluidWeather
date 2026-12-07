@@ -12,11 +12,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import dev.antigravity.fluidengine.ui.fluid.icons.Check
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -119,7 +119,7 @@ fun AiOnboardingPage(assistant: AiAssistant, onNext: () -> Unit) {
         Text(stringResource(R.string.onb_ai_mic_desc), style = MaterialTheme.typography.bodySmall, color = dim)
       }
       if (micGranted) {
-        Icon(Icons.Rounded.Check, contentDescription = stringResource(R.string.onb_granted), tint = white)
+        Icon(FluidIcons.Check, contentDescription = stringResource(R.string.onb_granted), tint = white)
       } else {
         FluidButton(text = stringResource(R.string.ai_mic_allow), style = FluidButtonStyle.Tinted, onClick = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) })
       }
@@ -153,6 +153,6 @@ private fun ChoiceCard(title: String, subtitle: String, selected: Boolean, onCli
       Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White)
       Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.75f))
     }
-    if (selected) Icon(Icons.Rounded.Check, contentDescription = stringResource(R.string.common_chosen), tint = Color.White)
+    if (selected) Icon(FluidIcons.Check, contentDescription = stringResource(R.string.common_chosen), tint = Color.White)
   }
 }

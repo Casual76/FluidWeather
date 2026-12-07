@@ -175,7 +175,12 @@ private fun FluidWeatherRoutes(
         AppScreen.RADAR -> { navController.navigate(Routes.Radar); onRequestConsumed() }
         AppScreen.SETTINGS -> { navController.navigate(Routes.Settings); onRequestConsumed() }
         AppScreen.AI_SETTINGS -> { navController.navigate(Routes.Ai); onRequestConsumed() }
-        AppScreen.BENCHMARK, AppScreen.REPORT -> Unit
+        AppScreen.BENCHMARK, AppScreen.REPORT ->
+          // Benchmark e Segnalazione vivono nell'host della Home: se l'utente e' su Radar o
+          // Impostazioni torniamo prima alla Home cosi' il foglio non si apre nascosto sotto.
+          if (navController.currentDestination?.route != Routes.Home) {
+            navController.popBackStack(Routes.Home, inclusive = false)
+          }
       }
     }
   }
@@ -308,6 +313,21 @@ private fun FluidWeatherRoutes(
           }
         }
       }
+      val benchmarkDeps = remember(graph) {
+        BenchmarkDependencies(
+          verificationStore = graph.verificationStore,
+          fusionSettings = graph.fusionSettingsStore,
+          snapshotStore = graph.weatherSnapshotStore,
+          rainEventStore = graph.rainEventStore,
+          barometerAvailable = graph.barometer.isAvailable,
+        )
+      }
+      val reportDeps = remember(graph) {
+        ReportDependencies(
+          observations = graph.observationRepository,
+          locationProvider = graph.locationProvider,
+        )
+      }
       HomeScreen(
         deps = homeDeps,
         onOpenRadar = { navController.navigate(Routes.Radar) },
@@ -334,29 +354,33 @@ private fun FluidWeatherRoutes(
         },
         onWidgetConsumed = { requestedWidget = null; requestedWidgetPlaceId = null; onRequestConsumed() },
         coveredByPage = coveredByPage,
+        externalSheetKey = when {
+          benchmarkOpen -> "benchmark"
+          reportOpen -> "report"
+          else -> null
+        },
+        sheets = { onDetentChange ->
+          // Benchmark e Segnalazione vivono dentro l'host di vetro della Home (D-04):
+          // rifrangono il cielo a detent Medium e sfumano in scuro opaco a Large.
+          BenchmarkSheet(
+            open = benchmarkOpen,
+            deps = benchmarkDeps,
+            onDetentChange = onDetentChange,
+            onDismiss = { benchmarkOpen = false },
+          )
+          ReportSheet(
+            open = reportOpen,
+            deps = reportDeps,
+            onDetentChange = onDetentChange,
+            onDismiss = { reportOpen = false },
+          )
+        },
         overlay = { chrome ->
           if (assistantEnabled || overlayState.mode != OverlayMode.HIDDEN) {
             AssistantOverlay(assistant = assistant, overlay = overlayState, backdrop = chrome, navigator = navigator)
           }
         },
       )
-      val benchmarkDeps = remember(graph) {
-        BenchmarkDependencies(
-          verificationStore = graph.verificationStore,
-          fusionSettings = graph.fusionSettingsStore,
-          snapshotStore = graph.weatherSnapshotStore,
-          rainEventStore = graph.rainEventStore,
-          barometerAvailable = graph.barometer.isAvailable,
-        )
-      }
-      BenchmarkSheet(open = benchmarkOpen, deps = benchmarkDeps, onDismiss = { benchmarkOpen = false })
-      val reportDeps = remember(graph) {
-        ReportDependencies(
-          observations = graph.observationRepository,
-          locationProvider = graph.locationProvider,
-        )
-      }
-      ReportSheet(open = reportOpen, deps = reportDeps, onDismiss = { reportOpen = false })
     }
     composable(Routes.Radar, backSwipe = FluidBackSwipe.EdgeOnly) {
       val deps = remember(graph) {

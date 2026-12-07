@@ -1,48 +1,63 @@
 package dev.pampa.fluidweather.feature.home
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
+import dev.antigravity.fluidengine.ui.fluid.FluidSheetDetent
+import dev.pampa.fluidweather.core.model.WeatherZones
 import dev.pampa.fluidweather.core.ui.BlackSheet
-import dev.pampa.fluidweather.core.ui.BlackSheetLazy
 import dev.pampa.fluidweather.core.ui.BlackSheetNote
 import dev.pampa.fluidweather.core.ui.HomeWidget
 import dev.pampa.fluidweather.feature.home.pages.AirQualityPage
 import dev.pampa.fluidweather.feature.home.pages.DailyPage
 import dev.pampa.fluidweather.feature.home.pages.DetailsPage
-import dev.pampa.fluidweather.feature.home.pages.hourlyPage
-import dev.pampa.fluidweather.feature.home.pages.rememberHourlyModel
 import dev.pampa.fluidweather.feature.home.pages.HourlyWeatherSheet
 import dev.pampa.fluidweather.feature.home.pages.MoonPage
 import dev.pampa.fluidweather.feature.home.pages.NowcastPage
 import dev.pampa.fluidweather.feature.home.pages.PrecipitationPage
 import dev.pampa.fluidweather.feature.home.pages.PressurePage
 import dev.pampa.fluidweather.feature.home.pages.SunPage
-import androidx.compose.ui.res.stringResource
 import dev.pampa.fluidweather.strings.R
 import java.time.ZoneId
-import dev.pampa.fluidweather.core.model.WeatherZones
 
 /**
- * Il foglio NERO del piano ([BlackSheet]): sale dal basso, prende tutta la pagina, si chiude
- * con la X o trascinando giu'. Ogni widget ci porta la sua pagina completa (fase 11b): il
- * contenuto vive in `pages/`, una pagina per file.
+ * I fogli di dettaglio dei widget su [BlackSheet] (`FluidGlassSheet` 4.0 a detent):
+ * restano montati anche durante l'uscita cosi' la molla di discesa si completa intera.
  */
 @Composable
 internal fun WidgetSheetHost(
   selected: HomeWidget?,
   state: HomeUiState,
   deps: HomeDependencies,
+  onDetentChange: (FluidSheetDetent) -> Unit = {},
   onDismiss: () -> Unit,
 ) {
-  if (selected == null) return
-  // L'orario e' l'unica pagina lunga (fino a 246 ore): va nel foglio pigro, che compone e
-  // posiziona solo le righe che si vedono. Le altre nove sono corte e restano dov'erano.
-  if (selected == HomeWidget.HOURLY) {
-    HourlyWeatherSheet(state, onDismiss)
-    return
-  }
-  BlackSheet(title = stringResource(selected.titleRes), onDismiss = onDismiss) {
-    if (selected != HomeWidget.PRECIPITATION && selected != HomeWidget.NOWCAST) DetailClockNote(state)
-    when (selected) {
+  // L'orario e' l'unica pagina lunga (fino a 246 ore): vive nel proprio foglio pigro.
+  HourlyWeatherSheet(
+    state = state,
+    visible = selected == HomeWidget.HOURLY,
+    onDetentChange = onDetentChange,
+    onDismiss = onDismiss,
+  )
+
+  // Ricordiamo l'ultimo widget non-orario aperto cosi' mentre `visible` passa a false il contenuto
+  // resta visibile durante la molla di uscita di `FluidGlassSheet`.
+  var lastWidget by remember { mutableStateOf<HomeWidget?>(null) }
+  val activeNonHourly = selected?.takeIf { it != HomeWidget.HOURLY }
+  if (activeNonHourly != null) lastWidget = activeNonHourly
+  val shown = activeNonHourly ?: lastWidget ?: return
+
+  BlackSheet(
+    title = stringResource(shown.titleRes),
+    visible = activeNonHourly != null,
+    onDetentChange = onDetentChange,
+    onDismiss = onDismiss,
+  ) {
+    if (shown != HomeWidget.PRECIPITATION && shown != HomeWidget.NOWCAST) DetailClockNote(state)
+    when (shown) {
       HomeWidget.NOWCAST -> if (state.barometerApplies) {
         NowcastPage(state)
       } else {

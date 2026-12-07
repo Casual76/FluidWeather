@@ -1,14 +1,16 @@
 package dev.pampa.fluidweather.feature.home.pages
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
@@ -18,17 +20,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Icon
+import dev.antigravity.fluidengine.ui.fluid.FluidChip
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabs
+import dev.antigravity.fluidengine.ui.fluid.icons.ExpandLess
+import dev.antigravity.fluidengine.ui.fluid.icons.ExpandMore
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.antigravity.fluidengine.ui.fluid.FluidChip
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.fluidweather.core.model.FusedHour
@@ -103,7 +106,7 @@ internal fun PageDisclosure(
       onClick = { expanded = !expanded },
       disclosure = false,
       modifier = Modifier.semantics { stateDescription = description },
-      badge = { Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null) },
+      badge = { Icon(if (expanded) FluidIcons.ExpandLess else FluidIcons.ExpandMore, contentDescription = null) },
     )
     if (expanded) Column(
       Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
@@ -228,12 +231,43 @@ internal fun CurveWithLabels(
   }
 }
 
-/** Le pillole di scelta (periodo, giorno): una sola accesa. */
+/**
+ * Le schede di scelta (periodo, giorno) su `FluidGlassTabs` 4.0 con lente liquida adattiva.
+ * Quando [selectedIndex] e' fuori intervallo (es. `MoonPage` dopo aver trascinato `DayScrubber`
+ * su un giorno fuori dai 4 rapidi), mostra pillole non selezionate cosi' nessuna etichetta
+ * appare falsamente attiva e ogni scelta resta cliccabile.
+ */
 @Composable
 internal fun ChipRow(options: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit) {
-  Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    options.forEachIndexed { index, label ->
-      FluidChip(label = label, selected = index == selectedIndex, onClick = { onSelect(index) })
+  if (options.isEmpty()) return
+  // Altezza minima fissa (48dp) per evitare salti verticali quando lo scrubber di `MoonPage`
+  // attraversa un giorno rapido (`FluidGlassTabs`) e uno arbitrario (`FluidChip` non selezionati).
+  Box(
+    modifier = Modifier
+      .fillMaxWidth()
+      .heightIn(min = 48.dp),
+    contentAlignment = Alignment.CenterStart,
+  ) {
+    if (selectedIndex in options.indices) {
+      FluidGlassTabs(
+        options = options.indices.toList(),
+        selected = selectedIndex,
+        onSelect = onSelect,
+        scrollable = true,
+        label = { options[it] },
+      )
+    } else {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        options.forEachIndexed { index, label ->
+          FluidChip(label = label, selected = false, onClick = { onSelect(index) })
+        }
+      }
     }
   }
 }

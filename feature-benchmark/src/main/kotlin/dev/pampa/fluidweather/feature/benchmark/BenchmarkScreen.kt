@@ -1,6 +1,5 @@
 package dev.pampa.fluidweather.feature.benchmark
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -9,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -19,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -27,10 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -38,9 +34,8 @@ import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
-import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
-import dev.antigravity.fluidengine.ui.fluid.FluidMotion
-import dev.antigravity.fluidengine.ui.fluid.fluidPressable
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabs
+import dev.antigravity.fluidengine.ui.fluid.FluidSheetDetent
 import dev.antigravity.fluidengine.ui.tutorial.fluidTutorialAnchor
 import dev.pampa.fluidweather.core.data.FusionSettingsStore
 import dev.pampa.fluidweather.core.model.FusionVariables
@@ -97,11 +92,32 @@ private val Green = Color(0xFF6FD58C)
  * variabile, e da ogni riga l'override "usa solo questo".
  * Niente qui e' editoriale: dove mancano verifiche, la pagina lo dice.
  */
+private class BenchmarkSession {
+  var wasOpen: Boolean = false
+  var id: Int = 0
+}
+
 @Composable
-fun BenchmarkSheet(open: Boolean, deps: BenchmarkDependencies, onDismiss: () -> Unit) {
-  if (!open) return
-  BlackSheet(title = stringResource(R.string.bench_title), onDismiss = onDismiss) {
-    BenchmarkContent(deps)
+fun BenchmarkSheet(
+  open: Boolean,
+  deps: BenchmarkDependencies,
+  onDismiss: () -> Unit,
+  onDetentChange: (FluidSheetDetent) -> Unit = {},
+) {
+  val session = remember { BenchmarkSession() }
+  if (open && !session.wasOpen) session.id++
+  session.wasOpen = open
+  BlackSheet(
+    title = stringResource(R.string.bench_title),
+    visible = open,
+    onDetentChange = onDetentChange,
+    onDismiss = onDismiss,
+  ) {
+    if (session.id > 0) {
+      key(session.id) {
+        BenchmarkContent(deps)
+      }
+    }
   }
 }
 
@@ -258,18 +274,30 @@ private fun BenchmarkContent(deps: BenchmarkDependencies) {
     var providerIndex by remember { mutableIntStateOf(0) }
     var variableIndex by remember { mutableIntStateOf(0) }
     val variables = FusionVariables.verified
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 6.dp)) {
-      providers.take(4).forEachIndexed { index, id ->
-        SheetChip(label = providerLabel(id), selected = index == providerIndex, onClick = { providerIndex = index })
-      }
+    val shownProviders = providers.take(4)
+    val safeProviderIndex = if (shownProviders.isNotEmpty()) providerIndex.coerceIn(0, shownProviders.lastIndex) else 0
+    val safeVariableIndex = variableIndex.coerceIn(0, variables.lastIndex)
+    val providerLabels = shownProviders.map { providerLabel(it) }
+    val variableLabels = variables.map { variableLabel(it) }
+    if (shownProviders.isNotEmpty()) {
+      FluidGlassTabs(
+        options = shownProviders.indices.toList(),
+        selected = safeProviderIndex,
+        onSelect = { providerIndex = it },
+        scrollable = true,
+        modifier = Modifier.padding(bottom = 8.dp),
+        label = { providerLabels[it] },
+      )
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-      variables.forEachIndexed { index, variable ->
-        SheetChip(label = variableLabel(variable), selected = index == variableIndex, onClick = { variableIndex = index })
-      }
-    }
+    FluidGlassTabs(
+      options = variables.indices.toList(),
+      selected = safeVariableIndex,
+      onSelect = { variableIndex = it },
+      scrollable = true,
+      label = { variableLabels[it] },
+    )
     Spacer(Modifier.height(8.dp))
-    val series = providers.getOrNull(providerIndex)?.let { ready.dailyError[it]?.get(variables[variableIndex]) }.orEmpty()
+    val series = shownProviders.getOrNull(safeProviderIndex)?.let { ready.dailyError[it]?.get(variables[safeVariableIndex]) }.orEmpty()
     if (series.size < 2) {
       BlackSheetNote(stringResource(R.string.bench_curve_two_days))
     } else {
@@ -332,11 +360,13 @@ private fun RainSection(board: RainBoardReport) {
   }
   var selected by remember { mutableIntStateOf(1) }
   val index = selected.coerceIn(0, board.windows.lastIndex)
-  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    board.windows.forEachIndexed { i, w ->
-      SheetChip(label = w.window, selected = i == index, onClick = { selected = i })
-    }
-  }
+  FluidGlassTabs(
+    options = board.windows.indices.toList(),
+    selected = index,
+    onSelect = { selected = it },
+    scrollable = true,
+    label = { board.windows[it].window },
+  )
   Spacer(Modifier.height(8.dp))
   val window = board.windows[index]
   if (window.rows.isEmpty()) {
@@ -398,47 +428,6 @@ private fun RainRow(row: RainRowScore) {
         color = White,
       )
     }
-  }
-}
-
-/**
- * La pillola di scelta del foglio nero.
- *
- * `FluidChip` dipinge il non scelto con `onSurface` al 6% e la scritta in `onSurface`: colori del
- * TEMA dell'app, pensati per una superficie del tema. Il foglio nero e' nero qualunque sia il tema,
- * e li' una pillola non scelta spariva (al 6% su nero non c'e' bordo, e nel tema chiaro anche la
- * scritta e' scura su nero). Qui il non scelto e' bianco al 14% con la scritta bianca, sempre
- * leggibile; lo scelto resta come quello dell'engine: l'accento con la sua scritta.
- */
-@Composable
-private fun SheetChip(label: String, selected: Boolean, onClick: () -> Unit) {
-  val scheme = MaterialTheme.colorScheme
-  val container by animateColorAsState(
-    targetValue = if (selected) scheme.primary else White.copy(alpha = 0.14f),
-    animationSpec = FluidMotion.color(200),
-    label = "sheet chip container",
-  )
-  val content by animateColorAsState(
-    targetValue = if (selected) scheme.onPrimary else White.copy(alpha = 0.92f),
-    animationSpec = FluidMotion.color(200),
-    label = "sheet chip content",
-  )
-  Box(
-    modifier = Modifier
-      .defaultMinSize(minHeight = 48.dp)
-      .clip(FluidCapsuleShape)
-      .background(container)
-      .semantics { this.selected = selected }
-      .fluidPressable(onClick = onClick, role = Role.Button)
-      .padding(horizontal = 14.dp, vertical = 6.dp),
-    contentAlignment = Alignment.Center,
-  ) {
-    Text(
-      text = label,
-      style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-      color = content,
-      maxLines = 1,
-    )
   }
 }
 

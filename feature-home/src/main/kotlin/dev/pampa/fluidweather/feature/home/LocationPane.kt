@@ -1,12 +1,11 @@
 package dev.pampa.fluidweather.feature.home
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
@@ -16,11 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,11 +27,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPortal
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPresentation
 import dev.antigravity.fluidengine.ui.fluid.FluidHairline
+import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
+import dev.antigravity.fluidengine.ui.fluid.fluidPressable
+import dev.antigravity.fluidengine.ui.fluid.icons.Check
+import dev.antigravity.fluidengine.ui.fluid.icons.Close
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
+import dev.antigravity.fluidengine.ui.fluid.icons.Search
 import dev.pampa.fluidweather.core.model.Place
 import kotlinx.coroutines.delay
 import dev.pampa.fluidweather.strings.R
@@ -94,7 +96,7 @@ internal fun LocationPane(
         placeholder = stringResource(R.string.loc_search_hint),
         leading = {
           Icon(
-            Icons.Rounded.Search,
+            FluidIcons.Search,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             modifier = Modifier.size(18.dp),
@@ -166,16 +168,13 @@ private fun PlaceRow(
       verticalAlignment = Alignment.CenterVertically,
       modifier = Modifier
         .fillMaxWidth()
-        .clickable(
-          interactionSource = remember { MutableInteractionSource() },
-          indication = null,
-          onClick = onClick,
-        )
-        .padding(horizontal = 16.dp, vertical = 10.dp),
+        .defaultMinSize(minHeight = 48.dp)
+        .fluidPressable(onClick = onClick, role = Role.Button, grip = FluidPressGrip.YieldsToScroll)
+        .padding(start = 16.dp, end = if (onRemove != null) 4.dp else 16.dp, top = 6.dp, bottom = 6.dp),
     ) {
       if (place.isGps) {
         Icon(
-          Icons.Rounded.MyLocation,
+          FluidIcons.MyLocation,
           contentDescription = null,
           tint = onSurface.copy(alpha = 0.7f),
           modifier = Modifier.size(18.dp),
@@ -194,29 +193,24 @@ private fun PlaceRow(
       }
       if (selected) {
         Icon(
-          Icons.Rounded.Check,
+          FluidIcons.Check,
           contentDescription = stringResource(R.string.common_selected),
           tint = MaterialTheme.colorScheme.primary,
           modifier = Modifier.size(18.dp),
         )
       }
       if (onRemove != null) {
-        Spacer(Modifier.width(8.dp))
         Box(
           modifier = Modifier
-            .size(28.dp)
-            .clickable(
-              interactionSource = remember { MutableInteractionSource() },
-              indication = null,
-              onClick = onRemove,
-            ),
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .fluidPressable(onClick = onRemove, role = Role.Button, grip = FluidPressGrip.YieldsToScroll),
           contentAlignment = Alignment.Center,
         ) {
           Icon(
-            Icons.Rounded.Close,
+            FluidIcons.Close,
             contentDescription = stringResource(R.string.common_remove),
-            tint = onSurface.copy(alpha = 0.5f),
-            modifier = Modifier.size(16.dp),
+            tint = onSurface.copy(alpha = 0.6f),
+            modifier = Modifier.size(18.dp),
           )
         }
       }

@@ -2,11 +2,11 @@ package dev.pampa.fluidweather.feature.home
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.WaterDrop
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
+import dev.antigravity.fluidengine.ui.fluid.icons.Cloud
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Warning
+import dev.pampa.fluidweather.core.ui.icons.WaterDrop
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -110,9 +110,9 @@ fun HomeRainOverview(
       }
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(if (headline in setOf(RainHeadline.CONFLICT, RainHeadline.UNCERTAIN) ||
-          (forecastLeads && forecast.kind == RainForecastKind.UNCERTAIN)) Icons.Rounded.WarningAmber
+          (forecastLeads && forecast.kind == RainForecastKind.UNCERTAIN)) FluidIcons.Warning
           else if (headline in setOf(RainHeadline.MODEL_WET, RainHeadline.RADAR_WET, RainHeadline.WET) ||
-            (forecastLeads && forecast.kind == RainForecastKind.WET)) Icons.Rounded.WaterDrop else Icons.Rounded.Cloud,
+            (forecastLeads && forecast.kind == RainForecastKind.WET)) FluidIcons.WaterDrop else FluidIcons.Cloud,
           contentDescription = null, tint = colors.onSurface, modifier = Modifier.size(24.dp))
         Text(headlineText, style = MaterialTheme.typography.titleMedium, color = colors.onSurface,
           modifier = Modifier.weight(1f).semantics { heading() }.testTag("home_rain_headline"))
@@ -216,11 +216,11 @@ private fun RainTimeline(brief: WeatherBrief?, now: Long, zone: ZoneId,
   // Separate concise values from the chart's interval semantics so each metric is reachable.
   FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
     forecast.maximumProbabilityPercent?.let {
-      RainGlanceMetric(Icons.Rounded.WaterDrop, units.percent(it / 100.0),
+      RainGlanceMetric(FluidIcons.WaterDrop, units.percent(it / 100.0),
         stringResource(R.string.rain_quality_probability, units.percent(it / 100.0)), "home_rain_probability")
     }
     forecast.totalAmountMm?.takeIf { it > 0 }?.let {
-      RainGlanceMetric(Icons.Rounded.WaterDrop, units.precipitation(it),
+      RainGlanceMetric(FluidIcons.WaterDrop, units.precipitation(it),
         stringResource(R.string.rain_quality_total, units.precipitation(it)), "home_rain_amount")
     }
     if (forecast.hasGaps) RainGapKey()

@@ -1,12 +1,12 @@
 package dev.pampa.fluidweather.feature.home
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Thermostat
-import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.*
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Info
+import dev.antigravity.fluidengine.ui.fluid.icons.Schedule
+import dev.pampa.fluidweather.core.ui.icons.Thermostat
+import dev.pampa.fluidweather.core.ui.icons.WaterDrop
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -53,17 +53,17 @@ internal fun HomeMomentContent(a: RoutineWindowAssessment, now: Long, valid: Boo
       FluidGlassIconButton(onClick = { details = !details }, size = 32.dp,
         grip = FluidPressGrip.YieldsToScroll,
         modifier = Modifier.testTag("moment_details_${a.occurrence.routine.id}")) {
-        Icon(Icons.Rounded.Info, stringResource(if (details) R.string.glance_less else R.string.glance_details),
+        Icon(FluidIcons.Info, stringResource(if (details) R.string.glance_less else R.string.glance_details),
           Modifier.size(18.dp), tint = LocalContentColor.current)
       }
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      GlanceMetric(Icons.Rounded.Schedule, WeatherGlanceSummary.time(a.occurrence, locale), stringResource(R.string.glance_time))
+      GlanceMetric(FluidIcons.Schedule, WeatherGlanceSummary.time(a.occurrence, locale), stringResource(R.string.glance_time))
       if (valid) a.maxProbabilityPercent?.let {
-        GlanceMetric(Icons.Rounded.WaterDrop, units.num(it, 0) + "%", stringResource(R.string.glance_probability))
+        GlanceMetric(FluidIcons.WaterDrop, units.num(it, 0) + "%", stringResource(R.string.glance_probability))
       }
       if (valid) WeatherGlanceSummary.temperature(a, units)?.let {
-        GlanceMetric(Icons.Rounded.Thermostat, it, stringResource(R.string.glance_temperature))
+        GlanceMetric(FluidIcons.Thermostat, it, stringResource(R.string.glance_temperature))
       }
     }
     // Samples are not full-window extrema, even when precipitation coverage is complete.

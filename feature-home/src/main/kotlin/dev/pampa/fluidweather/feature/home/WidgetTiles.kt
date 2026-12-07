@@ -10,23 +10,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AcUnit
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.NightsStay
-import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.Dehaze
-import androidx.compose.material.icons.rounded.Grain
-import androidx.compose.material.icons.rounded.HelpOutline
-import androidx.compose.material.icons.rounded.Navigation
-import androidx.compose.material.icons.rounded.Thunderstorm
-import androidx.compose.material.icons.rounded.WaterDrop
-import androidx.compose.material.icons.rounded.WbCloudy
-import androidx.compose.material.icons.rounded.WbSunny
-import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import dev.antigravity.fluidengine.ui.fluid.icons.Bedtime
+import dev.antigravity.fluidengine.ui.fluid.icons.Cloud
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.WbSunny
+import dev.pampa.fluidweather.core.ui.icons.AcUnit
+import dev.pampa.fluidweather.core.ui.icons.Dehaze
+import dev.pampa.fluidweather.core.ui.icons.Grain
+import dev.pampa.fluidweather.core.ui.icons.Help
+import dev.pampa.fluidweather.core.ui.icons.Navigation
+import dev.pampa.fluidweather.core.ui.icons.NightsStay
+import dev.pampa.fluidweather.core.ui.icons.PartlyCloudyDay
+import dev.pampa.fluidweather.core.ui.icons.Thunderstorm
+import dev.pampa.fluidweather.core.ui.icons.WaterDrop
+import dev.pampa.fluidweather.core.ui.icons.WbTwilight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -36,7 +36,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.ApparentTemperature
@@ -230,7 +229,7 @@ private fun HourlyTile(state: HomeUiState) {
             .any { abs(it - hour.timestampMillis) < 30 * 60_000L }
           if (isSunEdge) {
             Icon(
-              imageVector = Icons.Rounded.WbTwilight,
+              imageVector = FluidIcons.WbTwilight,
               contentDescription = null,
               tint = Color(0xFFF0A860),
               modifier = Modifier.size(20.dp),
@@ -378,8 +377,7 @@ private fun PressureTile(state: HomeUiState) {
   Spacer(Modifier.height(6.dp))
   Text(
     text = units.pressureValue(raw, 1),
-    fontSize = 34.sp,
-    fontWeight = FontWeight.Light,
+    style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.Light),
     color = MaterialTheme.colorScheme.onSurface,
   )
   Text(
@@ -424,8 +422,7 @@ private fun AirQualityTile(state: HomeUiState) {
   Row(verticalAlignment = Alignment.CenterVertically) {
     Text(
       text = "${air.europeanAqi}",
-      fontSize = 34.sp,
-      fontWeight = FontWeight.Light,
+      style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.Light),
       color = aqiColor(air.band),
     )
     Spacer(Modifier.width(8.dp))
@@ -597,7 +594,7 @@ private fun DetailsTile(state: HomeUiState) {
         val direction = hour.windDirectionDeg
         if (direction != null) {
           Icon(
-            imageVector = Icons.Rounded.Navigation,
+            imageVector = FluidIcons.Navigation,
             // "da NE", non "NE": la freccia punta DOVE VA il vento, il nome cardinale dice
             // DA DOVE VIENE. Senza la preposizione grafica e voce si contraddicono.
             contentDescription = context.getString(R.string.a11y_wind_from, compassPoint(context.resources, direction)),
@@ -682,19 +679,19 @@ internal fun WeatherKindIcon(kind: WeatherKind?, size: androidx.compose.ui.unit.
 }
 
 private fun kindIconAndTint(kind: WeatherKind?, night: Boolean = false): Pair<ImageVector, Color> = when (kind) {
-  WeatherKind.CLEAR -> if (night) Icons.Rounded.Bedtime to Color(0xFFDCE3F2) else Icons.Rounded.WbSunny to Color(0xFFF6C750)
-  WeatherKind.MOSTLY_CLEAR -> if (night) Icons.Rounded.Bedtime to Color(0xFFD0D8EA) else Icons.Rounded.WbSunny to Color(0xFFE8C878)
-  WeatherKind.PARTLY_CLOUDY -> if (night) Icons.Rounded.NightsStay to Color(0xFFCBD3E0) else Icons.Rounded.WbCloudy to Color(0xFFD8DEE8)
-  WeatherKind.CLOUDY -> Icons.Rounded.Cloud to Color(0xFFB8C2CE)
-  WeatherKind.FOG -> Icons.Rounded.Dehaze to Color(0xFFAEB6C2)
-  WeatherKind.DRIZZLE -> Icons.Rounded.Grain to Color(0xFF8FC7F0)
-  WeatherKind.RAIN -> Icons.Rounded.WaterDrop to Color(0xFF6FAAE8)
-  WeatherKind.HEAVY_RAIN -> Icons.Rounded.WaterDrop to Color(0xFF4A88CC)
-  WeatherKind.SLEET -> Icons.Rounded.Grain to Color(0xFF9FBADD)
-  WeatherKind.SNOW -> Icons.Rounded.AcUnit to Color(0xFFDCE8F4)
-  WeatherKind.HEAVY_SNOW -> Icons.Rounded.AcUnit to Color(0xFFC8DCF0)
-  WeatherKind.THUNDERSTORM -> Icons.Rounded.Thunderstorm to Color(0xFFB99AE8)
-  else -> Icons.Rounded.HelpOutline to Color(0xFF9AA4B0)
+  WeatherKind.CLEAR -> if (night) FluidIcons.Bedtime to Color(0xFFDCE3F2) else FluidIcons.WbSunny to Color(0xFFF6C750)
+  WeatherKind.MOSTLY_CLEAR -> if (night) FluidIcons.Bedtime to Color(0xFFD0D8EA) else FluidIcons.WbSunny to Color(0xFFE8C878)
+  WeatherKind.PARTLY_CLOUDY -> if (night) FluidIcons.NightsStay to Color(0xFFCBD3E0) else FluidIcons.PartlyCloudyDay to Color(0xFFD8DEE8)
+  WeatherKind.CLOUDY -> FluidIcons.Cloud to Color(0xFFB8C2CE)
+  WeatherKind.FOG -> FluidIcons.Dehaze to Color(0xFFAEB6C2)
+  WeatherKind.DRIZZLE -> FluidIcons.Grain to Color(0xFF8FC7F0)
+  WeatherKind.RAIN -> FluidIcons.WaterDrop to Color(0xFF6FAAE8)
+  WeatherKind.HEAVY_RAIN -> FluidIcons.WaterDrop to Color(0xFF4A88CC)
+  WeatherKind.SLEET -> FluidIcons.Grain to Color(0xFF9FBADD)
+  WeatherKind.SNOW -> FluidIcons.AcUnit to Color(0xFFDCE8F4)
+  WeatherKind.HEAVY_SNOW -> FluidIcons.AcUnit to Color(0xFFC8DCF0)
+  WeatherKind.THUNDERSTORM -> FluidIcons.Thunderstorm to Color(0xFFB99AE8)
+  else -> FluidIcons.Help to Color(0xFF9AA4B0)
 }
 
 /** La pressione di una localita' lontana: quella fusa dei provider, col nome della fonte. */
@@ -713,8 +710,7 @@ private fun ProviderPressureBody(state: HomeUiState) {
   Spacer(Modifier.height(6.dp))
   Text(
     text = units.pressureValue(pressure, 1),
-    fontSize = 34.sp,
-    fontWeight = FontWeight.Light,
+    style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.Light),
     color = MaterialTheme.colorScheme.onSurface,
   )
   Text(

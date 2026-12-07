@@ -9,11 +9,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import dev.antigravity.fluidengine.ui.fluid.FluidSheetDetent
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.pampa.fluidweather.core.ui.icons.Navigation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -141,12 +142,34 @@ internal fun LazyListScope.hourlyPage(model: HourlyModel?) {
   }
 }
 
+private class HourlyModelCache {
+  var last: HourlyModel? = null
+}
+
 /** The real lazy detail surface, shared by Home and integration tests. */
 @Composable
-fun HourlyWeatherSheet(state: HomeUiState, onDismiss: () -> Unit,
-  contentMaxWidth: Dp = dev.antigravity.fluidengine.ui.fluid.FluidScreenDefaults.ContentMaxWidth) {
-  val model = rememberHourlyModel(state)
-  BlackSheetLazy(title = stringResource(R.string.widget_hourly), onDismiss = onDismiss, contentMaxWidth = contentMaxWidth) {
+fun HourlyWeatherSheet(
+  state: HomeUiState,
+  onDismiss: () -> Unit,
+  visible: Boolean = true,
+  onDetentChange: (FluidSheetDetent) -> Unit = {},
+  contentMaxWidth: Dp = dev.antigravity.fluidengine.ui.fluid.FluidScreenDefaults.ContentMaxWidth,
+) {
+  // Evita di precalcolare fino a 246 ore sul thread principale quando il foglio Orario e' chiuso;
+  // conserva l'ultimo modello solo mentre il foglio scorre fuori in uscita.
+  val cache = remember { HourlyModelCache() }
+  val model = if (visible) {
+    rememberHourlyModel(state).also { cache.last = it }
+  } else {
+    cache.last
+  }
+  BlackSheetLazy(
+    title = stringResource(R.string.widget_hourly),
+    onDismiss = onDismiss,
+    visible = visible,
+    onDetentChange = onDetentChange,
+    contentMaxWidth = contentMaxWidth,
+  ) {
     item(key = "hourly-clock-zone") { DetailClockNote(state) }
     hourlyPage(model)
   }
@@ -201,7 +224,7 @@ private fun HourRow(row: HourlyRow) {
       if (row.windDirectionDeg != null) {
         Spacer(Modifier.width(4.dp))
         Icon(
-          imageVector = Icons.Rounded.Navigation,
+          imageVector = FluidIcons.Navigation,
           contentDescription = row.windDescription,
           tint = Faint,
           modifier = Modifier

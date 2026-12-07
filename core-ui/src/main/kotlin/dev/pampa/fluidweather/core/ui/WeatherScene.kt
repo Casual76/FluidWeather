@@ -21,6 +21,7 @@ import androidx.compose.runtime.produceState
 import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidMotion
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassAmbient
 import kotlin.math.roundToInt
 import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.Dispatchers
@@ -73,8 +74,9 @@ fun WeatherScene(
   val haze = animatedSkyColor(sky.hazeColor, "haze", animated)
 
 
+  val ambient = rememberFluidGlassAmbient()
   var frameSeconds by remember { mutableFloatStateOf(0f) }
-  LaunchedEffect(animated, running, lifecycle) {
+  LaunchedEffect(animated, running, lifecycle, ambient) {
     if (!animated || !running) return@LaunchedEffect
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
       // Il tempo riparte da dove si era fermato: riprendendo l'app le nuvole non saltano.
@@ -84,6 +86,9 @@ fun WeatherScene(
         val now = awaitFrame()
         if (now - lastWrite < SceneFrameNanos) continue
         lastWrite = now
+        // F7.38b / C8b: segna il fotogramma 30 Hz come animazione d'ambiente cosi' WindowFrames
+        // non lo scambia per uno scorrimento degradando l'ottica del vetro a pagina ferma.
+        ambient.markFrame(now)
         frameSeconds = (now - startNanos) / 1_000_000_000f
       }
     }

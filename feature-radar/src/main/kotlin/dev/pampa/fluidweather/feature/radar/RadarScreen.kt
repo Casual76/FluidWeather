@@ -19,20 +19,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Air
-import androidx.compose.material.icons.rounded.BlurOn
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Thermostat
-import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import dev.antigravity.fluidengine.ui.fluid.icons.Close
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Layers
+import dev.antigravity.fluidengine.ui.fluid.icons.Map
+import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
+import dev.antigravity.fluidengine.ui.fluid.icons.Pause
+import dev.antigravity.fluidengine.ui.fluid.icons.PlayArrow
+import dev.pampa.fluidweather.core.ui.icons.Air
+import dev.pampa.fluidweather.core.ui.icons.BlurOn
+import dev.pampa.fluidweather.core.ui.icons.Thermostat
+import dev.pampa.fluidweather.core.ui.icons.WaterDrop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -200,7 +200,7 @@ private fun RadarUnavailable(onBack: () -> Unit) {
         title = stringResource(R.string.radar_map_failed),
         detail = stringResource(R.string.radar_map_failed_desc),
         illustration = {
-          Icon(Icons.Rounded.Map, contentDescription = null, modifier = Modifier.size(56.dp))
+          Icon(FluidIcons.Map, contentDescription = null, modifier = Modifier.size(56.dp))
         },
       )
     }
@@ -339,7 +339,7 @@ private fun RadarShell(
         .statusBarsPadding()
         .padding(12.dp),
     ) {
-      Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.common_close), tint = White, modifier = Modifier.size(20.dp))
+      Icon(FluidIcons.Close, contentDescription = stringResource(R.string.common_close), tint = White, modifier = Modifier.size(20.dp))
     }
 
     // Selettore dei livelli in alto a destra: il tasto che diventa il proprio menu'.
@@ -374,8 +374,8 @@ private fun RadarShell(
       FluidMorphMenuButton(
         state = menu,
         actions = layerActions,
-        onClick = { menuBounds?.let { menu.open(it, null, Icons.Rounded.Layers, layerActions()) } },
-        icon = Icons.Rounded.Layers,
+        onClick = { menuBounds?.let { menu.open(it, null, FluidIcons.Layers, layerActions()) } },
+        icon = FluidIcons.Layers,
         backdrop = chromeBackdrop,
         modifier = Modifier.fluidTutorialAnchor("radar_layers_button"),
       )
@@ -405,7 +405,7 @@ private fun RadarShell(
           .padding(end = 12.dp, bottom = navigationBottom + barHeight + 8.dp),
       ) {
         Icon(
-          Icons.Rounded.MyLocation,
+          FluidIcons.MyLocation,
           contentDescription = stringResource(R.string.place_my_location),
           tint = White,
           modifier = Modifier
@@ -442,10 +442,10 @@ private fun RadarShell(
 }
 
 private fun layerIcon(layer: RadarLayer): ImageVector = when (layer) {
-  RadarLayer.PRECIPITATION -> Icons.Rounded.WaterDrop
-  RadarLayer.TEMPERATURE -> Icons.Rounded.Thermostat
-  RadarLayer.AIR_QUALITY -> Icons.Rounded.BlurOn
-  RadarLayer.WIND -> Icons.Rounded.Air
+  RadarLayer.PRECIPITATION -> FluidIcons.WaterDrop
+  RadarLayer.TEMPERATURE -> FluidIcons.Thermostat
+  RadarLayer.AIR_QUALITY -> FluidIcons.BlurOn
+  RadarLayer.WIND -> FluidIcons.Air
 }
 
 /**
@@ -572,7 +572,7 @@ private fun RadarTimelineBar(
         enabled = frames != null,
       ) {
         Icon(
-          imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+          imageVector = if (playing) FluidIcons.Filled.Pause else FluidIcons.Filled.PlayArrow,
           contentDescription = if (playing) stringResource(R.string.radar_pause) else stringResource(R.string.radar_play),
           tint = White,
         )

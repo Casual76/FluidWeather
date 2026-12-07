@@ -1,0 +1,25 @@
+# Icone di dominio FluidWeather (Material Symbols Rounded, peso 500, al tratto).
+# Generare con:
+#   python3 engine/tools/icons/gen_fluid_icons.py --app core-ui/weather-icons.txt \
+#     --package dev.pampa.fluidweather.core.ui.icons \
+#     --out core-ui/src/main/kotlin/dev/pampa/fluidweather/core/ui/icons
+# Verificare con --check (offline, usa core-ui/weather-icons.cache.json).
+
+ac_unit            # neve e ghiaccio
+air                # vento e qualita' dell'aria
+blur_on            # layer qualita' dell'aria sul radar
+dehaze             # nebbia / foschia
+filter_drama       # nebbia nella segnalazione
+grain              # pioggerella / pioggia mista a neve
+hail               # grandine
+help               # condizione sconosciuta (sostituisce HelpOutline deprecata)
+navigation         # direzione del vento (ruotata)
+nights_stay        # parzialmente nuvoloso di notte
+partly_cloudy_day  # parzialmente nuvoloso di giorno
+radar              # pulsante radar nella barra home
+rate_review        # segnalazione meteo dal menu home
+thermostat         # temperatura / layer temperatura sul radar
+thunderstorm       # temporale
+umbrella           # pioggia intensa nella segnalazione
+water_drop         # precipitazioni e umidita'
+wb_twilight        # alba / tramonto
