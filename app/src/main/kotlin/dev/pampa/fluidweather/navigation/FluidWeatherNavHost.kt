@@ -13,12 +13,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.content.OnConfigurationChangedProvider
 import androidx.core.util.Consumer
 import androidx.core.view.WindowCompat
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import dev.antigravity.fluidengine.notify.FluidNotify
+import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHealthPage
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidSurfaceSide
 import dev.antigravity.fluidengine.ui.navigation.FluidNavHost
 import dev.antigravity.fluidengine.ui.navigation.composable
@@ -95,6 +98,7 @@ private object Routes {
   const val Providers = "settings/providers"
   const val Ai = "settings/ai"
   const val Notifications = "settings/notifications"
+  const val NotificationHealth = "settings/notifications/health"
   const val Appearance = "settings/appearance"
   const val Units = "settings/units"
   const val Diagnostics = "settings/diagnostics"
@@ -175,6 +179,15 @@ private fun FluidWeatherRoutes(
         AppScreen.RADAR -> { navController.navigate(Routes.Radar); onRequestConsumed() }
         AppScreen.SETTINGS -> { navController.navigate(Routes.Settings); onRequestConsumed() }
         AppScreen.AI_SETTINGS -> { navController.navigate(Routes.Ai); onRequestConsumed() }
+        AppScreen.ENGINE -> {
+          val route = navController.currentDestination?.route
+          if (route != Routes.Onboarding) {
+            if (route != Routes.Engine && !navController.popBackStack(Routes.Engine, inclusive = false)) {
+              navController.navigate(Routes.Engine)
+            }
+          }
+          onRequestConsumed()
+        }
         AppScreen.BENCHMARK, AppScreen.REPORT ->
           // Benchmark e Segnalazione vivono nell'host della Home: se l'utente e' su Radar o
           // Impostazioni torniamo prima alla Home cosi' il foglio non si apre nascosto sotto.
@@ -459,7 +472,19 @@ private fun FluidWeatherRoutes(
           runCycleNow = { graph.backgroundCycle.run(CycleTrigger.MANUAL).note },
         )
       }
-      NotificationsSettingsScreen(deps = deps, onBack = { navController.popBackStack() })
+      NotificationsSettingsScreen(
+        deps = deps,
+        onBack = { navController.popBackStack() },
+        onOpenHealth = { navController.navigate(Routes.NotificationHealth) },
+      )
+    }
+    composable(Routes.NotificationHealth) {
+      val context = LocalContext.current
+      val center = remember(context) { FluidNotify.get(context).center }
+      FluidNotificationHealthPage(
+        center = center,
+        onBack = { navController.popBackStack() },
+      )
     }
     composable(Routes.Appearance) {
       val deps = remember(graph) {

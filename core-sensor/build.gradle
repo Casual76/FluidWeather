@@ -30,6 +30,8 @@ dependencies {
   api project(':nowcast')
   // I testi delle notifiche di servizio (taratura, sorveglianza).
   implementation project(':core-strings')
+  // Live Updates Android 16 e notifiche di servizio unificate.
+  implementation project(':engine-notify')
 
   implementation "androidx.core:core-ktx:${engine.coreKtx}"
   implementation "androidx.work:work-runtime-ktx:${appVersions.work}"

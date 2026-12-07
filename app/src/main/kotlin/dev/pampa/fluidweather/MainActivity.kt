@@ -22,6 +22,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
 import dev.antigravity.fluidengine.ui.fluid.FluidNotification
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHost
@@ -60,6 +61,7 @@ class MainActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    FluidNotify.get(this).handleIntent(intent)
     requestOf(intent)?.let { openRequest.value = it }
   }
 
@@ -101,7 +103,10 @@ class MainActivity : ComponentActivity() {
       }
     }
     fluidFirstFrame()
-    openRequest.value = requestOf(intent)
+    if (AppDeepLink.shouldConsumeLaunchIntent(savedInstanceState == null, intent?.flags ?: 0)) {
+      FluidNotify.get(this).handleIntent(intent)
+      openRequest.value = requestOf(intent)
+    }
     val graph = graph
     setContent {
       val accent by graph.weatherAccent.collectAsState()

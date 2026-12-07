@@ -40,6 +40,12 @@
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
+      <!-- Deep link interni dell'app (notifiche engine-notify, widget, assistente federato). -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:scheme="fluidweather" android:host="open" />
+      </intent-filter>
     </activity>
     <!--
         Gli strumenti del meteo per PampAI/Aria. Senza `android:permission` (dalla 3.0 del ponte

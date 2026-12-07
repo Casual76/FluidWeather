@@ -2,9 +2,10 @@ package dev.pampa.fluidweather
 
 import android.app.Application
 import android.content.ComponentName
+import dev.antigravity.fluidengine.net.EngineConditions
 import dev.pampa.fluidweather.core.cycle.BackgroundCycle
 import dev.pampa.fluidweather.core.cycle.CycleRuntime
-import dev.pampa.fluidweather.core.cycle.NotificationChannels
+import dev.pampa.fluidweather.core.cycle.WeatherNotifyChannels
 import dev.pampa.fluidweather.core.data.LatestActivityStore
 import dev.pampa.fluidweather.core.sensor.CalibrationController
 import dev.pampa.fluidweather.core.sensor.SamplingEngine
@@ -28,6 +29,8 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
   lateinit var graph: AppGraph
     private set
 
+  private var lastNotifyLocales: String? = null
+
   override val samplingEngine: SamplingEngine get() = graph.samplingEngine
   override val samplingScheduler: SamplingScheduler get() = graph.samplingScheduler
   override val samplingHealth: SamplingHealth get() = graph.samplingHealth
@@ -41,6 +44,11 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
     super.onConfigurationChanged(newConfig)
     // Lingua, paese o formato dell'ora cambiati: i formattatori e i default unita' vanno rinfrescati.
     dev.pampa.fluidweather.strings.TimeFormats.invalidate()
+    val locales = newConfig.locales.toLanguageTags()
+    if (locales != lastNotifyLocales) {
+      lastNotifyLocales = locales
+      runCatching { WeatherNotifyChannels.install(this, MainActivity::class.java) }
+    }
     if (::graph.isInitialized) {
       val code = newConfig.locales.get(0)?.country ?: java.util.Locale.getDefault().country
       graph.unitsStore.refreshCountry(code)
@@ -62,8 +70,11 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
     graph = AppGraph(this)
     // Per primo, prima di tutto quello che potrebbe cadere: se cade il resto, la traccia resta.
     graph.crashLog.install(BuildConfig.VERSION_NAME)
+    // Condizioni di rete, calore e risparmio energetico dell'engine 4.0 (luce vetro, aptica continua).
+    EngineConditions.install(this)
     // I canali esistono prima della prima notifica: Android li vuole registrati, sempre.
-    NotificationChannels.ensure(this)
+    lastNotifyLocales = resources.configuration.locales.toLanguageTags()
+    WeatherNotifyChannels.install(this, MainActivity::class.java)
     graph.applicationScope.launch {
       // Ognuno nel suo `runCatching`: senza, bastava che `applyCurrentMode` lanciasse (un file di
       // preferenze corrotto, e prima non c'era un gestore della corruzione) perche' il

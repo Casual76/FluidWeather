@@ -201,11 +201,11 @@ class MaximaAlarmReceiver : BroadcastReceiver() {
   }
 }
 
-/** WorkManager sopravvive al riavvio da solo; la catena di allarmi esatti no. */
+/** WorkManager sopravvive al riavvio da solo; la catena di allarmi esatti no (ne' a un aggiornamento dell'app). */
 class BootReceiver : BroadcastReceiver() {
 
   override fun onReceive(context: Context, intent: Intent) {
-    if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+    if (!isRearmAction(intent.action)) return
     val pending = goAsync()
     val runtime = context.sensorRuntime()
     CoroutineScope(Dispatchers.Default).launch {
@@ -221,5 +221,13 @@ class BootReceiver : BroadcastReceiver() {
         pending.finish()
       }
     }
+  }
+
+  companion object {
+    private const val ACTION_EXACT_ALARM_CHANGED = "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
+
+    fun isRearmAction(action: String?): Boolean = action == Intent.ACTION_BOOT_COMPLETED ||
+      action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+      action == ACTION_EXACT_ALARM_CHANGED
   }
 }

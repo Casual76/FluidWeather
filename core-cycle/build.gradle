@@ -31,6 +31,8 @@ dependencies {
   api project(':core-weather')
   // I testi delle notifiche, nella lingua del telefono.
   implementation project(':core-strings')
+  // Notifiche di sistema, canali, deep link e salute notifiche dell'engine 4.0.
+  api project(':engine-notify')
 
   implementation "androidx.core:core-ktx:${engine.coreKtx}"
   implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:${engine.coroutines}"

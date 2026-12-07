@@ -150,8 +150,7 @@
   <string name="bg_access_samsung">Sleeping apps (Samsung)</string>
   <string name="bg_access_samsung_desc">Settings › Battery › Background usage limits: remove FluidWeather from “Sleeping apps” and “Deep sleeping apps”, then add it to “Never sleeping apps”. Tap to open settings.</string>
   <string name="bg_access_title">The barometer in the background</string>
-  <string name="calib_channel">Barometer calibration</string>
-  <string name="calib_channel_desc">Only during the initial burst: about ten minutes, longer if the phone keeps moving.</string>
+  <string name="calib_done_text">Barometer calibrated.</string>
   <string name="calib_no_barometer">This device has no barometer.</string>
   <string name="calib_no_readings">No reading from the barometer.</string>
   <string name="calib_no_reference">Provider reference missing (network?): the burst is on record, retry the estimate.</string>
@@ -628,6 +627,8 @@
   <string name="notif_channels">Channels</string>
   <string name="notif_end_text">Stops around %1$s.</string>
   <string name="notif_end_title">%1$s easing off</string>
+  <string name="notif_health_desc">Check permissions, battery limits, channels and Android 16 Live Updates</string>
+  <string name="notif_health_title">Notifications not arriving?</string>
   <string name="notif_no_cycle">No background cycle run yet.</string>
   <string name="notif_nowcast_big">The phone\'s barometer sees rain coming %1$s (probability %2$s%%, band %3$s-%4$s%%).</string>
   <string name="notif_nowcast_factors">\nFactors: %1$s.</string>
@@ -937,8 +938,7 @@
   <string name="sun_year_computing">Computing the current year…</string>
   <string name="sun_year_note">The dot is today. Everything computed for this latitude, with sunrise and sunset as \"seen\" (refraction included).</string>
   <string name="sun_year_title">The day through the year</string>
-  <string name="surv_channel">Barometric watch</string>
-  <string name="surv_channel_desc">Active only while pressure is changing fast.</string>
+  <string name="surv_stop_now">Stop for now</string>
   <string name="surv_text">Pressure is changing fast: more frequent readings for a while.</string>
   <string name="surv_title">Barometric watch active</string>
   <string name="tile_air_dominant">Dominant: %1$s</string>

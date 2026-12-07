@@ -7,12 +7,15 @@
         android:name=".DailySummaryReceiver"
         android:exported="false" />
 
-    <!-- Gli allarmi non sopravvivono al riavvio: il riepilogo si riprogramma da solo. -->
+    <!-- Gli allarmi muoiono col riavvio/aggiornamento e si spostano col cambio d'ora o fuso. -->
     <receiver
         android:name=".CycleBootReceiver"
         android:exported="false">
       <intent-filter>
         <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.TIME_SET" />
+        <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
       </intent-filter>
     </receiver>
   </application>

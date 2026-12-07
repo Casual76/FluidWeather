@@ -61,7 +61,11 @@ class NotificationsDependencies(
  * della fase — "l'allerta arriva e rispetta le impostazioni" — senza aspettare un temporale.
  */
 @Composable
-fun NotificationsSettingsScreen(deps: NotificationsDependencies, onBack: () -> Unit) {
+fun NotificationsSettingsScreen(
+  deps: NotificationsDependencies,
+  onBack: () -> Unit,
+  onOpenHealth: () -> Unit = {},
+) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val settings by deps.settingsStore.settings.collectAsState(initial = NotificationSettings())
@@ -202,6 +206,12 @@ fun NotificationsSettingsScreen(deps: NotificationsDependencies, onBack: () -> U
               },
             )
           },
+        )
+        FluidListDivider()
+        FluidListRow(
+          title = stringResource(R.string.notif_health_title),
+          subtitle = stringResource(R.string.notif_health_desc),
+          onClick = onOpenHealth,
         )
         FluidListDivider()
         FluidListRow(

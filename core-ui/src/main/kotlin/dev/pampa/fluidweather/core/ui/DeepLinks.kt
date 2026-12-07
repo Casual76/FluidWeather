@@ -15,6 +15,7 @@ enum class AppScreen(val id: String) {
   REPORT("report"),
   SETTINGS("settings"),
   AI_SETTINGS("settings-ai"),
+  ENGINE("settings-engine"),
   ;
 
   companion object {
@@ -83,13 +84,41 @@ object AppDeepLink {
    */
   fun parse(uri: Uri?): AppDestination? {
     if (uri == null) return null
-    if (uri.scheme != null && uri.scheme != SCHEME) return null
-    val id = uri.lastPathSegment?.trim()?.lowercase() ?: return null
-    if (id == "home") return AppDestination.Home(
-      if (uri.isHierarchical) uri.getQueryParameter("placeId")?.toLongOrNull() else null,
-    )
+    val placeId = if (uri.isHierarchical) uri.getQueryParameter("placeId")?.toLongOrNull() else null
+    return resolve(uri.scheme, uri.lastPathSegment, placeId)
+  }
+
+  /**
+   * Variante pura su stringa URI che condivide [resolve] con [parse]; utile dove non si istanzia
+   * `android.net.Uri` (per esempio nei test JVM).
+   */
+  fun parseUrl(raw: String?): AppDestination? {
+    val parsed = raw?.trim()?.takeIf { it.isNotEmpty() }?.let { runCatching { java.net.URI(it) }.getOrNull() }
+      ?: return null
+    val segment = parsed.path
+      ?.split('/')
+      ?.lastOrNull { it.isNotBlank() }
+    val placeId = parsed.rawQuery
+      ?.split('&')
+      ?.firstNotNullOfOrNull { pair ->
+        val parts = pair.split('=', limit = 2)
+        if (parts.size == 2 && parts[0] == "placeId") parts[1].toLongOrNull() else null
+      }
+    return resolve(parsed.scheme, segment, placeId)
+  }
+
+  /**
+   * Un deep link dell'Intent iniziale va consumato solo al primo avvio vero, mai su ricreazione
+   * (rotazione, cambio tema/lingua) o riapertura da Recenti (`FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`).
+   */
+  fun shouldConsumeLaunchIntent(isFreshCreate: Boolean, intentFlags: Int): Boolean =
+    isFreshCreate && (intentFlags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+
+  internal fun resolve(scheme: String?, rawSegment: String?, placeId: Long?): AppDestination? {
+    if (scheme != null && scheme != SCHEME) return null
+    val id = rawSegment?.trim()?.lowercase() ?: return null
+    if (id == "home") return AppDestination.Home(placeId)
     HomeWidget.entries.firstOrNull { it.id == id }?.let {
-      val placeId = if (uri.isHierarchical) uri.getQueryParameter("placeId")?.toLongOrNull() else null
       return AppDestination.Widget(it, placeId)
     }
     AppScreen.fromId(id)?.let { return AppDestination.Screen(it) }

@@ -76,19 +76,26 @@ class DailySummaryReceiver : BroadcastReceiver() {
   }
 }
 
-/** Gli allarmi muoiono col riavvio: il riepilogo si riprogramma da solo. */
+/** Gli allarmi muoiono col riavvio e si spostano con cambio d'ora o fuso; si ricontrollano anche dopo un aggiornamento app. */
 class CycleBootReceiver : BroadcastReceiver() {
 
   override fun onReceive(context: Context, intent: Intent) {
-    if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+    if (!isRescheduleAction(intent.action)) return
     val pending = goAsync()
     val runtime = context.cycleRuntime()
     CoroutineScope(Dispatchers.Default).launch {
       try {
-        runtime.rescheduleDailySummary()
+        runCatching { runtime.rescheduleDailySummary() }
       } finally {
         pending.finish()
       }
     }
+  }
+
+  companion object {
+    fun isRescheduleAction(action: String?): Boolean = action == Intent.ACTION_BOOT_COMPLETED ||
+      action == Intent.ACTION_TIME_CHANGED ||
+      action == Intent.ACTION_TIMEZONE_CHANGED ||
+      action == Intent.ACTION_MY_PACKAGE_REPLACED
   }
 }

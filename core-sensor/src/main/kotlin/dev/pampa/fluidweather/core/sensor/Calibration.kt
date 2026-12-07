@@ -1,17 +1,21 @@
 package dev.pampa.fluidweather.core.sensor
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import androidx.core.app.NotificationCompat
+import android.os.SystemClock
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import dev.antigravity.fluidengine.foundation.live.FluidLiveAction
+import dev.antigravity.fluidengine.foundation.live.FluidLiveKind
+import dev.antigravity.fluidengine.foundation.live.FluidLiveOrigin
+import dev.antigravity.fluidengine.foundation.live.FluidLiveOutcome
+import dev.antigravity.fluidengine.foundation.live.FluidLiveTime
+import dev.antigravity.fluidengine.foundation.live.FluidLiveUpdate
+import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.pampa.fluidweather.core.data.CalibrationStore
 import dev.pampa.fluidweather.core.data.PressureRepository
 import dev.pampa.fluidweather.core.model.CalibrationBurst
@@ -22,19 +26,21 @@ import dev.pampa.fluidweather.nowcast.cleaning.CalibrationMath
 import dev.pampa.fluidweather.nowcast.cleaning.CalibrationReferenceSample
 import dev.pampa.fluidweather.nowcast.cleaning.CalibrationSegment
 import dev.pampa.fluidweather.nowcast.cleaning.CalibrationSegments
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import dev.pampa.fluidweather.strings.R
 
 /**
@@ -105,8 +111,8 @@ class CalibrationController(
   }
 
   /** Il lavoro vero, eseguito dal servizio: la raffica intera, poi la stima. */
-  suspend fun run() {
-    if (_progress.value != null) return
+  suspend fun run(): CalibrationOutcome? {
+    if (_progress.value != null) return null
     val burstId = UUID.randomUUID().toString()
     val startedAt = System.currentTimeMillis()
     _progress.value = Progress(0, CalibrationBurst.DURATION_SECONDS)
@@ -157,13 +163,13 @@ class CalibrationController(
 
       if (stored == 0) {
         runCatching { store.setOutcome(CalibrationOutcome.NO_READINGS) }
-        return
+        return CalibrationOutcome.NO_READINGS
       }
       if (segments.isEmpty()) {
         // Mezz'ora e nemmeno un minuto fermo: una stima si potrebbe anche fare, ma sarebbe la
         // pressione di una cabina spacciata per quella di un posto.
         runCatching { store.setOutcome(CalibrationOutcome.TOO_MUCH_MOVEMENT) }
-        return
+        return CalibrationOutcome.TOO_MUCH_MOVEMENT
       }
       if (references.isEmpty()) {
         // La raffica resta in archivio e in sospeso: la stima si ritenta appena i provider
@@ -174,18 +180,19 @@ class CalibrationController(
           )
           store.setOutcome(CalibrationOutcome.NO_REFERENCE)
         }
-        return
+        return CalibrationOutcome.NO_REFERENCE
       }
       val record = CalibrationMath.estimateSegments(segments, references, System.currentTimeMillis())
       if (record == null) {
         runCatching { store.setOutcome(CalibrationOutcome.TOO_FEW) }
-        return
+        return CalibrationOutcome.TOO_FEW
       }
-      runCatching {
+      val saved = runCatching {
         store.save(record)
         store.setPendingBurst(null)
         store.setOutcome(CalibrationOutcome.OK)
       }
+      return if (saved.isSuccess) CalibrationOutcome.OK else null
     } finally {
       _progress.value = null
     }
@@ -248,28 +255,102 @@ class CalibrationController(
   }
 }
 
-/** Il servizio che tiene vivo il processo per i dieci minuti della raffica, con la sua barra. */
+internal const val CALIBRATION_LIVE_ID: String = "calibration"
+internal const val CALIBRATION_LIVE_KIND: String = "barometer-calibration"
+internal const val CALIBRATION_OPEN_URI: String = "fluidweather://open/settings-engine"
+
+/** Modello puro del Live Update di taratura, verificabile nei test JVM. */
+internal fun buildCalibrationLiveUpdate(
+  progress: CalibrationController.Progress?,
+  nowElapsedMillis: Long,
+  title: String,
+  runningText: String,
+  waitingText: String,
+  cancelLabel: String,
+  onCancel: () -> Unit,
+): FluidLiveUpdate {
+  val total = (progress?.totalSeconds ?: CalibrationBurst.DURATION_SECONDS).coerceAtLeast(1)
+  val done = (progress?.completedSeconds ?: 0).coerceIn(0, total)
+  val waiting = progress?.waitingForStillness == true
+  val remainingSeconds = (total - done).coerceAtLeast(0)
+  // L'ancora del conto alla rovescia si riallinea al progresso vero e si spegne quando i campioni
+  // sono finiti (`remainingSeconds == 0`, fase di stima/rete), cosi' il chip non scende mai sotto 0:00.
+  val time = if (waiting || remainingSeconds == 0) {
+    null
+  } else {
+    FluidLiveTime.until(nowElapsedMillis + remainingSeconds * 1000L)
+  }
+  return FluidLiveUpdate(
+    id = CALIBRATION_LIVE_ID,
+    kind = FluidLiveKind.custom(CALIBRATION_LIVE_KIND, promotable = true),
+    title = title,
+    text = if (waiting) waitingText else runningText,
+    progress = if (waiting) null else (done.toFloat() / total.toFloat()).coerceIn(0f, 1f),
+    time = time,
+    actions = listOf(
+      FluidLiveAction(
+        label = cancelLabel,
+        onClick = onCancel,
+        destructive = true,
+        key = "cancel",
+      ),
+    ),
+    open = CALIBRATION_OPEN_URI,
+    origin = FluidLiveOrigin.User,
+  )
+}
+
+/**
+ * Il servizio che tiene vivo il processo per i dieci minuti della raffica, pubblicato come
+ * Live Update Android 16 (e notifica progressiva sotto API 36) tramite `engine-notify`.
+ */
 class CalibrationService : Service() {
 
-  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+  private var runJob: Job? = null
+  private var finished = false
 
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     val controller = sensorRuntime().calibrationController
-    startInForeground(controller.progress.value)
-    scope.launch {
+    startInForeground(controller, controller.progress.value)
+    if (runJob?.isActive == true) return START_NOT_STICKY
+
+    val collector = scope.launch {
+      var lastWaiting: Boolean? = null
+      var lastBucket = -1
+      var lastFinishedBurst = false
       controller.progress.collect { progress ->
-        if (progress != null && progress.completedSeconds % 15 == 0) {
-          val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-          manager.notify(NOTIFICATION_ID, notification(progress))
+        if (progress == null) return@collect
+        val bucket = progress.completedSeconds / PROGRESS_UPDATE_STEP_SECONDS
+        val stateChanged = progress.waitingForStillness != lastWaiting
+        val reachedEnd = progress.completedSeconds >= progress.totalSeconds
+        if (stateChanged || bucket != lastBucket || (reachedEnd && !lastFinishedBurst)) {
+          lastWaiting = progress.waitingForStillness
+          lastBucket = bucket
+          lastFinishedBurst = reachedEnd
+          FluidNotify.get(this@CalibrationService).liveUpdates.publish(
+            liveUpdate(controller, progress),
+          )
         }
       }
     }
-    scope.launch {
+    runJob = scope.launch {
+      var outcome: CalibrationOutcome? = null
       try {
-        controller.run()
+        outcome = withContext(Dispatchers.Default) { controller.run() }
       } finally {
+        collector.cancel()
+        val live = FluidNotify.get(this@CalibrationService).liveUpdates
+        val liveOutcome = outcome?.let(::toLiveOutcome)
+        if (liveOutcome != null) {
+          finished = true
+          live.finish(CALIBRATION_LIVE_ID, liveOutcome)
+        } else {
+          live.remove(CALIBRATION_LIVE_ID)
+        }
+        ServiceCompat.stopForeground(this@CalibrationService, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
       }
     }
@@ -277,51 +358,59 @@ class CalibrationService : Service() {
   }
 
   override fun onDestroy() {
+    if (!finished) {
+      FluidNotify.get(this).liveUpdates.remove(CALIBRATION_LIVE_ID)
+    }
     scope.cancel()
     super.onDestroy()
   }
 
-  private fun startInForeground(progress: CalibrationController.Progress?) {
-    val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-    manager.createNotificationChannel(
-      NotificationChannel(CHANNEL_ID, getString(R.string.calib_channel), NotificationManager.IMPORTANCE_LOW).apply {
-        description = getString(R.string.calib_channel_desc)
-      },
+  private fun startInForeground(controller: CalibrationController, progress: CalibrationController.Progress?) {
+    val notification = FluidNotify.get(this).liveUpdates.foreground(
+      liveUpdate(controller, progress),
+      NOTIFICATION_ID,
     )
     val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
       ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
     } else {
       0
     }
-    ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(progress), type)
+    ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
   }
 
-  private fun notification(progress: CalibrationController.Progress?): Notification {
+  private fun liveUpdate(controller: CalibrationController, progress: CalibrationController.Progress?): FluidLiveUpdate {
     val total = progress?.totalSeconds ?: CalibrationBurst.DURATION_SECONDS
     val done = progress?.completedSeconds ?: 0
     // Quando si aspetta la calma, dire "4:30 di 10:00" sarebbe una bugia: quei minuti sono passati
     // ma non contano, e chi legge deve sapere che tocca a lui fermarsi un attimo.
-    val text = if (progress?.waitingForStillness == true) {
-      getString(R.string.calib_waiting_still)
-    } else {
-      getString(
-        R.string.calib_running_text,
-        "${done / 60}:${String.format("%02d", done % 60)}",
-        "${total / 60}:00",
-      )
-    }
-    return NotificationCompat.Builder(this, CHANNEL_ID)
-      .setSmallIcon(android.R.drawable.ic_menu_compass)
-      .setContentTitle(getString(R.string.calib_running_title))
-      .setContentText(text)
-      .setProgress(total, done, progress?.waitingForStillness == true)
-      .setOngoing(true)
-      .setOnlyAlertOnce(true)
-      .build()
+    val runningText = getString(
+      R.string.calib_running_text,
+      "${done / 60}:${String.format(Locale.getDefault(), "%02d", done % 60)}",
+      "${total / 60}:00",
+    )
+    return buildCalibrationLiveUpdate(
+      progress = progress,
+      nowElapsedMillis = SystemClock.elapsedRealtime(),
+      title = getString(R.string.calib_running_title),
+      runningText = runningText,
+      waitingText = getString(R.string.calib_waiting_still),
+      cancelLabel = getString(R.string.common_cancel),
+      onCancel = { controller.cancel() },
+    )
+  }
+
+  private fun toLiveOutcome(outcome: CalibrationOutcome): FluidLiveOutcome = when (outcome) {
+    CalibrationOutcome.OK -> FluidLiveOutcome.succeeded(getString(R.string.calib_done_text))
+    CalibrationOutcome.NO_BAROMETER -> FluidLiveOutcome.failed(getString(R.string.calib_no_barometer))
+    CalibrationOutcome.NO_READINGS -> FluidLiveOutcome.failed(getString(R.string.calib_no_readings))
+    CalibrationOutcome.TOO_MUCH_MOVEMENT -> FluidLiveOutcome.failed(getString(R.string.calib_too_much_movement))
+    CalibrationOutcome.NO_REFERENCE -> FluidLiveOutcome.failed(getString(R.string.calib_no_reference))
+    CalibrationOutcome.TOO_FEW -> FluidLiveOutcome.failed(getString(R.string.calib_too_few))
+    CalibrationOutcome.START_FAILED -> FluidLiveOutcome.failed(getString(R.string.calib_start_failed_short))
   }
 
   private companion object {
-    const val CHANNEL_ID = "calibration"
     const val NOTIFICATION_ID = 42
+    const val PROGRESS_UPDATE_STEP_SECONDS = 15
   }
 }

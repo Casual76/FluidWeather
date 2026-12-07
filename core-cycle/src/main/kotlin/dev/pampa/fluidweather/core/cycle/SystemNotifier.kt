@@ -1,44 +1,154 @@
 package dev.pampa.fluidweather.core.cycle
 
 import android.Manifest
-import android.app.NotificationChannel
+import android.app.Activity
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import dev.antigravity.fluidengine.foundation.FluidLanguage
+import dev.antigravity.fluidengine.notify.FluidNotify
+import dev.antigravity.fluidengine.notify.FluidNotifyChannel
+import dev.antigravity.fluidengine.notify.FluidNotifyConfig
+import dev.antigravity.fluidengine.notify.FluidNotifyImportance
+import dev.antigravity.fluidengine.notify.FluidNotifyLabels
+import dev.antigravity.fluidengine.notify.FluidNotifyMessage
 import dev.pampa.fluidweather.core.model.AppNotification
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
 import dev.pampa.fluidweather.strings.descriptionRes
 import dev.pampa.fluidweather.strings.labelRes
 
 /**
- * I quattro canali del piano, registrati presso Android. Idempotente: si chiama a ogni avvio
- * del processo, e Android aggiorna nome e descrizione ma NON l'importanza scelta dall'utente.
+ * Configurazione dei quattro canali storici di FluidWeather dentro `engine-notify` (Fluid Engine 4.0).
+ *
+ * Gli id (`nowcast-alert`, `precipitation`, `official-alerts`, `daily-summary`) restano identici:
+ * Android ricorda suono, vibrazione e importanza scelti dall'utente per id. I canali obsoleti dei
+ * vecchi servizi in primo piano (`calibration`, `surveillance`), ora gestiti dal canale unificato
+ * `fluid.live`, vengono rimossi silenziosamente all'avvio.
+ */
+object WeatherNotifyChannels {
+
+  private val LEGACY_SERVICE_CHANNELS = listOf("calibration", "surveillance")
+
+  fun deepLinkFor(kind: NotificationChannelKind): String = when (kind) {
+    NotificationChannelKind.NOWCAST_ALERT -> "fluidweather://open/nowcast"
+    NotificationChannelKind.PRECIPITATION -> "fluidweather://open/precipitation"
+    NotificationChannelKind.OFFICIAL_ALERTS -> "fluidweather://open/home"
+    NotificationChannelKind.DAILY_SUMMARY -> "fluidweather://open/daily"
+  }
+
+  fun threadFor(kind: NotificationChannelKind): String? = when (kind) {
+    NotificationChannelKind.OFFICIAL_ALERTS -> kind.id
+    NotificationChannelKind.NOWCAST_ALERT,
+    NotificationChannelKind.PRECIPITATION,
+    NotificationChannelKind.DAILY_SUMMARY,
+    -> null
+  }
+
+  fun messageId(id: Int): String = "fw-$id"
+
+  fun importanceFor(kind: NotificationChannelKind): FluidNotifyImportance =
+    if (kind.highImportance) FluidNotifyImportance.Urgent else FluidNotifyImportance.Normal
+
+  fun categoryFor(kind: NotificationChannelKind): String = when (kind) {
+    NotificationChannelKind.NOWCAST_ALERT,
+    NotificationChannelKind.OFFICIAL_ALERTS,
+    -> NotificationCompat.CATEGORY_ALARM
+    NotificationChannelKind.PRECIPITATION,
+    NotificationChannelKind.DAILY_SUMMARY,
+    -> NotificationCompat.CATEGORY_STATUS
+  }
+
+  fun channels(context: Context): List<FluidNotifyChannel> = buildChannels(
+    language = FluidLanguage.of(context),
+    nameFor = { kind -> context.getString(kind.labelRes()) },
+    descriptionFor = { kind -> context.getString(kind.descriptionRes()) },
+  )
+
+  /** Costruzione pura dei 4 canali (testabile su JVM senza Context). */
+  internal fun buildChannels(
+    language: FluidLanguage,
+    nameFor: (NotificationChannelKind) -> String,
+    descriptionFor: (NotificationChannelKind) -> String,
+  ): List<FluidNotifyChannel> {
+    val officialSummary: (Int) -> String = if (language == FluidLanguage.Italian) {
+      { count -> if (count == 1) "1 allerta ufficiale" else "$count allerte ufficiali" }
+    } else {
+      { count -> if (count == 1) "1 official alert" else "$count official alerts" }
+    }
+    val defaultSummary: (Int) -> String = if (language == FluidLanguage.Italian) {
+      { count -> if (count == 1) "1 notifica" else "$count notifiche" }
+    } else {
+      { count -> if (count == 1) "1 notification" else "$count notifications" }
+    }
+    return NotificationChannelKind.entries.map { kind ->
+      FluidNotifyChannel(
+        id = kind.id,
+        name = nameFor(kind),
+        description = descriptionFor(kind),
+        importance = importanceFor(kind),
+        summary = if (kind == NotificationChannelKind.OFFICIAL_ALERTS) officialSummary else defaultSummary,
+        // FluidWeather gestisce in proprio il riepilogo mattutino: allerte e avvisi arrivano subito.
+        digestible = false,
+        category = categoryFor(kind),
+      )
+    }
+  }
+
+  /**
+   * Registra (o aggiorna dopo cambio lingua) canali, icona e parole dell'engine. Idempotente:
+   * Android aggiorna nome e descrizione senza toccare l'importanza scelta dall'utente.
+   */
+  fun install(context: Context, launchActivity: Class<out Activity>? = null): FluidNotify {
+    val config = FluidNotifyConfig(
+      channels = channels(context),
+      smallIcon = R.drawable.ic_notification,
+      labels = FluidNotifyLabels.of(FluidLanguage.of(context)),
+      launchActivity = launchActivity,
+    )
+    val notify = FluidNotify.install(context, config)
+    val manager = context.getSystemService(NotificationManager::class.java)
+    LEGACY_SERVICE_CHANNELS.forEach { legacyId ->
+      runCatching { manager?.deleteNotificationChannel(legacyId) }
+    }
+    return notify
+  }
+
+  /** Converte una [AppNotification] nel modello dati di `engine-notify`. */
+  fun toMessage(notification: AppNotification): FluidNotifyMessage {
+    val body = notification.bigText?.takeIf { it.isNotBlank() } ?: notification.text
+    return FluidNotifyMessage(
+      id = messageId(notification.id),
+      channel = notification.channel.id,
+      title = notification.title,
+      text = body,
+      thread = threadFor(notification.channel),
+      open = deepLinkFor(notification.channel),
+      urgent = true,
+    )
+  }
+}
+
+/**
+ * Compatibilita' con i punti che assicurano l'esistenza dei canali prima di pubblicare.
+ * Delega a [WeatherNotifyChannels] e `FluidNotify`.
  */
 object NotificationChannels {
 
   fun ensure(context: Context) {
-    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    NotificationChannelKind.entries.forEach { kind ->
-      val importance = if (kind.highImportance) {
-        NotificationManager.IMPORTANCE_HIGH
-      } else {
-        NotificationManager.IMPORTANCE_DEFAULT
-      }
-      manager.createNotificationChannel(
-        NotificationChannel(kind.id, context.getString(kind.labelRes()), importance).apply {
-          description = context.getString(kind.descriptionRes())
-        },
-      )
+    val notify = FluidNotify.get(context)
+    if (notify.channel(NotificationChannelKind.NOWCAST_ALERT.id) == null) {
+      WeatherNotifyChannels.install(context, launchActivity = notify.config.launchActivity)
+    } else {
+      notify.ensureChannels()
     }
   }
 }
 
-/** Consegna nella tendina di sistema. Sa quando NON puo' (permesso, notifiche spente) e lo dice. */
+/** Consegna nella tendina di sistema tramite `FluidNotify`. Sa quando NON puo' e lo dice. */
 class SystemNotifier(private val context: Context) {
 
   fun canPost(): Boolean {
@@ -50,46 +160,25 @@ class SystemNotifier(private val context: Context) {
     return true
   }
 
-  /** Vero se consegnata; falso se Android non ce lo lascia fare. */
+  /** Vero se consegnata; falso se Android o il canale non ce lo lasciano fare. */
   fun post(notification: AppNotification): Boolean {
-    if (!canPost()) return false
-    val builder = NotificationCompat.Builder(context, notification.channel.id)
-      .setSmallIcon(R.drawable.ic_notification)
-      .setContentTitle(notification.title)
-      .setContentText(notification.text)
-      .setAutoCancel(true)
-      .setContentIntent(launchIntent())
-      .setPriority(
-        if (notification.channel.highImportance) {
-          NotificationCompat.PRIORITY_HIGH
-        } else {
-          NotificationCompat.PRIORITY_DEFAULT
-        },
-      )
-      .setCategory(
-        when (notification.channel) {
-          NotificationChannelKind.NOWCAST_ALERT, NotificationChannelKind.OFFICIAL_ALERTS -> NotificationCompat.CATEGORY_ALARM
-          NotificationChannelKind.PRECIPITATION, NotificationChannelKind.DAILY_SUMMARY -> NotificationCompat.CATEGORY_STATUS
-        },
-      )
-    notification.bigText?.let { builder.setStyle(NotificationCompat.BigTextStyle().bigText(it)) }
+    if (!canPost() || notification.title.isBlank()) return false
+    val notify = FluidNotify.get(context)
+    if (notify.channel(notification.channel.id) == null) {
+      WeatherNotifyChannels.install(context, launchActivity = notify.config.launchActivity)
+    }
+    // Rimuove eventuali notifiche numeriche residue pubblicate prima della migrazione a engine-notify
+    // per evitare doppioni accanto alla nuova notifica taggata `fluid.msg/fw-N`.
+    runCatching { NotificationManagerCompat.from(context).cancel(notification.id) }
+    val message = WeatherNotifyChannels.toMessage(notification)
     return runCatching {
-      NotificationManagerCompat.from(context).notify(notification.id, builder.build())
-      true
+      notify.post(message).posted
     }.getOrDefault(false)
   }
 
   fun cancel(id: Int) {
-    NotificationManagerCompat.from(context).cancel(id)
-  }
-
-  private fun launchIntent(): PendingIntent? {
-    val intent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
-    return PendingIntent.getActivity(
-      context,
-      0,
-      intent,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
+    runCatching { FluidNotify.get(context).cancel(WeatherNotifyChannels.messageId(id)) }
+    // Pulisce anche eventuali notifiche numeriche residue pubblicate prima della migrazione a engine-notify.
+    runCatching { NotificationManagerCompat.from(context).cancel(id) }
   }
 }

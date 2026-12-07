@@ -150,8 +150,7 @@
   <string name="bg_access_samsung">App in sospensione (Samsung)</string>
   <string name="bg_access_samsung_desc">Impostazioni › Batteria › Limiti di utilizzo in background: togli FluidWeather da «App in sospensione» e «App in sospensione profonda», poi aggiungila ad «App mai in sospensione». Tocca per aprire le impostazioni.</string>
   <string name="bg_access_title">Il barometro in background</string>
-  <string name="calib_channel">Taratura del barometro</string>
-  <string name="calib_channel_desc">Solo durante la raffica iniziale: circa dieci minuti, di più se il telefono continua a muoversi.</string>
+  <string name="calib_done_text">Barometro tarato.</string>
   <string name="calib_no_barometer">Questo dispositivo non ha il barometro.</string>
   <string name="calib_no_readings">Nessuna lettura dal barometro.</string>
   <string name="calib_no_reference">Riferimento dei provider assente (rete?): la raffica è in archivio, riprova la stima.</string>
@@ -628,6 +627,8 @@
   <string name="notif_channels">Canali</string>
   <string name="notif_end_text">Smette verso le %1$s.</string>
   <string name="notif_end_title">%1$s in esaurimento</string>
+  <string name="notif_health_desc">Controlla permessi, limiti batteria, canali e Live Update di Android 16</string>
+  <string name="notif_health_title">Le notifiche non arrivano?</string>
   <string name="notif_no_cycle">Nessun ciclo in background ancora eseguito.</string>
   <string name="notif_nowcast_big">Il barometro del telefono vede arrivare la pioggia %1$s (probabilità %2$s%%, banda %3$s-%4$s%%).</string>
   <string name="notif_nowcast_factors">\nFattori: %1$s.</string>
@@ -937,8 +938,7 @@
   <string name="sun_year_computing">Calcolo dell\'anno in corso…</string>
   <string name="sun_year_note">Il pallino è oggi. Tutto calcolato per questa latitudine, con l\'alba e il tramonto \"visti\" (rifrazione inclusa).</string>
   <string name="sun_year_title">Il giorno lungo l\'anno</string>
-  <string name="surv_channel">Sorveglianza barometrica</string>
-  <string name="surv_channel_desc">Attiva solo mentre la pressione sta cambiando rapidamente.</string>
+  <string name="surv_stop_now">Ferma per ora</string>
   <string name="surv_text">La pressione sta cambiando in fretta: letture più frequenti per un po\'.</string>
   <string name="surv_title">Sorveglianza barometrica attiva</string>
   <string name="tile_air_dominant">Domina: %1$s</string>
