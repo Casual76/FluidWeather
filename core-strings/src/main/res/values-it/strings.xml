@@ -58,6 +58,8 @@
   <string name="appear_glass_power_save_desc">Un gradino in meno quando la batteria chiede aiuto</string>
   <string name="appear_haptics">Feedback tattile</string>
   <string name="appear_haptics_desc">Le vibrazioni brevi dei tocchi, dei gesti e delle allerte</string>
+  <string name="appear_haptics_strength">Intensità aptica</string>
+  <string name="appear_haptics_strength_desc">Quanto sono forti i colpi di tocchi, interruttori e avvisi</string>
   <string name="appear_home_note">La home la comanda il cielo: è sempre in tema scuro sopra la scena, qualunque tema scelga il telefono.</string>
   <string name="appear_material_you_desc">I colori dello sfondo del telefono (Android 12 e oltre)</string>
   <string name="appear_palette">Una palette</string>
@@ -175,6 +177,7 @@
   <string name="common_cancel">Annulla</string>
   <string name="common_chosen">Scelto</string>
   <string name="common_close">Chiudi</string>
+  <string name="common_confirm">Conferma</string>
   <plurals name="common_days_count">
     <item quantity="one">%1$d giorno</item>
     <item quantity="other">%1$d giorni</item>
@@ -285,6 +288,7 @@
   <string name="diag_clean_title">Segnale pulito — stadi 1-2</string>
   <string name="diag_errors">Errori</string>
   <string name="diag_errors_clear">Svuota il quaderno</string>
+  <string name="diag_errors_clear_confirm">Svuotare il quaderno degli errori?</string>
   <string name="diag_errors_clear_desc">Una volta mandata la traccia, qui non serve più</string>
   <string name="diag_errors_copy">Copia</string>
   <string name="diag_errors_desc">Quello che l\'app ha da dire su quando è caduta</string>
@@ -294,6 +298,9 @@
   <string name="diag_grant_permissions_desc">Posizione, attività e notifiche arricchiscono ogni campione</string>
   <string name="diag_hours_weight">%1$s ore · %2$s%%</string>
   <string name="diag_health_title">Campionamento</string>
+  <string name="diag_health_active">Attivo</string>
+  <string name="diag_health_paused">Fermo</string>
+  <string name="diag_health_error">Errore</string>
   <string name="diag_health_scheduled">Lavoro programmato</string>
   <string name="diag_health_scheduled_on">Il meccanismo di questa modalità è armato</string>
   <string name="diag_health_scheduled_off">Non armato: è stato rimesso in piedi</string>
@@ -799,6 +806,7 @@
   <string name="prov_only_desc">Dove arriva; dove non copre, la cascata riprende il volante.</string>
   <string name="prov_override">Override</string>
   <string name="prov_paste_key">Incolla la chiave</string>
+  <string name="prov_remove_key_confirm">Rimuovere la chiave di %1$s?</string>
   <string name="prov_title">Provider e chiavi</string>
   <string name="provider_why_arome">il regionale ad alta risoluzione sull\'Europa occidentale</string>
   <string name="provider_why_ecmwf">il riferimento mondiale della media scadenza</string>
@@ -1040,6 +1048,7 @@
   <string name="units_precipitation">Pioggia</string>
   <string name="units_pressure">Pressione</string>
   <string name="units_temperature">Temperatura</string>
+  <string name="units_reset">Ripristina</string>
   <string name="units_title">Unità</string>
   <string name="units_wind">Vento</string>
   <string name="update_available">Disponibile la %1$s — tocca per installare</string>

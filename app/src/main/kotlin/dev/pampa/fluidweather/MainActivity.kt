@@ -22,15 +22,24 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
 import dev.antigravity.fluidengine.ui.fluid.FluidNotification
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHost
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHostState
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationTone
+import dev.antigravity.fluidengine.ui.fluid.FluidSelectHost
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidChromeController
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidNotificationHostState
 import dev.antigravity.fluidengine.ui.fluid.fluidFirstFrame
+import dev.antigravity.fluidengine.ui.fluid.fluidGlassModalObscured
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidChromeController
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidNotificationHostState
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidSelectHostState
 import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
 import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
+import dev.pampa.fluidweather.core.model.AppearanceSettings
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
 import dev.pampa.fluidweather.core.model.NotificationUrgency
 import dev.pampa.fluidweather.core.ui.AppDeepLink
@@ -98,6 +107,7 @@ class MainActivity : ComponentActivity() {
       val accent by graph.weatherAccent.collectAsState()
       val initialSettings = remember(graph) { graph.engineSettingsStore.lastKnown() }
       val engineSettings by graph.engineSettingsStore.settings.collectAsState(initial = initialSettings)
+      val appearance by graph.appearanceSettingsStore.settings.collectAsState(initial = AppearanceSettings())
       val onboardingDone by graph.onboardingStore.done.collectAsState(initial = null)
       val remote by graph.remoteConfig.config.collectAsState(initial = EngineConfig.Fallback)
       val settings: EngineSettings? = engineSettings
@@ -109,30 +119,61 @@ class MainActivity : ComponentActivity() {
         Box(Modifier.fillMaxSize())
       } else if (gate != null) {
         // Il manifest ha detto di fermarsi (fase 18): niente home, solo la frase e l'aggiornamento.
-        FluidWeatherTheme(settings = settings, brand = accent) {
+        FluidWeatherTheme(
+          settings = settings,
+          brand = accent,
+          glassMotionLight = appearance.glassMotionLight,
+        ) {
           ReleaseGateScreen(gate = gate, updates = graph.updateDependencies())
         }
       } else {
-        FluidWeatherTheme(settings = settings, brand = accent) {
+        FluidWeatherTheme(
+          settings = settings,
+          brand = accent,
+          glassMotionLight = appearance.glassMotionLight,
+        ) {
           ContinuousSamplingEffect(graph)
+          // Host 4.0 alla radice: ogni `FluidScreen` delle impostazioni registra il proprio
+          // fondale in `chromeController`, cosi' fogli (`FluidGlassSheet`), conferme
+          // (`FluidConfirmationDialog`), menu `toolbar { }` e `FluidSelect` rifrangono dal vivo.
+          // La Home continua a fornire il proprio host scuro sopra `WeatherScene`.
+          val chromeController = rememberFluidChromeController()
+          val rootModalHost = rememberFluidGlassModalHostState()
+          val selectHost = rememberFluidSelectHostState()
           // Con l'app in primo piano un'allerta e' un banner di vetro in cima, non una notifica
           // di sistema (decisione 2026-09-02): l'host sta alla radice, sopra la navigazione.
           val notificationHost = rememberFluidNotificationHostState()
           InAppAlertsEffect(graph, notificationHost)
           CrashNoticeEffect(graph, notificationHost)
           CompositionLocalProvider(
+            LocalFluidChromeController provides chromeController,
+            LocalFluidGlassModalHostState provides rootModalHost,
             LocalFluidNotificationHostState provides notificationHost,
             LocalTutorialController provides graph.tutorialController,
           ) {
-            // I suggerimenti stanno sopra la navigazione ma sotto i banner: un'allerta ha sempre
-            // la precedenza su una spiegazione.
-            TutorialSurface {
-              FluidWeatherNavHost(
-                graph = graph,
-                startAtOnboarding = !done,
-                request = openRequest.value,
-                onRequestConsumed = { openRequest.value = null },
+            Box(Modifier.fillMaxSize()) {
+              // 1. Navigazione, selettori `FluidSelect` e tutorial: oscurati a TalkBack quando un
+              // modale radice (`FluidConfirmationDialog`, `FluidTimePickerSheet`, `AppUpdatePrompt`)
+              // blocca la pagina, e posizionati sotto modali/banner cosi' una tendina non puo' mai
+              // coprire avvisi di aggiornamento o allerte meteo.
+              Box(Modifier.fillMaxSize().fluidGlassModalObscured()) {
+                TutorialSurface(backdrop = chromeController.activeBackdrop.value) {
+                  FluidSelectHost(state = selectHost, modifier = Modifier.fillMaxSize()) {
+                    FluidWeatherNavHost(
+                      graph = graph,
+                      startAtOnboarding = !done,
+                      request = openRequest.value,
+                      onRequestConsumed = { openRequest.value = null },
+                    )
+                  }
+                }
+              }
+              // 2. Host dei modali di vetro radice sopra pagina e selettori.
+              FluidGlassModalHost(
+                state = rootModalHost,
+                backdrop = chromeController.activeBackdrop.value,
               )
+              // 3. Banner di notifica in-app sempre in cima.
               FluidNotificationHost(
                 state = notificationHost,
                 modifier = Modifier.align(Alignment.TopCenter),

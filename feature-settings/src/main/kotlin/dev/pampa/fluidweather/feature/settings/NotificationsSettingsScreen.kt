@@ -1,7 +1,6 @@
 package dev.pampa.fluidweather.feature.settings
 
 import android.Manifest
-import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -15,14 +14,16 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
-import dev.antigravity.fluidengine.ui.fluid.FluidSwitch
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Settings as SettingsIcon
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
@@ -34,7 +35,6 @@ import dev.pampa.fluidweather.core.model.AppNotification
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.NotificationSettings
-import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import dev.pampa.fluidweather.strings.R
@@ -77,6 +77,14 @@ fun NotificationsSettingsScreen(deps: NotificationsDependencies, onBack: () -> U
   }
   var cycleNote by remember { mutableStateOf<String?>(null) }
   var running by remember { mutableStateOf(false) }
+  var summaryTimeOpen by rememberSaveable { mutableStateOf(false) }
+
+  fun openSystemNotificationSettings() {
+    context.startActivity(
+      Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+    )
+  }
 
   fun setEnabled(kind: NotificationChannelKind, enabled: Boolean) {
     scope.launch {
@@ -85,7 +93,19 @@ fun NotificationsSettingsScreen(deps: NotificationsDependencies, onBack: () -> U
     }
   }
 
-  FluidScreen(title = stringResource(R.string.notif_title), onBack = onBack) {
+  val systemSettingsLabel = stringResource(R.string.notif_system_settings)
+  FluidScreen(
+    title = stringResource(R.string.notif_title),
+    onBack = onBack,
+    toolbar = {
+      button(
+        id = "system_notifications",
+        icon = FluidIcons.SettingsIcon,
+        label = systemSettingsLabel,
+        onClick = ::openSystemNotificationSettings,
+      )
+    },
+  ) {
     if (permissionMissing) {
       item { FluidSectionHeader(title = stringResource(R.string.notif_permission)) }
       item {
@@ -122,20 +142,7 @@ fun NotificationsSettingsScreen(deps: NotificationsDependencies, onBack: () -> U
               title = stringResource(R.string.notif_summary_time),
               subtitle = stringResource(R.string.notif_summary_time_desc),
               meta = TimeFormats.clock(settings.summaryHour, settings.summaryMinute),
-              onClick = {
-                TimePickerDialog(
-                  context,
-                  { _, hour, minute ->
-                    scope.launch {
-                      deps.settingsStore.setSummaryTime(hour, minute)
-                      deps.onSettingsChanged()
-                    }
-                  },
-                  settings.summaryHour,
-                  settings.summaryMinute,
-                  TimeFormats.is24Hour(),
-                ).show()
-              },
+              onClick = { summaryTimeOpen = true },
             )
           }
         }
@@ -198,16 +205,25 @@ fun NotificationsSettingsScreen(deps: NotificationsDependencies, onBack: () -> U
         )
         FluidListDivider()
         FluidListRow(
-          title = stringResource(R.string.notif_system_settings),
+          title = systemSettingsLabel,
           subtitle = stringResource(R.string.notif_system_settings_desc),
-          onClick = {
-            context.startActivity(
-              Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
-            )
-          },
+          onClick = ::openSystemNotificationSettings,
         )
       }
     }
   }
+
+  FluidTimePickerSheet(
+    visible = summaryTimeOpen,
+    title = stringResource(R.string.notif_summary_time),
+    initialHour = settings.summaryHour,
+    initialMinute = settings.summaryMinute,
+    onDismissRequest = { summaryTimeOpen = false },
+    onConfirm = { hour, minute ->
+      scope.launch {
+        deps.settingsStore.setSummaryTime(hour, minute)
+        deps.onSettingsChanged()
+      }
+    },
+  )
 }

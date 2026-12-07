@@ -11,6 +11,8 @@ data class AppearanceSettings(
   val autoGlass: Boolean = true,
   val manualLevel: GlassLevel = GlassLevel.FULL,
   val reduceOnPowerSave: Boolean = true,
+  /** Riflessi del vetro 4.0 guidati dall'inclinazione del dispositivo (`LocalFluidGlassMotionLight`). */
+  val glassMotionLight: Boolean = false,
 )
 
 /**

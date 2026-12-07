@@ -18,8 +18,10 @@ import dev.pampa.fluidweather.core.model.WindUnit
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -39,6 +41,8 @@ private val Context.unitsStore: DataStore<Preferences> by preferencesDataStore(
  */
 class UnitsStore(private val context: Context) {
 
+  private val country = MutableStateFlow(Locale.getDefault().country)
+
   val overrides: Flow<UnitOverrides> = context.unitsStore.data.map { preferences ->
     UnitOverrides(
       temperature = preferences[Keys.Temperature]?.let { name -> TemperatureUnit.entries.firstOrNull { it.name == name } },
@@ -49,8 +53,15 @@ class UnitsStore(private val context: Context) {
     )
   }
 
-  /** Le unita' effettive: le scelte sopra il paese del locale corrente. */
-  val preferences: Flow<UnitPreferences> = overrides.map { it.resolve(Locale.getDefault().country) }
+  /** Le unita' effettive: le scelte sopra il paese del locale corrente (aggiornato anche al cambio configurazione). */
+  val preferences: Flow<UnitPreferences> = combine(overrides, country) { chosen, code ->
+    chosen.resolve(code)
+  }
+
+  /** Chiamata da `Application.onConfigurationChanged` quando l'utente cambia paese o lingua di sistema. */
+  fun refreshCountry(code: String = Locale.getDefault().country) {
+    country.value = code
+  }
 
   suspend fun current(): UnitPreferences = preferences.first()
 
@@ -77,6 +88,17 @@ class UnitsStore(private val context: Context) {
   suspend fun setPrecipitation(unit: PrecipitationUnit?) = set(Keys.Precipitation, unit?.name)
 
   suspend fun setDistance(unit: DistanceUnit?) = set(Keys.Distance, unit?.name)
+
+  /** Ripristina in una sola transazione tutte le famiglie al default del paese del dispositivo. */
+  suspend fun resetAll() {
+    context.unitsStore.edit {
+      it -= Keys.Temperature
+      it -= Keys.Wind
+      it -= Keys.Pressure
+      it -= Keys.Precipitation
+      it -= Keys.Distance
+    }
+  }
 
   private suspend fun set(key: Preferences.Key<String>, value: String?) {
     context.unitsStore.edit { if (value == null) it -= key else it[key] = value }

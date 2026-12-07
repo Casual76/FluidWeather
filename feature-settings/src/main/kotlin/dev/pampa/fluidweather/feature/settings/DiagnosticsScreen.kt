@@ -1,35 +1,36 @@
 package dev.pampa.fluidweather.feature.settings
 
 import android.Manifest
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
-import android.os.PowerManager
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import dev.antigravity.fluidengine.ui.fluid.icons.Check
-import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonSize
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidConfirmationDialog
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassBadge
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
-import dev.antigravity.fluidengine.ui.fluid.FluidSwitch
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Refresh
+import dev.antigravity.fluidengine.ui.fluid.icons.Tune
 import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
 import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
@@ -39,50 +40,43 @@ import dev.antigravity.fluidengine.ui.tutorial.fluidTutorialAnchor
 import dev.pampa.fluidweather.core.ai.AiAssistant
 import dev.pampa.fluidweather.core.data.CrashLog
 import dev.pampa.fluidweather.core.data.PressureRepository
-import dev.pampa.fluidweather.core.ui.rememberBackgroundAccess
-import dev.pampa.fluidweather.core.ui.TutorialScreen
-import dev.pampa.fluidweather.core.ui.TutorialSlot
-import dev.pampa.fluidweather.feature.assistant.aiDiagnosticsSection
-import dev.pampa.fluidweather.feature.assistant.rememberAiDiagnostics
-import dev.pampa.fluidweather.feature.assistant.rememberAiSettingsStrings
 import dev.pampa.fluidweather.core.data.SamplingSettings
 import dev.pampa.fluidweather.core.data.SamplingSettingsStore
 import dev.pampa.fluidweather.core.model.ManualBurst
 import dev.pampa.fluidweather.core.model.PressureSample
-import dev.pampa.fluidweather.core.model.SampleSource
-import dev.pampa.fluidweather.core.model.SamplingMode
 import dev.pampa.fluidweather.core.sensor.ActivityRecognizer
 import dev.pampa.fluidweather.core.sensor.Barometer
 import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.sensor.ManualBurstController
-import dev.pampa.fluidweather.core.sensor.MaximaAlarm
 import dev.pampa.fluidweather.core.sensor.SamplingHealth
 import dev.pampa.fluidweather.core.sensor.SamplingScheduler
+import dev.pampa.fluidweather.core.ui.TutorialScreen
+import dev.pampa.fluidweather.core.ui.TutorialSlot
+import dev.pampa.fluidweather.core.ui.rememberBackgroundAccess
 import dev.pampa.fluidweather.core.weather.FusionCoordinator
 import dev.pampa.fluidweather.core.weather.NowcastUseCase
 import dev.pampa.fluidweather.core.weather.WeatherRound
-import dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline
+import dev.pampa.fluidweather.feature.assistant.aiDiagnosticsSection
+import dev.pampa.fluidweather.feature.assistant.rememberAiDiagnostics
+import dev.pampa.fluidweather.feature.assistant.rememberAiSettingsStrings
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
-import dev.pampa.fluidweather.nowcast.cleaning.RejectionReason
 import dev.pampa.fluidweather.nowcast.features.FeatureExtractor
 import dev.pampa.fluidweather.nowcast.tide.TideSource
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastModel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
-import androidx.compose.runtime.produceState
-import java.time.Instant
-import java.time.ZoneId
-import java.util.Locale
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import dev.pampa.fluidweather.strings.R
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import dev.pampa.fluidweather.strings.TimeFormats
 import dev.pampa.fluidweather.strings.featureLabelRes
 import dev.pampa.fluidweather.strings.labelRes
 import dev.pampa.fluidweather.strings.shortLabelRes
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val DiagHealthActiveColor = Color(0xFF2E9A57)
+private val DiagHealthPausedColor = Color(0xFFD9822B)
 
 /** Tutto quello che la diagnostica tocca; lo costruisce :app dal suo grafo. */
 class DiagnosticsDependencies(
@@ -167,7 +161,28 @@ fun DiagnosticsScreen(deps: DiagnosticsDependencies, onBack: () -> Unit, onOpenH
     }
   }
 
-  FluidScreen(title = stringResource(R.string.diag_title), onBack = onBack) {
+  var confirmClearCrashes by remember { mutableStateOf(false) }
+  val checkNowLabel = stringResource(R.string.diag_health_check)
+  val hapticsLabel = stringResource(R.string.hapt_title)
+
+  FluidScreen(
+    title = stringResource(R.string.diag_title),
+    onBack = onBack,
+    toolbar = {
+      button(
+        id = "refresh_health",
+        icon = FluidIcons.Refresh,
+        label = checkNowLabel,
+        onClick = { scope.launch { deps.samplingHealth.check() } },
+      )
+      button(
+        id = "open_haptics",
+        icon = FluidIcons.Tune,
+        label = hapticsLabel,
+        onClick = onOpenHaptics,
+      )
+    },
+  ) {
     item { FluidSectionHeader(title = stringResource(R.string.diag_sensor)) }
     item {
       FluidListGroup {
@@ -212,8 +227,19 @@ fun DiagnosticsScreen(deps: DiagnosticsDependencies, onBack: () -> Unit, onOpenH
             else -> stringResource(R.string.common_loading)
           },
           badge = {
-            if (report?.scheduled == true && report.failure == null) {
-              Icon(FluidIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            when {
+              report?.failure != null -> FluidGlassBadge(
+                text = stringResource(R.string.diag_health_error),
+                color = MaterialTheme.colorScheme.error,
+              )
+              report?.scheduled == true -> FluidGlassBadge(
+                text = stringResource(R.string.diag_health_active),
+                color = DiagHealthActiveColor,
+              )
+              report != null -> FluidGlassBadge(
+                text = stringResource(R.string.diag_health_paused),
+                color = DiagHealthPausedColor,
+              )
             }
           },
         )
@@ -414,7 +440,7 @@ fun DiagnosticsScreen(deps: DiagnosticsDependencies, onBack: () -> Unit, onOpenH
           FluidListRow(
             title = stringResource(R.string.diag_errors_clear),
             subtitle = stringResource(R.string.diag_errors_clear_desc),
-            onClick = { deps.crashLog.clear() },
+            onClick = { confirmClearCrashes = true },
           )
         }
       }
@@ -542,6 +568,19 @@ fun DiagnosticsScreen(deps: DiagnosticsDependencies, onBack: () -> Unit, onOpenH
 
     aiDiagnosticsSection(aiDiagnostics, aiStrings)
   }
+
+  FluidConfirmationDialog(
+    visible = confirmClearCrashes && crashes.isNotEmpty(),
+    onDismissRequest = { confirmClearCrashes = false },
+    title = stringResource(R.string.diag_errors_clear_confirm),
+    actions = listOf(
+      FluidAlertAction(
+        label = stringResource(R.string.diag_errors_clear),
+        emphasis = FluidAlertAction.Emphasis.Destructive,
+        onClick = { deps.crashLog.clear() },
+      ),
+    ),
+  )
 }
 
 @Composable

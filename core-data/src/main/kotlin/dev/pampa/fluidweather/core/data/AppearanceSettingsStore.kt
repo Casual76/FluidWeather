@@ -33,6 +33,7 @@ class AppearanceSettingsStore(private val context: Context) {
         runCatching { GlassLevel.valueOf(name) }.getOrNull()
       } ?: GlassLevel.FULL,
       reduceOnPowerSave = preferences[Keys.ReduceOnPowerSave] ?: true,
+      glassMotionLight = preferences[Keys.GlassMotionLight] ?: false,
     )
   }
 
@@ -50,10 +51,15 @@ class AppearanceSettingsStore(private val context: Context) {
     context.appearanceStore.edit { it[Keys.ReduceOnPowerSave] = enabled }
   }
 
+  suspend fun setGlassMotionLight(enabled: Boolean) {
+    context.appearanceStore.edit { it[Keys.GlassMotionLight] = enabled }
+  }
+
   private object Keys {
     val AutoGlass = booleanPreferencesKey("glass_auto")
     val ManualLevel = stringPreferencesKey("glass_manual_level")
     val ReduceOnPowerSave = booleanPreferencesKey("glass_reduce_on_power_save")
+    val GlassMotionLight = booleanPreferencesKey("glass_motion_light")
   }
 }
 

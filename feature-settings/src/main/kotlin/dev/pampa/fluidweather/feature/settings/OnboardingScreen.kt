@@ -6,7 +6,6 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,10 +24,17 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
+import dev.antigravity.fluidengine.ui.fluid.fluidPressable
 import dev.antigravity.fluidengine.ui.fluid.icons.Check
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import androidx.compose.runtime.Composable
@@ -248,18 +254,20 @@ private fun OnboardingPages(deps: OnboardingDependencies, onFinished: () -> Unit
             title = stringResource(R.string.onb_sampling_title),
             body = stringResource(R.string.onb_sampling_text),
           ) {
-            SamplingMode.entries.forEach { mode ->
-              ChoiceRow(
-                title = mode.label(),
-                subtitle = mode.description(),
-                selected = sampling.mode == mode,
-                onClick = {
-                  scope.launch {
-                    deps.samplingSettings.setMode(mode)
-                    deps.scheduler.apply(mode)
-                  }
-                },
-              )
+            Column(Modifier.selectableGroup()) {
+              SamplingMode.entries.forEach { mode ->
+                ChoiceRow(
+                  title = mode.label(),
+                  subtitle = mode.description(),
+                  selected = sampling.mode == mode,
+                  onClick = {
+                    scope.launch {
+                      deps.samplingSettings.setMode(mode)
+                      deps.scheduler.apply(mode)
+                    }
+                  },
+                )
+              }
             }
             Spacer(Modifier.height(16.dp))
             FluidButton(text = stringResource(R.string.common_next), onClick = { next() }, fillWidth = true)
@@ -376,14 +384,16 @@ private fun GlassChoice(
   store: AppearanceSettingsStore,
   scope: kotlinx.coroutines.CoroutineScope,
 ) {
-  GlassLevel.entries.forEach { level ->
-    ChoiceRow(
-      title = level.label(),
-      subtitle = level.description(),
-      selected = !appearance.autoGlass && appearance.manualLevel == level,
-      enabled = !appearance.autoGlass,
-      onClick = { scope.launch { store.setManualLevel(level) } },
-    )
+  Column(Modifier.selectableGroup()) {
+    GlassLevel.entries.forEach { level ->
+      ChoiceRow(
+        title = level.label(),
+        subtitle = level.description(),
+        selected = !appearance.autoGlass && appearance.manualLevel == level,
+        enabled = !appearance.autoGlass,
+        onClick = { scope.launch { store.setManualLevel(level) } },
+      )
+    }
   }
   Spacer(Modifier.height(8.dp))
   ToggleRow(stringResource(R.string.appear_glass_auto), appearance.autoGlass) { scope.launch { store.setAutoGlass(it) } }
@@ -392,16 +402,24 @@ private fun GlassChoice(
 
 @Composable
 private fun ChoiceRow(title: String, subtitle: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+  val shape = ContinuousCornerShape(FluidRadius.Card)
   Row(
     verticalAlignment = Alignment.CenterVertically,
     modifier = Modifier
       .fillMaxWidth()
       .padding(vertical = 3.dp)
+      .semantics { this.selected = selected }
+      .fluidPressable(
+        onClick = onClick,
+        enabled = enabled,
+        role = Role.RadioButton,
+        grip = FluidPressGrip.YieldsToScroll,
+      )
+      .clip(shape)
       .background(
         Color.White.copy(alpha = if (selected) 0.22f else 0.10f),
-        ContinuousCornerShape(FluidRadius.Card),
+        shape,
       )
-      .clickable(enabled = enabled, onClick = onClick)
       .padding(horizontal = 14.dp, vertical = 10.dp),
   ) {
     Column(Modifier.weight(1f)) {

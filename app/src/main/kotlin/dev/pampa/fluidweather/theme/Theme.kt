@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.fluid.FluidMotionPolicyProvider
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidLabels
+import dev.antigravity.fluidengine.ui.glass.field.LocalFluidGlassMotionLight
 import dev.antigravity.fluidengine.ui.theme.AccentPreset
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.ui.LocalWeatherEngineSettings
@@ -21,6 +22,8 @@ fun FluidWeatherTheme(
   settings: EngineSettings = EngineSettings(),
   /** L'accento derivato dal meteo attuale (default del piano); null = marchio ametista. */
   brand: AccentPreset? = null,
+  /** Riflessi del vetro che seguono l'inclinazione del dispositivo (`LocalFluidGlassMotionLight`). */
+  glassMotionLight: Boolean = false,
   content: @Composable () -> Unit,
 ) {
   // Le parole dell'engine (il tasto indietro, l'occhio dei campi segreti, la X delle pagine intere...)
@@ -28,6 +31,7 @@ fun FluidWeatherTheme(
   CompositionLocalProvider(
     LocalFluidLabels provides rememberFluidWeatherLabels(),
     LocalWeatherEngineSettings provides settings,
+    LocalFluidGlassMotionLight provides glassMotionLight,
   ) {
     FluidMotionPolicyProvider {
       FluidTheme(

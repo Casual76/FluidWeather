@@ -1,23 +1,24 @@
 package dev.pampa.fluidweather.feature.settings
 
-import dev.antigravity.fluidengine.ui.fluid.FluidChoiceRow
-import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
-import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
+import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
+import dev.antigravity.fluidengine.ui.fluid.FluidSelect
+import dev.antigravity.fluidengine.ui.fluid.FluidSelectOption
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
-import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.fluidweather.core.data.UnitsStore
 import dev.pampa.fluidweather.core.model.DistanceUnit
 import dev.pampa.fluidweather.core.model.PrecipitationUnit
@@ -27,97 +28,102 @@ import dev.pampa.fluidweather.core.model.UnitOverrides
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WindUnit
 import dev.pampa.fluidweather.strings.R
-import java.util.Locale
 import kotlinx.coroutines.launch
 
 class UnitsDependencies(val unitsStore: UnitsStore)
 
+/** Valore non-null per [FluidSelect] cosi' "Come il paese del telefono" (`unit == null`) risulta selezionato. */
+private data class UnitChoice<T : Enum<T>>(val unit: T?)
+
 /**
- * Unita' (fase 17): cinque famiglie, ognuna con "come il paese del telefono" in testa e le
- * unita' una per una sotto. Il default dichiara cosa vale davvero ("Come il paese del telefono
- * (°C)"), cosi' chi non sceglie sa comunque cosa sta leggendo.
+ * Unita' (fase 17, aggiornata a R35): cinque selettori compatti [FluidSelect] GOOEY dentro un solo
+ * gruppo, ognuno con "Come il paese del telefono" in testa che dichiara l'unita' attiva, piu' il
+ * comando «Ripristina» nella barra dichiarata quando almeno una famiglia e' personalizzata.
  */
 @Composable
 fun UnitsScreen(deps: UnitsDependencies, onBack: () -> Unit) {
   val scope = rememberCoroutineScope()
   val overrides by deps.unitsStore.overrides.collectAsState(initial = UnitOverrides())
-  val defaults = UnitPreferences.forCountry(Locale.getDefault().country)
+  val country = LocalConfiguration.current.locales[0].country
+  val defaults = remember(country) { UnitPreferences.forCountry(country) }
+  val hasOverrides = overrides != UnitOverrides()
+  val resetLabel = stringResource(R.string.units_reset)
 
-  FluidScreen(title = stringResource(R.string.units_title), onBack = onBack) {
+  FluidScreen(
+    title = stringResource(R.string.units_title),
+    onBack = onBack,
+    toolbar = {
+      if (hasOverrides) {
+        text(
+          id = "reset_units",
+          text = resetLabel,
+          onClick = { scope.launch { deps.unitsStore.resetAll() } },
+        )
+      }
+    },
+  ) {
     item {
-      Text(
-        stringResource(R.string.units_note),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-      )
+      FluidListGroup {
+        UnitSelectRow(
+          label = stringResource(R.string.units_temperature),
+          options = TemperatureUnit.entries,
+          selected = overrides.temperature,
+          default = defaults.temperature,
+          name = { stringResource(it.nameRes()) },
+          symbol = { stringResource(it.symbolRes()) },
+          onSelect = { scope.launch { deps.unitsStore.setTemperature(it) } },
+        )
+        FluidListDivider()
+        UnitSelectRow(
+          label = stringResource(R.string.units_wind),
+          options = WindUnit.entries,
+          selected = overrides.wind,
+          default = defaults.wind,
+          name = { stringResource(it.nameRes()) },
+          symbol = { stringResource(it.symbolRes()) },
+          onSelect = { scope.launch { deps.unitsStore.setWind(it) } },
+        )
+        FluidListDivider()
+        UnitSelectRow(
+          label = stringResource(R.string.units_pressure),
+          options = PressureUnit.entries,
+          selected = overrides.pressure,
+          default = defaults.pressure,
+          name = { stringResource(it.nameRes()) },
+          symbol = { stringResource(it.symbolRes()) },
+          onSelect = { scope.launch { deps.unitsStore.setPressure(it) } },
+        )
+        FluidListDivider()
+        UnitSelectRow(
+          label = stringResource(R.string.units_precipitation),
+          options = PrecipitationUnit.entries,
+          selected = overrides.precipitation,
+          default = defaults.precipitation,
+          name = { stringResource(it.nameRes()) },
+          symbol = { stringResource(it.symbolRes()) },
+          onSelect = { scope.launch { deps.unitsStore.setPrecipitation(it) } },
+        )
+        FluidListDivider()
+        UnitSelectRow(
+          label = stringResource(R.string.units_distance),
+          options = DistanceUnit.entries,
+          selected = overrides.distance,
+          default = defaults.distance,
+          name = { stringResource(it.nameRes()) },
+          symbol = { stringResource(it.symbolRes()) },
+          onSelect = { scope.launch { deps.unitsStore.setDistance(it) } },
+        )
+      }
     }
-
-    item { FluidSectionHeader(title = stringResource(R.string.units_temperature)) }
     item {
-      UnitGroup(
-        options = TemperatureUnit.entries,
-        selected = overrides.temperature,
-        default = defaults.temperature,
-        name = { stringResource(it.nameRes()) },
-        symbol = { stringResource(it.symbolRes()) },
-        onSelect = { scope.launch { deps.unitsStore.setTemperature(it) } },
-      )
-    }
-
-    item { FluidSectionHeader(title = stringResource(R.string.units_wind)) }
-    item {
-      UnitGroup(
-        options = WindUnit.entries,
-        selected = overrides.wind,
-        default = defaults.wind,
-        name = { stringResource(it.nameRes()) },
-        symbol = { stringResource(it.symbolRes()) },
-        onSelect = { scope.launch { deps.unitsStore.setWind(it) } },
-      )
-    }
-
-    item { FluidSectionHeader(title = stringResource(R.string.units_pressure)) }
-    item {
-      UnitGroup(
-        options = PressureUnit.entries,
-        selected = overrides.pressure,
-        default = defaults.pressure,
-        name = { stringResource(it.nameRes()) },
-        symbol = { stringResource(it.symbolRes()) },
-        onSelect = { scope.launch { deps.unitsStore.setPressure(it) } },
-      )
-    }
-
-    item { FluidSectionHeader(title = stringResource(R.string.units_precipitation)) }
-    item {
-      UnitGroup(
-        options = PrecipitationUnit.entries,
-        selected = overrides.precipitation,
-        default = defaults.precipitation,
-        name = { stringResource(it.nameRes()) },
-        symbol = { stringResource(it.symbolRes()) },
-        onSelect = { scope.launch { deps.unitsStore.setPrecipitation(it) } },
-      )
-    }
-
-    item { FluidSectionHeader(title = stringResource(R.string.units_distance)) }
-    item {
-      UnitGroup(
-        options = DistanceUnit.entries,
-        selected = overrides.distance,
-        default = defaults.distance,
-        name = { stringResource(it.nameRes()) },
-        symbol = { stringResource(it.symbolRes()) },
-        onSelect = { scope.launch { deps.unitsStore.setDistance(it) } },
-      )
+      FluidSectionFootnote(text = stringResource(R.string.units_note))
     }
   }
 }
 
-/** Una famiglia: la riga "automatico" (null) e poi ogni unita'; il segno di spunta su quella attiva. */
 @Composable
-private fun <T : Enum<T>> UnitGroup(
+private fun <T : Enum<T>> UnitSelectRow(
+  label: String,
   options: List<T>,
   selected: T?,
   default: T,
@@ -125,23 +131,39 @@ private fun <T : Enum<T>> UnitGroup(
   symbol: @Composable (T) -> String,
   onSelect: (T?) -> Unit,
 ) {
-  // Una scelta singola con la spunta a destra: `FluidChoiceRow`, un gruppo selezionabile per TalkBack.
-  FluidListGroup(modifier = Modifier.selectableGroup()) {
-    FluidChoiceRow(
-      title = stringResource(R.string.units_default_name),
-      subtitle = stringResource(R.string.units_auto, symbol(default)),
-      selected = selected == null,
-      onSelect = { onSelect(null) },
+  val defaultName = stringResource(R.string.units_default_name)
+  val defaultDetail = stringResource(R.string.units_auto, symbol(default))
+  val selectOptions = buildList {
+    add(
+      FluidSelectOption(
+        value = UnitChoice<T>(null),
+        label = defaultDetail,
+        supportingText = defaultName,
+      ),
     )
     options.forEach { option ->
-      FluidListDivider()
-      FluidChoiceRow(
-        title = name(option),
-        subtitle = symbol(option),
-        selected = selected == option,
-        onSelect = { onSelect(option) },
+      add(
+        FluidSelectOption(
+          value = UnitChoice(option),
+          label = "${name(option)} (${symbol(option)})",
+          supportingText = symbol(option),
+        ),
       )
     }
+  }
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 16.dp, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    FluidSelect(
+      options = selectOptions,
+      selected = UnitChoice(selected),
+      onSelect = { onSelect(it.unit) },
+      label = label,
+      modifier = Modifier.fillMaxWidth(),
+    )
   }
 }
 

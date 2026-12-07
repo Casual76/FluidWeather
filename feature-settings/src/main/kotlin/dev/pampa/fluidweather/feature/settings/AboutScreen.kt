@@ -15,6 +15,8 @@ import dev.antigravity.fluidengine.ui.fluid.FluidLicense
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.fluidLicensesSection
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.OpenInNew
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
@@ -95,8 +97,22 @@ fun AboutScreen(deps: AboutDependencies, onBack: () -> Unit) {
   // La pagina dei crediti nella lingua dell'app: i default dell'engine sono italiani.
   val licensesTitle = stringResource(R.string.licenses_title)
   val licensesFootnote = stringResource(R.string.licenses_footnote, EngineBuild.VERSION)
+  val sourceLabel = stringResource(R.string.about_source)
 
-  FluidScreen(title = stringResource(R.string.about_title), onBack = onBack) {
+  FluidScreen(
+    title = stringResource(R.string.about_title),
+    onBack = onBack,
+    toolbar = {
+      button(
+        id = "about_source",
+        icon = FluidIcons.OpenInNew,
+        label = sourceLabel,
+        onClick = {
+          runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(deps.repositoryUrl))) }
+        },
+      )
+    },
+  ) {
     item { FluidSectionHeader(title = "FluidWeather") }
     item {
       FluidListGroup {

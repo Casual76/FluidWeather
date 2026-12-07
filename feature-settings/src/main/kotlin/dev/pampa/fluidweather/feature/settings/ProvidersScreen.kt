@@ -1,6 +1,5 @@
 package dev.pampa.fluidweather.feature.settings
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,13 +17,31 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidConfirmationDialog
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassBadge
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassSize
+import dev.antigravity.fluidengine.ui.fluid.FluidNotification
+import dev.antigravity.fluidengine.ui.fluid.FluidNotificationTone
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
+import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidNotificationHostState
+import dev.antigravity.fluidengine.ui.fluid.action.FluidActionPreset
+import dev.antigravity.fluidengine.ui.fluid.action.FluidActionState
+import dev.antigravity.fluidengine.ui.fluid.action.FluidDropletActionButton
+import dev.antigravity.fluidengine.ui.fluid.action.rememberFluidActionRunner
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Save
+import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
+import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
@@ -33,10 +50,16 @@ import dev.pampa.fluidweather.core.data.FusionSettingsStore
 import dev.pampa.fluidweather.core.data.ProviderKeysStore
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
+import dev.pampa.fluidweather.core.weather.ProviderDescriptor
 import dev.pampa.fluidweather.core.weather.ProviderRegistry
-import kotlinx.coroutines.launch
 import dev.pampa.fluidweather.strings.R
-import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val BadgeOkColor = Color(0xFF2E9A57)
+private val BadgeNeededColor = Color(0xFFD9822B)
 
 /** Tutto quello che la categoria "Provider e chiavi" tocca. */
 class ProvidersDependencies(
@@ -45,16 +68,17 @@ class ProvidersDependencies(
 )
 
 /**
- * Provider e chiavi (fase 15): le chiavi dei servizi a registrazione si inseriscono QUI e
- * vivono solo nel DataStore del telefono — mai nel codice, mai nei log (regola dell'utente,
- * 2026-09-01). La costellazione keyless si vede con il motivo di ogni membro; l'override
- * "usa solo questo" si legge e si toglie, si sceglie dal Benchmark.
+ * Provider e chiavi (fase 15, aggiornata a R35): le chiavi dei servizi a registrazione si inseriscono
+ * QUI e vivono cifrate in `engine-vault` sul telefono — mai nel codice, mai nei log. La costellazione
+ * mostra capsule di stato [FluidGlassBadge]; il salvataggio usa [FluidDropletActionButton] e la
+ * rimozione chiede conferma con [FluidConfirmationDialog].
  */
 @Composable
 fun ProvidersScreen(deps: ProvidersDependencies, onBack: () -> Unit) {
   val scope = rememberCoroutineScope()
   val keys by deps.providerKeys.keys.collectAsState(initial = emptyMap())
   val onlyProvider by deps.fusionSettings.onlyProviderId.collectAsState(initial = null)
+  var removingProvider by remember { mutableStateOf<ProviderDescriptor?>(null) }
 
   FluidScreen(title = stringResource(R.string.prov_title), onBack = onBack) {
     item { FluidSectionHeader(title = stringResource(R.string.prov_keys)) }
@@ -67,19 +91,14 @@ fun ProvidersScreen(deps: ProvidersDependencies, onBack: () -> Unit) {
             label = descriptor.label,
             why = stringResource(descriptor.whyRes),
             saved = keys[descriptor.id] != null,
-            onSave = { key -> scope.launch { deps.providerKeys.set(descriptor.id, key) } },
-            onRemove = { scope.launch { deps.providerKeys.set(descriptor.id, null) } },
+            onSave = { key -> deps.providerKeys.set(descriptor.id, key) },
+            onRequestRemove = { removingProvider = descriptor },
           )
         }
       }
     }
     item {
-      Text(
-        stringResource(R.string.prov_keys_note),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-      )
+      FluidSectionFootnote(text = stringResource(R.string.prov_keys_note))
     }
 
     item { FluidSectionHeader(title = stringResource(R.string.prov_constellation)) }
@@ -87,13 +106,17 @@ fun ProvidersScreen(deps: ProvidersDependencies, onBack: () -> Unit) {
       FluidListGroup {
         ProviderRegistry.all.forEachIndexed { index, descriptor ->
           if (index > 0) FluidListDivider()
+          val hasKey = keys[descriptor.id] != null
+          val (badgeText, badgeColor) = when {
+            !descriptor.requiresKey -> stringResource(R.string.prov_keyless) to MaterialTheme.colorScheme.primary
+            hasKey -> stringResource(R.string.prov_key_ok) to BadgeOkColor
+            else -> stringResource(R.string.prov_key_needed) to BadgeNeededColor
+          }
           FluidListRow(
             title = descriptor.label,
             subtitle = stringResource(descriptor.whyRes),
-            meta = when {
-              !descriptor.requiresKey -> stringResource(R.string.prov_keyless)
-              keys[descriptor.id] != null -> stringResource(R.string.prov_key_ok)
-              else -> stringResource(R.string.prov_key_needed)
+            badge = {
+              FluidGlassBadge(text = badgeText, color = badgeColor)
             },
           )
         }
@@ -125,11 +148,59 @@ fun ProvidersScreen(deps: ProvidersDependencies, onBack: () -> Unit) {
       }
     }
   }
+
+  val resources = LocalResources.current
+  val haptics = rememberFluidHaptics()
+  val notifications = LocalFluidNotificationHostState.current
+  val removeLabel = stringResource(R.string.common_remove)
+  FluidConfirmationDialog(
+    item = removingProvider,
+    onDismissRequest = { removingProvider = null },
+    title = { descriptor -> resources.getString(R.string.prov_remove_key_confirm, descriptor.label) },
+    actions = { descriptor ->
+      listOf(
+        FluidAlertAction(
+          label = removeLabel,
+          emphasis = FluidAlertAction.Emphasis.Destructive,
+          onClick = {
+            scope.launch {
+              try {
+                withContext(NonCancellable) { deps.providerKeys.set(descriptor.id, null) }
+              } catch (cancelled: CancellationException) {
+                throw cancelled
+              } catch (error: Exception) {
+                haptics.play(FluidHapticEvent.Error)
+                notifications?.show(
+                  FluidNotification(
+                    id = "provider-key-remove-${descriptor.id}",
+                    title = descriptor.label,
+                    message = resources.getString(R.string.common_error, error.message ?: ""),
+                    tone = FluidNotificationTone.Error,
+                  ),
+                )
+              }
+            }
+          },
+        ),
+      )
+    },
+  )
 }
 
 @Composable
-private fun KeyRow(label: String, why: String, saved: Boolean, onSave: (String) -> Unit, onRemove: () -> Unit) {
+private fun KeyRow(
+  label: String,
+  why: String,
+  saved: Boolean,
+  onSave: suspend (String) -> Unit,
+  onRequestRemove: () -> Unit,
+) {
   var input by remember { mutableStateOf("") }
+  val saveRunner = rememberFluidActionRunner(preset = FluidActionPreset.Save)
+  val saveLabel = stringResource(R.string.common_save)
+  val saving = saveRunner.isRunning
+  val showSaveAction = input.isNotBlank() || saveRunner.state != FluidActionState.Idle
+
   Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
     Text(label, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
     Text(why, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -137,24 +208,40 @@ private fun KeyRow(label: String, why: String, saved: Boolean, onSave: (String) 
     Row(verticalAlignment = Alignment.CenterVertically) {
       FluidTextField(
         value = input,
-        onValueChange = { input = it.trim() },
+        onValueChange = { if (!saving) input = it.trim() },
         placeholder = if (saved) stringResource(R.string.prov_key_saved) else stringResource(R.string.prov_paste_key),
         // I puntini e l'occhio sono dell'engine: parte nascosto a ogni apertura e non ricorda di essere stato mostrato.
         secret = true,
+        enabled = !saving,
         modifier = Modifier.weight(1f),
       )
       Spacer(Modifier.width(8.dp))
-      if (input.isNotBlank()) {
-        FluidButton(
-          text = stringResource(R.string.common_save),
-          style = FluidButtonStyle.Tinted,
+      if (showSaveAction) {
+        FluidDropletActionButton(
+          preset = FluidActionPreset.Save,
+          state = saveRunner.state,
+          label = saveLabel,
+          icon = FluidIcons.Save,
+          size = FluidGlassSize.Compact,
+          resetAfterMillis = 1_200L,
+          onReset = { saveRunner.reset() },
           onClick = {
-            onSave(input)
-            input = ""
+            val candidate = input.trim()
+            if (candidate.isNotBlank()) {
+              saveRunner.run {
+                // Completa la scrittura cifrata sul vault anche se la riga esce dal viewport durante lo scorrimento.
+                withContext(NonCancellable) { onSave(candidate) }
+                if (input == candidate) input = ""
+              }
+            }
           },
         )
       } else if (saved) {
-        FluidButton(text = stringResource(R.string.common_remove), style = FluidButtonStyle.Plain, onClick = onRemove)
+        FluidButton(
+          text = stringResource(R.string.common_remove),
+          style = FluidButtonStyle.Plain,
+          onClick = onRequestRemove,
+        )
       }
     }
   }

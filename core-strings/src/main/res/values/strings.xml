@@ -58,6 +58,8 @@
   <string name="appear_glass_power_save_desc">One step down when the battery asks for help</string>
   <string name="appear_haptics">Haptic feedback</string>
   <string name="appear_haptics_desc">The short buzzes of taps, gestures and alerts</string>
+  <string name="appear_haptics_strength">Haptics strength</string>
+  <string name="appear_haptics_strength_desc">How strong taps, switches and alerts feel</string>
   <string name="appear_home_note">The sky rules the home: it is always in dark theme over the scene, whatever theme the phone picks.</string>
   <string name="appear_material_you_desc">The colors of the phone\'s wallpaper (Android 12 and later)</string>
   <string name="appear_palette">A palette</string>
@@ -175,6 +177,7 @@
   <string name="common_cancel">Cancel</string>
   <string name="common_chosen">Chosen</string>
   <string name="common_close">Close</string>
+  <string name="common_confirm">Confirm</string>
   <plurals name="common_days_count">
     <item quantity="one">%1$d day</item>
     <item quantity="other">%1$d days</item>
@@ -285,6 +288,7 @@
   <string name="diag_clean_title">Clean signal — stages 1-2</string>
   <string name="diag_errors">Errors</string>
   <string name="diag_errors_clear">Clear the log</string>
+  <string name="diag_errors_clear_confirm">Clear the error log?</string>
   <string name="diag_errors_clear_desc">Once the trace has been sent, it is of no use here</string>
   <string name="diag_errors_copy">Copy</string>
   <string name="diag_errors_desc">What the app has to say about when it fell over</string>
@@ -294,6 +298,9 @@
   <string name="diag_grant_permissions_desc">Location, activity and notifications enrich every sample</string>
   <string name="diag_hours_weight">%1$s hours · %2$s%%</string>
   <string name="diag_health_title">Sampling</string>
+  <string name="diag_health_active">Active</string>
+  <string name="diag_health_paused">Paused</string>
+  <string name="diag_health_error">Error</string>
   <string name="diag_health_scheduled">Scheduled work</string>
   <string name="diag_health_scheduled_on">The mechanism for this mode is armed</string>
   <string name="diag_health_scheduled_off">Not armed: it has been put back</string>
@@ -799,6 +806,7 @@
   <string name="prov_only_desc">Where it reaches; where it does not cover, the cascade takes the wheel back.</string>
   <string name="prov_override">Override</string>
   <string name="prov_paste_key">Paste the key</string>
+  <string name="prov_remove_key_confirm">Remove the %1$s key?</string>
   <string name="prov_title">Providers and keys</string>
   <string name="provider_why_arome">the high-resolution regional model over western Europe</string>
   <string name="provider_why_ecmwf">the world reference for the medium range</string>
@@ -1040,6 +1048,7 @@
   <string name="units_precipitation">Rain</string>
   <string name="units_pressure">Pressure</string>
   <string name="units_temperature">Temperature</string>
+  <string name="units_reset">Reset</string>
   <string name="units_title">Units</string>
   <string name="units_wind">Wind</string>
   <string name="update_available">%1$s available — tap to install</string>

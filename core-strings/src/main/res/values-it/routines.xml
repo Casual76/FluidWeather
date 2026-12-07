@@ -13,6 +13,7 @@
     <string name="routines_save">Salva momento</string>
     <string name="routines_cancel">Annulla</string>
     <string name="routines_delete">Elimina momento</string>
+    <string name="routines_delete_confirm">Eliminare «%1$s»?</string>
     <string name="routines_invalid">Inserisci un nome, almeno un giorno e due orari diversi.</string>
     <string name="routines_error">Modifica non salvata. La bozza è ancora qui. Riprova.</string>
     <string name="routines_read_error">Impossibile leggere i momenti salvati. Riapri questa pagina.</string>

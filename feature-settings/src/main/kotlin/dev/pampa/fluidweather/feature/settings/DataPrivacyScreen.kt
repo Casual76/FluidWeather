@@ -5,8 +5,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -17,14 +16,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.foundation.layout.padding
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
+import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
+import dev.antigravity.fluidengine.ui.fluid.FluidSweepController
+import dev.antigravity.fluidengine.ui.fluid.FluidSweepHost
+import dev.antigravity.fluidengine.ui.fluid.fluidSweepOrigin
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidSweepController
+import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
+import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
@@ -45,7 +50,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.pampa.fluidweather.strings.R
-import androidx.compose.ui.res.stringResource
 
 /** Tutto quello che la categoria "Dati e privacy" tocca. */
 class DataPrivacyDependencies(
@@ -79,85 +83,83 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
     value = runCatching { deps.observations.since(0L).size }.getOrDefault(0)
   }
   var confirmWipe by remember { mutableStateOf(false) }
+  val sweep = rememberFluidSweepController()
 
-  FluidScreen(title = stringResource(R.string.data_title), onBack = onBack) {
-    item { FluidSectionHeader(title = stringResource(R.string.data_on_phone)) }
-    item {
-      FluidListGroup {
-        FluidListRow(title = stringResource(R.string.data_readings), subtitle = stringResource(R.string.data_readings_desc), meta = sampleCount.toString())
-        FluidListDivider()
-        FluidListRow(title = stringResource(R.string.data_verifications), subtitle = stringResource(R.string.data_verifications_desc), meta = if (verificationCount < 0) "…" else verificationCount.toString())
-        FluidListDivider()
-        FluidListRow(title = stringResource(R.string.data_observations), subtitle = stringResource(R.string.data_observations_desc), meta = if (observationCount < 0) "…" else observationCount.toString())
+  FluidSweepHost(controller = sweep, modifier = Modifier.fillMaxSize()) {
+    FluidScreen(title = stringResource(R.string.data_title), onBack = onBack) {
+      item { FluidSectionHeader(title = stringResource(R.string.data_on_phone)) }
+      item {
+        FluidListGroup {
+          FluidListRow(title = stringResource(R.string.data_readings), subtitle = stringResource(R.string.data_readings_desc), meta = sampleCount.toString())
+          FluidListDivider()
+          FluidListRow(title = stringResource(R.string.data_verifications), subtitle = stringResource(R.string.data_verifications_desc), meta = if (verificationCount < 0) "…" else verificationCount.toString())
+          FluidListDivider()
+          FluidListRow(title = stringResource(R.string.data_observations), subtitle = stringResource(R.string.data_observations_desc), meta = if (observationCount < 0) "…" else observationCount.toString())
+        }
       }
-    }
-    item {
-      Text(
-        stringResource(R.string.data_privacy_note),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-      )
-    }
-
-    item {
-      androidx.compose.material3.Text(
-        stringResource(R.string.data_ai_note),
-        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = androidx.compose.ui.Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-      )
-    }
-    item { FluidSectionHeader(title = stringResource(R.string.data_export)) }
-    item {
-      FluidListGroup {
-        ExportRow(
-          title = stringResource(R.string.data_export_csv),
-          description = stringResource(R.string.data_export_csv_desc),
-          export = { exportCsv(context, deps.pressureRepository) },
-        )
-        FluidListDivider()
-        ExportRow(
-          title = stringResource(R.string.data_export_rain),
-          description = stringResource(R.string.data_export_rain_desc),
-          export = {
-            // A pagine, dritto nel file: sei mesi di giri orari sono oltre centomila righe, e
-            // leggerle tutte piu' il loro CSV in una stringa sola finiva la memoria del telefono.
-            exportRows(
-              context,
-              "fluidweather-verifiche-pioggia",
-              count = { deps.rainEventStore.verificationCount() },
-            ) { out ->
-              RainVerificationCsv.write(out) { offset, limit -> deps.rainEventStore.verificationsPage(offset, limit) }
-            }
-          },
-        )
-        FluidListDivider()
-        ExportRow(
-          title = stringResource(R.string.data_export_learning),
-          description = stringResource(R.string.data_export_learning_desc),
-          export = {
-            // Un verdetto l'ora per due anni: poche decine di migliaia di righe, si reggono in memoria.
-            val issues = deps.learningRepository.issuesSince(0L)
-            exportRows(context, "fluidweather-apprendimento", count = { issues.size }) { out ->
-              out.append(LearningCsv.render(issues, deps.learningRepository.outcomesSince(0L), FeatureExtractorV3.names))
-              issues.size
-            }
-          },
-        )
+      item {
+        FluidSectionFootnote(text = stringResource(R.string.data_privacy_note))
       }
-    }
+      item {
+        FluidSectionFootnote(text = stringResource(R.string.data_ai_note))
+      }
+      item { FluidSectionHeader(title = stringResource(R.string.data_export)) }
+      item {
+        FluidListGroup {
+          ExportRow(
+            originKey = "export_barometer",
+            sweep = sweep,
+            title = stringResource(R.string.data_export_csv),
+            description = stringResource(R.string.data_export_csv_desc),
+            export = { exportCsv(context, deps.pressureRepository) },
+          )
+          FluidListDivider()
+          ExportRow(
+            originKey = "export_rain",
+            sweep = sweep,
+            title = stringResource(R.string.data_export_rain),
+            description = stringResource(R.string.data_export_rain_desc),
+            export = {
+              // A pagine, dritto nel file: sei mesi di giri orari sono oltre centomila righe, e
+              // leggerle tutte piu' il loro CSV in una stringa sola finiva la memoria del telefono.
+              exportRows(
+                context,
+                "fluidweather-verifiche-pioggia",
+                count = { deps.rainEventStore.verificationCount() },
+              ) { out ->
+                RainVerificationCsv.write(out) { offset, limit -> deps.rainEventStore.verificationsPage(offset, limit) }
+              }
+            },
+          )
+          FluidListDivider()
+          ExportRow(
+            originKey = "export_learning",
+            sweep = sweep,
+            title = stringResource(R.string.data_export_learning),
+            description = stringResource(R.string.data_export_learning_desc),
+            export = {
+              // Un verdetto l'ora per due anni: poche decine di migliaia di righe, si reggono in memoria.
+              val issues = deps.learningRepository.issuesSince(0L)
+              exportRows(context, "fluidweather-apprendimento", count = { issues.size }) { out ->
+                out.append(LearningCsv.render(issues, deps.learningRepository.outcomesSince(0L), FeatureExtractorV3.names))
+                issues.size
+              }
+            },
+          )
+        }
+      }
 
-    item { FluidSectionHeader(title = stringResource(R.string.data_delete)) }
-    item {
-      FluidListGroup {
-        FluidListRow(
-          title = stringResource(R.string.data_delete_all),
-          subtitle = stringResource(R.string.data_delete_all_desc),
-          badge = {
-            FluidButton(text = stringResource(R.string.data_delete), style = FluidButtonStyle.Tinted, onClick = { confirmWipe = true })
-          },
-        )
+      item { FluidSectionHeader(title = stringResource(R.string.data_delete)) }
+      item {
+        FluidListGroup {
+          FluidListRow(
+            title = stringResource(R.string.data_delete_all),
+            subtitle = stringResource(R.string.data_delete_all_desc),
+            badge = {
+              FluidButton(text = stringResource(R.string.data_delete), style = FluidButtonStyle.Destructive, onClick = { confirmWipe = true })
+            },
+          )
+        }
       }
     }
   }
@@ -185,14 +187,23 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
   }
 }
 
+private data class CsvExportResult(val message: String, val exported: Boolean)
+
 /**
- * Una riga dell'export: il suo tasto, e il suo messaggio ("Salvato in Download: ...") al posto della
- * descrizione. Ognuna tiene il proprio stato: toccarne una non spegne ne' riscrive le altre.
+ * Una riga dell'export: il suo tasto, l'onda rifrattiva [FluidSweep] a file scritto e il messaggio
+ * ("Salvato in Download: ...") al posto della descrizione.
  */
 @Composable
-private fun ExportRow(title: String, description: String, export: suspend () -> String) {
+private fun ExportRow(
+  originKey: String,
+  sweep: FluidSweepController,
+  title: String,
+  description: String,
+  export: suspend () -> CsvExportResult,
+) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
+  val haptics = rememberFluidHaptics()
   var message by remember { mutableStateOf<String?>(null) }
   var exporting by remember { mutableStateOf(false) }
   FluidListRow(
@@ -203,12 +214,18 @@ private fun ExportRow(title: String, description: String, export: suspend () -> 
         text = if (exporting) "…" else stringResource(R.string.data_export),
         style = FluidButtonStyle.Tinted,
         enabled = !exporting,
+        modifier = Modifier.fluidSweepOrigin(controller = sweep, key = originKey),
         onClick = {
           exporting = true
           scope.launch {
-            message = runCatching { export() }
-              .getOrElse { context.getString(R.string.data_export_failed, it.message ?: "") }
+            val result = runCatching { export() }
+              .getOrElse { CsvExportResult(context.getString(R.string.data_export_failed, it.message ?: ""), exported = false) }
+            message = result.message
             exporting = false
+            if (result.exported) {
+              haptics.play(FluidHapticEvent.Success)
+              sweep.triggerFromButton(originKey)
+            }
           }
         },
       )
@@ -255,13 +272,13 @@ private suspend fun writeCsv(context: Context, fileName: String, write: suspend 
 }
 
 /** L'archivio barometrico: una riga per lettura, le sue parole ("letture"). */
-private suspend fun exportCsv(context: Context, repository: PressureRepository): String = withContext(Dispatchers.IO) {
+private suspend fun exportCsv(context: Context, repository: PressureRepository): CsvExportResult = withContext(Dispatchers.IO) {
   val samples = repository.samplesSince(0L)
-  if (samples.isEmpty()) return@withContext context.getString(R.string.data_nothing_to_export)
+  if (samples.isEmpty()) return@withContext CsvExportResult(context.getString(R.string.data_nothing_to_export), exported = false)
   when (val written = writeCsv(context, csvFileName("fluidweather-barometro")) { it.append(PressureCsv.render(samples)) }) {
-    is CsvWritten.Download -> context.getString(R.string.data_saved_download, written.name, samples.size)
-    is CsvWritten.Folder -> context.getString(R.string.data_saved_path, written.path, samples.size)
-    is CsvWritten.Failed -> written.message
+    is CsvWritten.Download -> CsvExportResult(context.getString(R.string.data_saved_download, written.name, samples.size), exported = true)
+    is CsvWritten.Folder -> CsvExportResult(context.getString(R.string.data_saved_path, written.path, samples.size), exported = true)
+    is CsvWritten.Failed -> CsvExportResult(written.message, exported = false)
   }
 }
 
@@ -275,12 +292,12 @@ private suspend fun exportRows(
   prefix: String,
   count: suspend () -> Int,
   write: suspend (Appendable) -> Int,
-): String = withContext(Dispatchers.IO) {
-  if (count() == 0) return@withContext context.getString(R.string.data_nothing_rows)
+): CsvExportResult = withContext(Dispatchers.IO) {
+  if (count() == 0) return@withContext CsvExportResult(context.getString(R.string.data_nothing_rows), exported = false)
   var rows = 0
   when (val written = writeCsv(context, csvFileName(prefix)) { rows = write(it) }) {
-    is CsvWritten.Download -> context.getString(R.string.data_saved_download_rows, written.name, rows)
-    is CsvWritten.Folder -> context.getString(R.string.data_saved_path_rows, written.path, rows)
-    is CsvWritten.Failed -> written.message
+    is CsvWritten.Download -> CsvExportResult(context.getString(R.string.data_saved_download_rows, written.name, rows), exported = true)
+    is CsvWritten.Folder -> CsvExportResult(context.getString(R.string.data_saved_path_rows, written.path, rows), exported = true)
+    is CsvWritten.Failed -> CsvExportResult(written.message, exported = false)
   }
 }

@@ -39,8 +39,12 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
 
   override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
     super.onConfigurationChanged(newConfig)
-    // Lingua o formato dell'ora cambiati: i formattatori in cache sono di ieri.
+    // Lingua, paese o formato dell'ora cambiati: i formattatori e i default unita' vanno rinfrescati.
     dev.pampa.fluidweather.strings.TimeFormats.invalidate()
+    if (::graph.isInitialized) {
+      val code = newConfig.locales.get(0)?.country ?: java.util.Locale.getDefault().country
+      graph.unitsStore.refreshCountry(code)
+    }
   }
 
   // --- AppWidgetRuntime: quel poco del grafo che serve a disegnare il widget di sistema. ---

@@ -1,23 +1,27 @@
 package dev.pampa.fluidweather.feature.settings
 
-import androidx.compose.foundation.selection.selectableGroup
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -27,8 +31,13 @@ import dev.antigravity.fluidengine.ui.fluid.FluidChoiceRow
 import dev.antigravity.fluidengine.ui.fluid.FluidProgressBar
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
-import dev.antigravity.fluidengine.ui.fluid.FluidSwitch
+import dev.antigravity.fluidengine.ui.fluid.FluidSweepHost
+import dev.antigravity.fluidengine.ui.fluid.FluidSweepOrigin
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
+import dev.antigravity.fluidengine.ui.fluid.fluidSweepOrigin
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidSweepController
+import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
+import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
@@ -39,6 +48,8 @@ import dev.pampa.fluidweather.core.data.PressureRepository
 import dev.pampa.fluidweather.core.data.SamplingSettings
 import dev.pampa.fluidweather.core.data.SamplingSettingsStore
 import dev.pampa.fluidweather.core.model.BarometerReadiness
+import dev.pampa.fluidweather.core.model.CalibrationOutcome
+import dev.pampa.fluidweather.core.model.CalibrationRecord
 import dev.pampa.fluidweather.core.model.NowcastReadiness
 import dev.pampa.fluidweather.core.model.PlattMapRecord
 import dev.pampa.fluidweather.core.model.PlattMaps
@@ -47,7 +58,6 @@ import dev.pampa.fluidweather.core.model.SamplingMode
 import dev.pampa.fluidweather.core.sensor.CalibrationController
 import dev.pampa.fluidweather.core.sensor.MaximaAlarm
 import dev.pampa.fluidweather.core.sensor.SamplingScheduler
-import dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline
 import dev.pampa.fluidweather.nowcast.features.ContextTier
 import dev.pampa.fluidweather.nowcast.features.FeatureExtractor
 import dev.pampa.fluidweather.nowcast.learning.PlattRefitPolicy
@@ -97,7 +107,14 @@ fun EngineAccuracyScreen(deps: EngineAccuracyDependencies, onBack: () -> Unit) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val settings by deps.samplingSettings.settings.collectAsState(initial = SamplingSettings())
-  val calibration by deps.calibrationStore.record.collectAsState(initial = null)
+  val calibrationState by produceState<Pair<Boolean, CalibrationRecord?>>(
+    initialValue = false to null,
+    deps.calibrationStore,
+  ) {
+    deps.calibrationStore.record.collect { value = true to it }
+  }
+  val calibrationLoaded = calibrationState.first
+  val calibration = calibrationState.second
   val progress by deps.calibrationController.progress.collectAsState()
   val outcome by deps.calibrationController.lastOutcome.collectAsState()
   val pendingBurst by deps.calibrationStore.pendingBurst.collectAsState(initial = null)
@@ -118,8 +135,47 @@ fun EngineAccuracyScreen(deps: EngineAccuracyDependencies, onBack: () -> Unit) {
     samplingBlocked = base?.samplingBlocked == true,
   )
   val access = rememberBackgroundAccess()
+  val sweep = rememberFluidSweepController()
+  val haptics = rememberFluidHaptics()
 
-  FluidScreen(title = stringResource(R.string.engine_title), onBack = onBack) {
+  // Quando la taratura barometrica si chiude con successo mentre si guarda la pagina, celebra con
+  // un'onda rifrattiva `FluidSweep` e l'aptica di conferma. `progress`, `outcome` e `calibration`
+  // arrivano da flussi distinti: la baseline viene fissata solo dopo la prima lettura reale dallo
+  // store (`calibrationLoaded`), e la celebrazione parte solo con `CalibrationOutcome.OK` e un
+  // timestamp nuovo, cosi' aprire la pagina durante una ricalibrazione fallita non da' falsi positivi.
+  var sawRunningCalibration by remember { mutableStateOf(false) }
+  var baselineCaptured by remember { mutableStateOf(false) }
+  var baselineCalibratedAt by remember { mutableStateOf<Long?>(null) }
+  LaunchedEffect(calibrationLoaded, progress, outcome, calibration?.calibratedAtMillis) {
+    if (!calibrationLoaded) return@LaunchedEffect
+    if (progress != null) {
+      if (!baselineCaptured) {
+        baselineCalibratedAt = calibration?.calibratedAtMillis
+        baselineCaptured = true
+      }
+      sawRunningCalibration = true
+    } else if (sawRunningCalibration) {
+      val completedAt = calibration?.calibratedAtMillis
+      when {
+        outcome == CalibrationOutcome.OK && completedAt != null && completedAt != baselineCalibratedAt -> {
+          baselineCalibratedAt = completedAt
+          sawRunningCalibration = false
+          baselineCaptured = false
+          haptics.play(FluidHapticEvent.Success)
+          sweep.trigger(origin = FluidSweepOrigin.Top)
+        }
+        outcome != null && outcome != CalibrationOutcome.OK -> {
+          sawRunningCalibration = false
+          baselineCaptured = false
+        }
+      }
+    } else {
+      baselineCaptured = false
+    }
+  }
+
+  FluidSweepHost(controller = sweep, modifier = Modifier.fillMaxSize()) {
+    FluidScreen(title = stringResource(R.string.engine_title), onBack = onBack) {
     item { FluidSectionHeader(title = stringResource(R.string.engine_ready_title)) }
     item {
       FluidListGroup {
@@ -242,7 +298,20 @@ fun EngineAccuracyScreen(deps: EngineAccuracyDependencies, onBack: () -> Unit) {
                 FluidButton(
                   text = stringResource(R.string.common_start),
                   style = FluidButtonStyle.Plain,
-                  onClick = { scope.launch { deps.calibrationController.retryPendingEstimate() } },
+                  modifier = Modifier.fluidSweepOrigin(controller = sweep, key = "retry_calibration_estimate"),
+                  onClick = {
+                    scope.launch {
+                      val before = calibration?.calibratedAtMillis
+                      deps.calibrationController.retryPendingEstimate()
+                      val after = deps.calibrationStore.current()?.calibratedAtMillis
+                      if (after != null && after != before) {
+                        baselineCalibratedAt = after
+                        sawRunningCalibration = false
+                        haptics.play(FluidHapticEvent.Success)
+                        sweep.triggerFromButton("retry_calibration_estimate")
+                      }
+                    }
+                  },
                 )
               },
             )
@@ -368,6 +437,7 @@ fun EngineAccuracyScreen(deps: EngineAccuracyDependencies, onBack: () -> Unit) {
         )
       }
     }
+  }
   }
 }
 

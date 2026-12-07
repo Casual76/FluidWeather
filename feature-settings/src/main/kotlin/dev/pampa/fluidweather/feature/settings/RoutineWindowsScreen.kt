@@ -1,6 +1,5 @@
 package dev.pampa.fluidweather.feature.settings
 
-import android.app.TimePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
@@ -9,10 +8,15 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.*
+import dev.antigravity.fluidengine.ui.fluid.action.FluidActionPreset
+import dev.antigravity.fluidengine.ui.fluid.action.FluidActionState
+import dev.antigravity.fluidengine.ui.fluid.icons.Add
+import dev.antigravity.fluidengine.ui.fluid.icons.Delete
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidButtonRole
 import dev.antigravity.fluidengine.ui.theme.*
 import dev.pampa.fluidweather.core.data.RoutineWindowStore
 import dev.pampa.fluidweather.core.model.RoutineWindow
@@ -23,18 +27,17 @@ import java.time.format.TextStyle
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.collect
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
-  val context = LocalContext.current
   val locale = LocalConfiguration.current.locales[0]
   val scope = rememberCoroutineScope()
   var windows by remember(store) { mutableStateOf<List<RoutineWindow>?>(null) }
   var readError by remember(store) { mutableStateOf(false) }
   var editingId by rememberSaveable { mutableStateOf<String?>(null) }
   var existing by rememberSaveable { mutableStateOf(false) }
+  var existingName by rememberSaveable { mutableStateOf("") }
   var name by rememberSaveable { mutableStateOf("") }
   var days by rememberSaveable { mutableIntStateOf(0) }
   var start by rememberSaveable { mutableIntStateOf(-1) }
@@ -42,7 +45,11 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
   var invalid by rememberSaveable { mutableStateOf(false) }
   var writeError by rememberSaveable { mutableStateOf(false) }
   var busy by remember { mutableStateOf(false) }
-  BackHandler(enabled = editingId != null) {
+  var deleting by remember { mutableStateOf(false) }
+  var confirmDelete by rememberSaveable { mutableStateOf(false) }
+  var pickingStart by rememberSaveable { mutableStateOf<Boolean?>(null) }
+
+  BackHandler(enabled = editingId != null && !confirmDelete && pickingStart == null) {
     if (!busy) editingId = null
   }
   LaunchedEffect(store) {
@@ -53,43 +60,115 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
   fun edit(window: RoutineWindow?) {
     editingId = window?.id ?: UUID.randomUUID().toString()
     existing = window != null
+    existingName = window?.name.orEmpty()
     name = window?.name.orEmpty()
     days = window?.daysOfWeek?.fold(0) { mask, day -> mask or (1 shl (day.value - 1)) } ?: 0
     start = window?.start?.let { it.hour * 60 + it.minute } ?: -1
     end = window?.end?.let { it.hour * 60 + it.minute } ?: -1
-    invalid = false; writeError = false
+    invalid = false
+    writeError = false
+    confirmDelete = false
+    pickingStart = null
   }
   fun change(remove: Boolean) {
     val id = editingId ?: return
     val rule = validatedRoutine(id, name, days, start, end)
     if (!remove && rule == null) { invalid = true; return }
-    busy = true; writeError = false
+    busy = true
+    deleting = remove
+    writeError = false
     scope.launch {
       try {
         if (remove) store.remove(id) else store.upsert(requireNotNull(rule))
         editingId = null
       } catch (cancelled: CancellationException) { throw cancelled }
       catch (_: Exception) { writeError = true }
-      finally { busy = false }
+      finally {
+        busy = false
+        deleting = false
+      }
     }
   }
-  FluidScreen(title = stringResource(R.string.routines_title), onBack = {
-    if (!busy) { if (editingId != null) editingId = null else onBack() }
-  }) {
+
+  val addLabel = stringResource(R.string.routines_add)
+  val saveLabel = stringResource(R.string.routines_save)
+  val deleteLabel = stringResource(R.string.routines_delete)
+  val startLabel = stringResource(R.string.routines_start)
+  val endLabel = stringResource(R.string.routines_end)
+  val saveActionState = if (busy && !deleting) FluidActionState.Working() else FluidActionState.Idle
+
+  FluidScreen(
+    title = stringResource(R.string.routines_title),
+    onBack = {
+      if (!busy) {
+        if (editingId != null) editingId = null else onBack()
+      }
+    },
+    toolbar = {
+      if (editingId != null) {
+        close(onClick = { if (!busy) editingId = null })
+        if (existing) {
+          button(
+            id = "delete_routine",
+            icon = FluidIcons.Delete,
+            label = deleteLabel,
+            role = FluidButtonRole.Destructive,
+            enabled = !busy,
+            onClick = { confirmDelete = true },
+          )
+        }
+        confirm(
+          onClick = { change(false) },
+          label = saveLabel,
+          enabled = !busy,
+          action = FluidActionPreset.Save,
+          state = saveActionState,
+        )
+      } else if (windows != null && !readError) {
+        primary(
+          id = "add_routine",
+          icon = FluidIcons.Add,
+          label = addLabel,
+          onClick = { edit(null) },
+        )
+      }
+    },
+  ) {
     item { Text(stringResource(R.string.routines_description), style = MaterialTheme.typography.bodyMedium) }
     if (readError) item { Text(stringResource(R.string.routines_read_error), color = MaterialTheme.colorScheme.error) }
     if (editingId != null) {
       item {
-        FluidTextField(name, { name = it }, label = stringResource(R.string.routines_name), enabled = !busy,
-          modifier = Modifier.fillMaxWidth(), isError = invalid && name.isBlank())
+        FluidTextField(
+          value = name,
+          onValueChange = { name = it },
+          label = stringResource(R.string.routines_name),
+          enabled = !busy,
+          modifier = Modifier.fillMaxWidth(),
+          isError = invalid && name.isBlank(),
+        )
       }
       item {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(stringResource(R.string.routines_days), style = MaterialTheme.typography.titleSmall)
-          FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DayOfWeek.entries.forEach { day ->
-              val bit = 1 shl (day.value - 1)
-              FluidChip(day.getDisplayName(TextStyle.FULL, locale), days and bit != 0, { days = days xor bit }, enabled = !busy)
+          FluidListGroup {
+            FlowRow(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+              verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              DayOfWeek.entries.forEach { day ->
+                val bit = 1 shl (day.value - 1)
+                val checked = days and bit != 0
+                FluidCheckbox(
+                  checked = checked,
+                  onCheckedChange = { days = if (it) days or bit else days and bit.inv() },
+                  label = day.getDisplayName(TextStyle.SHORT, locale),
+                  contentDescription = day.getDisplayName(TextStyle.FULL, locale),
+                  enabled = !busy,
+                )
+              }
             }
           }
         }
@@ -100,13 +179,9 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
             if (index > 0) FluidListDivider()
             val value = if (isStart) start else end
             FluidListRow(
-              title = stringResource(if (isStart) R.string.routines_start else R.string.routines_end),
+              title = if (isStart) startLabel else endLabel,
               subtitle = if (value < 0) stringResource(R.string.routines_choose_time) else TimeFormats.clock(value / 60, value % 60, locale),
-              onClick = if (busy) null else ({
-                val initial = value.coerceAtLeast(0)
-                TimePickerDialog(context, { _, hour, minute -> if (isStart) start = hour * 60 + minute else end = hour * 60 + minute },
-                  initial / 60, initial % 60, TimeFormats.is24Hour(locale)).show()
-              }),
+              onClick = if (busy) null else ({ pickingStart = isStart }),
             )
           }
         }
@@ -114,20 +189,66 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
       if (start >= 0 && end >= 0 && end < start) item { Text(stringResource(R.string.routines_overnight)) }
       if (invalid) item { Text(stringResource(R.string.routines_invalid), color = MaterialTheme.colorScheme.error) }
       if (writeError) item { Text(stringResource(R.string.routines_error), color = MaterialTheme.colorScheme.error) }
-      item { FluidButton(stringResource(R.string.routines_save), onClick = { change(false) }, enabled = !busy, loading = busy) }
-      item { FluidButton(stringResource(R.string.routines_cancel), style = FluidButtonStyle.Plain, enabled = !busy, onClick = { editingId = null }) }
-      if (existing) item { FluidButton(stringResource(R.string.routines_delete), style = FluidButtonStyle.Destructive, enabled = !busy, onClick = { change(true) }) }
+      item { FluidButton(saveLabel, onClick = { change(false) }, enabled = !busy, loading = busy && !deleting, fillWidth = true) }
+      item { FluidButton(stringResource(R.string.routines_cancel), style = FluidButtonStyle.Plain, enabled = !busy, onClick = { editingId = null }, fillWidth = true) }
+      if (existing) {
+        item {
+          FluidButton(
+            text = deleteLabel,
+            style = FluidButtonStyle.Destructive,
+            enabled = !busy,
+            onClick = { confirmDelete = true },
+            fillWidth = true,
+          )
+        }
+      }
     } else if (windows != null && !readError) {
       if (windows!!.isEmpty()) item { Text(stringResource(R.string.routines_empty)) }
       windows!!.forEach { window ->
         item(key = window.id) {
           FluidListGroup {
-            FluidListRow(title = window.name, subtitle = routineRuleLabel(window, locale) +
-              if (window.crossesMidnight) "\n" + stringResource(R.string.routines_overnight) else "", onClick = { edit(window) })
+            FluidListRow(
+              title = window.name,
+              subtitle = routineRuleLabel(window, locale) +
+                if (window.crossesMidnight) "\n" + stringResource(R.string.routines_overnight) else "",
+              onClick = { edit(window) },
+            )
           }
         }
       }
-      item { FluidButton(stringResource(R.string.routines_add), onClick = { edit(null) }) }
+      item { FluidButton(addLabel, onClick = { edit(null) }, fillWidth = true) }
     }
   }
+
+  val activePick = pickingStart
+  val activeValue = when (activePick) {
+    true -> if (start >= 0) start else 8 * 60
+    false -> if (end >= 0) end else (if (start >= 0) (start + 60) % (24 * 60) else 9 * 60)
+    null -> 8 * 60
+  }
+  FluidTimePickerSheet(
+    visible = activePick != null,
+    title = if (activePick == false) endLabel else startLabel,
+    initialHour = activeValue / 60,
+    initialMinute = activeValue % 60,
+    locale = locale,
+    onDismissRequest = { pickingStart = null },
+    onConfirm = { hour, minute ->
+      if (activePick == true) start = hour * 60 + minute
+      else if (activePick == false) end = hour * 60 + minute
+    },
+  )
+
+  FluidConfirmationDialog(
+    visible = confirmDelete && editingId != null && existing,
+    onDismissRequest = { confirmDelete = false },
+    title = stringResource(R.string.routines_delete_confirm, existingName.ifBlank { name }),
+    actions = listOf(
+      FluidAlertAction(
+        label = deleteLabel,
+        emphasis = FluidAlertAction.Emphasis.Destructive,
+        onClick = { change(true) },
+      ),
+    ),
+  )
 }
