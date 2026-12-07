@@ -66,7 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.foundation.AccentMode
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.storage.EngineSettingsStore
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
@@ -94,6 +94,7 @@ import dev.pampa.fluidweather.core.data.SavedLocationsRepository
 import dev.pampa.fluidweather.core.data.SelectedPlaceStore
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.sensor.LocationProvider
+import dev.pampa.fluidweather.core.ui.LocalWeatherEngineSettings
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
 import dev.pampa.fluidweather.core.ui.WeatherAccent
@@ -167,18 +168,23 @@ fun RadarScreen(deps: RadarDependencies, onBack: () -> Unit) {
     RadarUnavailable(onBack)
     return
   }
-  // La stessa regola dell'engine: Sistema segue il telefono, Chiaro e' chiaro, Scuro e' scuro.
-  val settings by deps.engineSettings.settings.collectAsState(initial = EngineSettings())
+  // La stessa regola dell'engine: legge le impostazioni reali gia' fornite dal tema radice.
+  val settings = LocalWeatherEngineSettings.current
   val dark = when (settings.themeMode) {
     ThemeMode.LIGHT -> false
     ThemeMode.DARK, ThemeMode.AMOLED -> true
     ThemeMode.SYSTEM -> isSystemInDarkTheme()
   }
   FluidTheme(
-    settings = remember(dark) {
-      EngineSettings(themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, dynamicColorEnabled = false)
+    settings = remember(settings, dark) {
+      settings.copy(
+        themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT,
+        accentMode = AccentMode.BRAND,
+        dynamicColorEnabled = false,
+      )
     },
     brand = WeatherAccent.presetFor(null, if (dark) DayPhase.NIGHT else DayPhase.DAY),
+    systemBars = false,
   ) {
     CompositionLocalProvider(LocalRadarPalette provides RadarPalette(dark)) {
       RadarShell(deps, onBack, dark, onMapFailed = { mapFailed = true })

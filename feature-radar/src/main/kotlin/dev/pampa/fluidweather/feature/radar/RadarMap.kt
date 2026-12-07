@@ -388,9 +388,8 @@ internal fun RadarMap(
         holder[0]?.onLowMemory()
       }
 
-      @Suppress("DEPRECATION")
       override fun onTrimMemory(level: Int) {
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) holder[0]?.onLowMemory()
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) holder[0]?.onLowMemory()
       }
     }
     val appContext = holder[0]?.context?.applicationContext

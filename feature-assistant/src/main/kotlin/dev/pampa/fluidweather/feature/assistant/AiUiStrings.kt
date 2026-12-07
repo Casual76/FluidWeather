@@ -2,11 +2,13 @@ package dev.pampa.fluidweather.feature.assistant
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import dev.antigravity.fluidengine.ai.provider.ProviderId
 import dev.antigravity.fluidengine.aiui.strings.FluidAiSettingsStrings
 import dev.antigravity.fluidengine.aiui.strings.FluidAssistantStrings
 import dev.antigravity.fluidengine.aiui.strings.FluidProviderGuide
+import dev.antigravity.fluidengine.foundation.FluidLanguage
 import dev.pampa.fluidweather.core.ai.tools.ToolGroup
 import dev.pampa.fluidweather.strings.R
 
@@ -24,20 +26,25 @@ import dev.pampa.fluidweather.strings.R
 @Composable
 fun rememberAssistantStrings(): FluidAssistantStrings {
   val context = LocalContext.current
-  val configuration = context.resources.configuration
-  return remember(configuration) { assistantStrings(context.resources::getString) }
+  val configuration = LocalConfiguration.current
+  val language = FluidLanguage.of(context)
+  return remember(configuration, language) { assistantStrings(language, context.resources::getString) }
 }
 
 /** Le parole delle impostazioni dell'assistente (chiavi, ordine, modelli, preferenze, ultime richieste, diagnostica). */
 @Composable
 fun rememberAiSettingsStrings(): FluidAiSettingsStrings {
   val context = LocalContext.current
-  val configuration = context.resources.configuration
-  return remember(configuration) { aiSettingsStrings(context.resources::getString) }
+  val configuration = LocalConfiguration.current
+  val language = FluidLanguage.of(context)
+  return remember(configuration, language) { aiSettingsStrings(language, context.resources::getString) }
 }
 
-internal fun assistantStrings(string: (Int) -> String): FluidAssistantStrings =
-  FluidAssistantStrings(
+internal fun assistantStrings(
+  language: FluidLanguage = FluidLanguage.English,
+  string: (Int) -> String,
+): FluidAssistantStrings =
+  FluidAssistantStrings.of(language).copy(
     title = string(R.string.ai_title),
     askPlaceholder = string(R.string.ai_ask_placeholder),
     listening = string(R.string.ai_status_listening),
@@ -135,8 +142,11 @@ internal fun assistantStrings(string: (Int) -> String): FluidAssistantStrings =
     },
   )
 
-internal fun aiSettingsStrings(string: (Int) -> String): FluidAiSettingsStrings =
-  FluidAiSettingsStrings(
+internal fun aiSettingsStrings(
+  language: FluidLanguage = FluidLanguage.English,
+  string: (Int) -> String,
+): FluidAiSettingsStrings =
+  FluidAiSettingsStrings.of(language).copy(
     enabledTitle = string(R.string.ai_enabled),
     enabledNeedsKey = string(R.string.ai_needs_key),
     enabledOn = string(R.string.ai_enabled_desc),

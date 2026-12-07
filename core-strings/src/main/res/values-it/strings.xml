@@ -472,6 +472,10 @@
   <string name="hapt_ev_gesture_end_desc">Il dito lascia e la tessera si posa</string>
   <string name="hapt_ev_gesture_start">Inizio gesto</string>
   <string name="hapt_ev_gesture_start_desc">La pressione lunga che aggancia: il riordino della griglia</string>
+  <string name="hapt_ev_key_repeat">Ripetizione tasto</string>
+  <string name="hapt_ev_key_repeat_desc">Colpo leggero ripetuto tenendo premuto Cancella sulla tastiera</string>
+  <string name="hapt_ev_key_tap">Tasto premuto</string>
+  <string name="hapt_ev_key_tap_desc">Un tocco secco mentre si scrive su una tastiera</string>
   <string name="hapt_ev_listen_end">Fine ascolto</string>
   <string name="hapt_ev_listen_end_desc">Silenzio, o un tocco: il microfono si chiude</string>
   <string name="hapt_ev_listen_start">Ascolto</string>
@@ -518,6 +522,7 @@
   <string name="hapt_group_gestures">Gesti</string>
   <string name="hapt_group_outcomes">Esiti</string>
   <string name="hapt_group_presses">Tasti</string>
+  <string name="hapt_group_typing">Digitazione</string>
   <string name="hapt_off">spento</string>
   <string name="hapt_on">attivo</string>
   <string name="hapt_play">Prova</string>

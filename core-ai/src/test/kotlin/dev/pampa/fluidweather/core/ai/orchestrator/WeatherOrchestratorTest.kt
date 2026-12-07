@@ -227,9 +227,11 @@ class WeatherOrchestratorTest {
     assertEquals(6, WeatherOrchestrator.config.maxRounds)
     assertEquals(6, groq.streamed.size)
     val last = groq.streamed.last()
-    assertTrue(last.tools.isEmpty())
+    // Engine 4.0 (F9.10c): il giro forzato conserva gli schemi dei tool per la cache del prefisso,
+    // imposta ToolChoice.None e accoda il richiamo finale come Message.User.
+    assertEquals(groq.streamed.first().tools, last.tools)
     assertEquals(ToolChoice.None, last.toolChoice)
-    assertTrue(last.messages.last() is Message.System)
+    assertTrue(last.messages.last() is Message.User)
     assertEquals("Basta cosi'.", result.answer)
     assertEquals(5, now.calls.size)
     assertEquals(1_200, last.maxOutputTokens)

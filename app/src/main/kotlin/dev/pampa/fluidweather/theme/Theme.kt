@@ -7,6 +7,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidMotionPolicyProvider
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidLabels
 import dev.antigravity.fluidengine.ui.theme.AccentPreset
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.pampa.fluidweather.core.ui.LocalWeatherEngineSettings
 import dev.pampa.fluidweather.core.ui.WeatherAccent
 import dev.pampa.fluidweather.core.ui.rememberFluidWeatherLabels
 
@@ -24,7 +25,10 @@ fun FluidWeatherTheme(
 ) {
   // Le parole dell'engine (il tasto indietro, l'occhio dei campi segreti, la X delle pagine intere...)
   // sono italiane di serie: l'app e' bilingue, quindi le dice nella sua lingua, una volta alla radice.
-  CompositionLocalProvider(LocalFluidLabels provides rememberFluidWeatherLabels()) {
+  CompositionLocalProvider(
+    LocalFluidLabels provides rememberFluidWeatherLabels(),
+    LocalWeatherEngineSettings provides settings,
+  ) {
     FluidMotionPolicyProvider {
       FluidTheme(
         settings = settings,

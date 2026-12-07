@@ -42,6 +42,7 @@ dependencies {
   implementation "androidx.room:room-ktx:${appVersions.room}"
   ksp "androidx.room:room-compiler:${appVersions.room}"
 
+  implementation project(':engine-vault')
   implementation "androidx.datastore:datastore-preferences:${engine.datastore}"
   implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:${engine.coroutines}"
 

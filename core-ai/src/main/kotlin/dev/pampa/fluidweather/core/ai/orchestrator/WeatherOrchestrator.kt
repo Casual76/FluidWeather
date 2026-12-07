@@ -43,6 +43,8 @@ object WeatherOrchestrator {
     temperature = 0.3,
     confirmationTimeoutMillis = 60_000L,
     deepTierEnabled = false,
+    // ChatGrounding validates and re-renders every exchange: raw tool transcripts must never be replayed.
+    longHistory = false,
   )
 
   /** Su cosa ripiega lo stadio 1 quando non capisce: le tre cose che si chiedono di piu'. */

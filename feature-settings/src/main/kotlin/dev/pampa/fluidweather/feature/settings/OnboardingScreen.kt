@@ -45,7 +45,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.foundation.AccentMode
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
@@ -68,6 +68,7 @@ import dev.pampa.fluidweather.core.model.SamplingMode
 import dev.pampa.fluidweather.core.sensor.ActivityRecognizer
 import dev.pampa.fluidweather.core.sensor.CalibrationController
 import dev.pampa.fluidweather.core.sensor.SamplingScheduler
+import dev.pampa.fluidweather.core.ui.LocalWeatherEngineSettings
 import dev.pampa.fluidweather.core.ui.SkyState
 import dev.pampa.fluidweather.core.ui.WeatherAccent
 import dev.pampa.fluidweather.core.ui.WeatherScene
@@ -117,9 +118,17 @@ private val PageMaxWidth = 560.dp
 fun OnboardingScreen(deps: OnboardingDependencies, onFinished: () -> Unit) {
   val context = LocalContext.current
   val phase = remember { phaseFromClock() }
+  val baseSettings = LocalWeatherEngineSettings.current
   FluidTheme(
-    settings = remember { EngineSettings(themeMode = ThemeMode.DARK, dynamicColorEnabled = false) },
+    settings = remember(baseSettings) {
+      baseSettings.copy(
+        themeMode = ThemeMode.DARK,
+        accentMode = AccentMode.BRAND,
+        dynamicColorEnabled = false,
+      )
+    },
     brand = WeatherAccent.presetFor(null, phase),
+    systemBars = false,
   ) {
     Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0E))) {
       WeatherScene(

@@ -1,12 +1,25 @@
 package dev.pampa.fluidweather.navigation
 
+import android.app.Activity
+import android.content.res.Configuration
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
+import androidx.core.content.OnConfigurationChangedProvider
+import androidx.core.util.Consumer
+import androidx.core.view.WindowCompat
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidSurfaceSide
 import dev.antigravity.fluidengine.ui.navigation.FluidNavHost
 import dev.antigravity.fluidengine.ui.navigation.composable
 import dev.antigravity.fluidengine.ui.page.FluidBackSwipe
@@ -166,6 +179,14 @@ private fun FluidWeatherRoutes(
       }
     }
   }
+  val currentBackStackEntry by navController.currentBackStackEntryAsState()
+  val currentRoute = currentBackStackEntry?.destination?.route
+  val darkSkyFront = currentRoute == null || currentRoute == Routes.Home || currentRoute == Routes.Onboarding
+  DarkSkySystemBarsEffect(
+    active = darkSkyFront,
+    rootIsDark = LocalFluidSurfaceSide.current ?: isSystemInDarkTheme(),
+  )
+
   FluidNavHost(
     navController = navController,
     startDestination = if (startAtOnboarding) Routes.Onboarding else Routes.Home,
@@ -477,6 +498,53 @@ private fun FluidWeatherRoutes(
         )
       }
       AboutScreen(deps = deps, onBack = { navController.popBackStack() })
+    }
+  }
+}
+
+/**
+ * Home e Onboarding hanno sempre il cielo scuro a tutto schermo, indipendentemente dal tema
+ * dell'app (chiaro o scuro). Invece di tenere piu' `FluidTheme(systemBars = true)` annidati
+ * che non ripristinano le barre quando vengono coperti, questo effetto le oscura solo mentre
+ * Home o Onboarding sono la rotta attiva e ripristina subito il lato del tema radice all'uscita.
+ */
+@Composable
+private fun DarkSkySystemBarsEffect(active: Boolean, rootIsDark: Boolean) {
+  val view = LocalView.current
+  val configuration = LocalConfiguration.current
+  // Osserviamo anche il background del tema radice: quando cambia l'accento meteo su Home,
+  // `FluidTheme` riavvia il proprio `SystemBarsAppearance` (keyed su `colors.background`) e
+  // riscrive le barre; ri-eseguendo questo effetto subito dopo manteniamo le icone chiare sul cielo.
+  val rootBackground = MaterialTheme.colorScheme.background
+  val latestRootIsDark = rememberUpdatedState(rootIsDark)
+  if (view.isInEditMode || !active) return
+  DisposableEffect(view, configuration, rootIsDark, rootBackground) {
+    val window = (view.context as? Activity)?.window
+    val applyDark = Runnable {
+      if (window == null) return@Runnable
+      WindowCompat.getInsetsController(window, view).apply {
+        isAppearanceLightStatusBars = false
+        isAppearanceLightNavigationBars = false
+      }
+    }
+    applyDark.run()
+    val provider = view.context as? OnConfigurationChangedProvider
+    val listener = Consumer<Configuration> { view.post(applyDark) }
+    provider?.addOnConfigurationChangedListener(listener)
+    view.post(applyDark)
+    onDispose {
+      provider?.removeOnConfigurationChangedListener(listener)
+      view.removeCallbacks(applyDark)
+    }
+  }
+  DisposableEffect(view) {
+    onDispose {
+      val window = (view.context as? Activity)?.window ?: return@onDispose
+      val light = !latestRootIsDark.value
+      WindowCompat.getInsetsController(window, view).apply {
+        isAppearanceLightStatusBars = light
+        isAppearanceLightNavigationBars = light
+      }
     }
   }
 }

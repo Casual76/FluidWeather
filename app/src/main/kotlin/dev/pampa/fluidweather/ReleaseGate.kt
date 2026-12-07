@@ -1,9 +1,11 @@
 package dev.pampa.fluidweather
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +45,8 @@ fun ReleaseGateScreen(gate: ReleaseGate, updates: UpdateDependencies) {
   Column(
     modifier = Modifier
       .fillMaxSize()
+      .background(MaterialTheme.colorScheme.background)
+      .safeDrawingPadding()
       .padding(24.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
     horizontalAlignment = Alignment.CenterHorizontally,

@@ -73,7 +73,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.foundation.AccentMode
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.fluid.FluidEdgeOverscrollState
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassButton
@@ -112,6 +112,7 @@ import dev.pampa.fluidweather.core.model.PlaceCycle
 import dev.pampa.fluidweather.core.ui.GlassTile
 import dev.pampa.fluidweather.core.ui.GridReorder
 import dev.pampa.fluidweather.core.ui.HomeWidget
+import dev.pampa.fluidweather.core.ui.LocalWeatherEngineSettings
 import dev.pampa.fluidweather.core.ui.WidgetPlaceTarget
 import dev.pampa.fluidweather.core.ui.SkyState
 import dev.pampa.fluidweather.core.ui.TutorialScreen
@@ -201,9 +202,17 @@ fun HomeScreen(
     }
   }
 
+  val baseSettings = LocalWeatherEngineSettings.current
   FluidTheme(
-    settings = remember { EngineSettings(themeMode = ThemeMode.DARK, dynamicColorEnabled = false) },
+    settings = remember(baseSettings) {
+      baseSettings.copy(
+        themeMode = ThemeMode.DARK,
+        accentMode = AccentMode.BRAND,
+        dynamicColorEnabled = false,
+      )
+    },
     brand = WeatherAccent.presetFor(state.weatherBrief?.current?.kind ?: state.kind, state.phase),
+    systemBars = false,
   ) {
     HomeShell(
       state = state,

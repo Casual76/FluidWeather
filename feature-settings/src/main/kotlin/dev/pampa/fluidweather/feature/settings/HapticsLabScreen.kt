@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
-import dev.antigravity.fluidengine.ui.fluid.FluidSwitch
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
 import dev.antigravity.fluidengine.ui.fluid.fluidPressable
 import dev.antigravity.fluidengine.ui.haptics.FluidHapticEngine
@@ -67,6 +66,13 @@ private enum class HapticGroup(val titleRes: Int, val events: List<FluidHapticEv
       FluidHapticEvent.PressDown,
       FluidHapticEvent.PressRelease,
       FluidHapticEvent.PressClick,
+    ),
+  ),
+  TYPING(
+    R.string.hapt_group_typing,
+    listOf(
+      FluidHapticEvent.KeyTap,
+      FluidHapticEvent.KeyRepeat,
     ),
   ),
   GESTURES(
@@ -121,6 +127,8 @@ internal fun FluidHapticEvent.labelRes(): Int = when (this) {
   FluidHapticEvent.PressDown -> R.string.hapt_ev_press_down
   FluidHapticEvent.PressRelease -> R.string.hapt_ev_press_release
   FluidHapticEvent.PressClick -> R.string.hapt_ev_press_click
+  FluidHapticEvent.KeyTap -> R.string.hapt_ev_key_tap
+  FluidHapticEvent.KeyRepeat -> R.string.hapt_ev_key_repeat
   FluidHapticEvent.Success -> R.string.hapt_ev_success
   FluidHapticEvent.Warning -> R.string.hapt_ev_warning
   FluidHapticEvent.Error -> R.string.hapt_ev_error
@@ -155,6 +163,8 @@ internal fun FluidHapticEvent.descriptionRes(): Int = when (this) {
   FluidHapticEvent.PressDown -> R.string.hapt_ev_press_down_desc
   FluidHapticEvent.PressRelease -> R.string.hapt_ev_press_release_desc
   FluidHapticEvent.PressClick -> R.string.hapt_ev_press_click_desc
+  FluidHapticEvent.KeyTap -> R.string.hapt_ev_key_tap_desc
+  FluidHapticEvent.KeyRepeat -> R.string.hapt_ev_key_repeat_desc
   FluidHapticEvent.Success -> R.string.hapt_ev_success_desc
   FluidHapticEvent.Warning -> R.string.hapt_ev_warning_desc
   FluidHapticEvent.Error -> R.string.hapt_ev_error_desc

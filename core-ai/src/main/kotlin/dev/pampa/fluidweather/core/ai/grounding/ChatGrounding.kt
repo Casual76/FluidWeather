@@ -71,16 +71,21 @@ class ChatGrounding(val italian: Boolean) : AbstractCoroutineContextElement(Key)
 
 /** The engine mutates only this isolated conversation. Commit safe text atomically after validation. */
 internal fun Conversation.requestCopy(): Conversation = Conversation(id, startedAtMillis).also {
-  it.exchanges.addAll(exchanges); it.lastToolRound = emptyList()
+  // Never replay raw tool messages, untrusted fences or stale model summaries into a grounded turn.
+  it.exchanges.addAll(exchanges.map { ex -> ex.copy(messages = emptyList(), fence = null) })
+  it.lastToolRound = emptyList()
+  it.summary = null
   it.lastGroups = lastGroups; it.loadedGroups.addAll(loadedGroups)
   it.loadedCategories.addAll(loadedCategories); it.lastActivityMillis = lastActivityMillis; it.provider = provider
 }
 
 internal fun commitGroundedHistory(target: Conversation, request: Conversation, safe: String, chips: List<AnswerChip> = emptyList()) {
   val exchange = request.exchanges.lastOrNull() ?: return
-  target.exchanges += exchange.copy(answer = safe, chips = chips)
+  // Strip Engine 4.0 long-history raw tool messages and untrusted fences before persisting.
+  target.exchanges += exchange.copy(answer = safe, chips = chips, messages = emptyList(), fence = null)
   // Tool messages may contain prompt injections and expired facts. Re-fetch on follow-up.
   target.lastToolRound = emptyList()
+  target.summary = null
   target.lastGroups = request.lastGroups
   target.loadedGroups.clear(); target.loadedGroups.addAll(request.loadedGroups)
   target.provider = request.provider; target.lastActivityMillis = request.lastActivityMillis

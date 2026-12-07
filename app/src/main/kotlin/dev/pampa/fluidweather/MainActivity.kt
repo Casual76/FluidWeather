@@ -1,11 +1,11 @@
 package dev.pampa.fluidweather
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -17,7 +17,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -28,6 +27,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHost
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHostState
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationTone
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidNotificationHostState
+import dev.antigravity.fluidengine.ui.fluid.fluidFirstFrame
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidNotificationHostState
 import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
 import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
@@ -84,19 +84,29 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      window.isNavigationBarContrastEnforced = false
+      // `enableEdgeToEdge()` lo riaccende a ogni cambio di configurazione (F6B.12 / GalleryActivity).
+      addOnConfigurationChangedListener {
+        window.decorView.post { window.isNavigationBarContrastEnforced = false }
+      }
+    }
+    fluidFirstFrame()
     openRequest.value = requestOf(intent)
     val graph = graph
     setContent {
       val accent by graph.weatherAccent.collectAsState()
-      val engineSettings by graph.engineSettingsStore.settings.collectAsState(initial = null)
+      val initialSettings = remember(graph) { graph.engineSettingsStore.lastKnown() }
+      val engineSettings by graph.engineSettingsStore.settings.collectAsState(initial = initialSettings)
       val onboardingDone by graph.onboardingStore.done.collectAsState(initial = null)
       val remote by graph.remoteConfig.config.collectAsState(initial = EngineConfig.Fallback)
       val settings: EngineSettings? = engineSettings
       val done: Boolean? = onboardingDone
       val gate = remember(remote) { ReleaseGate.of(remote) }
       if (settings == null || done == null) {
-        // Il primo fotogramma, prima che le preferenze rispondano: nero, non un lampo di tema.
-        Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0E)))
+        // Il primo fotogramma lascia visibile il fondo gia' dipinto sulla finestra da
+        // `fluidFirstFrame()`: niente rettangolo nero opaco che lampeggerebbe in tema chiaro.
+        Box(Modifier.fillMaxSize())
       } else if (gate != null) {
         // Il manifest ha detto di fermarsi (fase 18): niente home, solo la frase e l'aggiornamento.
         FluidWeatherTheme(settings = settings, brand = accent) {

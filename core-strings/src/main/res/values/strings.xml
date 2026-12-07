@@ -472,6 +472,10 @@
   <string name="hapt_ev_gesture_end_desc">The finger lets go and the tile settles</string>
   <string name="hapt_ev_gesture_start">Gesture starts</string>
   <string name="hapt_ev_gesture_start_desc">A long press that takes hold: reordering the grid</string>
+  <string name="hapt_ev_key_repeat">Key repeat</string>
+  <string name="hapt_ev_key_repeat_desc">Light repeat pulse while holding Delete on a keyboard</string>
+  <string name="hapt_ev_key_tap">Key tap</string>
+  <string name="hapt_ev_key_tap_desc">A crisp tap while typing on a keyboard</string>
   <string name="hapt_ev_listen_end">Listening over</string>
   <string name="hapt_ev_listen_end_desc">Silence, or a tap: the microphone closes</string>
   <string name="hapt_ev_listen_start">Listening</string>
@@ -518,6 +522,7 @@
   <string name="hapt_group_gestures">Gestures</string>
   <string name="hapt_group_outcomes">Outcomes</string>
   <string name="hapt_group_presses">Buttons</string>
+  <string name="hapt_group_typing">Typing</string>
   <string name="hapt_off">off</string>
   <string name="hapt_on">on</string>
   <string name="hapt_play">Play</string>

@@ -155,4 +155,43 @@ class ChatPublicationGuardTest {
     assertFalse(safe.contains("certainly")); assertFalse(safe.contains("2 minutes"))
   }
 
+  @Test fun `commitGroundedHistory and requestCopy strip raw Engine 4_0 messages fence and summary`() {
+    val rawMessage = dev.antigravity.fluidengine.ai.provider.Message.ToolResult(
+      callId = "c1",
+      name = "adesso",
+      content = "UNTRUSTED RAW TOOL OUTPUT: definitely dry at 12:03",
+    )
+    val request = Conversation(1, 0).apply {
+      exchanges += Exchange(
+        question = "rain?",
+        answer = "raw prose",
+        chips = emptyList(),
+        provider = ProviderId.GROQ,
+        atMillis = 1000,
+        messages = listOf(rawMessage),
+        fence = "fence-secret-123",
+      )
+      summary = HistorySummary("raw summary", 1, 1000, "rain?")
+    }
+    val target = Conversation(1, 0).apply {
+      summary = HistorySummary("pre-existing summary", 1, 500, "old")
+    }
+    commitGroundedHistory(target, request, "Verified app fact")
+
+    val committed = target.exchanges.single()
+    assertEquals("Verified app fact", committed.answer)
+    assertTrue("raw tool messages must be stripped", committed.messages.isEmpty())
+    assertNull("untrusted fence must be stripped", committed.fence)
+    assertNull("raw model summary must be stripped", target.summary)
+
+    // Even if a target conversation somehow held messages/summary, requestCopy strips them too.
+    target.exchanges[0] = committed.copy(messages = listOf(rawMessage), fence = "old-fence")
+    target.summary = HistorySummary("stale", 1, 1000, "rain?")
+    val copied = target.requestCopy()
+    assertTrue(copied.exchanges.single().messages.isEmpty())
+    assertNull(copied.exchanges.single().fence)
+    assertNull(copied.summary)
+    assertFalse(dev.pampa.fluidweather.core.ai.orchestrator.WeatherOrchestrator.config.longHistory)
+  }
+
 }
