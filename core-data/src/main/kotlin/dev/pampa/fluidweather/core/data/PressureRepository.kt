@@ -17,6 +17,10 @@ class PressureRepository(private val dao: PressureDao) {
   suspend fun samplesSince(sinceMillis: Long): List<PressureSample> =
     dao.samplesSince(sinceMillis).map { it.toModel() }
 
+  /** Campioni aggregati ogni 30 minuti (escluso transito ad alta confidenza) per il fit marea S1/S2. */
+  suspend fun halfHourlyStationarySamplesSince(sinceMillis: Long): List<PressureSample> =
+    dao.halfHourlyStationarySamplesSince(sinceMillis).map { it.toModel() }
+
   fun latest(limit: Int): Flow<List<PressureSample>> =
     dao.latest(limit).map { entities -> entities.map { it.toModel() } }
 

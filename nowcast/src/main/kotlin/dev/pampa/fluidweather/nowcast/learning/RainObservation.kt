@@ -20,6 +20,12 @@ data class RainObservation(
   val floors: Map<String, Double> = emptyMap(),
   /** Chi l'ha vista: il quarto d'ora del provider, il radar, o entrambi. */
   val source: String = "",
+  /** Istante assoluto di arrivo pioggia stimato dal moto radar (`AbsoluteRadarEta.arrivalAtMillis`). */
+  val radarArrivalAtMillis: Long? = null,
+  /** Istante assoluto di fine pioggia stimato dal moto radar (`AbsoluteRadarEta.endAtMillis`). */
+  val radarEndAtMillis: Long? = null,
+  /** Velocita' affidabile del campo radar in km/h (null se moto incerto o stazionario). */
+  val radarMotionKmh: Double? = null,
 ) {
 
   fun floorFor(window: String): Double = floors[window] ?: 0.0

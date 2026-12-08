@@ -158,6 +158,8 @@ class WeatherHomeReadFailureTest {
       }
       return updates.value.filter { it.timestampMillis >= sinceMillis }
     }
+    override suspend fun halfHourlyStationarySamplesSince(sinceMillis: Long): List<PressureSampleEntity> =
+      samplesSince(sinceMillis)
     override fun latest(limit: Int): Flow<List<PressureSampleEntity>> = updates.map { it.takeLast(limit) }
     override fun count(): Flow<Long> = updates.map { it.size.toLong() }
     override suspend fun oldestTimestamp() = updates.value.minOfOrNull { it.timestampMillis }

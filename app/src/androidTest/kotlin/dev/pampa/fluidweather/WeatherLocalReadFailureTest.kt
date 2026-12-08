@@ -77,6 +77,8 @@ class WeatherLocalReadFailureTest {
     override suspend fun samplesSince(sinceMillis: Long): List<PressureSampleEntity> {
       failure?.let { throw it }; return rows.filter { it.timestampMillis >= sinceMillis }
     }
+    override suspend fun halfHourlyStationarySamplesSince(sinceMillis: Long): List<PressureSampleEntity> =
+      samplesSince(sinceMillis)
     override suspend fun oldestTimestamp(): Long? { failure?.let { throw it }; return rows.minOfOrNull { it.timestampMillis } }
     override fun latest(limit: Int): Flow<List<PressureSampleEntity>> = flowOf(rows.takeLast(limit))
     override fun count(): Flow<Long> = flowOf(rows.size.toLong())

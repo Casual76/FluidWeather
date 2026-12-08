@@ -5,15 +5,30 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import androidx.core.app.NotificationCompat
+import androidx.work.BackoffPolicy
+import androidx.work.CoroutineWorker
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.Operation
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import dev.pampa.fluidweather.core.model.NotificationChannelKind
+import dev.pampa.fluidweather.strings.labelRes
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /**
- * Quello che i receiver, istanziati dal sistema, devono poter raggiungere: il ciclo e la
+ * Quello che i receiver e i worker, istanziati dal sistema, devono poter raggiungere: il ciclo e la
  * riprogrammazione del riepilogo. L'Application lo implementa, come [dev.pampa.fluidweather.core.sensor.SensorRuntime].
  */
 interface CycleRuntime {
@@ -35,15 +50,17 @@ fun Context.cycleRuntime(): CycleRuntime = applicationContext as CycleRuntime
  */
 object DailySummaryAlarm {
 
+  const val EXTRA_SCHEDULED_AT_MILLIS = "dev.pampa.fluidweather.EXTRA_SCHEDULED_AT_MILLIS"
+
   fun schedule(context: Context, hour: Int, minute: Int, zone: ZoneId = ZoneId.systemDefault()) {
     val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     val trigger = nextTriggerMillis(System.currentTimeMillis(), hour, minute, zone)
-    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pendingIntent(context))
+    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pendingIntent(context, trigger))
   }
 
   fun cancel(context: Context) {
     val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-    alarmManager.cancel(pendingIntent(context))
+    alarmManager.cancel(pendingIntent(context, scheduledAtMillis = null))
   }
 
   /** La prossima occorrenza di hh:mm nel fuso: oggi se deve ancora venire, altrimenti domani. */
@@ -55,27 +72,185 @@ object DailySummaryAlarm {
     return candidate.toInstant().toEpochMilli()
   }
 
-  private fun pendingIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
-    context,
-    1,
-    Intent(context, DailySummaryReceiver::class.java),
-    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-  )
+  private fun pendingIntent(context: Context, scheduledAtMillis: Long?): PendingIntent {
+    val intent = Intent(context, DailySummaryReceiver::class.java).apply {
+      if (scheduledAtMillis != null && scheduledAtMillis > 0L) {
+        putExtra(EXTRA_SCHEDULED_AT_MILLIS, scheduledAtMillis)
+      }
+    }
+    return PendingIntent.getBroadcast(
+      context,
+      1,
+      intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+  }
+}
+
+/**
+ * Worker durevole ed expedited per il riepilogo giornaliero e il riarmo post-boot/cambio ora:
+ * - sposta recovery, rete, mutex e riarmo fuori dal timeout di 10 s di `BroadcastReceiver.goAsync()`;
+ * - usa `setExpedited(RUN_AS_NON_EXPEDITED_WORK_REQUEST)` + [getForegroundInfo] (API 26–30) cosi'
+ *   il riepilogo mattutino non resta bloccato ore in Doze;
+ * - cattura anche eccezioni di `ensureStorageRecovered()` e ritenta con backoff limitato;
+ * - se uno scatto ritarda oltre [MAX_SUMMARY_DELAY_MILLIS] o scavalca la mezzanotte, salta l'invio
+ *   fuori tempo (cosi' non brucia `summaryEpochDay` del giorno nuovo) ma riarma sempre il prossimo allarme;
+ * - garantisce sempre `rescheduleDailySummary()` nel blocco `finally` sotto `NonCancellable`.
+ */
+class DailySummaryWorker(
+  context: Context,
+  params: WorkerParameters,
+) : CoroutineWorker(context, params) {
+
+  override suspend fun getForegroundInfo(): ForegroundInfo {
+    NotificationChannels.ensure(applicationContext)
+    val notification = NotificationCompat.Builder(applicationContext, NotificationChannelKind.DAILY_SUMMARY.id)
+      .setSmallIcon(R.drawable.ic_notification)
+      .setContentTitle(applicationContext.getString(NotificationChannelKind.DAILY_SUMMARY.labelRes()))
+      .setOngoing(true)
+      .setSilent(true)
+      .build()
+    return ForegroundInfo(AlertPolicy.SUMMARY_ID + 1, notification)
+  }
+
+  override suspend fun doWork(): Result {
+    val mode = inputData.getString(KEY_MODE) ?: MODE_RUN
+    val scheduledAtMillis = inputData.getLong(KEY_SCHEDULED_AT_MILLIS, 0L)
+    val runtime = applicationContext as? CycleRuntime ?: return Result.failure()
+    return execute(
+      mode = mode,
+      scheduledAtMillis = scheduledAtMillis,
+      nowMillis = System.currentTimeMillis(),
+      zone = ZoneId.systemDefault(),
+      runAttemptCount = runAttemptCount,
+      ensureRecovered = { runtime.ensureStorageRecovered() },
+      runSummary = { runtime.backgroundCycle.run(CycleTrigger.DAILY_SUMMARY) },
+      reschedule = { runtime.rescheduleDailySummary() },
+    )
+  }
+
+  internal companion object {
+    const val KEY_MODE = "mode"
+    const val KEY_SCHEDULED_AT_MILLIS = "scheduled_at_millis"
+    const val MODE_RUN = "run"
+    const val MODE_RESCHEDULE = "reschedule"
+
+    /** Oltre 4 ore dallo scatto (o se ha scavalcato la mezzanotte) il riepilogo e' stantio: si salta ma si riarma. */
+    const val MAX_SUMMARY_DELAY_MILLIS: Long = 4 * 3_600_000L
+    const val MAX_RETRY_ATTEMPTS: Int = 8
+
+    internal fun isStaleRun(scheduledAtMillis: Long, nowMillis: Long, zone: ZoneId): Boolean {
+      if (scheduledAtMillis <= 0L) return false
+      if (nowMillis - scheduledAtMillis > MAX_SUMMARY_DELAY_MILLIS) return true
+      val scheduledDay = Instant.ofEpochMilli(scheduledAtMillis).atZone(zone).toLocalDate()
+      val currentDay = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+      return currentDay.isAfter(scheduledDay)
+    }
+
+    internal suspend fun execute(
+      mode: String,
+      scheduledAtMillis: Long = 0L,
+      nowMillis: Long = System.currentTimeMillis(),
+      zone: ZoneId = ZoneId.systemDefault(),
+      runAttemptCount: Int = 0,
+      ensureRecovered: suspend () -> Boolean,
+      runSummary: suspend () -> Unit,
+      reschedule: suspend () -> Unit,
+    ): Result {
+      val recovered = try {
+        ensureRecovered()
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (_: Exception) {
+        false
+      }
+      if (!recovered) {
+        return if (runAttemptCount < MAX_RETRY_ATTEMPTS) Result.retry() else Result.failure()
+      }
+      if (mode == MODE_RESCHEDULE) {
+        return try {
+          reschedule()
+          Result.success()
+        } catch (ce: CancellationException) {
+          throw ce
+        } catch (_: Exception) {
+          if (runAttemptCount < MAX_RETRY_ATTEMPTS) Result.retry() else Result.failure()
+        }
+      }
+      var rescheduleFailed = false
+      val stale = isStaleRun(scheduledAtMillis, nowMillis, zone)
+      try {
+        if (!stale) {
+          try {
+            runSummary()
+          } catch (ce: CancellationException) {
+            throw ce
+          } catch (_: Exception) {
+            // Un errore del giro riepilogo non deve mai impedire il riarmo dell'allarme di domani.
+          }
+        }
+      } finally {
+        withContext(NonCancellable) {
+          try {
+            reschedule()
+          } catch (ce: CancellationException) {
+            throw ce
+          } catch (_: Exception) {
+            rescheduleFailed = true
+          }
+        }
+      }
+      return if (rescheduleFailed) {
+        if (runAttemptCount < MAX_RETRY_ATTEMPTS) Result.retry() else Result.failure()
+      } else {
+        Result.success()
+      }
+    }
+  }
+}
+
+object DailySummaryWork {
+  const val UNIQUE_RUN_NAME = "fluidweather-daily-summary-run"
+  const val UNIQUE_RESCHEDULE_NAME = "fluidweather-daily-summary-reschedule"
+
+  fun enqueueRun(context: Context, scheduledAtMillis: Long = 0L): Operation {
+    val input = Data.Builder()
+      .putString(DailySummaryWorker.KEY_MODE, DailySummaryWorker.MODE_RUN)
+      .apply { if (scheduledAtMillis > 0L) putLong(DailySummaryWorker.KEY_SCHEDULED_AT_MILLIS, scheduledAtMillis) }
+      .build()
+    val request = OneTimeWorkRequestBuilder<DailySummaryWorker>()
+      .setInputData(input)
+      .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+      .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+      .build()
+    return WorkManager.getInstance(context.applicationContext)
+      .enqueueUniqueWork(UNIQUE_RUN_NAME, ExistingWorkPolicy.REPLACE, request)
+  }
+
+  fun enqueueReschedule(context: Context): Operation {
+    val request = OneTimeWorkRequestBuilder<DailySummaryWorker>()
+      .setInputData(Data.Builder().putString(DailySummaryWorker.KEY_MODE, DailySummaryWorker.MODE_RESCHEDULE).build())
+      .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+      .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+      .build()
+    return WorkManager.getInstance(context.applicationContext)
+      .enqueueUniqueWork(UNIQUE_RESCHEDULE_NAME, ExistingWorkPolicy.REPLACE, request)
+  }
 }
 
 class DailySummaryReceiver : BroadcastReceiver() {
 
   override fun onReceive(context: Context, intent: Intent) {
+    // Mantiene vivo il broadcast (e il wakelock dell'allarme) fino al commit su disco dell'enqueue
+    // WorkManager, cosi' Doze o la chiusura del processo non perdono mai la catena degli allarmi.
     val pending = goAsync()
-    val runtime = context.cycleRuntime()
-    CoroutineScope(Dispatchers.Default).launch {
-      try {
-        if (!runtime.ensureStorageRecovered()) return@launch
-        runCatching { runtime.backgroundCycle.run(CycleTrigger.DAILY_SUMMARY) }
-        runtime.rescheduleDailySummary()
-      } finally {
-        pending.finish()
-      }
+    val scheduledAt = intent.getLongExtra(DailySummaryAlarm.EXTRA_SCHEDULED_AT_MILLIS, 0L)
+    try {
+      val op = DailySummaryWork.enqueueRun(context, scheduledAtMillis = scheduledAt)
+      op.result.addListener({ pending?.finish() }, Executor { it.run() })
+    } catch (t: Throwable) {
+      pending?.finish()
+      throw t
     }
   }
 }
@@ -86,14 +261,12 @@ class CycleBootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     if (!isRescheduleAction(intent.action)) return
     val pending = goAsync()
-    val runtime = context.cycleRuntime()
-    CoroutineScope(Dispatchers.Default).launch {
-      try {
-        if (!runtime.ensureStorageRecovered()) return@launch
-        runCatching { runtime.rescheduleDailySummary() }
-      } finally {
-        pending.finish()
-      }
+    try {
+      val op = DailySummaryWork.enqueueReschedule(context)
+      op.result.addListener({ pending?.finish() }, Executor { it.run() })
+    } catch (t: Throwable) {
+      pending?.finish()
+      throw t
     }
   }
 

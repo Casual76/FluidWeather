@@ -162,6 +162,12 @@ class CleaningPipeline(
      */
     latitude: Double? = null,
     longitude: Double? = null,
+    /**
+     * Modello di marea stimato dall'archivio multi-giorno (es. ultimi 30 giorni in `NowcastUseCase`):
+     * se fornito, sostituisce il fit sulla sola finestra breve di 24 h (che non raggiunge mai i 5 giorni
+     * richiesti da [TideEstimator]). Null = stima locale sulla serie passata (comportamento storico).
+     */
+    tidalModelOverride: TidalModel? = null,
   ): CleaningResult {
     val aggregation = aggregator.aggregate(samples)
     val screening = screener.screen(aggregation.points)
@@ -196,8 +202,8 @@ class CleaningPipeline(
     } else {
       cleaned.map { if (it.latitude == null || it.longitude == null) it.copy(latitude = latitude, longitude = longitude) else it }
     }
-    val tide: TidalModel =
-      if (tideEstimator != null && located.isNotEmpty()) tideEstimator.estimate(located) else ZeroTide
+    val tide: TidalModel = tidalModelOverride
+      ?: if (tideEstimator != null && located.isNotEmpty()) tideEstimator.estimate(located) else ZeroTide
 
     val filtered = kalman.filter(
       cleaned.map {
@@ -223,6 +229,51 @@ class CleaningPipeline(
       ),
       reductionAltitudeMeters = cleaned.lastOrNull()?.reductionAltitudeMeters ?: fallbackAltitude,
     )
+  }
+
+  /**
+   * Stima la sola marea S1/S2 su una finestra lunga (es. 5..30 giorni) senza far girare il filtro di
+   * Kalman sull'intero mese: restituisce [dev.pampa.fluidweather.nowcast.tide.FittedTide] se la serie
+   * soddisfa copertura e credibilita' di [TideEstimator], altrimenti il fallback climatologico/zero.
+   */
+  fun estimateTide(
+    samples: List<PressureSample>,
+    calibration: DeviceCalibration = DeviceCalibration(),
+    temperatureCelsius: Double? = null,
+    referenceAltitudeMeters: Double? = null,
+    latitude: Double? = null,
+    longitude: Double? = null,
+  ): TidalModel {
+    val estimator = tideEstimator ?: return ZeroTide
+    if (samples.isEmpty()) return ZeroTide
+    val aggregation = aggregator.aggregate(samples)
+    val screening = screener.screen(aggregation.points)
+    val temperature = temperatureCelsius ?: SeaLevel.STANDARD_TEMPERATURE_CELSIUS
+    val fallbackAltitude = referenceAltitudeMeters ?: medianAltitude(screening.accepted)
+    val track = altitudeTrack(screening.accepted, referenceAltitudeMeters, fallbackAltitude)
+    val reduced = screening.accepted.mapIndexed { index, point ->
+      val altitude = track[index]
+      val station = point.pressureHpa - calibration.biasHpa
+      point to CleanPoint(
+        timestampMillis = point.timestampMillis,
+        stationPressureHpa = station,
+        seaLevelPressureHpa = SeaLevel.reduce(station, altitude, temperature),
+        noiseSigmaHpa = measurementSigma(point),
+        altitudeMeters = point.altitudeMeters,
+        reductionAltitudeMeters = altitude,
+        latitude = point.latitude,
+        longitude = point.longitude,
+        levelStep = index > 0 && track[index] != track[index - 1],
+      )
+    }
+    val cleaned = screenJumps(reduced, mutableListOf())
+    if (cleaned.isEmpty()) return ZeroTide
+    val located = if (latitude == null || longitude == null) {
+      cleaned
+    } else {
+      cleaned.map { if (it.latitude == null || it.longitude == null) it.copy(latitude = latitude, longitude = longitude) else it }
+    }
+    return estimator.estimate(located)
   }
 
   /**

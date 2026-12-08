@@ -39,11 +39,29 @@ object RainObservations {
     b == null -> a
     a.rainingNow && b.rainingNow -> {
       val stronger = if ((a.intensityMmPerHour ?: 0.0) >= (b.intensityMmPerHour ?: 0.0)) a else b
-      stronger.copy(source = "${a.source}+${b.source}")
+      stronger.copy(
+        source = "${a.source}+${b.source}",
+        radarArrivalAtMillis = a.radarArrivalAtMillis ?: b.radarArrivalAtMillis,
+        radarEndAtMillis = a.radarEndAtMillis ?: b.radarEndAtMillis,
+        radarMotionKmh = a.radarMotionKmh ?: b.radarMotionKmh,
+      )
     }
-    a.rainingNow -> a
-    b.rainingNow -> b
-    else -> a.copy(source = "${a.source}+${b.source}")
+    a.rainingNow -> a.copy(
+      radarArrivalAtMillis = a.radarArrivalAtMillis ?: b.radarArrivalAtMillis,
+      radarEndAtMillis = a.radarEndAtMillis ?: b.radarEndAtMillis,
+      radarMotionKmh = a.radarMotionKmh ?: b.radarMotionKmh,
+    )
+    b.rainingNow -> b.copy(
+      radarArrivalAtMillis = b.radarArrivalAtMillis ?: a.radarArrivalAtMillis,
+      radarEndAtMillis = b.radarEndAtMillis ?: a.radarEndAtMillis,
+      radarMotionKmh = b.radarMotionKmh ?: a.radarMotionKmh,
+    )
+    else -> a.copy(
+      source = "${a.source}+${b.source}",
+      radarArrivalAtMillis = a.radarArrivalAtMillis ?: b.radarArrivalAtMillis,
+      radarEndAtMillis = a.radarEndAtMillis ?: b.radarEndAtMillis,
+      radarMotionKmh = a.radarMotionKmh ?: b.radarMotionKmh,
+    )
   }
 
   const val SOURCE_MINUTELY = "quarto d'ora"

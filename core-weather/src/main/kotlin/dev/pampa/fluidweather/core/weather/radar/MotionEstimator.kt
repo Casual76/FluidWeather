@@ -25,6 +25,7 @@ data class Motion(
   val dyPxPer10Min: Double,
 ) {
   val stationary: Boolean get() = speedKmh < STATIONARY_KMH
+  val isReliable: Boolean get() = !stationary && agreement && !atSearchEdge && meanPsr >= MotionEstimator.RELIABLE_PSR
 
   companion object {
     const val STATIONARY_KMH = 5.0

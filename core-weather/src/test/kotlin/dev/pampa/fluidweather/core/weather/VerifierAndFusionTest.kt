@@ -198,4 +198,86 @@ class VerifierAndFusionTest {
 
     assertEquals(WeatherKind.RAIN, fused.hours.first().kind)
   }
+
+  @Test
+  fun `la fusione normalizza le cumulate da 3 ore a mm per ora senza mescolarle con quelle da 1 ora`() = runTest {
+    val store = InMemoryVerificationStore()
+    val fusion = ForecastFusion(ProviderScoreboard(store, clock = { now }))
+    val hour = 3_600_000L
+
+    // Open-Meteo (passo 1h PRECEDING): 2.0 mm/h sulle ore +1,+2,+3 e 0.0 mm/h su +4,+5,+6.
+    val omDescriptor = ProviderRegistry.all.first { it.id == ProviderRegistry.OPEN_METEO }
+    val omBundle = ForecastBundle(
+      providerId = omDescriptor.id,
+      fetchedAtMillis = now,
+      latitude = 43.83,
+      longitude = 11.2,
+      hourly = (1..6).map { h ->
+        HourlyPoint(
+          timestampMillis = now + h * hour,
+          precipitationMm = if (h <= 3) 2.0 else 0.0,
+        )
+      },
+      hourlyPrecipitation = dev.pampa.fluidweather.core.model.PrecipitationAccumulation(
+        durationMillis = hour,
+        anchor = dev.pampa.fluidweather.core.model.AccumulationAnchor.PRECEDING,
+      ),
+    )
+
+    // OpenWeatherMap (passo 3h PRECEDING): 6.0 mm su (0..+3h] (= 2.0 mm/h!) e 0.0 mm su (+3..+6h].
+    val owmDescriptor = ProviderRegistry.all.first { it.id == ProviderRegistry.OPENWEATHERMAP }
+    val owmBundle = ForecastBundle(
+      providerId = owmDescriptor.id,
+      fetchedAtMillis = now,
+      latitude = 43.83,
+      longitude = 11.2,
+      hourly = listOf(
+        HourlyPoint(timestampMillis = now + 3 * hour, precipitationMm = 6.0),
+        HourlyPoint(timestampMillis = now + 6 * hour, precipitationMm = 0.0),
+      ),
+      hourlyPrecipitation = dev.pampa.fluidweather.core.model.PrecipitationAccumulation(
+        durationMillis = 3 * hour,
+        anchor = dev.pampa.fluidweather.core.model.AccumulationAnchor.PRECEDING,
+      ),
+    )
+
+    val fused = fusion.fuse(
+      fetches = listOf(
+        ProviderFetch(omDescriptor, omBundle, null),
+        ProviderFetch(owmDescriptor, owmBundle, null),
+      ),
+      latitude = 43.83,
+      longitude = 11.2,
+      nowMillis = now,
+    )
+
+    // Su +1h, +2h, +3h: entrambi valgono 2.0 mm/h -> la media pesata DEVE essere esattamente 2.0 mm/h (mai 4.0!).
+    for (h in 1..3) {
+      val fusedMm = fused.hours.first { it.timestampMillis == now + h * hour }
+        .values.getValue(FusionVariables.PRECIPITATION).value
+      assertEquals("Ora +${h}h deve fondere 2.0 mm/h con 6.0mm/3h=2.0 mm/h", 2.0, fusedMm, 1e-9)
+    }
+    // Su +4h (dentro (+3h..+6h]): deve prendere il secchio +6h (0.0 mm/h), NON sbordare dal +3h!
+    val hour4Mm = fused.hours.first { it.timestampMillis == now + 4 * hour }
+      .values.getValue(FusionVariables.PRECIPITATION).value
+    assertEquals("Ora +4h appartiene all'intervallo PRECEDING (+3..+6h] da 0.0 mm/h", 0.0, hour4Mm, 1e-9)
+
+    // Un'ora +7h fuori dall'ultimo secchio 3h di OWM non deve mai trascinare il valore del secchio +6h.
+    val omWith7 = omBundle.copy(
+      hourly = omBundle.hourly + HourlyPoint(timestampMillis = now + 7 * hour, precipitationMm = 4.0),
+    )
+    val fused7 = fusion.fuse(
+      fetches = listOf(
+        ProviderFetch(omDescriptor, omWith7, null),
+        ProviderFetch(owmDescriptor, owmBundle, null),
+      ),
+      latitude = 43.83,
+      longitude = 11.2,
+      nowMillis = now,
+    )
+    val hour7 = fused7.hours.first { it.timestampMillis == now + 7 * hour }
+      .values.getValue(FusionVariables.PRECIPITATION)
+    assertEquals("Ora +7h fuori dal secchio 3h di OWM deve avere il solo contributo Open-Meteo", 1, hour7.contributions.size)
+    assertEquals(4.0, hour7.value, 1e-9)
+  }
 }

@@ -47,8 +47,7 @@ data class RadarReading(
     nowMillis - frameTimeMillis in -RadarSafety.FUTURE_TOLERANCE_MILLIS..RadarSafety.MAX_FRAME_AGE_MILLIS
 
   fun absoluteEta(nowMillis: Long): AbsoluteRadarEta? {
-    val reliableMotion = motion?.let { !it.stationary && it.agreement && !it.atSearchEdge && it.meanPsr >= 3.0 } == true
-    if (!isUsableAt(nowMillis) || !reliableMotion || !confidence.isFinite() || confidence < RadarObservations.MIN_CONFIDENCE) return null
+    if (!isUsableAt(nowMillis) || motion?.isReliable != true || !confidence.isFinite() || confidence < RadarObservations.MIN_CONFIDENCE) return null
     return eta?.let { RadarSafety.absoluteEta(frameTimeMillis, it, nowMillis) }
   }
 

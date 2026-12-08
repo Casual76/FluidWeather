@@ -85,4 +85,31 @@ class TideEstimatorTest {
     val nowhere = tenDays().map { it.copy(latitude = null, longitude = null) }
     assertEquals(TideSource.NONE, estimator.estimate(nowhere).source)
   }
+
+  @Test
+  fun `CleaningPipeline stima la marea S1 S2 su archivio multi-giorno e la applica alla finestra di 24 ore`() {
+    val pipeline = dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline()
+    val tenDaySamples = tenDays().map {
+      dev.pampa.fluidweather.core.model.PressureSample(
+        timestampMillis = it.timestampMillis,
+        pressureHpa = it.seaLevelPressureHpa,
+        source = dev.pampa.fluidweather.core.model.SampleSource.PERIODIC,
+        altitudeMeters = 0.0,
+        latitude = it.latitude,
+        longitude = it.longitude,
+      )
+    }
+    val last24h = tenDaySamples.takeLast(24 * 4)
+
+    // Senza override la finestra di 24 ore non raggiunge 5 giorni e ripiega sul prior climatologico.
+    val withoutOverride = pipeline.process(last24h, latitude = 43.8, longitude = 11.2)
+    assertEquals(TideSource.CLIMATOLOGICAL, withoutOverride.tide.source)
+
+    // Con estimateTide() sull'archivio multi-giorno + tidalModelOverride, la finestra di 24 ore
+    // usa davvero la marea FITTED locale S1/S2!
+    val fitted = pipeline.estimateTide(tenDaySamples, latitude = 43.8, longitude = 11.2)
+    assertEquals(TideSource.FITTED, fitted.source)
+    val withOverride = pipeline.process(last24h, latitude = 43.8, longitude = 11.2, tidalModelOverride = fitted)
+    assertEquals(TideSource.FITTED, withOverride.tide.source)
+  }
 }

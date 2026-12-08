@@ -13,14 +13,14 @@ class ModelVersionsTest {
   fun `l'etichetta corrente mette insieme modello, verita' e classifica`() {
     assertEquals(TrainedNowcastV3.VERSION, ModelVersions.CURRENT_MODEL)
     assertEquals(TruthPanel.VERSION, ModelVersions.TRUTH)
-    assertEquals("${TrainedNowcastV3.VERSION}+panel-1+board-2", ModelVersions.TAG)
+    assertEquals("${TrainedNowcastV3.VERSION}+panel-1+board-3", ModelVersions.TAG)
     assertEquals(ModelVersions.TAG, ModelVersions.tag())
   }
 
   @Test
   fun `un'etichetta si scompone e si ricompone`() {
     val parsed = ModelVersions.parse(ModelVersions.TAG)!!
-    assertEquals(VersionTag(TrainedNowcastV3.VERSION, "panel-1", "board-2"), parsed)
+    assertEquals(VersionTag(TrainedNowcastV3.VERSION, "panel-1", "board-3"), parsed)
     assertEquals(ModelVersions.TAG, parsed.toString())
     assertNull(ModelVersions.parse("v2-2026-09-10+panel-1"))
     assertNull(ModelVersions.parse("v2++board-2"))

@@ -37,10 +37,16 @@ object ModelVersions {
    */
   const val V3_MODEL: String = TrainedNowcastV3.VERSION
 
-  /** L'etichetta con cui il banco registra (e il gate giudica) il v3. */
-  const val V3_TAG: String = "$V3_MODEL+${TruthPanel.VERSION}+board-2"
   const val TRUTH: String = TruthPanel.VERSION
-  const val BOARD_RULES: String = "board-2"
+
+  /**
+   * Regole classifica: "board-3" separa i verdetti del vero motore v3 (42 feature, Ondata 0)
+   * dalle vecchie righe v2 registrate per errore sotto `board-2` prima del riallineamento.
+   */
+  const val BOARD_RULES: String = "board-3"
+
+  /** L'etichetta con cui il banco registra (e il gate giudica) il v3. */
+  const val V3_TAG: String = "$V3_MODEL+$TRUTH+$BOARD_RULES"
 
   /** Il separatore dell'etichetta: non compare nelle versioni, ne' rompe un CSV. */
   const val SEPARATOR: String = "+"

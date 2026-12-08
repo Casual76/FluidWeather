@@ -1226,4 +1226,224 @@ class RemoteWipeAndCycleRaceTest {
     assertEquals(listOf<String?>("Torino"), emittedObsPlaces.last())
     db.syncToDiskStrict()
   }
+
+  @Test
+  fun backgroundCycleDoesNotPolluteNotificationLedgerWhenDeliveryReturnsFalse() = runBlocking {
+    val now = 1_781_517_600_000L // 2026-06-15 12:00 Europe/Rome
+    val app = ApplicationProvider.getApplicationContext<Context>()
+    val guard = DataWipeGuard()
+    val snapshotStore = WeatherSnapshotStore(File(tempDir, "snapshots-o0"), wipeGuard = guard)
+    val savedLocations = SavedLocationsRepository(db.savedLocationsDao(), wipeGuard = guard)
+    savedLocations.save(Place(3176959L, "Firenze", "Toscana", 43.7731, 11.2556))
+    val lastFixStore = LastFixStore(app)
+    val latestActivityStore = LatestActivityStore(app)
+    val ledgerStore = NotificationLedgerStore(app)
+    ledgerStore.update { NotificationLedger() }
+    val notificationSettings = NotificationSettingsStore(app)
+    notificationSettings.replace(
+      dev.pampa.fluidweather.core.model.NotificationSettings(
+        nowcastAlert = false,
+        precipitation = true,
+        officialAlerts = false,
+        dailySummary = false,
+      ),
+    )
+
+    val descriptor = ProviderRegistry.all.first { it.id == ProviderRegistry.OPEN_METEO }
+    val hours = listOf(
+      dev.pampa.fluidweather.core.model.FusedHour(
+        timestampMillis = now,
+        values = mapOf(
+          dev.pampa.fluidweather.core.model.FusionVariables.PRECIP_PROBABILITY to
+            dev.pampa.fluidweather.core.model.FusedValue(5.0, emptyList()),
+          dev.pampa.fluidweather.core.model.FusionVariables.PRECIPITATION to
+            dev.pampa.fluidweather.core.model.FusedValue(0.0, emptyList()),
+        ),
+        kind = dev.pampa.fluidweather.core.model.WeatherKind.CLEAR,
+      ),
+      dev.pampa.fluidweather.core.model.FusedHour(
+        timestampMillis = now + 3_600_000L,
+        values = mapOf(
+          dev.pampa.fluidweather.core.model.FusionVariables.PRECIP_PROBABILITY to
+            dev.pampa.fluidweather.core.model.FusedValue(85.0, emptyList()),
+          dev.pampa.fluidweather.core.model.FusionVariables.PRECIPITATION to
+            dev.pampa.fluidweather.core.model.FusedValue(2.5, emptyList()),
+        ),
+        kind = dev.pampa.fluidweather.core.model.WeatherKind.RAIN,
+      ),
+    )
+    val roundSource = object : RoundSource {
+      override suspend fun refresh(latitude: Double, longitude: Double, registerPredictions: Boolean): WeatherRound {
+        val bundle = ForecastBundle(descriptor.id, now, latitude, longitude, emptyList())
+        return WeatherRound(
+          fetches = listOf(ProviderFetch(descriptor, bundle, null)),
+          fused = FusedForecast(hours, mapOf(descriptor.id to 1.0)),
+        )
+      }
+    }
+    val refresher = WeatherSnapshotRefresher(roundSource, snapshotStore, clock = { now }, wipeGuard = guard)
+    val nowcastUseCase = NowcastUseCase(
+      pressureRepository = PressureRepository(db.pressureDao()),
+      cleaningPipeline = CleaningPipeline(),
+      calibrationStore = CalibrationStore(app),
+      learningRepository = LearningRepository(db.learningDao()),
+      learningStore = LearningStore(app),
+      nowcastHistory = NowcastHistoryStore(db.nowcastHistoryDao()),
+      baselineStore = BarometerBaselineStore(app),
+      engine = NowcastEngine.v3(analogPolicy = AnalogPolicy.OFF),
+      sensorAvailable = { false },
+      wipeGuard = guard,
+    )
+    val providerHttp = ProviderHttp(EngineHttp(), UrlCache(File(tempDir, "cache-o0")), wipeGuard = guard)
+    val visibility = AppVisibility()
+    val cycle = BackgroundCycle(
+      locationProvider = LocationProvider(app, lastFixStore, wipeGuard = guard),
+      savedLocations = savedLocations,
+      refresher = refresher,
+      pressureRepository = PressureRepository(db.pressureDao()),
+      cleaningPipeline = CleaningPipeline(),
+      calibrationStore = CalibrationStore(app),
+      learningRepository = LearningRepository(db.learningDao()),
+      samplingSettings = SamplingSettingsStore(app),
+      notificationSettings = notificationSettings,
+      ledgerStore = ledgerStore,
+      nowcastHistory = NowcastHistoryStore(db.nowcastHistoryDao()),
+      verificationStore = RoomVerificationStore(db.verificationDao()),
+      nowcastUseCase = nowcastUseCase,
+      lastFixStore = lastFixStore,
+      latestActivityStore = latestActivityStore,
+      rainEventStore = RoomRainEventStore(db.rainEventDao()),
+      officialAlerts = OfficialAlertsClient(providerHttp),
+      placeContext = PlaceContextResolver(app),
+      notifier = SystemNotifier(app),
+      inAppAlerts = InAppAlertBus(),
+      appVisibility = visibility,
+      texts = ResourceNotificationTexts(app) { UnitFormatter(app.resources, UnitPreferences.forCountry("IT")) },
+      clock = { now },
+      networkLikelyAvailable = { true },
+      wipeGuard = guard,
+    )
+
+    // 1. In background senza permesso POST_NOTIFICATIONS (SDK 34): SystemNotifier.post() torna false ->
+    //    `delivered` e' vuota e `precipitationOnsetMillis` nel ledger NON viene sporcato!
+    val firstOutcome = cycle.run(CycleTrigger.MANUAL)
+    assertTrue("Senza permesso notifiche nessuna notifica deve risultare consegnata", firstOutcome.delivered.isEmpty())
+    assertNull(
+      "Il ledger non deve MAI registrare precipitationOnsetMillis quando post() ha restituito false!",
+      ledgerStore.current().precipitationOnsetMillis,
+    )
+
+    // 2. Quando la consegna riesce (app in foreground -> in-app banner consegnato), l'avviso parte
+    //    davvero e solo allora il ledger registra `precipitationOnsetMillis`!
+    visibility.set(true)
+    val secondOutcome = cycle.run(CycleTrigger.MANUAL)
+    assertEquals(1, secondOutcome.delivered.size)
+    assertEquals(now + 3_600_000L, ledgerStore.current().precipitationOnsetMillis)
+  }
+
+  @Test
+  fun fittedTideUsesHalfHourlySqlAggregationRespectsTravelAndBacksOffOnFailure() = runBlocking {
+    val now = 1_781_517_600_000L // 2026-06-15 12:00 UTC
+    val app = ApplicationProvider.getApplicationContext<Context>()
+    val guard = DataWipeGuard()
+    val pressureRepo = PressureRepository(db.pressureDao())
+    val baselineStore = BarometerBaselineStore(app)
+    baselineStore.clear()
+
+    // 7 giorni di campioni a Firenze (43.77, 11.25) con marea S1/S2 pulita + letture IN_VEHICLE
+    // corrotte da scartare direttamente nella query SQL semi-oraria.
+    val homeLat = 43.7731
+    val homeLon = 11.2556
+    val start = now - 7L * 24 * 3_600_000L
+    val samples = buildList {
+      var t = start
+      while (t <= now) {
+        val solar = (((t / 3_600_000.0) + homeLon / 15.0) % 24.0 + 24.0) % 24.0
+        val omega = 2.0 * kotlin.math.PI / 24.0
+        val tide = 0.4 * kotlin.math.cos(omega * solar) + 0.6 * kotlin.math.cos(2.0 * omega * solar)
+        val burst = "b-$t"
+        // 3 letture a raffica nello stesso slot -> la query SQL le comprime in 1 riga semi-oraria!
+        repeat(3) { i ->
+          add(
+            dev.pampa.fluidweather.core.model.PressureSample(
+              timestampMillis = t + i * 1_000L,
+              pressureHpa = 1013.25 + tide,
+              source = dev.pampa.fluidweather.core.model.SampleSource.PERIODIC,
+              burstId = burst,
+              altitudeMeters = 0.0,
+              latitude = homeLat,
+              longitude = homeLon,
+              activity = dev.pampa.fluidweather.core.model.ActivityKind.STILL,
+              activityConfidence = 90,
+            ),
+          )
+        }
+        // Lettura in veicolo ad alta confidenza con pressione assurda -> DEVE essere esclusa in SQL!
+        add(
+          dev.pampa.fluidweather.core.model.PressureSample(
+            timestampMillis = t + 5_000L,
+            pressureHpa = 950.0,
+            source = dev.pampa.fluidweather.core.model.SampleSource.PERIODIC,
+            burstId = "veh-$t",
+            altitudeMeters = 0.0,
+            latitude = homeLat,
+            longitude = homeLon,
+            activity = dev.pampa.fluidweather.core.model.ActivityKind.IN_VEHICLE,
+            activityConfidence = 85,
+          ),
+        )
+        t += 30 * 60_000L
+      }
+    }
+    pressureRepo.record(samples)
+
+    val compacted = pressureRepo.halfHourlyStationarySamplesSince(start)
+    assertTrue("La query SQL semi-oraria deve comprimere le raffiche (<= 340 righe)", compacted.size in 330..340)
+    assertTrue("Nessuna lettura IN_VEHICLE (950 hPa) deve entrare nella serie semi-oraria", compacted.all { it.pressureHpa > 1005.0 })
+
+    val useCase = NowcastUseCase(
+      pressureRepository = pressureRepo,
+      cleaningPipeline = CleaningPipeline(),
+      calibrationStore = CalibrationStore(app),
+      learningRepository = LearningRepository(db.learningDao()),
+      learningStore = LearningStore(app),
+      nowcastHistory = NowcastHistoryStore(db.nowcastHistoryDao()),
+      baselineStore = baselineStore,
+      engine = NowcastEngine.v3(analogPolicy = AnalogPolicy.OFF),
+      sensorAvailable = { true },
+      wipeGuard = guard,
+    )
+
+    val homeSnapshot = WeatherSnapshot(
+      placeKey = WeatherSnapshot.GPS_KEY,
+      latitude = homeLat,
+      longitude = homeLon,
+      fetchedAtMillis = now,
+      fetches = emptyList(),
+      fused = FusedForecast(emptyList(), emptyMap()),
+      context = null,
+    )
+    // 1. A casa: attiva FittedTide e lo persiste; anche `clean()` riusa lo stesso segnale pulito!
+    val atHome = useCase.evaluate(homeSnapshot, now)
+    assertEquals(dev.pampa.fluidweather.nowcast.tide.TideSource.FITTED, atHome.cleaning?.tide?.source)
+    val cleanedSame = useCase.clean(now - NowcastUseCase.HISTORY_WINDOW_MILLIS)
+    assertEquals(dev.pampa.fluidweather.nowcast.tide.TideSource.FITTED, cleanedSame?.tide?.source)
+    val savedHomeBaseline = baselineStore.current()
+    assertEquals(now, savedHomeBaseline.tideUpdatedAtMillis)
+    assertEquals(now, savedHomeBaseline.tideAttemptedAtMillis)
+
+    // 2. In viaggio a 15° piu' a est (> 1° da casa) dopo 7 ore: NON applica il fit di casa,
+    //    ripiega su CLIMATOLOGICAL locale, NON sovrascrive il fit di casa e registra backoff!
+    val later = now + 7 * 3_600_000L
+    val travelSnapshot = homeSnapshot.copy(latitude = 40.0, longitude = homeLon + 15.0, fetchedAtMillis = later)
+    val onTrip = useCase.evaluate(travelSnapshot, later)
+    assertEquals(
+      "In viaggio > 1° da casa deve usare CLIMATOLOGICAL alla longitudine corrente, mai il fit di casa!",
+      dev.pampa.fluidweather.nowcast.tide.TideSource.CLIMATOLOGICAL,
+      onTrip.cleaning?.tide?.source,
+    )
+    val afterTripBaseline = baselineStore.current()
+    assertEquals("Il backoff deve avanzare anche su fit respinto per viaggio", later, afterTripBaseline.tideAttemptedAtMillis)
+    assertEquals("Il fit salvato di casa non deve essere sovrascritto dal viaggio", now, afterTripBaseline.tideUpdatedAtMillis)
+  }
 }

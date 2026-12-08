@@ -31,6 +31,8 @@ import dev.pampa.fluidweather.nowcast.learning.NowcastExplanation
 import dev.pampa.fluidweather.nowcast.learning.PlattRefitPolicy
 import dev.pampa.fluidweather.nowcast.learning.RainObservation
 import dev.pampa.fluidweather.nowcast.cleaning.SeaLevel
+import dev.pampa.fluidweather.nowcast.tide.FittedTide
+import dev.pampa.fluidweather.nowcast.tide.TidalModel
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.ModelVersions
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
@@ -122,6 +124,9 @@ class NowcastUseCase(
   private val wipeGuard: DataWipeGuard? = null,
 ) {
 
+  /** Etichetta modello effettiva di questa istanza (es. v3 in produzione, v2 nei test che istanziano v2). */
+  val engineModelTag: String get() = ModelVersions.tag(model = engine.modelVersion)
+
   /**
    * Lo stato dell'apprendimento in cache, condiviso.
    *
@@ -166,6 +171,25 @@ class NowcastUseCase(
     val samples = localRead(failOnLocalReadError) { pressureRepository.samplesSince(nowMillis - HISTORY_WINDOW_MILLIS) }.orEmpty()
     val calibration = localRead(failOnLocalReadError) { calibrationStore.current() }
     val deviceCalibration = calibration?.toDeviceCalibration() ?: DeviceCalibration()
+    val refAltitude = baseline?.referenceAltitudeMeters ?: calibration?.altitudeMeters
+    val cleanLat = snapshot?.latitude ?: baseline?.latitude
+    val cleanLon = snapshot?.longitude ?: baseline?.longitude
+    val fittedTide = try {
+      fittedTideModel(
+        baseline = baseline,
+        calibration = deviceCalibration,
+        temperatureCelsius = temperature,
+        referenceAltitudeMeters = refAltitude,
+        latitude = cleanLat,
+        longitude = cleanLon,
+        nowMillis = nowMillis,
+        epoch = epoch,
+      )
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      null
+    }
     val cleaning = localRead(failOnLocalReadError) {
       cleaningPipeline.process(
         samples,
@@ -173,9 +197,10 @@ class NowcastUseCase(
         temperatureCelsius = temperature,
         // La quota di casa, la stessa a ogni giro. Passarla e' cio' che impedisce alla curva di
         // traslare quando la finestra scorre, e al ballonzolamento del GPS di entrare nel segnale.
-        referenceAltitudeMeters = baseline?.referenceAltitudeMeters ?: calibration?.altitudeMeters,
-        latitude = snapshot?.latitude ?: baseline?.latitude,
-        longitude = snapshot?.longitude ?: baseline?.longitude,
+        referenceAltitudeMeters = refAltitude,
+        latitude = cleanLat,
+        longitude = cleanLon,
+        tidalModelOverride = fittedTide,
       )
     }
 
@@ -328,6 +353,9 @@ class NowcastUseCase(
         referenceAltitudeMeters = baseline?.referenceAltitudeMeters ?: calibration?.altitudeMeters,
         latitude = baseline?.latitude,
         longitude = baseline?.longitude,
+        // Usa la stessa marea salvata di `evaluate()` (sola lettura, zero query extra):
+        // garantisce un solo segnale pulito fra Home, Pressione, Diagnostica e sorveglianza.
+        tidalModelOverride = cachedFittedTide(baseline, baseline?.longitude),
       )
     }
   }
@@ -464,6 +492,79 @@ class NowcastUseCase(
   }
 
   /**
+   * Marea barometrica S1/S2 stimata sull'archivio multi-giorno compatto (punti semi-orari via SQL,
+   * <= 1.440 righe su 30 giorni):
+   * - ritenta al piu' una volta ogni 6 ore anche dopo un fit fallito o in viaggio (`tideAttemptedAtMillis`);
+   * - confronta la longitudine con wraparound ±180° (`longitudeDeltaDeg`) e non applica mai il fit
+   *   di casa quando l'utente e' a piu' di 1° di longitudine (lascia il prior climatologico locale).
+   */
+  private suspend fun fittedTideModel(
+    baseline: BarometerBaseline?,
+    calibration: DeviceCalibration,
+    temperatureCelsius: Double?,
+    referenceAltitudeMeters: Double?,
+    latitude: Double?,
+    longitude: Double?,
+    nowMillis: Long,
+    epoch: WeatherWipeEpoch?,
+  ): TidalModel? {
+    val cached = cachedFittedTide(baseline, longitude)
+    val lastAttempt = baseline?.let { maxOf(it.tideAttemptedAtMillis, it.tideUpdatedAtMillis) } ?: 0L
+    if (lastAttempt > 0L && nowMillis - lastAttempt in 0L until NORMAL_REFRESH_MILLIS) {
+      return cached
+    }
+
+    val oldest = pressureRepository.oldestSampleMillis() ?: return cached
+    val days = (nowMillis - oldest) / 86_400_000.0
+    if (days < TIDE_MIN_FIT_DAYS) return cached
+
+    val windowStart = nowMillis - BarometerBaselineStore.NORMAL_WINDOW_DAYS * 86_400_000L
+    val multiDaySamples = pressureRepository.halfHourlyStationarySamplesSince(windowStart)
+    if (multiDaySamples.isEmpty()) {
+      writeGuarded(epoch) { baselineStore.saveTideAttempt(nowMillis) }
+      return cached
+    }
+    val estimated = cleaningPipeline.estimateTide(
+      samples = multiDaySamples,
+      calibration = calibration,
+      temperatureCelsius = temperatureCelsius,
+      referenceAltitudeMeters = referenceAltitudeMeters,
+      latitude = latitude,
+      longitude = longitude,
+    )
+    val fitted = (estimated as? FittedTide)?.takeIf { candidate ->
+      longitude == null || longitudeDeltaDeg(longitude, candidate.longitude) <= TIDE_MAX_LONGITUDE_DRIFT_DEG
+    }
+    if (fitted == null) {
+      // Registra il tentativo senza sovrascrivere un eventuale fit valido di casa (es. durante un viaggio).
+      writeGuarded(epoch) { baselineStore.saveTideAttempt(nowMillis) }
+      return cached
+    }
+    writeGuarded(epoch) {
+      baselineStore.saveFittedTide(
+        longitude = fitted.longitude,
+        a1 = fitted.a1,
+        b1 = fitted.b1,
+        a2 = fitted.a2,
+        b2 = fitted.b2,
+        nowMillis = nowMillis,
+      )
+    }
+    return fitted
+  }
+
+  private fun cachedFittedTide(baseline: BarometerBaseline?, longitude: Double?): FittedTide? {
+    val b = baseline ?: return null
+    val tLon = b.tideLongitude ?: return null
+    val a1 = b.tideA1 ?: return null
+    val b1 = b.tideB1 ?: return null
+    val a2 = b.tideA2 ?: return null
+    val b2 = b.tideB2 ?: return null
+    if (longitude != null && longitudeDeltaDeg(longitude, tLon) > TIDE_MAX_LONGITUDE_DRIFT_DEG) return null
+    return FittedTide(tLon, a1, b1, a2, b2)
+  }
+
+  /**
    * La quota osservata torna nella memoria lenta: la mediana delle quote tenute in questa
    * finestra. Senza, la quota di riferimento resterebbe per sempre quella della taratura, e chi
    * trasloca ridurrebbe per sempre alla quota della casa vecchia.
@@ -490,14 +591,15 @@ class NowcastUseCase(
       fresh(nowMillis)?.let { return@withLock it }
       val state = try {
         val maps = learningStore.snapshot()
-        val records = if (maps.version == PlattRefitPolicy.VERSION) maps.records else emptyList()
+        val expectedPlattVersion = "${engineModelTag}#${PlattRefitPolicy.RULES_VERSION}"
+        val records = if (maps.version == expectedPlattVersion) maps.records else emptyList()
         val withAnalogs = engine.analogPolicy.enabled
         val since = nowMillis - LearningRepository.KEEP_MILLIS
         LearningStateBuilder.buildForVariants(
           maps = records,
           issues = if (withAnalogs) learningRepository.issuesSince(since) else emptyList(),
           outcomes = if (withAnalogs) learningRepository.outcomesSince(since) else emptyList(),
-          modelVersion = ModelVersions.TAG,
+          modelVersion = engineModelTag,
           includeCases = withAnalogs,
         )
       } catch (cancelled: CancellationException) {
@@ -530,6 +632,19 @@ class NowcastUseCase(
 
     /** Sotto una decina di fix la mediana delle quote non e' una mediana, e' un caso. */
     const val MIN_ALTITUDES_TO_LEARN: Int = 10
+
+    /** Copertura minima (giorni) per tentare il fit armonico locale S1/S2 (coerente con `TideEstimator`). */
+    const val TIDE_MIN_FIT_DAYS: Double = 5.0
+
+    /** Oltre 1 grado di longitudine (~75-111 km) il tempo solare cambia: invalida la marea salvata. */
+    const val TIDE_MAX_LONGITUDE_DRIFT_DEG: Double = 1.0
+
+    /** Distanza angolare minima tra due longitudini in gradi (gestisce il passaggio a ±180°). */
+    internal fun longitudeDeltaDeg(a: Double, b: Double): Double {
+      if (!a.isFinite() || !b.isFinite()) return Double.POSITIVE_INFINITY
+      val wrapped = ((a - b + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
+      return abs(wrapped)
+    }
 
     /**
      * L'ombra "solo barometro": lo stesso segnale pulito, la stessa normale e lo stesso stato

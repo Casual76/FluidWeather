@@ -25,12 +25,73 @@ data class AlertInputs(
   val rainingNow: Boolean = false,
 )
 
+/** Mutazione pura e confrontabile per valore su [NotificationLedger], applicata solo a consegna riuscita. */
+sealed interface LedgerMutation {
+  fun apply(ledger: NotificationLedger): NotificationLedger
+
+  data object None : LedgerMutation {
+    override fun apply(ledger: NotificationLedger): NotificationLedger = ledger
+  }
+
+  data class PrecipitationOnset(
+    val atMillis: Long,
+    val clearNowcastActive: Boolean = false,
+  ) : LedgerMutation {
+    override fun apply(ledger: NotificationLedger): NotificationLedger = ledger.copy(
+      precipitationOnsetMillis = atMillis,
+      nowcastAlertActive = if (clearNowcastActive) false else ledger.nowcastAlertActive,
+    )
+  }
+
+  data class PrecipitationEnd(val atMillis: Long) : LedgerMutation {
+    override fun apply(ledger: NotificationLedger): NotificationLedger =
+      ledger.copy(precipitationEndMillis = atMillis)
+  }
+
+  data class NowcastAlert(
+    val atMillis: Long,
+    val probability: Double,
+  ) : LedgerMutation {
+    override fun apply(ledger: NotificationLedger): NotificationLedger = ledger.copy(
+      nowcastAlertAtMillis = atMillis,
+      nowcastAlertProbability = probability,
+      nowcastAlertActive = true,
+    )
+  }
+
+  data class OfficialAlertSent(val id: String) : LedgerMutation {
+    override fun apply(ledger: NotificationLedger): NotificationLedger = ledger.copy(
+      officialAlertIds = (ledger.officialAlertIds + id)
+        .takeLast(NotificationLedger.MAX_OFFICIAL_IDS),
+    )
+  }
+}
+
+/**
+ * Una notifica pianificata insieme alla mutazione di [NotificationLedger] da applicare su consegna
+ * riuscita, all'eventuale ritiro dell'allerta barometro condizionato alla consegna e a un eventuale
+ * ripiego da consegnare solo se la notifica primaria viene rifiutata (es. canale Precipitazioni spento).
+ */
+data class PlannedNotification(
+  val notification: AppNotification,
+  val mutation: LedgerMutation = LedgerMutation.None,
+  val cancelNowcastOnDeliver: Boolean = false,
+  val fallbackOnUndelivered: PlannedNotification? = null,
+) {
+  fun applyToLedger(ledger: NotificationLedger): NotificationLedger = mutation.apply(ledger)
+}
+
 /** Cosa consegnare, cosa ritirare, e la memoria aggiornata da scrivere. */
 data class AlertDecision(
   val notifications: List<AppNotification>,
-  /** L'allerta del barometro e' rientrata: la notifica in tendina va tolta. */
+  /** L'allerta del barometro e' rientrata incondizionatamente: la notifica in tendina va tolta. */
   val cancelNowcastAlert: Boolean,
+  /** Proiezione del ledger se tutte le [notifications] vengono consegnate con successo. */
   val ledger: NotificationLedger,
+  /** Ledger dopo i soli rientri/cancellazioni incondizionate (prima della consegna delle notifiche). */
+  val baseLedger: NotificationLedger = ledger,
+  /** Notifiche pianificate con aggiornamento ledger condizionato a `deliver() == true`. */
+  val planned: List<PlannedNotification> = notifications.map { PlannedNotification(it) },
 )
 
 /**
@@ -44,8 +105,8 @@ data class AlertDecision(
  *    sono passate [NOWCAST_REPEAT_MILLIS] o se la probabilita' e' salita di [NOWCAST_ESCALATION];
  *    quando il livello rientra, la notifica si ritira. E tace del tutto in due casi: quando sta
  *    gia' piovendo — annunciare pioggia a chi la sta prendendo e' rumore, non un servizio — e
- *    quando la notifica di inizio precipitazione ha gia' detto la stessa cosa per lo stesso
- *    periodo, con in piu' l'ora esatta che il barometro non sa;
+ *    quando la notifica di inizio precipitazione ha gia' detto (o sta annunciando in questo stesso
+ *    giro!) la stessa cosa per lo stesso periodo, con in piu' l'ora esatta che il barometro non sa;
  *  - inizio/fine precipitazione: un evento si annuncia una volta; un altro evento e' tale se
  *    dista piu' di [EVENT_DISTINCT_MILLIS] da quello gia' annunciato;
  *  - allerte ufficiali: ogni identificativo una volta sola, al massimo [MAX_OFFICIAL_PER_ROUND]
@@ -66,78 +127,37 @@ object AlertPolicy {
   const val OFFICIAL_ID_BASE = 300
   const val SUMMARY_ID = 400
 
-  /**
-   * Il canale delle precipitazioni ha gia' annunciato l'inizio di questa pioggia?
-   *
-   * I provider dicono "pioggia alle 16:40", il barometro dice "probabile fra una e tre ore":
-   * sono la stessa notizia, e la prima e' piu' utile. Se e' gia' partita per un momento che cade
-   * dentro l'orizzonte del verdetto, il barometro non la ripete.
-   */
-  private fun alreadyAnnounced(inputs: AlertInputs): Boolean {
+  /** Il canale delle precipitazioni ha gia' consegnato l'inizio di questa pioggia entro l'orizzonte? */
+  private fun alreadyAnnouncedPreviously(inputs: AlertInputs): Boolean {
     if (!inputs.settings.precipitation) return false
-    val onset = inputs.ledger.precipitationOnsetMillis ?: return false
-    return onset in inputs.nowMillis..(inputs.nowMillis + NOWCAST_HORIZON_MILLIS)
+    val horizonEnd = inputs.nowMillis + NOWCAST_HORIZON_MILLIS
+    val knownOnset = inputs.ledger.precipitationOnsetMillis
+    return knownOnset != null && knownOnset in inputs.nowMillis..horizonEnd
   }
 
   fun decide(inputs: AlertInputs, texts: NotificationTexts): AlertDecision {
-    val notifications = mutableListOf<AppNotification>()
-    var ledger = inputs.ledger
+    val planned = mutableListOf<PlannedNotification>()
+    var baseLedger = inputs.ledger
     var cancelNowcast = false
 
-    // ------------------------------------------------------------- allerta del barometro
-    val verdict = inputs.verdict
-    if (inputs.settings.nowcastAlert) {
-      if (verdict != null && verdict.level == AlertLevel.ALLERTA && !inputs.rainingNow && !alreadyAnnounced(inputs)) {
-        val strongest = verdict.windows.maxByOrNull { it.probability }
-        if (strongest != null) {
-          val lastAt = ledger.nowcastAlertAtMillis
-          val lastProbability = ledger.nowcastAlertProbability ?: 0.0
-          val due = lastAt == null ||
-            inputs.nowMillis - lastAt >= NOWCAST_REPEAT_MILLIS ||
-            strongest.probability >= lastProbability + NOWCAST_ESCALATION
-          if (due) {
-            val factors = strongest.topFactors.take(2).joinToString(", ") { factor ->
-              texts.factorLabel(factor.name) + if (factor.contribution > 0) " ▲" else " ▼"
-            }
-            notifications += AppNotification(
-              channel = NotificationChannelKind.NOWCAST_ALERT,
-              id = NOWCAST_ID,
-              title = texts.nowcastTitle(),
-              text = texts.nowcastText(strongest.window, (strongest.probability * 100).toInt()),
-              bigText = texts.nowcastBigText(
-                window = strongest.window,
-                probabilityPercent = (strongest.probability * 100).toInt(),
-                lowPercent = (strongest.probabilityLow * 100).toInt(),
-                highPercent = (strongest.probabilityHigh * 100).toInt(),
-                factors = factors.takeIf { it.isNotBlank() },
-              ),
-              urgency = NotificationUrgency.ALARM,
-            )
-            ledger = ledger.copy(
-              nowcastAlertAtMillis = inputs.nowMillis,
-              nowcastAlertProbability = strongest.probability,
-              nowcastAlertActive = true,
-            )
-          }
-        }
-      } else if (ledger.nowcastAlertActive) {
-        cancelNowcast = true
-        ledger = ledger.copy(nowcastAlertActive = false)
-      }
-    }
-
-    // ------------------------------------------------------ inizio/fine precipitazione
+    // ------------------------------------------------------ 1) inizio/fine precipitazione
+    // Valutata PRIMA dell'allerta del barometro (deduplica unificata pre-invio): se l'inizio
+    // pioggia con ora esatta parte in questo stesso giro E viene davvero consegnato, sostituisce
+    // l'allerta barometro generica; se invece la consegna fallisce (es. canale Precipitazioni
+    // disattivato in Android), il ripiego barometro viene consegnato al suo posto.
+    var scheduledOnsetIndex: Int? = null
+    var scheduledOnsetAtMillis: Long? = null
     if (inputs.settings.precipitation) {
       val transition = PrecipitationTransitions.next(inputs.fusedHours, inputs.nowMillis)
       if (transition != null) {
         val already = when (transition.kind) {
-          TransitionKind.ONSET -> ledger.precipitationOnsetMillis
-          TransitionKind.END -> ledger.precipitationEndMillis
+          TransitionKind.ONSET -> inputs.ledger.precipitationOnsetMillis
+          TransitionKind.END -> inputs.ledger.precipitationEndMillis
         }
         val isNewEvent = already == null || abs(transition.atMillis - already) > EVENT_DISTINCT_MILLIS
         if (isNewEvent) {
           val time = texts.time(transition.atMillis, inputs.zone)
-          notifications += when (transition.kind) {
+          val notification = when (transition.kind) {
             TransitionKind.ONSET -> AppNotification(
               channel = NotificationChannelKind.PRECIPITATION,
               id = PRECIPITATION_ID,
@@ -153,21 +173,94 @@ object AlertPolicy {
               urgency = NotificationUrgency.CLEAR,
             )
           }
-          ledger = when (transition.kind) {
-            TransitionKind.ONSET -> ledger.copy(precipitationOnsetMillis = transition.atMillis)
-            TransitionKind.END -> ledger.copy(precipitationEndMillis = transition.atMillis)
+          val mutation = when (transition.kind) {
+            TransitionKind.ONSET -> {
+              scheduledOnsetIndex = planned.size
+              scheduledOnsetAtMillis = transition.atMillis
+              LedgerMutation.PrecipitationOnset(transition.atMillis)
+            }
+            TransitionKind.END -> LedgerMutation.PrecipitationEnd(transition.atMillis)
           }
+          planned += PlannedNotification(notification = notification, mutation = mutation)
         }
       }
     }
 
-    // ------------------------------------------------------------------ allerte ufficiali
+    // ------------------------------------------------------------- 2) allerta del barometro
+    val verdict = inputs.verdict
+    if (inputs.settings.nowcastAlert) {
+      val horizonEnd = inputs.nowMillis + NOWCAST_HORIZON_MILLIS
+      val sameRoundOnsetCoversHorizon = scheduledOnsetIndex != null &&
+        scheduledOnsetAtMillis != null &&
+        scheduledOnsetAtMillis!! in inputs.nowMillis..horizonEnd
+      if (verdict != null &&
+        verdict.level == AlertLevel.ALLERTA &&
+        !inputs.rainingNow &&
+        !alreadyAnnouncedPreviously(inputs)
+      ) {
+        val strongest = verdict.windows.maxByOrNull { it.probability }
+        val nowcastPlan = if (strongest != null) {
+          val lastAt = inputs.ledger.nowcastAlertAtMillis
+          val lastProbability = inputs.ledger.nowcastAlertProbability ?: 0.0
+          val due = lastAt == null ||
+            inputs.nowMillis - lastAt >= NOWCAST_REPEAT_MILLIS ||
+            strongest.probability >= lastProbability + NOWCAST_ESCALATION
+          if (due) {
+            val factors = strongest.topFactors.take(2).joinToString(", ") { factor ->
+              texts.factorLabel(factor.name) + if (factor.contribution > 0) " ▲" else " ▼"
+            }
+            val notification = AppNotification(
+              channel = NotificationChannelKind.NOWCAST_ALERT,
+              id = NOWCAST_ID,
+              title = texts.nowcastTitle(),
+              text = texts.nowcastText(strongest.window, (strongest.probability * 100).toInt()),
+              bigText = texts.nowcastBigText(
+                window = strongest.window,
+                probabilityPercent = (strongest.probability * 100).toInt(),
+                lowPercent = (strongest.probabilityLow * 100).toInt(),
+                highPercent = (strongest.probabilityHigh * 100).toInt(),
+                factors = factors.takeIf { it.isNotBlank() },
+              ),
+              urgency = NotificationUrgency.ALARM,
+            )
+            PlannedNotification(
+              notification = notification,
+              mutation = LedgerMutation.NowcastAlert(inputs.nowMillis, strongest.probability),
+            )
+          } else {
+            null
+          }
+        } else {
+          null
+        }
+        if (sameRoundOnsetCoversHorizon) {
+          val idx = scheduledOnsetIndex!!
+          val onsetItem = planned[idx]
+          val clearActive = inputs.ledger.nowcastAlertActive
+          planned[idx] = onsetItem.copy(
+            mutation = LedgerMutation.PrecipitationOnset(
+              atMillis = scheduledOnsetAtMillis!!,
+              clearNowcastActive = clearActive,
+            ),
+            cancelNowcastOnDeliver = clearActive,
+            fallbackOnUndelivered = nowcastPlan,
+          )
+        } else if (nowcastPlan != null) {
+          planned += nowcastPlan
+        }
+      } else if (inputs.ledger.nowcastAlertActive) {
+        cancelNowcast = true
+        baseLedger = baseLedger.copy(nowcastAlertActive = false)
+      }
+    }
+
+    // ------------------------------------------------------------------ 3) allerte ufficiali
     if (inputs.settings.officialAlerts) {
       val fresh = inputs.officialAlerts
-        .filter { it.isActive(inputs.nowMillis) && it.id !in ledger.officialAlertIds }
+        .filter { it.isActive(inputs.nowMillis) && it.id !in inputs.ledger.officialAlertIds }
         .distinctBy { it.id }
       fresh.take(MAX_OFFICIAL_PER_ROUND).forEach { alert ->
-        notifications += AppNotification(
+        val notification = AppNotification(
           channel = NotificationChannelKind.OFFICIAL_ALERTS,
           id = OFFICIAL_ID_BASE + (alert.id.hashCode() and 0xFFFF),
           title = alert.event,
@@ -183,15 +276,20 @@ object AlertPolicy {
           },
           urgency = NotificationUrgency.ALARM,
         )
-      }
-      if (fresh.isNotEmpty()) {
-        ledger = ledger.copy(
-          officialAlertIds = (ledger.officialAlertIds + fresh.take(MAX_OFFICIAL_PER_ROUND).map { it.id })
-            .takeLast(NotificationLedger.MAX_OFFICIAL_IDS),
+        planned += PlannedNotification(
+          notification = notification,
+          mutation = LedgerMutation.OfficialAlertSent(alert.id),
         )
       }
     }
 
-    return AlertDecision(notifications, cancelNowcast, ledger)
+    val projectedLedger = planned.fold(baseLedger) { acc, item -> item.applyToLedger(acc) }
+    return AlertDecision(
+      notifications = planned.map { it.notification },
+      cancelNowcastAlert = cancelNowcast,
+      ledger = projectedLedger,
+      baseLedger = baseLedger,
+      planned = planned,
+    )
   }
 }

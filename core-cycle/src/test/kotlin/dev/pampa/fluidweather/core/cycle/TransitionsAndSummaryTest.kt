@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.core.cycle
 
+import androidx.work.ListenableWorker
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
@@ -9,6 +10,7 @@ import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
 import java.time.ZoneId
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -113,5 +115,121 @@ class TransitionsAndSummaryTest {
     assertEquals(noon + 7 * 3_600_000L + 30 * 60_000L, trigger)
     val tomorrow = DailySummaryAlarm.nextTriggerMillis(noon, hour = 7, minute = 30, zone = zone)
     assertEquals(noon + 19 * 3_600_000L + 30 * 60_000L, tomorrow)
+  }
+
+  @Test
+  fun `dati precipitazione mancanti sono incerti e non generano falsa fine o falso inizio pioggia`() {
+    assertEquals(Wetness.UNKNOWN, PrecipitationTransitions.wetnessOf(hour(noon, 0, temperature = 18.0)))
+    assertEquals(Wetness.DRY, PrecipitationTransitions.wetnessOf(hour(noon, 0, probability = 10.0)))
+    assertEquals(Wetness.DRY, PrecipitationTransitions.wetnessOf(hour(noon, 0, amount = 0.0)))
+    assertEquals(Wetness.WET, PrecipitationTransitions.wetnessOf(hour(noon, 0, amount = 0.4)))
+
+    // Ora corrente bagnata + ora prossima priva di PoP e mm -> NESSUN falso avviso "ha smesso di piovere"!
+    val wetThenMissing = listOf(
+      hour(noon, 0, probability = 90.0, amount = 1.5, kind = WeatherKind.RAIN),
+      hour(noon, 1, temperature = 17.0, kind = WeatherKind.CLOUDY),
+    )
+    assertNull(PrecipitationTransitions.next(wetThenMissing, noon + 10 * 60_000L))
+
+    // Ora corrente senza dati precipitazione + ora prossima bagnata -> NESSUN falso avviso di inizio!
+    val missingThenWet = listOf(
+      hour(noon, 0, temperature = 17.0),
+      hour(noon, 1, probability = 85.0, amount = 1.0, kind = WeatherKind.RAIN),
+    )
+    assertNull(PrecipitationTransitions.next(missingThenWet, noon + 10 * 60_000L))
+  }
+
+  @Test
+  fun `DailySummaryWorker ritenta se recovery fallisce e riarma sempre l'allarme anche su errore del ciclo`() = runTest {
+    var summaryCalls = 0
+    var rescheduleCalls = 0
+
+    // 1. Recovery fallita -> Result.retry() senza chiamare ciclo ne' perdere l'allarme.
+    val retryResult = DailySummaryWorker.execute(
+      mode = DailySummaryWorker.MODE_RUN,
+      ensureRecovered = { false },
+      runSummary = { summaryCalls++ },
+      reschedule = { rescheduleCalls++ },
+    )
+    assertEquals(ListenableWorker.Result.retry(), retryResult)
+    assertEquals(0, summaryCalls)
+    assertEquals(0, rescheduleCalls)
+
+    // 2. Errore nel ciclo riepilogo -> riarmo GARANTITO nel finally!
+    val afterCycleError = DailySummaryWorker.execute(
+      mode = DailySummaryWorker.MODE_RUN,
+      ensureRecovered = { true },
+      runSummary = {
+        summaryCalls++
+        error("errore rete simulato")
+      },
+      reschedule = { rescheduleCalls++ },
+    )
+    assertEquals(ListenableWorker.Result.success(), afterCycleError)
+    assertEquals(1, summaryCalls)
+    assertEquals(1, rescheduleCalls)
+
+    // 3. Errore nel riarmo -> Result.retry() cosi' WorkManager ritenta il riarmo!
+    val afterRescheduleError = DailySummaryWorker.execute(
+      mode = DailySummaryWorker.MODE_RESCHEDULE,
+      ensureRecovered = { true },
+      runSummary = { summaryCalls++ },
+      reschedule = { error("alarm manager errore") },
+    )
+    assertEquals(ListenableWorker.Result.retry(), afterRescheduleError)
+    assertEquals(1, summaryCalls)
+
+    // 4. Eccezione in ensureRecovered() -> catturata e ritentata senza far morire la catena allarmi.
+    val afterRecoveryThrow = DailySummaryWorker.execute(
+      mode = DailySummaryWorker.MODE_RUN,
+      ensureRecovered = { error("store bloccato") },
+      runSummary = { summaryCalls++ },
+      reschedule = { rescheduleCalls++ },
+    )
+    assertEquals(ListenableWorker.Result.retry(), afterRecoveryThrow)
+    assertEquals(1, summaryCalls)
+
+    // 5. Scatto serale che scavalca la mezzanotte (23:30 -> 00:10): salta il riepilogo stantio
+    //    (non brucia summaryEpochDay del giorno nuovo) MA riarma sempre il prossimo allarme!
+    val lateEveningScheduled = noon + 11 * 3_600_000L + 30 * 60_000L // 23:30
+    val afterMidnightNow = noon + 12 * 3_600_000L + 10 * 60_000L // 00:10 del giorno dopo
+    val afterMidnight = DailySummaryWorker.execute(
+      mode = DailySummaryWorker.MODE_RUN,
+      scheduledAtMillis = lateEveningScheduled,
+      nowMillis = afterMidnightNow,
+      zone = zone,
+      ensureRecovered = { true },
+      runSummary = { summaryCalls++ },
+      reschedule = { rescheduleCalls++ },
+    )
+    assertEquals(ListenableWorker.Result.success(), afterMidnight)
+    assertEquals("Un riepilogo oltre la mezzanotte non deve girare", 1, summaryCalls)
+    assertEquals("Il riarmo dell'allarme deve comunque avvenire", 2, rescheduleCalls)
+
+    // 6. Scatto mattutino in ritardo di > 4 ore in Doze: salta il riepilogo stantio ma riarma.
+    val morningScheduled = noon - 4 * 3_600_000L - 30 * 60_000L // 07:30
+    val tooLateNow = noon + 10 * 60_000L // 12:10 (> 4h)
+    val afterTooLate = DailySummaryWorker.execute(
+      mode = DailySummaryWorker.MODE_RUN,
+      scheduledAtMillis = morningScheduled,
+      nowMillis = tooLateNow,
+      zone = zone,
+      ensureRecovered = { true },
+      runSummary = { summaryCalls++ },
+      reschedule = { rescheduleCalls++ },
+    )
+    assertEquals(ListenableWorker.Result.success(), afterTooLate)
+    assertEquals(1, summaryCalls)
+    assertEquals(3, rescheduleCalls)
+
+    // 7. Oltre il tetto massimo di tentativi, smette di ritentare all'infinito.
+    val exhausted = DailySummaryWorker.execute(
+      mode = DailySummaryWorker.MODE_RUN,
+      runAttemptCount = DailySummaryWorker.MAX_RETRY_ATTEMPTS,
+      ensureRecovered = { false },
+      runSummary = { summaryCalls++ },
+      reschedule = { rescheduleCalls++ },
+    )
+    assertEquals(ListenableWorker.Result.failure(), exhausted)
   }
 }

@@ -35,6 +35,8 @@ data class LocalEvaluation(
   val soloFeatures: DoubleArray? = null,
   /** Il livello dell'ombra: NONE o NONE_NOCLIMA, mai quello del verdetto vero. */
   val soloTier: ContextTier? = null,
+  /** Versione effettiva del motore che ha prodotto verdetto e feature (evita di etichettare v2 come v3). */
+  val modelVersionTag: String = ModelVersions.TAG,
 )
 
 /** Chi sa valutare il barometro su un giro: il caso d'uso vero, o un finto nei test. */
@@ -57,6 +59,7 @@ fun NowcastUseCase.asLocalEvaluator(): LocalEvaluator = LocalEvaluator { snapsho
     soloRawVerdict = result.soloExplanation?.rawVerdict,
     soloFeatures = result.soloFeatures,
     soloTier = result.soloTier,
+    modelVersionTag = engineModelTag,
   )
 }
 
@@ -152,7 +155,15 @@ class LocalRoundRegistrar(
     val soloTier = evaluation?.soloTier
       ?: if (climate != null) ContextTier.NONE else ContextTier.NONE_NOCLIMA
 
-    fun row(providerId: String, window: String, probability: Double, rowTier: ContextTier? = tier) = RainEventPending(
+    val barometerModelTag = evaluation?.modelVersionTag ?: ModelVersions.TAG
+
+    fun row(
+      providerId: String,
+      window: String,
+      probability: Double,
+      rowTier: ContextTier? = tier,
+      modelVersion: String = ModelVersions.TAG,
+    ) = RainEventPending(
       placeKey = WeatherSnapshot.GPS_KEY,
       latitude = latitude,
       longitude = longitude,
@@ -161,7 +172,7 @@ class LocalRoundRegistrar(
       window = window,
       issuedAtMillis = roundId,
       probability = probability.coerceIn(0.0, 1.0),
-      modelVersion = ModelVersions.TAG,
+      modelVersion = modelVersion,
       tier = rowTier?.name,
     )
 
@@ -179,8 +190,12 @@ class LocalRoundRegistrar(
       val label = window.label
       rows += row(RainBoardIds.ALWAYS_ZERO, label, 0.0)
       climate?.climatology?.rate(label, roundId)?.let { rows += row(RainBoardIds.CLIMATOLOGY, label, it) }
-      evaluation?.verdict?.forWindow(label)?.probability?.let { rows += row(RainBoardIds.BAROMETER, label, it) }
-      evaluation?.soloVerdict?.forWindow(label)?.probability?.let { rows += row(RainBoardIds.BAROMETER_SOLO, label, it, soloTier) }
+      evaluation?.verdict?.forWindow(label)?.probability?.let {
+        rows += row(RainBoardIds.BAROMETER, label, it, modelVersion = barometerModelTag)
+      }
+      evaluation?.soloVerdict?.forWindow(label)?.probability?.let {
+        rows += row(RainBoardIds.BAROMETER_SOLO, label, it, soloTier, modelVersion = barometerModelTag)
+      }
     }
 
     // L'archivio da cui si impara: feature e probabilita' GREZZE del verdetto iscritto, sullo
@@ -192,12 +207,12 @@ class LocalRoundRegistrar(
     val features = evaluation?.features
     val issues = mutableListOf<NowcastIssueRecord>()
     if (verdict != null && raw != null && features != null) {
-      issues += issueOf(roundId, roundId, features, raw, tier)
+      issues += issueOf(roundId, roundId, features, raw, tier, barometerModelTag)
     }
     val soloRaw = evaluation?.soloRawVerdict
     val soloFeatures = evaluation?.soloFeatures
     if (evaluation?.soloVerdict != null && soloRaw != null && soloFeatures != null) {
-      issues += issueOf(roundId + NowcastIssueRecord.SHADOW_OFFSET_MILLIS, roundId, soloFeatures, soloRaw, soloTier)
+      issues += issueOf(roundId + NowcastIssueRecord.SHADOW_OFFSET_MILLIS, roundId, soloFeatures, soloRaw, soloTier, barometerModelTag)
     }
 
     // Tutte le scritture insieme sotto il lucchetto: se l'utente ha cancellato i dati mentre si
@@ -220,13 +235,14 @@ class LocalRoundRegistrar(
     features: DoubleArray,
     raw: NowcastVerdict,
     tier: ContextTier?,
+    modelVersionTag: String,
   ) = NowcastIssueRecord(
     issuedAtMillis = issuedAtMillis,
     features = features.toList(),
     rawProbability01 = raw.forWindow(RainWindows.ZERO_ONE.label)?.probability ?: 0.0,
     rawProbability13 = raw.forWindow(RainWindows.ONE_THREE.label)?.probability ?: 0.0,
     rawProbability36 = raw.forWindow(RainWindows.THREE_SIX.label)?.probability ?: 0.0,
-    modelVersion = ModelVersions.TAG,
+    modelVersion = modelVersionTag,
     tier = tier?.name,
     roundId = roundId,
   )

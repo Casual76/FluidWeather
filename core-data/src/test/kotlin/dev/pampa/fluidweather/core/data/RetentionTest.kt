@@ -25,6 +25,7 @@ class RetentionTest {
     var tagliatoPrimaDi: Long? = null
     override suspend fun insertAll(samples: List<PressureSampleEntity>) = Unit
     override suspend fun samplesSince(sinceMillis: Long): List<PressureSampleEntity> = emptyList()
+    override suspend fun halfHourlyStationarySamplesSince(sinceMillis: Long): List<PressureSampleEntity> = emptyList()
     override fun latest(limit: Int): Flow<List<PressureSampleEntity>> = flowOf(emptyList())
     override fun count(): Flow<Long> = flowOf(0L)
     override suspend fun averageHourlyPressureSince(sinceMillis: Long): Double? = null

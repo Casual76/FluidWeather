@@ -25,12 +25,23 @@ object RadarObservations {
   /** Pure adapter: identical quality gates and numerical conversion to the sampler overload. */
   fun of(sample: RadarSample): RainObservation? {
     val reading = (sample as? RadarSample.Ok)?.reading ?: return null
+    val sampledAt = reading.sampledAtMillis ?: return null
     // Un radar con poca copertura o con un fotogramma vecchio non e' un'osservazione: e'
     // un'ipotesi con una bella grafica. Meglio tacere che alzare un verdetto su un'immagine.
-    if (!reading.isUsableAt(reading.sampledAtMillis ?: return null)) return null
+    if (!reading.isUsableAt(sampledAt)) return null
     if (reading.confidence < MIN_CONFIDENCE) return null
-    if (!reading.rainingNow) return RainObservation.dry(RainObservations.SOURCE_RADAR)
-    return RainObservation.raining(millimetresPerHour(reading.atPointDbz), RainObservations.SOURCE_RADAR)
+    val absEta = reading.absoluteEta(sampledAt)
+    val reliableSpeedKmh = reading.motion?.takeIf { it.isReliable }?.speedKmh
+    val base = if (!reading.rainingNow) {
+      RainObservation.dry(RainObservations.SOURCE_RADAR)
+    } else {
+      RainObservation.raining(millimetresPerHour(reading.atPointDbz), RainObservations.SOURCE_RADAR)
+    }
+    return base.copy(
+      radarArrivalAtMillis = absEta?.arrivalAtMillis,
+      radarEndAtMillis = absEta?.endAtMillis,
+      radarMotionKmh = reliableSpeedKmh,
+    )
   }
 
   /**

@@ -209,4 +209,110 @@ class AlertPolicyTest {
     assertTrue(third.notifications.isEmpty())
     assertNull(third.notifications.firstOrNull())
   }
+
+  @Test
+  fun `deduplica unificata pre-invio sopprime allerta barometro nello stesso giro dell'inizio pioggia`() {
+    val hours = listOf(hour(0, 5.0), hour(1, 85.0, 1.2, WeatherKind.RAIN))
+    val settings = NotificationSettings(nowcastAlert = true, precipitation = true, officialAlerts = false)
+    val decision = decide(
+      inputs(
+        verdict = verdict(AlertLevel.ALLERTA, 0.78),
+        hours = hours,
+        settings = settings,
+      ),
+    )
+
+    assertEquals("Nello stesso giro deve partire solo l'inizio pioggia con l'ora esatta", 1, decision.notifications.size)
+    assertEquals(NotificationChannelKind.PRECIPITATION, decision.notifications.single().channel)
+    assertFalse(decision.ledger.nowcastAlertActive)
+    assertEquals(now + 3_600_000L, decision.ledger.precipitationOnsetMillis)
+  }
+
+  @Test
+  fun `il ledger di base resta intatto se la consegna fallisce e registra solo le notifiche consegnate`() {
+    val alerts = listOf(official("a1"), official("a2"), official("a3"))
+    val decision = decide(
+      inputs(
+        verdict = verdict(AlertLevel.ALLERTA, 0.80),
+        alerts = alerts,
+        settings = NotificationSettings(nowcastAlert = true, precipitation = false, officialAlerts = true),
+      ),
+    )
+
+    // Se nessuna notifica viene consegnata (`posted == false`), `baseLedger` non registra nulla!
+    assertEquals(NotificationLedger(), decision.baseLedger)
+    assertEquals(4, decision.planned.size)
+
+    // Consegna parziale: solo la prima e la terza allerta ufficiale consegnate, nowcast e a2 rifiutate.
+    var partial = decision.baseLedger
+    decision.planned.forEachIndexed { idx, item ->
+      if (idx == 1 || idx == 3) {
+        partial = item.applyToLedger(partial)
+      }
+    }
+    assertFalse(partial.nowcastAlertActive)
+    assertNull(partial.nowcastAlertAtMillis)
+    assertEquals(listOf("a1", "a3"), partial.officialAlertIds)
+  }
+
+  @Test
+  fun `se l'inizio pioggia dello stesso giro non viene consegnato, scatta il ripiego barometro e non si cancella un'allerta attiva`() {
+    val hours = listOf(hour(0, 5.0), hour(1, 85.0, 1.2, WeatherKind.RAIN))
+    val settings = NotificationSettings(nowcastAlert = true, precipitation = true, officialAlerts = false)
+
+    // Caso 1: nessuna allerta attiva; l'inizio pioggia pianificato ha il barometro come fallback.
+    val first = decide(
+      inputs(
+        verdict = verdict(AlertLevel.ALLERTA, 0.82),
+        hours = hours,
+        settings = settings,
+      ),
+    )
+    assertEquals(1, first.planned.size)
+    val onsetPlan = first.planned.single()
+    assertEquals(NotificationChannelKind.PRECIPITATION, onsetPlan.notification.channel)
+    assertFalse("Senza allerta attiva non si cancella nulla", first.cancelNowcastAlert)
+    assertFalse(onsetPlan.cancelNowcastOnDeliver)
+    val fallback = onsetPlan.fallbackOnUndelivered
+    assertEquals(NotificationChannelKind.NOWCAST_ALERT, fallback?.notification?.channel)
+    // Se l'inizio pioggia viene rifiutato (es. canale Precipitazioni spento) ma il ripiego barometro riesce:
+    val afterFallback = fallback!!.applyToLedger(first.baseLedger)
+    assertNull(afterFallback.precipitationOnsetMillis)
+    assertTrue(afterFallback.nowcastAlertActive)
+    assertEquals(now, afterFallback.nowcastAlertAtMillis)
+
+    // Caso 2: allerta barometro GIA' attiva e non ancora ripetibile; lo stesso giro pianifica un ONSET.
+    val activeLedger = NotificationLedger(
+      nowcastAlertAtMillis = now - 30 * 60_000L,
+      nowcastAlertProbability = 0.78,
+      nowcastAlertActive = true,
+    )
+    val second = decide(
+      inputs(
+        verdict = verdict(AlertLevel.ALLERTA, 0.80),
+        hours = hours,
+        settings = settings,
+        ledger = activeLedger,
+      ),
+    )
+    // Prima della consegna dell'ONSET, l'allerta barometro NON va cancellata incondizionatamente!
+    assertFalse(second.cancelNowcastAlert)
+    assertTrue(second.baseLedger.nowcastAlertActive)
+    assertTrue(second.planned.single().cancelNowcastOnDeliver)
+    // Solo se l'ONSET viene davvero consegnato, nowcastAlertActive scende a false.
+    val afterOnsetDelivered = second.planned.single().applyToLedger(second.baseLedger)
+    assertFalse(afterOnsetDelivered.nowcastAlertActive)
+    assertEquals(now + 3_600_000L, afterOnsetDelivered.precipitationOnsetMillis)
+
+    // Confronto strutturale di AlertDecision / PlannedNotification (niente lambda nella data class).
+    val copy = decide(
+      inputs(
+        verdict = verdict(AlertLevel.ALLERTA, 0.80),
+        hours = hours,
+        settings = settings,
+        ledger = activeLedger,
+      ),
+    )
+    assertEquals(second, copy)
+  }
 }

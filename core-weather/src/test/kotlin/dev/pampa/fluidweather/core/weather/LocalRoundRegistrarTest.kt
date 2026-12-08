@@ -370,4 +370,59 @@ class LocalRoundRegistrarTest {
     assertNotEquals(caller, thread)
     assertTrue(thread!!.name, thread.name.startsWith("DefaultDispatcher"))
   }
+
+  @Test
+  fun `identita' motore v3 e v2 resta coerente fra NowcastEngine, LocalRoundRegistrar e PlattRefitPolicy`() = runTest {
+    val v3 = NowcastEngine.v3(analogPolicy = dev.pampa.fluidweather.nowcast.learning.AnalogPolicy.OFF)
+    assertTrue(v3.speaksV3)
+    assertEquals(dev.pampa.fluidweather.nowcast.verdict.ModelVersions.CURRENT_MODEL, v3.modelVersion)
+    assertEquals(dev.pampa.fluidweather.nowcast.verdict.ModelVersions.CURRENT_FEATURE_COUNT, v3.featureCount)
+
+    val v2 = NowcastEngine.trained(analogPolicy = dev.pampa.fluidweather.nowcast.learning.AnalogPolicy.OFF)
+    assertFalse(v2.speaksV3)
+    assertEquals(dev.pampa.fluidweather.nowcast.verdict.TrainedNowcastV1.VERSION, v2.modelVersion)
+    assertEquals(dev.pampa.fluidweather.nowcast.features.FeatureExtractor.names.size, v2.featureCount)
+
+    val bench = Bench()
+    val v2Tag = dev.pampa.fluidweather.nowcast.verdict.ModelVersions.tag(model = v2.modelVersion)
+    val issues = mutableListOf<dev.pampa.fluidweather.core.model.NowcastIssueRecord>()
+    val registrar = LocalRoundRegistrar(
+      evaluator = { _, _ ->
+        bench.evaluation.copy(
+          features = DoubleArray(v2.featureCount) { 0.1 },
+          soloFeatures = DoubleArray(v2.featureCount) { 0.1 },
+          modelVersionTag = v2Tag,
+        )
+      },
+      store = bench.store,
+      recordIssue = { issues += it },
+      climatology = { _, _ -> null },
+      sensorAvailable = { true },
+      clock = { bench.now },
+    )
+    registrar.register(RegisteredRound(roundId, snapshot(), fetches))
+
+    assertTrue(issues.isNotEmpty())
+    assertTrue("Le emissioni v2 devono portare il tag v2, mai il tag v3", issues.all { it.modelVersion == v2Tag })
+    val baroRows = bench.store.pending.filter {
+      it.providerId == dev.pampa.fluidweather.core.model.RainBoardIds.BAROMETER ||
+        it.providerId == dev.pampa.fluidweather.core.model.RainBoardIds.BAROMETER_SOLO
+    }
+    assertTrue(baroRows.isNotEmpty())
+    assertTrue("Le righe classifica di un motore v2 devono portare il tag v2", baroRows.all { it.modelVersion == v2Tag })
+
+    val v3Corpus = dev.pampa.fluidweather.nowcast.learning.PlattRefitPolicy.corpus(
+      variant = dev.pampa.fluidweather.nowcast.learning.PlattVariant.NONE,
+      window = "0-1h",
+      issues = issues,
+      outcomes = listOf(dev.pampa.fluidweather.core.model.NowcastOutcomeRecord(roundId, "0-1h", true)),
+    )
+    assertTrue("Il corpus Platt v3 non deve mai includere emissioni v2", v3Corpus.isEmpty())
+
+    // Distanza longitudinale wrap-aware attorno all'antimeridiano ±180°.
+    assertEquals(0.2, NowcastUseCase.longitudeDeltaDeg(179.9, -179.9), 1e-6)
+    assertEquals(0.2, NowcastUseCase.longitudeDeltaDeg(-179.9, 179.9), 1e-6)
+    assertEquals(2.0, NowcastUseCase.longitudeDeltaDeg(11.2, 13.2), 1e-6)
+    assertEquals(Double.POSITIVE_INFINITY, NowcastUseCase.longitudeDeltaDeg(Double.NaN, 11.2), 0.0)
+  }
 }

@@ -310,15 +310,33 @@ class BackgroundCycle(
     )
     epoch?.checkCurrent()
     val delivered = mutableListOf<AppNotification>()
-    for (notification in decision.notifications) {
-      val posted = if (epoch != null) epoch.write { deliver(notification) } else deliver(notification)
-      if (posted) delivered += notification
+    // Aggiorna il ledger di ciascuna notifica SOLO se `deliver(...)` ha confermato la consegna
+    // (`posted == true`): un invio rifiutato o fallito non deve mai bruciare la memoria dell'evento
+    // ne' silenziare un ripiego ad alta priorita' (es. allerta barometro se il canale Precipitazioni
+    // e' stato disattivato dall'utente nelle impostazioni di sistema).
+    var nextLedger = decision.baseLedger
+    var cancelNowcast = decision.cancelNowcastAlert
+    for (item in decision.planned) {
+      val posted = if (epoch != null) epoch.write { deliver(item.notification) } else deliver(item.notification)
+      if (posted) {
+        delivered += item.notification
+        nextLedger = item.applyToLedger(nextLedger)
+        if (item.cancelNowcastOnDeliver) cancelNowcast = true
+      } else {
+        val fallback = item.fallbackOnUndelivered
+        if (fallback != null) {
+          val fallbackPosted = if (epoch != null) epoch.write { deliver(fallback.notification) } else deliver(fallback.notification)
+          if (fallbackPosted) {
+            delivered += fallback.notification
+            nextLedger = fallback.applyToLedger(nextLedger)
+          }
+        }
+      }
     }
-    if (decision.cancelNowcastAlert) {
+    if (cancelNowcast) {
       if (epoch != null) epoch.write { notifier.cancel(AlertPolicy.NOWCAST_ID) }
       else notifier.cancel(AlertPolicy.NOWCAST_ID)
     }
-    var nextLedger = decision.ledger
 
     // 5) La potatura degli archivi, una volta al giorno.
     //

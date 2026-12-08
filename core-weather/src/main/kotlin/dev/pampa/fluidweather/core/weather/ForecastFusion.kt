@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.core.weather
 
+import dev.pampa.fluidweather.core.model.AccumulationAnchor
 import dev.pampa.fluidweather.core.model.Contribution
 import dev.pampa.fluidweather.core.model.ForecastBundle
 import dev.pampa.fluidweather.core.model.FusedForecast
@@ -64,8 +65,7 @@ class ForecastFusion(private val scoreboard: ProviderScoreboard) {
       for (variable in FusionVariables.all) {
         val weights = weightTable.getValue(bucket).getValue(variable)
         val contributions = bundles.mapNotNull { bundle ->
-          val point = bundle.at(timestamp) ?: return@mapNotNull null
-          val value = FusionVariables.of(point, variable) ?: return@mapNotNull null
+          val value = valueFor(bundle, timestamp, variable) ?: return@mapNotNull null
           val eligible = onlyProviderId == null || bundle.providerId == onlyProviderId
           if (!eligible) return@mapNotNull null
           Contribution(
@@ -79,8 +79,7 @@ class ForecastFusion(private val scoreboard: ProviderScoreboard) {
             emptyList()
           } else {
             bundles.mapNotNull { bundle ->
-              val point = bundle.at(timestamp) ?: return@mapNotNull null
-              val value = FusionVariables.of(point, variable) ?: return@mapNotNull null
+              val value = valueFor(bundle, timestamp, variable) ?: return@mapNotNull null
               Contribution(bundle.providerId, weights[bundle.providerId]?.weight ?: 0.0, value)
             }
           }
@@ -127,5 +126,41 @@ class ForecastFusion(private val scoreboard: ProviderScoreboard) {
       hours = hours,
       providerWeights = usedWeights.mapValues { (_, list) -> list.average() },
     )
+  }
+
+  /**
+   * Legge la variabile [variable] al [timestampMillis] normalizzando la precipitazione in mm/h:
+   * evita di mediare cumulate da 3 ore (es. OpenWeatherMap) con cumulate da 1 ora (es. Open-Meteo)
+   * e rispetta l'ancoraggio dell'intervallo (`PRECEDING`/`FOLLOWING`) sui passi multi-ora.
+   */
+  private fun valueFor(bundle: ForecastBundle, timestampMillis: Long, variable: String): Double? {
+    if (variable != FusionVariables.PRECIPITATION) {
+      val point = bundle.at(timestampMillis) ?: return null
+      return FusionVariables.of(point, variable)
+    }
+    val meta = bundle.hourlyPrecipitation
+    val duration = meta?.durationMillis
+    val point = if (duration != null && duration > HOUR_MILLIS) {
+      when (meta.anchor) {
+        AccumulationAnchor.PRECEDING ->
+          bundle.hourly.firstOrNull { timestampMillis > it.timestampMillis - duration && timestampMillis <= it.timestampMillis }
+        AccumulationAnchor.FOLLOWING ->
+          bundle.hourly.firstOrNull { timestampMillis >= it.timestampMillis && timestampMillis < it.timestampMillis + duration }
+        AccumulationAnchor.UNKNOWN -> bundle.at(timestampMillis)
+      }
+    } else {
+      bundle.at(timestampMillis)
+    }
+    val raw = point?.precipitationMm ?: return null
+    if (!raw.isFinite() || raw < 0.0) return null
+    return if (duration != null && duration > 0L && duration != HOUR_MILLIS) {
+      raw * (HOUR_MILLIS.toDouble() / duration.toDouble())
+    } else {
+      raw
+    }
+  }
+
+  private companion object {
+    const val HOUR_MILLIS = 3_600_000L
   }
 }

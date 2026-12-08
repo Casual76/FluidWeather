@@ -33,6 +33,15 @@ data class BarometerBaseline(
   val lastTemperatureC: Double? = null,
   val latitude: Double? = null,
   val longitude: Double? = null,
+  /** Coefficienti armonici locali S1/S2 stimati sull'archivio multi-giorno (null = prior climatologico). */
+  val tideLongitude: Double? = null,
+  val tideA1: Double? = null,
+  val tideB1: Double? = null,
+  val tideA2: Double? = null,
+  val tideB2: Double? = null,
+  val tideUpdatedAtMillis: Long = 0L,
+  /** Ultimo tentativo di stima marea (riuscito o fallito): impedisce di ripetere il fit a ogni chiamata. */
+  val tideAttemptedAtMillis: Long = 0L,
 )
 
 private val Context.baselineStore: DataStore<Preferences> by preferencesDataStore(
@@ -69,6 +78,13 @@ class BarometerBaselineStore(private val store: DataStore<Preferences>) {
       lastTemperatureC = preferences[Keys.Temperature],
       latitude = preferences[Keys.Latitude],
       longitude = preferences[Keys.Longitude],
+      tideLongitude = preferences[Keys.TideLongitude],
+      tideA1 = preferences[Keys.TideA1],
+      tideB1 = preferences[Keys.TideB1],
+      tideA2 = preferences[Keys.TideA2],
+      tideB2 = preferences[Keys.TideB2],
+      tideUpdatedAtMillis = preferences[Keys.TideAt] ?: 0L,
+      tideAttemptedAtMillis = preferences[Keys.TideAttemptedAt] ?: 0L,
     )
   }
 
@@ -107,6 +123,32 @@ class BarometerBaselineStore(private val store: DataStore<Preferences>) {
     }
   }
 
+  suspend fun saveFittedTide(
+    longitude: Double,
+    a1: Double,
+    b1: Double,
+    a2: Double,
+    b2: Double,
+    nowMillis: Long,
+  ) {
+    store.edit {
+      it[Keys.TideLongitude] = longitude
+      it[Keys.TideA1] = a1
+      it[Keys.TideB1] = b1
+      it[Keys.TideA2] = a2
+      it[Keys.TideB2] = b2
+      it[Keys.TideAt] = nowMillis
+      it[Keys.TideAttemptedAt] = nowMillis
+    }
+  }
+
+  /** Registra un tentativo di stima marea fallito o fuori longitudine, senza sovrascrivere un fit di casa. */
+  suspend fun saveTideAttempt(nowMillis: Long) {
+    store.edit {
+      it[Keys.TideAttemptedAt] = nowMillis
+    }
+  }
+
   suspend fun clear() {
     store.edit { it.clear() }
   }
@@ -118,6 +160,13 @@ class BarometerBaselineStore(private val store: DataStore<Preferences>) {
     val Temperature = doublePreferencesKey("last_temperature_c")
     val Latitude = doublePreferencesKey("last_latitude")
     val Longitude = doublePreferencesKey("last_longitude")
+    val TideLongitude = doublePreferencesKey("tide_longitude")
+    val TideA1 = doublePreferencesKey("tide_a1")
+    val TideB1 = doublePreferencesKey("tide_b1")
+    val TideA2 = doublePreferencesKey("tide_a2")
+    val TideB2 = doublePreferencesKey("tide_b2")
+    val TideAt = longPreferencesKey("tide_at")
+    val TideAttemptedAt = longPreferencesKey("tide_attempted_at")
   }
 
   companion object {

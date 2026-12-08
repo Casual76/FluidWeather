@@ -8,6 +8,9 @@ import kotlin.math.abs
 
 enum class TransitionKind { ONSET, END }
 
+/** Stato precipitazione di un'ora fusa: i dati mancanti sono [UNKNOWN], mai [DRY]. */
+enum class Wetness { WET, DRY, UNKNOWN }
+
 /** Un cambio di stato imminente: quando (l'ora fusa in cui avviene) e di che precipitazione. */
 data class PrecipitationTransition(
   val kind: TransitionKind,
@@ -17,9 +20,9 @@ data class PrecipitationTransition(
 
 /**
  * "Inizio/fine precipitazione" letto dalle ore fuse: un'ora e' BAGNATA se la probabilita' e'
- * alta o se c'e' accumulo previsto; il passaggio asciutto->bagnato entro l'anticipo e' un
- * inizio, bagnato->asciutto una fine. Pura: la politica delle notifiche la chiama con la
- * memoria di cio' che ha gia' detto.
+ * alta o se c'e' accumulo previsto, ASCIUTTA solo se almeno uno dei due valori e' presente e sotto
+ * soglia, e [Wetness.UNKNOWN] quando mancano entrambi (mai interpretata come asciutta, cosi' un
+ * buco nei dati non genera falsi avvisi "ha smesso di piovere").
  */
 object PrecipitationTransitions {
 
@@ -32,21 +35,30 @@ object PrecipitationTransitions {
   /** Quanto avanti si guarda: un'ora e un quarto, l'ora prossima piu' il margine dell'ora in corso. */
   const val LEAD_MILLIS: Long = 75 * 60_000L
 
-  fun isWet(hour: FusedHour): Boolean {
-    val probability = hour.values[FusionVariables.PRECIP_PROBABILITY]?.value
-    val amount = hour.values[FusionVariables.PRECIPITATION]?.value
-    return (probability != null && probability >= WET_PROBABILITY_PERCENT) ||
+  fun wetnessOf(hour: FusedHour): Wetness {
+    val probability = hour.values[FusionVariables.PRECIP_PROBABILITY]?.value?.takeIf { it.isFinite() }
+    val amount = hour.values[FusionVariables.PRECIPITATION]?.value?.takeIf { it.isFinite() }
+    if (probability == null && amount == null) return Wetness.UNKNOWN
+    val wet = (probability != null && probability >= WET_PROBABILITY_PERCENT) ||
       (amount != null && amount >= WET_AMOUNT_MM)
+    return if (wet) Wetness.WET else Wetness.DRY
   }
+
+  fun isWet(hour: FusedHour): Boolean = wetnessOf(hour) == Wetness.WET
 
   fun next(hours: List<FusedHour>, nowMillis: Long): PrecipitationTransition? {
     val sorted = hours.sortedBy { it.timestampMillis }
     val current = sorted.firstOrNull { it.timestampMillis <= nowMillis && nowMillis - it.timestampMillis < HOUR_MILLIS }
       ?: sorted.hourAround(nowMillis)
       ?: return null
-    val currentlyWet = isWet(current)
+    val currentState = wetnessOf(current)
+    if (currentState == Wetness.UNKNOWN) return null
+    val currentlyWet = currentState == Wetness.WET
     val upcoming = sorted.filter { it.timestampMillis > current.timestampMillis && it.timestampMillis - nowMillis <= LEAD_MILLIS }
-    val turn = upcoming.firstOrNull { isWet(it) != currentlyWet } ?: return null
+    val turn = upcoming.firstOrNull {
+      val state = wetnessOf(it)
+      state != Wetness.UNKNOWN && state != currentState
+    } ?: return null
     return PrecipitationTransition(
       kind = if (currentlyWet) TransitionKind.END else TransitionKind.ONSET,
       atMillis = turn.timestampMillis,

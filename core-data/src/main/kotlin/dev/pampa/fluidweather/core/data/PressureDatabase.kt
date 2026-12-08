@@ -44,6 +44,30 @@ interface PressureDao {
   @Query("SELECT * FROM pressure_samples WHERE timestampMillis >= :sinceMillis ORDER BY timestampMillis ASC")
   suspend fun samplesSince(sinceMillis: Long): List<PressureSampleEntity>
 
+  /**
+   * Serie compatta (al piu' 1 punto ogni 30 minuti, <= 1.440 righe su 30 giorni invece di ~260.000
+   * campioni grezzi) gia' filtrata dai campioni in transito ad alta confidenza: serve alla stima
+   * armonica delle maree barometriche S1/S2 senza scansionare decine di MB sul percorso caldo.
+   */
+  @Query(
+    "SELECT 0 AS id, " +
+      "CAST(AVG(timestampMillis) AS INTEGER) AS timestampMillis, " +
+      "AVG(pressureHpa) AS pressureHpa, " +
+      "'PERIODIC' AS source, " +
+      "NULL AS burstId, " +
+      "AVG(altitudeMeters) AS altitudeMeters, " +
+      "AVG(latitude) AS latitude, " +
+      "CASE WHEN MAX(longitude) - MIN(longitude) > 180.0 THEN NULL ELSE AVG(longitude) END AS longitude, " +
+      "'UNKNOWN' AS activity, " +
+      "NULL AS activityConfidence " +
+      "FROM pressure_samples " +
+      "WHERE timestampMillis >= :sinceMillis " +
+      "AND NOT (activity IN ('IN_VEHICLE', 'ON_BICYCLE') AND COALESCE(activityConfidence, 0) >= 50) " +
+      "GROUP BY timestampMillis / 1800000 " +
+      "ORDER BY timestampMillis ASC",
+  )
+  suspend fun halfHourlyStationarySamplesSince(sinceMillis: Long): List<PressureSampleEntity>
+
   @Query("SELECT * FROM pressure_samples ORDER BY timestampMillis DESC LIMIT :limit")
   fun latest(limit: Int): Flow<List<PressureSampleEntity>>
 

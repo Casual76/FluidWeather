@@ -207,9 +207,9 @@ class SnapshotAndAlertsTest {
   }
 
   @Test
-  fun `due giri insieme sullo stesso posto seminano una volta sola`() = runTest {
-    // La home e il ciclo in background che chiedono il posto nello stesso istante: senza lucchetto
-    // entrambi leggevano "mai seminato" e lo stesso giro finiva due volte in classifica.
+  fun `due giri insieme sullo stesso posto si coalizzano in una sola chiamata di rete e seminano una volta sola`() = runTest {
+    // La home e il ciclo in background che chiedono lo stesso posto nello stesso istante:
+    // con in-flight coalescing condividono UN solo giro di rete e ricevono la stessa istantanea!
     val registered = mutableListOf<Boolean>()
     val store = WeatherSnapshotStore(Files.createTempDirectory("snapshots").toFile())
     val lenta = object : RoundSource {
@@ -223,10 +223,88 @@ class SnapshotAndAlertsTest {
 
     val first = async { refresher.refresh(WeatherSnapshot.GPS_KEY, 43.8, 11.2) }
     val second = async { refresher.refresh(WeatherSnapshot.GPS_KEY, 43.8, 11.2) }
-    first.await()
-    second.await()
+    val snap1 = first.await()
+    val snap2 = second.await()
 
-    assertEquals(listOf(true, false), registered)
+    assertEquals("Due richieste concorrenti per lo stesso posto devono fare UN solo giro rete", listOf(true), registered)
+    assertEquals(snap1, snap2)
+  }
+
+  @Test
+  fun `coalizione in-flight non fonde coordinate distanti e riprende se il chiamante leader viene cancellato`() = runTest {
+    val calls = mutableListOf<Pair<Double, Double>>()
+    val store = WeatherSnapshotStore(Files.createTempDirectory("snapshots").toFile())
+    var attempt = 0
+    val firstStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+    val releaseSecond = kotlinx.coroutines.CompletableDeferred<Unit>()
+    val source = object : RoundSource {
+      override suspend fun refresh(latitude: Double, longitude: Double, registerPredictions: Boolean): WeatherRound {
+        calls += latitude to longitude
+        val idx = ++attempt
+        if (idx == 1) {
+          firstStarted.complete(Unit)
+          kotlinx.coroutines.awaitCancellation()
+        }
+        releaseSecond.await()
+        return WeatherRound(listOf(fetchOf(latitude, longitude, now)), FusedForecast(emptyList(), emptyMap()))
+      }
+    }
+    val refresher = WeatherSnapshotRefresher(source, store) { now }
+
+    // 1. Il leader entra in volo, il follower si aggancia; se il leader viene cancellato,
+    //    il follower riprende da solo il giro e porta a casa l'istantanea!
+    val leader = async { refresher.refresh(WeatherSnapshot.GPS_KEY, 43.8, 11.2) }
+    firstStarted.await()
+    val follower = async { refresher.refresh(WeatherSnapshot.GPS_KEY, 43.8, 11.2) }
+    kotlinx.coroutines.yield()
+    leader.cancel()
+    releaseSecond.complete(Unit)
+    val snap = follower.await()
+    assertEquals(now, snap.fetchedAtMillis)
+    assertEquals(2, calls.size)
+
+    // 2. Coordinate oltre COALESCE_MAX_DISTANCE_KM (es. 2,5 km, che Home scarterebbe a 2 km)
+    //    sullo stesso placeKey NON si fondono: girano serializzate cosi' Home non si svuota mai.
+    val distantCalls = mutableListOf<Double>()
+    val distantSource = object : RoundSource {
+      override suspend fun refresh(latitude: Double, longitude: Double, registerPredictions: Boolean): WeatherRound {
+        distantCalls += latitude
+        delay(200L)
+        return WeatherRound(listOf(fetchOf(latitude, longitude, now)), FusedForecast(emptyList(), emptyMap()))
+      }
+    }
+    val distantRefresher = WeatherSnapshotRefresher(distantSource, store) { now }
+    val a = async { distantRefresher.refresh(WeatherSnapshot.GPS_KEY, 43.800, 11.2) }
+    val b = async { distantRefresher.refresh(WeatherSnapshot.GPS_KEY, 43.8225, 11.2) } // ~2.5 km
+    a.await()
+    b.await()
+    assertEquals(listOf(43.800, 43.8225), distantCalls)
+
+    // 3. Un follower con registerPredictions=null (es. BackgroundCycle) NON si aggancia a un leader
+    //    con registerPredictions=false (es. AI / taratura): aspetta e fa il proprio giro registrato!
+    val regCalls = mutableListOf<Boolean>()
+    val falseStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+    val releaseFalse = kotlinx.coroutines.CompletableDeferred<Unit>()
+    val regSource = object : RoundSource {
+      override suspend fun refresh(latitude: Double, longitude: Double, registerPredictions: Boolean): WeatherRound {
+        regCalls += registerPredictions
+        if (!registerPredictions) {
+          falseStarted.complete(Unit)
+          releaseFalse.await()
+        }
+        return WeatherRound(listOf(fetchOf(latitude, longitude, now)), FusedForecast(emptyList(), emptyMap()))
+      }
+    }
+    val regStore = WeatherSnapshotStore(Files.createTempDirectory("snapshots-reg").toFile())
+    val regRefresher = WeatherSnapshotRefresher(regSource, regStore) { now }
+    val aiLeader = async { regRefresher.refresh(WeatherSnapshot.GPS_KEY, 43.8, 11.2, registerPredictions = false) }
+    falseStarted.await()
+    val cycleFollower = async { regRefresher.refresh(WeatherSnapshot.GPS_KEY, 43.8, 11.2, registerPredictions = null) }
+    kotlinx.coroutines.yield()
+    releaseFalse.complete(Unit)
+    aiLeader.await()
+    cycleFollower.await()
+    assertEquals(listOf(false, true), regCalls)
   }
 
   /** Un provider che ha risposto: quel che basta perche' il giro non sia a vuoto. */

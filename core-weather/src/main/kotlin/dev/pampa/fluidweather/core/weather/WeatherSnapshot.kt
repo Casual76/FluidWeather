@@ -19,6 +19,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.asin
@@ -550,6 +551,29 @@ class WeatherSnapshotRefresher(
    * giro finiva due volte in classifica con due istanti diversi. Posti diversi non si aspettano.
    */
   private val locks = ConcurrentHashMap<String, Mutex>()
+  private val inFlightLock = Any()
+  private val inFlight = HashMap<String, InFlightRefresh>()
+
+  private class InFlightRefresh(
+    val latitude: Double,
+    val longitude: Double,
+    val wipeGeneration: Long?,
+    val registerRequested: Boolean?,
+    val deferred: CompletableDeferred<WeatherSnapshot>,
+  ) {
+    fun canJoin(lat: Double, lon: Double, wipeGen: Long?, register: Boolean?): Boolean {
+      if (wipeGeneration != wipeGen) return false
+      // Raggio piu' stretto di qualunque consumatore (HomeBriefController e LocalPrecipitationEvaluator
+      // accettano fino a 2 km): un follower non riceve mai un'istantanea scartata come LOCATION_MISMATCH.
+      if (haversineKm(latitude, longitude, lat, lon) > COALESCE_MAX_DISTANCE_KM) return false
+      // Regole di registrazione conservative: chi chiede registrazione esplicita (`true`) si aggancia
+      // solo a un leader `true`; chi usa la politica automatica (`null`, es. BackgroundCycle) non si
+      // aggancia a un leader `false` (es. AI / taratura / fix stantio) per non perdere semina e taratura.
+      if (register == true && registerRequested != true) return false
+      if (register == null && registerRequested == false) return false
+      return true
+    }
+  }
 
   /**
    * L'ultima istantanea salvata per quel posto, **senza condizioni**.
@@ -587,37 +611,93 @@ class WeatherSnapshotRefresher(
     longitude: Double,
     registerPredictions: Boolean? = null,
   ): WeatherSnapshot = withWeatherWipeEpoch(wipeGuard) { generation ->
-    locks.computeIfAbsent(placeKey) { Mutex() }.withLock {
-      generation?.checkCurrent()
-      val now = clock()
-      val previous = store.read(placeKey)
-      val lastRegistration = previous?.predictionsRegisteredAtMillis
-      val register = registerPredictions ?: (lastRegistration == null || now - lastRegistration >= REGISTRATION_INTERVAL_MILLIS)
-      val round = coordinator.refresh(latitude, longitude, registerPredictions = register)
+    val wipeGen = generation?.observed
+    while (true) {
       currentCoroutineContext().ensureActive()
       generation?.checkCurrent()
-      val fresh = WeatherSnapshot.from(placeKey, latitude, longitude, round, now).copy(
-        predictionsRegisteredAtMillis = if (register) now else lastRegistration,
-      )
-      // Niente risposte, niente scrittura: l'istantanea salvata resta quella buona. Si lancia invece
-      // di restituire null perche' i chiamanti sono gia' scritti per il fallimento, e perche' cosi'
-      // nemmeno `predictionsRegisteredAtMillis` avanza — su zero fetch non si e' seminato niente.
-      // (E il gancio del registratore non parte: un giro a vuoto non si iscrive.)
-      if (!round.producedAnything) throw EmptyRoundException(fresh.fetches)
-      val snapshot = fresh.carryingContextFrom(previous, now)
-      store.write(snapshot)
-      if (register && placeKey == WeatherSnapshot.GPS_KEY) {
-        try {
-          generation?.checkCurrent()
-          // Outside the wipe mutex: registrar obtains it only for its final writes.
-          onGpsRoundRegistered(RegisteredRound(now, snapshot, round.fetches, generation?.observed))
-        } catch (cancelled: CancellationException) {
-          throw cancelled
-        } catch (_: Exception) { /* Registration failure must not discard a valid snapshot. */ }
+      var joinTarget: InFlightRefresh? = null
+      var waitBeforeRetry: InFlightRefresh? = null
+      var ownEntry: InFlightRefresh? = null
+      synchronized(inFlightLock) {
+        val existing = inFlight[placeKey]
+        if (existing != null && !existing.deferred.isCompleted) {
+          if (existing.canJoin(latitude, longitude, wipeGen, registerPredictions)) {
+            joinTarget = existing
+          } else {
+            waitBeforeRetry = existing
+          }
+        } else {
+          val fresh = InFlightRefresh(latitude, longitude, wipeGen, registerPredictions, CompletableDeferred())
+          inFlight[placeKey] = fresh
+          ownEntry = fresh
+        }
       }
-      generation?.checkCurrent()
-      snapshot
+      if (joinTarget != null) {
+        try {
+          val joined = joinTarget!!.deferred.await()
+          generation?.checkCurrent()
+          if (joined.distanceKmTo(latitude, longitude) <= COALESCE_MAX_DISTANCE_KM) {
+            return@withWeatherWipeEpoch joined
+          }
+          continue
+        } catch (ce: CancellationException) {
+          // Se il chiamante leader (es. Home) e' stato cancellato mentre noi siamo ancora attivi
+          // e la wipe generation e' ancora valida, riprendiamo noi il giro senza perdere la richiesta.
+          currentCoroutineContext().ensureActive()
+          generation?.checkCurrent()
+          if (ce is WeatherWipeInvalidatedException) throw ce
+          continue
+        }
+      }
+      if (waitBeforeRetry != null) {
+        waitBeforeRetry!!.deferred.join()
+        continue
+      }
+      val entry = ownEntry!!
+      try {
+        val snapshot = locks.computeIfAbsent(placeKey) { Mutex() }.withLock {
+          generation?.checkCurrent()
+          val now = clock()
+          val previous = store.read(placeKey)
+          val lastRegistration = previous?.predictionsRegisteredAtMillis
+          val register = registerPredictions ?: (lastRegistration == null || now - lastRegistration >= REGISTRATION_INTERVAL_MILLIS)
+          val round = coordinator.refresh(latitude, longitude, registerPredictions = register)
+          currentCoroutineContext().ensureActive()
+          generation?.checkCurrent()
+          val fresh = WeatherSnapshot.from(placeKey, latitude, longitude, round, now).copy(
+            predictionsRegisteredAtMillis = if (register) now else lastRegistration,
+          )
+          // Niente risposte, niente scrittura: l'istantanea salvata resta quella buona. Si lancia invece
+          // di restituire null perche' i chiamanti sono gia' scritti per il fallimento, e perche' cosi'
+          // nemmeno `predictionsRegisteredAtMillis` avanza — su zero fetch non si e' seminato niente.
+          // (E il gancio del registratore non parte: un giro a vuoto non si iscrive.)
+          if (!round.producedAnything) throw EmptyRoundException(fresh.fetches)
+          val snap = fresh.carryingContextFrom(previous, now)
+          store.write(snap)
+          if (register && placeKey == WeatherSnapshot.GPS_KEY) {
+            try {
+              generation?.checkCurrent()
+              // Outside the wipe mutex: registrar obtains it only for its final writes.
+              onGpsRoundRegistered(RegisteredRound(now, snap, round.fetches, generation?.observed))
+            } catch (cancelled: CancellationException) {
+              throw cancelled
+            } catch (_: Exception) { /* Registration failure must not discard a valid snapshot. */ }
+          }
+          generation?.checkCurrent()
+          snap
+        }
+        entry.deferred.complete(snapshot)
+        return@withWeatherWipeEpoch snapshot
+      } catch (t: Throwable) {
+        entry.deferred.completeExceptionally(t)
+        throw t
+      } finally {
+        synchronized(inFlightLock) {
+          if (inFlight[placeKey] === entry) inFlight.remove(placeKey)
+        }
+      }
     }
+    error("unreachable")
   }
 
   /**
@@ -644,6 +724,12 @@ class WeatherSnapshotRefresher(
 
     /** Oltre tre km l'istantanea e' di un altro posto: la scala di un modello e' ~2 km. */
     const val MAX_DISTANCE_KM: Double = 3.0
+
+    /**
+     * Raggio massimo per condividere una richiesta gia' in volo: strettamente inferiore al limite
+     * piu' restrittivo dei consumatori (2 km di `HomeBriefController` e `LocalPrecipitationEvaluator`).
+     */
+    const val COALESCE_MAX_DISTANCE_KM: Double = 1.0
 
     /**
      * Fin dove si riporta avanti il contesto: tre ore.

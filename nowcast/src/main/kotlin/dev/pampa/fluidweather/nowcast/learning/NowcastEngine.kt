@@ -74,6 +74,18 @@ class NowcastEngine(
   /** Il v3 parla quando c'e' e quando il livello e' noto. */
   val speaksV3: Boolean get() = tiered != null
 
+  /** Versione effettiva del modello in uso (v3 o v2), mai disallineata dall'istanza eseguita. */
+  val modelVersion: String
+    get() = tiered?.version ?: dev.pampa.fluidweather.nowcast.verdict.TrainedNowcastV1.VERSION
+
+  /** Lunghezza attesa del vettore di feature prodotto da questa istanza (42 per v3, 20 per v2). */
+  val featureCount: Int
+    get() = if (speaksV3) {
+      dev.pampa.fluidweather.nowcast.features.FeatureExtractorV3.COUNT
+    } else {
+      dev.pampa.fluidweather.nowcast.features.FeatureExtractor.names.size
+    }
+
   /**
    * [tier] dice in che regime di contesto e' stato prodotto il verdetto e sceglie la mappa di
    * Platt da usare; null (il default) conserva il comportamento storico, la mappa unica. Non c'e'

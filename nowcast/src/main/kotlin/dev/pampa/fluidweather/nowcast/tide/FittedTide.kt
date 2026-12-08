@@ -12,11 +12,11 @@ import kotlin.math.sin
  * intorno hanno davvero prodotto.
  */
 class FittedTide(
-  private val longitude: Double,
-  private val a1: Double,
-  private val b1: Double,
-  private val a2: Double,
-  private val b2: Double,
+  val longitude: Double,
+  val a1: Double,
+  val b1: Double,
+  val a2: Double,
+  val b2: Double,
 ) : TidalModel {
 
   override val source = TideSource.FITTED

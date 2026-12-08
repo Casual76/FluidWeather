@@ -304,9 +304,9 @@ class AppGraph(context: Context) {
     learningStore = learningStore,
     nowcastHistory = nowcastHistoryStore,
     baselineStore = barometerBaselineStore,
-    // Niente analoghi: somiglianze misurate su feature barometriche senza abilita' trascinerebbero
-    // ogni verdetto verso il tasso base dell'archivio.
-    engine = NowcastEngine.trained(analogPolicy = AnalogPolicy.OFF),
+    // Modello v3 a 42 feature per livello di contesto (allineato a `ModelVersions.TAG` e
+    // `PlattRefitPolicy.VERSION`) con analoghi spenti: riattiva il corpus Platt in produzione.
+    engine = NowcastEngine.v3(analogPolicy = AnalogPolicy.OFF),
     // Lo stesso campionatore dell'assistente, gia' costruito prima del nowcast.
     radarObservation = { latitude, longitude ->
       RadarObservations.of(weatherBriefService.radarSample(latitude, longitude))
