@@ -31,9 +31,11 @@ class SavedLocationBackfillTest {
 
   private class FakeDao(val write: () -> Int) : SavedLocationsDao {
     override fun all() = flowOf(emptyList<SavedLocationEntity>())
+    override suspend fun listAll() = emptyList<SavedLocationEntity>()
     override suspend fun upsert(location: SavedLocationEntity) = Unit
     override suspend fun backfillZoneId(id: Long, zoneId: String) = write()
     override suspend fun remove(id: Long) = Unit
+    override suspend fun deleteAll() = Unit
     override suspend fun nextSortOrder() = 0
   }
 }

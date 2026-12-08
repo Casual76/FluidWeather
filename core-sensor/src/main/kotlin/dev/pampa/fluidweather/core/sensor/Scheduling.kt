@@ -89,6 +89,7 @@ class PressureSamplingWorker(
   /** Failed attempts request WorkManager backoff; cancellation remains owned by WorkManager. */
   override suspend fun doWork(): Result {
     val runtime = applicationContext.sensorRuntime()
+    if (!runtime.ensureStorageRecovered()) return Result.retry()
     runtime.samplingHealth.check()
     return runPass { runtime.samplingEngine.runScheduledPass() }
   }
@@ -111,6 +112,7 @@ class MaximaPassWorker(
 
   override suspend fun doWork(): Result {
     val runtime = applicationContext.sensorRuntime()
+    if (!runtime.ensureStorageRecovered()) return Result.retry()
     // Stesso ragionamento di PressureSamplingWorker: qui il lavoro e' uno solo e non periodico,
     // ma la catena di allarmi la riaggancia il receiver, quindi un'eccezione che sale non
     // riporterebbe niente a nessuno.
@@ -180,6 +182,7 @@ class MaximaAlarmReceiver : BroadcastReceiver() {
     val runtime = context.sensorRuntime()
     CoroutineScope(Dispatchers.Default).launch {
       try {
+        if (!runtime.ensureStorageRecovered()) return@launch
         // Riapplicare la modalita' corrente e' anche il riaggancio della catena: se nel frattempo
         // l'utente ha cambiato modalita', qui la catena muore e subentra il lavoro periodico.
         // Un'eccezione qui spezzerebbe la catena per sempre, senza dirlo a nessuno.
@@ -210,6 +213,7 @@ class BootReceiver : BroadcastReceiver() {
     val runtime = context.sensorRuntime()
     CoroutineScope(Dispatchers.Default).launch {
       try {
+        if (!runtime.ensureStorageRecovered()) return@launch
         try {
           runtime.samplingScheduler.applyCurrentMode()
         } catch (cancelled: CancellationException) {

@@ -35,10 +35,14 @@ import dev.antigravity.fluidengine.ui.fluid.FluidHairline
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
 import dev.antigravity.fluidengine.ui.fluid.fluidPressable
+import dev.antigravity.fluidengine.ui.fluid.icons.Add
 import dev.antigravity.fluidengine.ui.fluid.icons.Check
 import dev.antigravity.fluidengine.ui.fluid.icons.Close
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Home
+import dev.antigravity.fluidengine.ui.fluid.icons.LocationOn
 import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
+import dev.antigravity.fluidengine.ui.fluid.icons.School
 import dev.antigravity.fluidengine.ui.fluid.icons.Search
 import dev.pampa.fluidweather.core.model.Place
 import kotlinx.coroutines.delay
@@ -61,11 +65,15 @@ internal fun LocationPane(
   places: List<Place>,
   selectedId: Long,
   deps: HomeDependencies,
+  sharedPlaces: HomeSharedPlacesSlot = HomeSharedPlacesSlot(),
   onDismiss: () -> Unit,
   onSelect: (Place) -> Unit,
-  onSaveAndSelect: (Place) -> Unit,
+  onSaveAndSelect: (Place, Long?) -> Unit,
   onRemove: (Place) -> Unit,
 ) {
+  LaunchedEffect(open) {
+    if (open) sharedPlaces.onPaneOpened?.invoke()
+  }
   FluidGlassModalPortal(
     visible = open,
     onDismissRequest = onDismiss,
@@ -116,7 +124,7 @@ internal fun LocationPane(
               selected = false,
               onRemove = null,
               onClick = {
-                onSaveAndSelect(place)
+                onSaveAndSelect(place, null)
                 onDismiss()
               },
             )
@@ -134,6 +142,36 @@ internal fun LocationPane(
               onDismiss()
             },
           )
+        }
+        val unsavedShared = filterUnsavedSharedPlaces(sharedPlaces.places, places)
+        val showSharedRequest = sharedPlaces.canRequestAccess && sharedPlaces.onRequestAccess != null
+        if (query.isBlank() && (unsavedShared.isNotEmpty() || showSharedRequest)) {
+          item { PaneLabel(stringResource(R.string.loc_pampa_section)) }
+          if (unsavedShared.isNotEmpty()) {
+            items(unsavedShared, key = { "pampa_${it.place.id}" }) { shared ->
+              SharedPlaceRow(
+                shared = shared,
+                onClick = {
+                  val gated = sharedPlaces.onSelectPlace
+                  if (gated != null) {
+                    gated(shared) { verifiedPlace, observedWipeGen ->
+                      onSaveAndSelect(verifiedPlace, observedWipeGen)
+                      onDismiss()
+                    }
+                  } else {
+                    onSaveAndSelect(shared.place, null)
+                    onDismiss()
+                  }
+                },
+              )
+            }
+          } else if (showSharedRequest) {
+            item(key = "pampa_places_request") {
+              SharedPlacesConnectRow(
+                onClick = { sharedPlaces.onRequestAccess?.invoke() },
+              )
+            }
+          }
         }
         item { Spacer(Modifier.size(8.dp)) }
       }
@@ -213,6 +251,100 @@ private fun PlaceRow(
             modifier = Modifier.size(18.dp),
           )
         }
+      }
+    }
+    FluidHairline(startInset = 16.dp)
+  }
+}
+
+@Composable
+private fun SharedPlaceRow(
+  shared: HomeSharedPlace,
+  onClick: () -> Unit,
+) {
+  val onSurface = MaterialTheme.colorScheme.onSurface
+  val icon = when (shared.kind) {
+    "home" -> FluidIcons.Home
+    "school" -> FluidIcons.School
+    else -> FluidIcons.LocationOn
+  }
+  val kindLabel = when (shared.kind) {
+    "home" -> stringResource(R.string.loc_pampa_kind_home)
+    "work" -> stringResource(R.string.loc_pampa_kind_work)
+    "school" -> stringResource(R.string.loc_pampa_kind_school)
+    else -> stringResource(R.string.loc_pampa_kind_other)
+  }
+  val subtitle = listOfNotNull(
+    kindLabel.takeUnless { it.equals(shared.place.name.trim(), ignoreCase = true) },
+    shared.subtitle?.takeIf { it.isNotBlank() } ?: shared.place.region?.takeIf { it.isNotBlank() },
+  ).joinToString(" · ")
+  Column {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier
+        .fillMaxWidth()
+        .defaultMinSize(minHeight = 48.dp)
+        .fluidPressable(onClick = onClick, role = Role.Button, grip = FluidPressGrip.YieldsToScroll)
+        .padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+      Icon(
+        icon,
+        contentDescription = null,
+        tint = onSurface.copy(alpha = 0.7f),
+        modifier = Modifier.size(18.dp),
+      )
+      Spacer(Modifier.width(12.dp))
+      Column(Modifier.weight(1f)) {
+        Text(shared.place.name, style = MaterialTheme.typography.bodyLarge, color = onSurface)
+        if (subtitle.isNotEmpty()) {
+          Text(
+            subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = onSurface.copy(alpha = 0.55f),
+          )
+        }
+      }
+      Icon(
+        FluidIcons.Add,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(18.dp),
+      )
+    }
+    FluidHairline(startInset = 16.dp)
+  }
+}
+
+@Composable
+private fun SharedPlacesConnectRow(onClick: () -> Unit) {
+  val onSurface = MaterialTheme.colorScheme.onSurface
+  Column {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier
+        .fillMaxWidth()
+        .defaultMinSize(minHeight = 48.dp)
+        .fluidPressable(onClick = onClick, role = Role.Button, grip = FluidPressGrip.YieldsToScroll)
+        .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+      Icon(
+        FluidIcons.Home,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(18.dp),
+      )
+      Spacer(Modifier.width(12.dp))
+      Column(Modifier.weight(1f)) {
+        Text(
+          stringResource(R.string.loc_pampa_connect_title),
+          style = MaterialTheme.typography.bodyLarge,
+          color = onSurface,
+        )
+        Text(
+          stringResource(R.string.loc_pampa_connect_desc),
+          style = MaterialTheme.typography.bodySmall,
+          color = onSurface.copy(alpha = 0.55f),
+        )
       }
     }
     FluidHairline(startInset = 16.dp)

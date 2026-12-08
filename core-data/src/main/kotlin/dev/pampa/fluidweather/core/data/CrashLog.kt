@@ -103,6 +103,20 @@ class CrashLog(
   }
 
   /**
+   * Cancella il quaderno degli errori verificando che nessun file residuo resti su disco
+   * (usato sul wipe da remoto R2: se la cancellazione fallisce propaga [java.io.IOException]).
+   */
+  fun clearStrict() {
+    state.value = emptyList()
+    if (file.exists() && !file.delete() && file.exists()) {
+      throw java.io.IOException("Impossibile eliminare il file del crash log")
+    }
+    if (marker.exists() && !marker.delete() && marker.exists()) {
+      throw java.io.IOException("Impossibile eliminare il marcatore del crash log")
+    }
+  }
+
+  /**
    * Rilegge il quaderno da disco.
    *
    * Pubblica e separata da [install]: chi vuole solo *leggere* le tracce (un test, o un domani in

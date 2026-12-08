@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Luoghi comuni (Account Pampa / Pampa Store) -->
+  <string name="loc_pampa_section">Luoghi Pampa</string>
+  <string name="loc_pampa_connect_title">Usa i luoghi Pampa</string>
+  <string name="loc_pampa_connect_desc">Aggiungi Casa, Lavoro o Scuola da Pampa Store</string>
+  <string name="loc_pampa_kind_home">Casa</string>
+  <string name="loc_pampa_kind_work">Lavoro</string>
+  <string name="loc_pampa_kind_school">Scuola</string>
+  <string name="loc_pampa_kind_other">Luogo condiviso</string>
+
+  <!-- Backup cifrato E2E (Dati e privacy + Onboarding) -->
+  <string name="data_backup_section">Account Pampa e backup</string>
+  <string name="data_backup_title">Backup cifrato</string>
+  <string name="data_backup_loading">Controllo backup Account Pampa…</string>
+  <string name="data_backup_no_store">Installa Pampa Store per condividere aspetto, luoghi e backup cifrati</string>
+  <string name="data_backup_store_too_old">Aggiorna Pampa Store per usare l\'Account Pampa e i backup cifrati</string>
+  <string name="data_backup_signed_out">Accedi tramite Pampa Store per salvare località, Momenti e preferenze</string>
+  <string name="data_backup_no_e2e">Attiva la cifratura end-to-end in Pampa Store per usare i backup</string>
+  <string name="data_backup_locked">Sblocca le chiavi dell\'account in Pampa Store per eseguire o ripristinare il backup</string>
+  <string name="data_backup_offline">Offline — riprova quando la connessione è disponibile</string>
+  <string name="data_backup_unavailable">Stato del backup temporaneamente non disponibile</string>
+  <string name="data_backup_none">Nessun backup salvato — include località, Momenti, osservazioni e preferenze; chiavi API e storico barometro restano locali</string>
+  <string name="data_backup_available_one">1 backup cifrato sul tuo Account Pampa (ultimo: %1$s)</string>
+  <string name="data_backup_available_many">%1$d backup cifrati sul tuo Account Pampa (ultimo: %2$s)</string>
+  <string name="data_backup_now">Esegui backup ora</string>
+  <string name="data_backup_now_desc">Cifra e salva località, Momenti, osservazioni e preferenze</string>
+  <string name="data_backup_restore">Ripristina backup</string>
+  <string name="data_backup_restore_desc">Ultimo backup: %1$s</string>
+  <string name="data_backup_restore_confirm_title">Ripristinare il backup cifrato?</string>
+  <string name="data_backup_restore_confirm_desc">Località salvate, Momenti e preferenze attuali verranno sostituiti dal backup del %1$s. Storico barometrico e chiavi API non vengono toccati.</string>
+  <string name="data_backup_restore_action">Ripristina</string>
+  <string name="data_backup_manage">Account Pampa</string>
+  <string name="data_backup_manage_desc">Gestisci account, chiavi di cifratura e dispositivi in Pampa Store</string>
+  <string name="data_backup_result_uploaded">Backup cifrato salvato.</string>
+  <string name="data_backup_result_unchanged">Il backup è già aggiornato.</string>
+  <string name="data_backup_result_restored">Backup ripristinato.</string>
+  <string name="data_backup_result_offline">Offline — impossibile raggiungere il server di backup.</string>
+  <string name="data_backup_result_locked">Sblocca prima le chiavi del tuo Account Pampa in Pampa Store.</string>
+  <string name="data_backup_result_no_e2e">Attiva prima la cifratura end-to-end in Pampa Store.</string>
+  <string name="data_backup_result_signed_out">Accedi prima in Pampa Store.</string>
+  <string name="data_backup_result_failed">Impossibile completare l\'operazione di backup.</string>
+  <string name="onb_restore_backup">Ripristina il backup (%1$s)</string>
+  <string name="onb_restore_done">Backup ripristinato dal tuo Account Pampa.</string>
+
+  <!-- Sezione diagnostica app in engine-feedback -->
+  <string name="feedback_section_weather">Stato meteo e sensore</string>
+</resources>

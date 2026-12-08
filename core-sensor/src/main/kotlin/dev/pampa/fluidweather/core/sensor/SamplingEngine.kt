@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.core.sensor
 
+import dev.pampa.fluidweather.core.data.DataWipeGuard
 import dev.pampa.fluidweather.core.data.LatestActivityStore
 import dev.pampa.fluidweather.core.data.PressureRepository
 import dev.pampa.fluidweather.core.data.SamplingSettingsStore
@@ -11,9 +12,12 @@ import dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline
 import java.util.UUID
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -48,6 +52,8 @@ class SamplingEngine(
    * ci si accendeva sopra.
    */
   private val cleanTrend: (suspend () -> Double?)? = null,
+  /** Guardiano condiviso col wipe: una raffica in corso si ferma e non scrive coordinate dopo la cancellazione. */
+  private val wipeGuard: DataWipeGuard? = null,
 ) {
 
   private val collectionMutex = Mutex()
@@ -55,18 +61,49 @@ class SamplingEngine(
   /** Senza sensore niente raffiche: chi vuole tarare lo sa prima di partire. */
   val barometerAvailable: Boolean get() = barometer.isAvailable
 
+  internal suspend fun snapshotWipeGeneration(): Long? = wipeGuard?.snapshotGeneration()
+
+  internal fun isWipeGenerationCurrent(observed: Long): Boolean =
+    wipeGuard == null || wipeGuard.generation() == observed
+
+  internal suspend fun awaitWipeInvalidation(observed: Long) {
+    val guard = wipeGuard
+    if (guard == null) {
+      awaitCancellation()
+    } else {
+      guard.generationFlow.first { it != observed }
+    }
+  }
+
   /** Il giro periodico: raffica o lettura secca secondo la modalita', poi il cambio di marcia. */
   suspend fun runScheduledPass() {
+    val guard = wipeGuard
+    val observed = guard?.snapshotGeneration()
     val mode = settingsStore.current().mode
     scheduledSensorPass(
       available = barometer.isAvailable,
-      collect = { collect(source = SampleSource.PERIODIC, durationSeconds = mode.burstSeconds) },
+      collect = {
+        collect(
+          source = SampleSource.PERIODIC,
+          durationSeconds = mode.burstSeconds,
+          expectedWipeGeneration = observed,
+        )
+      },
       completed = {
+        if (guard != null && observed != null && guard.generation() != observed) return@scheduledSensorPass
         if (mode.surveillanceCapable && PressureTrend.callsForSurveillance(currentTrend())) {
-          surveillance.start()
+          if (guard != null && observed != null) {
+            guard.writeIfUnchanged(observed) { surveillance.start(observed) }
+          } else {
+            surveillance.start(observed)
+          }
         }
       },
-      weatherRefresh = { notifyPassCompleted(SampleSource.PERIODIC) },
+      weatherRefresh = {
+        if (guard == null || observed == null || guard.generation() == observed) {
+          notifyPassCompleted(SampleSource.PERIODIC)
+        }
+      },
     )
   }
 
@@ -99,63 +136,133 @@ class SamplingEngine(
     durationSeconds: Int,
     burstId: String? = null,
     contextRefreshSeconds: Int? = null,
+    expectedWipeGeneration: Long? = null,
     onProgress: ((completedSeconds: Int, totalSeconds: Int) -> Unit)? = null,
-  ): Int = collectionMutex.withLock {
-    coroutineScope {
-      if (!barometer.isAvailable) return@coroutineScope 0
-      val locationDeferred = async { optionalContext { withTimeoutOrNull(10_000L) { locationProvider.snapshot() } } }
-      // Il movimento si misura mentre il fix arriva: i due tempi si sovrappongono, e poi la velocita'
-      // che il fix porta con se' (o la media dal fix precedente) entra nel giudizio.
-      val motionDeferred = async { measureMotion() }
-      var context = BurstContext(location = null, activity = freshActivity())
-      var stored = 0
-      if (durationSeconds <= 0) {
-        val reading = barometer.single() ?: run {
-          locationDeferred.cancel()
-          motionDeferred.cancel()
+  ): Int {
+    val guard = wipeGuard
+    // Fotografa la generazione PRIMA di mettersi in coda su `collectionMutex`: una tranche in attesa
+    // del mutex mentre passa un wipe non puo' ereditare la generazione nuova e scrivere dopo il wipe.
+    val observedWipeGen = expectedWipeGeneration ?: guard?.snapshotGeneration()
+    return collectionMutex.withLock {
+      coroutineScope {
+        if (!barometer.isAvailable) return@coroutineScope 0
+        if (guard != null && observedWipeGen != null && guard.generation() != observedWipeGen) {
           return@coroutineScope 0
         }
-        val location = locationDeferred.await()
-        context = context.copy(activity = judgedActivity(motionDeferred.await(), location))
-        repository.record(listOf(reading.toSample(source, burstId = null, location, context.activity)))
-        stored = 1
-      } else {
-        val id = burstId ?: UUID.randomUUID().toString()
-        // La posizione prima della raffica: costa qualche secondo di attesa, ma tutti i campioni
-        // della raffica condividono lo stesso contesto invece di un contesto arrivato a meta'.
-        //
-        // **Vale finche' la raffica dura venti secondi.** Per i dieci minuti della taratura no: chi
-        // cammina, o guida, in quei minuti cambia quota e paese, e ogni campione finirebbe in
-        // archivio alla quota di partenza. Non un dato impreciso — un dato *falso*, e nessuna
-        // matematica a valle puo' rimediare a un contesto che non e' mai stato registrato.
-        val firstFix = locationDeferred.await()
-        context = context.copy(location = firstFix, activity = judgedActivity(motionDeferred.await(), firstFix))
-        val refresher = contextRefreshSeconds?.takeIf { it > 0 }?.let { seconds ->
-          launch {
-            while (true) {
-              delay(seconds * 1_000L)
-              val motion = async { measureMotion() }
-              val fix = optionalContext { withTimeoutOrNull(10_000L) { locationProvider.snapshot() } } ?: context.location
-              context = BurstContext(location = fix, activity = judgedActivity(motion.await(), fix))
+        val locationDeferred = async {
+          optionalContext {
+            withTimeoutOrNull(10_000L) {
+              locationProvider.snapshot(observedWipeGeneration = observedWipeGen)
             }
           }
         }
-        try {
-          withTimeoutOrNull((durationSeconds + BURST_GRACE_SECONDS) * 1_000L) {
-            barometer.burst(durationSeconds).collect { reading ->
-              val now = context
-              repository.record(listOf(reading.toSample(source, id, now.location, now.activity)))
-              stored++
-              onProgress?.invoke(stored, durationSeconds)
+        // Il movimento si misura mentre il fix arriva: i due tempi si sovrappongono, e poi la velocita'
+        // che il fix porta con se' (o la media dal fix precedente) entra nel giudizio.
+        val motionDeferred = async { measureMotion() }
+        var context = BurstContext(location = null, activity = freshActivity())
+        var stored = 0
+        if (durationSeconds <= 0) {
+          val reading = barometer.single() ?: run {
+            locationDeferred.cancel()
+            motionDeferred.cancel()
+            return@coroutineScope 0
+          }
+          val location = locationDeferred.await()
+          if (guard != null && observedWipeGen != null && guard.generation() != observedWipeGen) {
+            motionDeferred.cancel()
+            return@coroutineScope 0
+          }
+          context = context.copy(activity = judgedActivity(motionDeferred.await(), location, observedWipeGen))
+          val sample = reading.toSample(source, burstId = null, location, context.activity)
+          val written = if (guard != null && observedWipeGen != null) {
+            guard.writeIfUnchanged(observedWipeGen) {
+              repository.record(listOf(sample))
+              true
+            } != null
+          } else {
+            repository.record(listOf(sample))
+            true
+          }
+          stored = if (written) 1 else 0
+        } else {
+          val id = burstId ?: UUID.randomUUID().toString()
+          // La posizione prima della raffica: costa qualche secondo di attesa, ma tutti i campioni
+          // della raffica condividono lo stesso contesto invece di un contesto arrivato a meta'.
+          //
+          // **Vale finche' la raffica dura venti secondi.** Per i dieci minuti della taratura no: chi
+          // cammina, o guida, in quei minuti cambia quota e paese, e ogni campione finirebbe in
+          // archivio alla quota di partenza. Non un dato impreciso — un dato *falso*, e nessuna
+          // matematica a valle puo' rimediare a un contesto che non e' mai stato registrato.
+          val firstFix = locationDeferred.await()
+          if (guard != null && observedWipeGen != null && guard.generation() != observedWipeGen) {
+            motionDeferred.cancel()
+            return@coroutineScope 0
+          }
+          context = context.copy(location = firstFix, activity = judgedActivity(motionDeferred.await(), firstFix, observedWipeGen))
+          val refresher = contextRefreshSeconds?.takeIf { it > 0 }?.let { seconds ->
+            launch {
+              while (true) {
+                delay(seconds * 1_000L)
+                if (guard != null && observedWipeGen != null && guard.generation() != observedWipeGen) break
+                val motion = async { measureMotion() }
+                val fix = optionalContext {
+                  withTimeoutOrNull(10_000L) {
+                    locationProvider.snapshot(observedWipeGeneration = observedWipeGen)
+                  }
+                } ?: context.location
+                if (guard != null && observedWipeGen != null && guard.generation() != observedWipeGen) {
+                  motion.cancel()
+                  break
+                }
+                context = BurstContext(location = fix, activity = judgedActivity(motion.await(), fix, observedWipeGen))
+              }
             }
           }
-        } finally {
-          refresher?.cancel()
+          val burstJob = launch {
+            try {
+              withTimeoutOrNull((durationSeconds + BURST_GRACE_SECONDS) * 1_000L) {
+                barometer.burst(durationSeconds).collect { reading ->
+                  val now = context
+                  val sample = reading.toSample(source, id, now.location, now.activity)
+                  if (guard != null && observedWipeGen != null) {
+                    val written = guard.writeIfUnchanged(observedWipeGen) {
+                      repository.record(listOf(sample))
+                      true
+                    }
+                    if (written == null) throw SamplingWipeAbortedException()
+                  } else {
+                    repository.record(listOf(sample))
+                  }
+                  stored++
+                  onProgress?.invoke(stored, durationSeconds)
+                }
+              }
+            } catch (_: SamplingWipeAbortedException) {
+              stored = 0
+            }
+          }
+          // Se un wipe scatta mentre il sensore tace, interrompe subito la raffica senza aspettare il timeout.
+          val wipeWatcher = if (guard != null && observedWipeGen != null) {
+            launch {
+              guard.generationFlow.first { it != observedWipeGen }
+              burstJob.cancel(CancellationException("Sampling burst aborted by data wipe"))
+            }
+          } else {
+            null
+          }
+          try {
+            burstJob.join()
+          } finally {
+            wipeWatcher?.cancel()
+            refresher?.cancel()
+          }
         }
+        if (guard != null && observedWipeGen != null && guard.generation() != observedWipeGen) 0 else stored
       }
-      stored
     }
   }
+
+  private class SamplingWipeAbortedException : Exception()
 
   /** Posizione e attivita' di questo momento della raffica. */
   private data class BurstContext(
@@ -187,12 +294,23 @@ class SamplingEngine(
     }
   }
 
-  /** Giudica la misura con la velocita' del fix, la scrive, e rilegge l'attivita' fresca com'e' in archivio. */
-  private suspend fun judgedActivity(motion: MotionFeatures?, location: LocationSnapshot?): Pair<ActivityKind, Int?> {
+  /** Giudica la misura con la velocita' del fix, la scrive sotto wipeGuard, e rilegge l'attivita' fresca. */
+  private suspend fun judgedActivity(
+    motion: MotionFeatures?,
+    location: LocationSnapshot?,
+    observedWipeGen: Long? = null,
+  ): Pair<ActivityKind, Int?> {
     val recognizer = activityRecognizer
+    val guard = wipeGuard
     if (recognizer != null && motion != null) {
       try {
-        recognizer.record(motion, location?.speedMetersPerSecond)
+        if (guard != null && observedWipeGen != null) {
+          guard.writeIfUnchanged(observedWipeGen) {
+            recognizer.record(motion, location?.speedMetersPerSecond)
+          }
+        } else {
+          recognizer.record(motion, location?.speedMetersPerSecond)
+        }
       } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
       } catch (_: Exception) {

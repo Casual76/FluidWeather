@@ -3,10 +3,18 @@ package dev.pampa.fluidweather
 import android.content.Context
 import dev.antigravity.fluidengine.net.EngineHttp
 import dev.antigravity.fluidengine.storage.EngineSettingsStore
+import dev.pampa.fluidweather.feedback.FeedbackStorageBarrier
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import dev.pampa.fluidweather.core.cycle.networkLikelyAvailable
 import dev.pampa.fluidweather.core.data.CrashLog
 import dev.pampa.fluidweather.core.data.DataWipeGuard
 import dev.pampa.fluidweather.core.data.FluidWeatherDatabase
+import dev.pampa.fluidweather.core.data.WipeDomain
 import dev.pampa.fluidweather.core.cycle.AppVisibility
 import dev.pampa.fluidweather.core.cycle.BackgroundCycle
 import dev.pampa.fluidweather.core.cycle.CycleTrigger
@@ -14,6 +22,11 @@ import dev.pampa.fluidweather.core.cycle.DailySummaryAlarm
 import dev.pampa.fluidweather.core.cycle.InAppAlertBus
 import dev.pampa.fluidweather.core.cycle.PlaceContextResolver
 import dev.pampa.fluidweather.core.cycle.SystemNotifier
+import dev.pampa.fluidweather.account.FluidWeatherBackupGateway
+import dev.pampa.fluidweather.account.FluidWeatherBackupSource
+import dev.pampa.fluidweather.account.PampaBackupService
+import dev.pampa.fluidweather.account.SystemBackupAccountPort
+import dev.pampa.fluidweather.account.UrlConnectionBackupHttp
 import dev.pampa.fluidweather.core.ai.AiAssistant
 import dev.pampa.fluidweather.core.ai.summary.DeterministicWeatherSummaryGateway
 import dev.pampa.fluidweather.core.ai.data.AiDataSources
@@ -72,6 +85,7 @@ import dev.pampa.fluidweather.core.weather.WeatherSnapshotStore
 import dev.pampa.fluidweather.core.weather.WeatherRepository
 import dev.pampa.fluidweather.core.weather.NowcastUseCase
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
+import dev.pampa.fluidweather.core.weather.WeatherWipeEpoch
 import dev.pampa.fluidweather.core.weather.asLocalEvaluator
 import dev.pampa.fluidweather.core.weather.buildWeatherClients
 import java.io.File
@@ -91,8 +105,13 @@ import dev.pampa.fluidweather.nowcast.learning.AnalogPolicy
 import dev.pampa.fluidweather.nowcast.learning.NowcastEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import dev.pampa.fluidweather.core.cycle.ResourceNotificationTexts
 import dev.pampa.fluidweather.core.data.UnitsStore
@@ -102,6 +121,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import dev.pampa.fluidweather.feature.settings.ReleaseSettingsStore
 import dev.pampa.fluidweather.feature.settings.UpdateDependencies
 
@@ -118,18 +138,36 @@ class AppGraph(context: Context) {
 
   private val database = FluidWeatherDatabase.build(context)
 
-  val pressureRepository = PressureRepository(database.pressureDao())
-  val nowcastHistoryStore = NowcastHistoryStore(database.nowcastHistoryDao())
-  val observationRepository = ObservationRepository(database.observationDao())
-  // Apprendimento on-device (fase 16): l'archivio da cui si impara e le mappe di ricalibrazione.
-  val learningRepository = LearningRepository(database.learningDao())
-  val learningStore = LearningStore(context)
-
   /**
    * Cancellare tutto e scrivere in background non si incrociano: chi scrive fotografa la generazione
    * prima del lavoro e, se nel frattempo e' passata una cancellazione, non scrive. Vedi [DataWipeGuard].
    */
   val wipeGuard = DataWipeGuard()
+
+  /** Gate attivo durante un ripristino backup provvisorio o un rollback fallito (sospende emissioni UI di `places`). */
+  private val storageProvisional = MutableStateFlow(false)
+
+  /** Contatore monotono dei callback `PampaAccount.onWiped` completati senza errori in questo processo. */
+  private val remoteWipeCallbacksCounter = AtomicLong(0L)
+  private val externalRemoteWipeCounter = AtomicLong(0L)
+  private val _externalRemoteWipeCompleted = MutableStateFlow(0L)
+  /** Avanza solo su callback `PampaAccount.onWiped` esterni a `recoverOnStartup()` (preserva il backoff). */
+  val externalRemoteWipeCompleted: StateFlow<Long> = _externalRemoteWipeCompleted
+
+  /** Barriera di durabilita' SQLite (sovrascrivibile nei test di fault injection sul checkpoint). */
+  internal var databaseSyncAction: () -> Unit = { database.syncToDiskStrict() }
+
+  val pressureRepository = PressureRepository(database.pressureDao())
+  val nowcastHistoryStore = NowcastHistoryStore(database.nowcastHistoryDao())
+  val observationRepository = ObservationRepository(
+    dao = database.observationDao(),
+    wipeGuard = wipeGuard,
+    provisionalGate = storageProvisional,
+  )
+  // Apprendimento on-device (fase 16): l'archivio da cui si impara e le mappe di ricalibrazione.
+  val learningRepository = LearningRepository(database.learningDao())
+  val learningStore = LearningStore(context)
+
   val samplingSettingsStore = SamplingSettingsStore(context)
   val engineSettingsStore = EngineSettingsStore(context)
   val calibrationStore = CalibrationStore(context)
@@ -164,7 +202,7 @@ class AppGraph(context: Context) {
   val barometer = Barometer(context)
   // Ogni fix che legge lo ricorda: in background il fix nuovo non sempre arriva, e l'ultimo recente
   // dice ancora dov'e' il telefono (vedi PointResolver).
-  val locationProvider = LocationProvider(context, lastFixStore)
+  val locationProvider = LocationProvider(context, lastFixStore, wipeGuard = wipeGuard)
   private val surveillanceController = SurveillanceController(context)
 
   // Un solo EngineHttp per tutta l'app, con lo User-Agent descrittivo che MET Norway pretende
@@ -259,6 +297,7 @@ class AppGraph(context: Context) {
     // Il livello di contesto (NONE contro NONE_NOCLIMA) chiede solo se la cella e' su disco: niente rete.
     climatologyAvailable = { latitude, longitude -> localClimatology.cached(latitude, longitude) != null },
     localClimate = { latitude, longitude -> localClimatology.cached(latitude, longitude) },
+    wipeGuard = wipeGuard,
   )
 
   /**
@@ -318,6 +357,7 @@ class AppGraph(context: Context) {
         if (source == SampleSource.SURVEILLANCE) CycleTrigger.SURVEILLANCE_TICK else CycleTrigger.SAMPLING_PASS,
       )
     },
+    wipeGuard = wipeGuard,
   )
   val samplingScheduler = SamplingScheduler(context, samplingSettingsStore)
 
@@ -344,7 +384,11 @@ class AppGraph(context: Context) {
   val weatherAccent = MutableStateFlow<AccentPreset?>(null)
 
   // Localita' (fase 10): salvate su Room, selezione persistita, ricerca keyless.
-  val savedLocationsRepository = SavedLocationsRepository(database.savedLocationsDao())
+  val savedLocationsRepository = SavedLocationsRepository(
+    dao = database.savedLocationsDao(),
+    wipeGuard = wipeGuard,
+    provisionalGate = storageProvisional,
+  )
   val selectedPlaceStore = SelectedPlaceStore()
   val geocodingClient = GeocodingClient(providerHttp)
 
@@ -406,6 +450,7 @@ class AppGraph(context: Context) {
     networkLikelyAvailable = { networkLikelyAvailable(appContext) },
     afterCycle = { rainTruthMaintenance.runIfDue() },
     plattRefit = { plattRefitter.runIfDue(it) },
+    wipeGuard = wipeGuard,
   )
 
   // Taratura iniziale (fase 15): dieci minuti in un foreground service, riferimento dai provider.
@@ -414,8 +459,9 @@ class AppGraph(context: Context) {
     engine = samplingEngine,
     repository = pressureRepository,
     store = calibrationStore,
-    reference = { calibrationReference() },
+    reference = { observedWipeGen -> calibrationReference(observedWipeGen) },
     scope = applicationScope,
+    wipeGuard = wipeGuard,
   )
 
   /**
@@ -424,39 +470,55 @@ class AppGraph(context: Context) {
    * Porta con se' **il suo dove**, non solo il suo quanto: la taratura confronta ogni tratto fermo
    * col riferimento piu' vicino nel tempo e nello spazio, e senza coordinate non potrebbe.
    *
-   * Il ramo senza fix GPS aveva un buco: leggeva l'istantanea salvata **senza controllarne ne'
-   * l'eta' ne' la distanza**, e poteva tarare il barometro su un giro di dodici ore prima e
-   * cinquecento chilometri piu' in la'. Adesso l'eta' si controlla sempre, e le coordinate le
-   * fornisce l'istantanea stessa.
+   * Eredita [observedWipeGeneration] dalla taratura chiamante (tramite [WeatherWipeEpoch]), cosi'
+   * un wipe concorrente annulla sia la lettura GPS sia l'eventuale `snapshotRefresher.refresh(...)`
+   * senza mai salvare uno snapshot con coordinate pre-wipe nella nuova generazione.
    */
-  private suspend fun calibrationReference(): CalibrationReferenceSample? {
-    val now = System.currentTimeMillis()
-    val here = runCatching { locationProvider.snapshot() }.getOrNull()
-    val snapshot = if (here != null) {
-      snapshotRefresher.fresh(WeatherSnapshot.GPS_KEY, here.latitude, here.longitude, maxAgeMillis = REFERENCE_MAX_AGE_MILLIS)
-        ?: runCatching {
-          // Un giro del posto del telefono si iscrive alla classifica solo con un fix di adesso:
-          // l'ultima posizione nota di ore fa aggiorna il riferimento, non la classifica.
-          snapshotRefresher.refresh(
-            WeatherSnapshot.GPS_KEY,
-            here.latitude,
-            here.longitude,
-            registerPredictions = if (here.isFreshAt(now)) null else false,
-          )
-        }.getOrNull()
-    } else {
-      weatherSnapshotStore.read(WeatherSnapshot.GPS_KEY)?.takeIf { it.ageMillis(now) <= REFERENCE_MAX_AGE_MILLIS }
-    } ?: return null
-    val hour = snapshot.fused.nearestHour(now)?.first ?: return null
-    if (abs(hour.timestampMillis - now) > 90 * 60_000L) return null
-    val msl = hour.values[FusionVariables.PRESSURE_MSL]?.value ?: return null
-    return CalibrationReferenceSample(
-      atMillis = now,
-      mslHpa = msl,
-      temperatureCelsius = hour.values[FusionVariables.TEMPERATURE]?.value,
-      latitude = here?.latitude ?: snapshot.latitude,
-      longitude = here?.longitude ?: snapshot.longitude,
-    )
+  private suspend fun calibrationReference(observedWipeGeneration: Long?): CalibrationReferenceSample? {
+    val observed = observedWipeGeneration ?: wipeGuard.snapshotGeneration()
+    if (wipeGuard.generation() != observed) return null
+    val epoch = WeatherWipeEpoch(wipeGuard, observed)
+    return withContext(epoch) {
+      val now = System.currentTimeMillis()
+      val here = try {
+        locationProvider.snapshot(observedWipeGeneration = observed)
+      } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        null
+      }
+      if (!epoch.isCurrent()) return@withContext null
+      val snapshot = if (here != null) {
+        snapshotRefresher.fresh(WeatherSnapshot.GPS_KEY, here.latitude, here.longitude, maxAgeMillis = REFERENCE_MAX_AGE_MILLIS)
+          ?: try {
+            // Un giro del posto del telefono si iscrive alla classifica solo con un fix di adesso:
+            // l'ultima posizione nota di ore fa aggiorna il riferimento, non la classifica.
+            snapshotRefresher.refresh(
+              WeatherSnapshot.GPS_KEY,
+              here.latitude,
+              here.longitude,
+              registerPredictions = if (here.isFreshAt(now)) null else false,
+            )
+          } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+          } catch (_: Exception) {
+            null
+          }
+      } else {
+        weatherSnapshotStore.read(WeatherSnapshot.GPS_KEY)?.takeIf { it.ageMillis(now) <= REFERENCE_MAX_AGE_MILLIS }
+      } ?: return@withContext null
+      if (!epoch.isCurrent()) return@withContext null
+      val hour = snapshot.fused.nearestHour(now)?.first ?: return@withContext null
+      if (abs(hour.timestampMillis - now) > 90 * 60_000L) return@withContext null
+      val msl = hour.values[FusionVariables.PRESSURE_MSL]?.value ?: return@withContext null
+      CalibrationReferenceSample(
+        atMillis = now,
+        mslHpa = msl,
+        temperatureCelsius = hour.values[FusionVariables.TEMPERATURE]?.value,
+        latitude = here?.latitude ?: snapshot.latitude,
+        longitude = here?.longitude ?: snapshot.longitude,
+      )
+    }
   }
 
   // Ecosistema IA PampAI-first (D-01): superficie «Chiedi ad Aria» via AiAssistClient + tool federati v2.
@@ -506,33 +568,420 @@ class AppGraph(context: Context) {
   /** Riepilogo rapido della Home: 100% deterministico sui fatti meteo locali (nessun LLM BYOK). */
   val weatherSummaryService = DeterministicWeatherSummaryGateway()
 
+  /**
+   * Epoca monotona dei wipe da remoto confermati (persistita in `noBackupFilesDir`): permette a
+   * `MainActivity` (anche dopo stop o ricreazione da `Bundle`) di smontare e azzerare subito
+   * bozze, `shareItem` ed eventuali export ZIP in volo in `FluidFeedbackHost`.
+   */
+  private val remoteWipeEpochFile = File(appContext.noBackupFilesDir, "remote-wipe-epoch")
+  private val _remoteWipeEpoch = MutableStateFlow(readRemoteWipeEpoch())
+  val remoteWipeEpoch: StateFlow<Long> = _remoteWipeEpoch
+
+  private val remoteWipeUiHooks = CopyOnWriteArrayList<suspend () -> Unit>()
+
+  init {
+    // Processo nuovo: rimuove eventuali file sigillo da 0 byte lasciati da un wipe precedente.
+    runCatching { FeedbackStorageBarrier.unsealIfNeeded(appContext) }
+  }
+
+  fun registerRemoteWipeUiHook(hook: suspend () -> Unit): () -> Unit {
+    remoteWipeUiHooks.add(hook)
+    return { remoteWipeUiHooks.remove(hook) }
+  }
+
+  private fun readRemoteWipeEpoch(): Long =
+    runCatching { remoteWipeEpochFile.takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull() }.getOrNull() ?: 0L
+
+  private fun bumpRemoteWipeEpochStrict(): Long {
+    val next = _remoteWipeEpoch.value + 1L
+    persistRemoteWipeEpochStrict(remoteWipeEpochFile, next)
+    _remoteWipeEpoch.value = next
+    return next
+  }
+
+  /**
+   * Sorgente di backup cifrato E2E per Account Pampa (`PampaBackupSource` / `PampaBackupFormat`):
+   * serializza e ripristina localita', Momenti, segnalazioni utente e preferenze senza mai toccare
+   * chiavi API del vault, archivi grezzi del barometro o cache.
+   */
+  val backupSource: FluidWeatherBackupSource = FluidWeatherBackupSource(
+    gateway = object : FluidWeatherBackupGateway {
+      override suspend fun readPlaces() = savedLocationsRepository.listAll()
+      override suspend fun readSelectedPlaceId() = selectedPlaceStore.current()
+      override suspend fun readSelectionVersion() = selectedPlaceStore.version()
+      override suspend fun readSelectionSnapshot() = selectedPlaceStore.snapshot()
+      override suspend fun restoreSelectedPlaceId(placeId: Long) = selectedPlaceStore.select(placeId)
+      override suspend fun replacePlaces(places: List<dev.pampa.fluidweather.core.model.Place>) {
+        savedLocationsRepository.replaceAll(places)
+        selectedPlaceStore.resetToGpsIfMissing(
+          validPlaceIds = places.mapTo(HashSet()) { it.id },
+          preCommitVersion = selectedPlaceStore.version(),
+        )
+      }
+      override suspend fun replacePlacesReturningSelectionVersion(
+        places: List<dev.pampa.fluidweather.core.model.Place>,
+        preCommitSelectionVersion: Long,
+      ): Long {
+        savedLocationsRepository.replaceAll(places)
+        return selectedPlaceStore.resetToGpsIfMissing(
+          validPlaceIds = places.mapTo(HashSet()) { it.id },
+          preCommitVersion = preCommitSelectionVersion,
+        )
+      }
+
+      override suspend fun readRoutines() = routineWindowStore.current()
+      override suspend fun replaceRoutines(routines: List<dev.pampa.fluidweather.core.model.RoutineWindow>) =
+        routineWindowStore.replaceAll(routines)
+
+      override suspend fun readObservations() = observationRepository.since(0L)
+      override suspend fun readMaxObservationId() = observationRepository.maxId()
+      override suspend fun mergeObservations(observations: List<dev.pampa.fluidweather.core.model.Observation>) =
+        observationRepository.mergeAll(observations)
+
+      override suspend fun replaceObservations(observations: List<dev.pampa.fluidweather.core.model.Observation>) =
+        observationRepository.replaceAll(observations)
+
+      override suspend fun readUnitOverrides() = unitsStore.overrides.first()
+      override suspend fun replaceUnitOverrides(overrides: dev.pampa.fluidweather.core.model.UnitOverrides) =
+        unitsStore.replaceOverrides(overrides)
+
+      override suspend fun readNotificationSettings() = notificationSettingsStore.current()
+      override suspend fun replaceNotificationSettings(settings: dev.pampa.fluidweather.core.model.NotificationSettings) =
+        notificationSettingsStore.replace(settings)
+
+      override suspend fun readHomeLayoutOrder() = homeLayoutStore.current()
+      override suspend fun replaceHomeLayoutOrder(order: List<String>) = homeLayoutStore.setOrder(order)
+
+      override suspend fun readAppearanceSettings() = appearanceSettingsStore.current()
+      override suspend fun replaceAppearanceSettings(settings: dev.pampa.fluidweather.core.model.AppearanceSettings) =
+        appearanceSettingsStore.replace(settings)
+
+      override suspend fun readSamplingSettings() = samplingSettingsStore.current()
+      override suspend fun replaceSamplingSettings(settings: dev.pampa.fluidweather.core.data.SamplingSettings) =
+        samplingSettingsStore.replace(settings)
+
+      override suspend fun readFusionOnlyProviderId() = fusionSettingsStore.currentOnlyProviderId()
+      override suspend fun replaceFusionOnlyProviderId(providerId: String?) =
+        fusionSettingsStore.setOnlyProvider(providerId)
+
+      override suspend fun readAriaIncludePageByDefault() = aiAssistant.preferences.preferences.first().includePageByDefault
+      override suspend fun replaceAriaIncludePageByDefault(include: Boolean) =
+        aiAssistant.preferences.setIncludePageByDefault(include)
+
+      override suspend fun afterRestore() {
+        rescheduleDailySummary()
+        samplingScheduler.applyCurrentMode()
+      }
+
+      override suspend fun syncStorageStrict() {
+        withContext(Dispatchers.IO) { databaseSyncAction() }
+      }
+
+      override suspend fun rollbackPlacesAndSelection(
+        snapshotPlaces: List<dev.pampa.fluidweather.core.model.Place>,
+        writtenPlaces: List<dev.pampa.fluidweather.core.model.Place>,
+        previousSelectedPlaceId: Long,
+        expectedSelectionVersion: Long,
+      ) {
+        val survivingIds = savedLocationsRepository.rollbackRestored(snapshotPlaces, writtenPlaces)
+        selectedPlaceStore.rollbackSelection(expectedSelectionVersion, previousSelectedPlaceId, survivingIds)
+      }
+
+      override suspend fun rollbackRoutines(
+        snapshotRoutines: List<dev.pampa.fluidweather.core.model.RoutineWindow>,
+        writtenRoutines: List<dev.pampa.fluidweather.core.model.RoutineWindow>,
+      ) = routineWindowStore.rollbackRestored(snapshotRoutines, writtenRoutines)
+
+      override suspend fun rollbackObservations(insertedIds: Set<Long>) =
+        observationRepository.rollbackRestored(insertedIds)
+
+      override suspend fun rollbackObservationsSince(
+        minExclusiveId: Long,
+        writtenObservations: List<dev.pampa.fluidweather.core.model.Observation>,
+      ) = observationRepository.rollbackRestoredSince(minExclusiveId, writtenObservations)
+
+      override suspend fun rollbackUnitOverrides(
+        expected: dev.pampa.fluidweather.core.model.UnitOverrides,
+        previous: dev.pampa.fluidweather.core.model.UnitOverrides,
+      ) = unitsStore.rollbackOverrides(expected, previous)
+
+      override suspend fun rollbackNotificationSettings(
+        expected: dev.pampa.fluidweather.core.model.NotificationSettings,
+        previous: dev.pampa.fluidweather.core.model.NotificationSettings,
+      ) = notificationSettingsStore.rollback(expected, previous)
+
+      override suspend fun rollbackHomeLayoutOrder(expected: List<String>, previous: List<String>) =
+        homeLayoutStore.rollback(expected, previous)
+
+      override suspend fun rollbackAppearanceSettings(
+        expected: dev.pampa.fluidweather.core.model.AppearanceSettings,
+        previous: dev.pampa.fluidweather.core.model.AppearanceSettings,
+      ) = appearanceSettingsStore.rollback(expected, previous)
+
+      override suspend fun rollbackSamplingSettings(
+        expected: dev.pampa.fluidweather.core.data.SamplingSettings,
+        previous: dev.pampa.fluidweather.core.data.SamplingSettings,
+      ) = samplingSettingsStore.rollback(expected, previous)
+
+      override suspend fun rollbackFusionOnlyProviderId(expected: String?, previous: String?) =
+        fusionSettingsStore.rollbackOnlyProvider(expected, previous)
+
+      override suspend fun rollbackAriaIncludePageByDefault(expected: Boolean, previous: Boolean) =
+        aiAssistant.preferences.rollbackIncludePageByDefault(expected, previous)
+    },
+    appVersion = BuildConfig.VERSION_NAME,
+    appId = appContext.packageName,
+  )
+
+  /** Client produzione `sync.backup` (`KeyPurpose.BACKUP` + `GET/PUT /v1/backups`). */
+  internal val backupService: PampaBackupService = PampaBackupService(
+    source = backupSource,
+    account = SystemBackupAccountPort(
+      context = appContext,
+      remoteWipeCallbacksCompleted = remoteWipeCallbacksCounter::get,
+    ),
+    http = UrlConnectionBackupHttp(),
+    stateDir = appContext.noBackupFilesDir,
+    wipeGuard = wipeGuard,
+    provisionalRestoreGate = storageProvisional,
+    onCompleteInterruptedWipe = { allowRetireProfileMarker, expectedWipeGen ->
+      completeInterruptedWipeIfPending(
+        allowRetireProfileMarker = allowRetireProfileMarker,
+        expectedWipeGenForProfileRetire = expectedWipeGen,
+      )
+    },
+  )
+
   /** Dati e privacy: via tutto l'archivio locale; le impostazioni restano. */
-  suspend fun wipeAllData() {
-    // Sotto il guardiano: chi sta scrivendo in background (ristima, giudice, registratore) o finisce
-    // prima o, se aveva letto prima della cancellazione, si accorge che e' passata e non scrive.
-    wipeGuard.wipe {
-      weatherBriefService.clear()
-      pressureRepository.clear()
-      verificationStore.clear()
-      nowcastHistoryStore.clear()
-      observationRepository.clear()
-      calibrationStore.clear()
-      barometerBaselineStore.clear()
-      learningRepository.clear()
-      learningStore.clear()
-      // Le righe della classifica pioggia e tutto cio' che dice dove sei stato: l'ultimo fix e le
-      // climatologie per cella (che svuota anche il freno orario del giudice).
-      rainEventStore.clear()
-      lastFixStore.clear()
-      localClimatologyStore.clear()
-      notificationLedgerStore.update { NotificationLedger() }
-      weatherSnapshotStore.clear()
-      File(appContext.cacheDir, "providers").deleteRecursively()
-      radarTiles.clear()
-      aiAssistant.clearOnWipe()
+  suspend fun wipeAllData() = wipeInternal(includePersonalProfile = false, keepProfileMarker = true)
+
+  /**
+   * Uscita da remoto confermata da Pampa Store (`PampaAccount.onWiped`): dentro la STESSA sezione
+   * critica di [wipeGuard] cancella archivi, localita' salvate, Momenti, chiavi API nel vault,
+   * ultima attivita'/transiti, crash log, file temporanei feedback/condivisione, stato locale
+   * backup e preferenze personali del profilo. Qualsiasi file residuo non eliminabile propaga
+   * `IOException` cosi' R2 ripete il wipe invece di segnarlo completato.
+   *
+   * Mantiene intenzionalmente su disco il marker `"profile"` (`keepProfileMarker = true`) finche'
+   * `PampaAccountClient.wipeLocked()` non ha scritto durabilmente `CACHE_WIPED` e rilasciato
+   * `sessionLock`: il ritiro avviene solo dentro `backupService.recoverOnStartup()` dopo la
+   * conferma dallo Store, chiudendo la finestra di crash fra fine handler e scrittura di `CACHE_WIPED`.
+   */
+  suspend fun wipeOnRemoteSignOut() {
+    wipeInternal(includePersonalProfile = true, keepProfileMarker = true)
+    remoteWipeCallbacksCounter.incrementAndGet()
+    if (!backupService.isInStartupRecovery()) {
+      _externalRemoteWipeCompleted.value = externalRemoteWipeCounter.incrementAndGet()
+    }
+  }
+
+  /**
+   * Completa in modo idempotente un wipe interrotto rivalutando il marker su disco DENTRO
+   * `DataWipeGuard.mutex` (`wipeWithDomainMarkersIf`): se un altro thread ha gia' completato il
+   * wipe e rimosso il marker, ritorna `false` senza toccare eventuali dati aggiunti nel frattempo.
+   * Un marker `"profile"` osservato sotto il guardiano viene ritirato SOLO se
+   * [allowRetireProfileMarker] e' `true` (Store confermato per un wipe di profilo), chiudendo ogni
+   * TOCTOU fra una lettura `"archive"` fuori lock e una promozione concorrente a `"profile"`.
+   */
+  suspend fun completeInterruptedWipeIfPending(
+    allowRetireProfileMarker: Boolean = false,
+    expectedWipeGenForProfileRetire: Long? = null,
+  ): Boolean = withContext(NonCancellable) {
+    var ranProfile = false
+    var observedGenBeforeIncrement = -1L
+    val ran = wipeGuard.wipeWithDomainMarkersIf(
+      shouldWipe = {
+        observedGenBeforeIncrement = wipeGuard.generation()
+        backupService.readWipeMarkerModeInsideGuard() != null
+      },
+    ) { markCleared ->
+      val markerProfile = backupService.readWipeMarkerModeInsideGuard() ?: return@wipeWithDomainMarkersIf
+      val freshWipeInterleaved = expectedWipeGenForProfileRetire != null &&
+        observedGenBeforeIncrement != expectedWipeGenForProfileRetire
+      val keepThisMarker = markerProfile && (!allowRetireProfileMarker || freshWipeInterleaved)
+      ranProfile = wipeInternalInsideGuard(
+        includePersonalProfile = markerProfile,
+        markCleared = markCleared,
+        keepMarker = keepThisMarker,
+        keepProfileMarker = false,
+      )
+    }
+    if (ran) {
+      nowcastUseCase.invalidateLearning()
+      if (ranProfile) {
+        rescheduleAfterProfileWipeBestEffort()
+      }
+    }
+    ran
+  }
+
+  private suspend fun wipeInternal(
+    includePersonalProfile: Boolean,
+    keepProfileMarker: Boolean,
+  ) = withContext(NonCancellable) {
+    // Sotto un unico lucchetto del guardiano e sotto NonCancellable: uno scope Compose che muore
+    // non puo' mai annullare un wipe fra il `DELETE` Room e il relativo `markCleared(...)`.
+    // Il marker durevole DEVE essere persistito prima della prima scrittura distruttiva: se fallisce,
+    // il wipe esce immediatamente con zero mutazioni sugli store. Se esisteva un marker profilo
+    // incompleto, anche un wipe locale viene promosso a profilo completo e mantiene il marker profilo
+    // finche' `recoverOnStartup()` non verifica `CACHE_WIPED` con lo Store.
+    var effectiveProfile = includePersonalProfile
+    wipeGuard.wipeWithDomainMarkers { markCleared ->
+      effectiveProfile = wipeInternalInsideGuard(
+        includePersonalProfile = includePersonalProfile,
+        markCleared = markCleared,
+        keepMarker = false,
+        keepProfileMarker = keepProfileMarker,
+      )
     }
     // La cache dell'apprendimento da un'ora teneva in vita le mappe appena cancellate.
     nowcastUseCase.invalidateLearning()
+    if (effectiveProfile) {
+      rescheduleAfterProfileWipeBestEffort()
+    }
+  }
+
+  private suspend fun rescheduleAfterProfileWipeBestEffort() {
+    try {
+      rescheduleDailySummary()
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+      throw cancelled
+    } catch (_: Throwable) {
+      // Riallineamento allarme best-effort a wipe gia' completato.
+    }
+    try {
+      samplingScheduler.applyCurrentMode()
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+      throw cancelled
+    } catch (_: Throwable) {
+      // Riallineamento WorkManager best-effort a wipe gia' completato.
+    }
+  }
+
+  private suspend fun wipeInternalInsideGuard(
+    includePersonalProfile: Boolean,
+    markCleared: (WipeDomain) -> Unit,
+    keepMarker: Boolean,
+    keepProfileMarker: Boolean,
+  ): Boolean {
+    val effectiveProfile = backupService.beginWipeMarkerStrict(includeProfile = includePersonalProfile)
+    val shouldKeepMarker = keepMarker || (keepProfileMarker && effectiveProfile)
+    if (shouldKeepMarker) {
+      backupService.markRecoveryPending()
+    }
+    var firstError: Throwable? = null
+    val clearedDomains = linkedSetOf<WipeDomain>()
+    // I domini su Room (`OBSERVATIONS`, `PLACES`) vengono marcati in `DataWipeGuard` SOLO dopo il
+    // successo di `databaseSyncAction()` (`PRAGMA wal_checkpoint(FULL)`): se il checkpoint fallisce,
+    // nessun `restore()` concorrente puo' vedere `allDomainsClearedIn == true` ed eliminare il WAL.
+    val pendingRoomDomains = linkedSetOf<WipeDomain>()
+    fun recordDomainCleared(domain: WipeDomain, requiresSqliteCheckpoint: Boolean = false) {
+      if (requiresSqliteCheckpoint) {
+        pendingRoomDomains += domain
+      } else {
+        clearedDomains += domain
+        markCleared(domain)
+      }
+    }
+    suspend fun runStep(block: suspend () -> Unit): Boolean = try {
+      block()
+      true
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+      throw cancelled
+    } catch (failure: Throwable) {
+      if (firstError == null) firstError = failure else firstError?.addSuppressed(failure)
+      false
+    }
+
+    runStep { surveillanceController.stop(clearSnooze = effectiveProfile) }
+    runStep { weatherBriefService.clear() }
+    runStep { pressureRepository.clear() }
+    runStep { verificationStore.clear() }
+    runStep { nowcastHistoryStore.clear() }
+    if (runStep { observationRepository.clear() }) {
+      recordDomainCleared(WipeDomain.OBSERVATIONS, requiresSqliteCheckpoint = true)
+    }
+    runStep { calibrationStore.clear() }
+    runStep { barometerBaselineStore.clear() }
+    runStep { learningRepository.clear() }
+    runStep { learningStore.clear() }
+    // Le righe della classifica pioggia e tutto cio' che dice dove sei stato: l'ultimo fix,
+    // l'ultima attivita'/transito e le climatologie per cella (svuota anche il freno del giudice).
+    runStep { rainEventStore.clear() }
+    runStep { lastFixStore.clear() }
+    runStep { latestActivityStore.clear() }
+    runStep { localClimatologyStore.clear() }
+    runStep { notificationLedgerStore.update { NotificationLedger() } }
+    runStep { weatherSnapshotStore.clear() }
+    runStep { deleteDirectoryStrict(File(appContext.cacheDir, "providers")) }
+    runStep { radarTiles.clear() }
+    runStep { aiAssistant.clearOnWipe(strict = effectiveProfile) }
+    if (effectiveProfile) {
+      if (runStep {
+          savedLocationsRepository.clear()
+          selectedPlaceStore.select(dev.pampa.fluidweather.core.model.Place.GPS_ID)
+        }
+      ) {
+        recordDomainCleared(WipeDomain.PLACES, requiresSqliteCheckpoint = true)
+      }
+      if (runStep { routineWindowStore.clear() }) recordDomainCleared(WipeDomain.ROUTINES)
+      runStep { providerKeysStore.clear() }
+      if (runStep { fusionSettingsStore.setOnlyProvider(null) }) recordDomainCleared(WipeDomain.FUSION_ONLY)
+      if (runStep { homeLayoutStore.setOrder(emptyList()) }) recordDomainCleared(WipeDomain.HOME_LAYOUT)
+      if (runStep { unitsStore.resetAll() }) recordDomainCleared(WipeDomain.UNITS)
+      if (runStep { appearanceSettingsStore.replace(dev.pampa.fluidweather.core.model.AppearanceSettings()) }) {
+        recordDomainCleared(WipeDomain.APPEARANCE)
+      }
+      if (runStep { samplingSettingsStore.replace(dev.pampa.fluidweather.core.data.SamplingSettings()) }) {
+        recordDomainCleared(WipeDomain.SAMPLING)
+      }
+      if (runStep { notificationSettingsStore.replace(dev.pampa.fluidweather.core.model.NotificationSettings()) }) {
+        recordDomainCleared(WipeDomain.NOTIFICATIONS)
+      }
+      if (runStep { aiAssistant.preferences.setIncludePageByDefault(true) }) {
+        recordDomainCleared(WipeDomain.ARIA_PREFS)
+      }
+      runStep { crashLog.clearStrict() }
+      // Persiste in modo stretto l'epoca del wipe (propaga IOException se fallisce cosi' R2 ripete
+      // il wipe) e chiude/smonta l'eventuale UI di feedback PRIMA di sigillare cache/share.
+      runStep { bumpRemoteWipeEpochStrict() }
+      remoteWipeUiHooks.forEach { hook ->
+        try {
+          hook()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          // Prosegue sempre con la cancellazione e il sigillo stretto su disco.
+        }
+      }
+      runStep { FeedbackStorageBarrier.sealStrict(appContext) }
+    }
+    // Barriera di durabilita' SQLite (`PRAGMA wal_checkpoint(FULL)`) PRIMA di marcare i domini
+    // Room in `DataWipeGuard`, potare il WAL e ritirare il marker di wipe: evita che un blackout
+    // annulli le DELETE Room dopo la rimozione del journal WAL o del marker di wipe.
+    val dbSynced = runStep { withContext(Dispatchers.IO) { databaseSyncAction() } }
+    if (dbSynced) {
+      for (domain in pendingRoomDomains) {
+        clearedDomains += domain
+        markCleared(domain)
+      }
+      runStep { backupService.clearLocalStateStrict(clearedDomains) }
+    }
+    if (firstError == null && !shouldKeepMarker) {
+      runStep { backupService.finishWipeMarkerStrict() }
+    }
+    if (firstError != null || shouldKeepMarker) {
+      backupService.markRecoveryPending()
+    }
+    firstError?.let { throw it }
+    return effectiveProfile
+  }
+
+  private fun deleteDirectoryStrict(dir: File) {
+    if (!dir.exists()) return
+    if (!dir.deleteRecursively() || dir.exists()) {
+      throw java.io.IOException("Impossibile eliminare la cartella ${dir.name}")
+    }
   }
 
   /** Il riepilogo giornaliero segue l'impostazione: programmato all'ora scelta, o cancellato. */
@@ -545,11 +994,40 @@ class AppGraph(context: Context) {
     }
   }
 
-  private companion object {
+  internal companion object {
     /**
      * Oltre tre ore un'istantanea non e' piu' un riferimento per tarare un barometro: la pressione
      * al mare si muove piano, ma non e' immobile, e un bias sbagliato resta sbagliato per giorni.
      */
     const val REFERENCE_MAX_AGE_MILLIS = 3 * 3_600_000L
+
+    /**
+     * Persiste atomicamente l'epoca di remote wipe (`fsync` + `ATOMIC_MOVE`, nessun fallback non
+     * atomico); lancia [IOException] se la scrittura, lo spostamento atomico o la verifica fallisce.
+     */
+    fun persistRemoteWipeEpochStrict(target: File, epoch: Long) {
+      val parent = target.parentFile
+      if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.isDirectory) {
+        throw IOException("Impossibile creare la cartella per ${target.name}")
+      }
+      val temp = File.createTempFile("${target.name}.", ".tmp", parent)
+      try {
+        FileOutputStream(temp).use { out ->
+          out.write(epoch.toString().toByteArray(Charsets.UTF_8))
+          out.flush()
+          out.fd.sync()
+        }
+        Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        if (parent != null && parent.isDirectory) {
+          FileChannel.open(parent.toPath(), StandardOpenOption.READ).use { it.force(true) }
+        }
+      } finally {
+        if (temp.exists()) temp.delete()
+      }
+      val verified = runCatching { target.takeIf { it.isFile }?.readText(Charsets.UTF_8)?.trim()?.toLongOrNull() }.getOrNull()
+      if (verified != epoch) {
+        throw IOException("Impossibile verificare la persistenza di ${target.name}")
+      }
+    }
   }
 }

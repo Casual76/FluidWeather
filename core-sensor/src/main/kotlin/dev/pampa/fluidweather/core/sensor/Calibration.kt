@@ -17,6 +17,7 @@ import dev.antigravity.fluidengine.foundation.live.FluidLiveTime
 import dev.antigravity.fluidengine.foundation.live.FluidLiveUpdate
 import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.pampa.fluidweather.core.data.CalibrationStore
+import dev.pampa.fluidweather.core.data.DataWipeGuard
 import dev.pampa.fluidweather.core.data.PressureRepository
 import dev.pampa.fluidweather.core.model.CalibrationBurst
 import dev.pampa.fluidweather.core.model.CalibrationOutcome
@@ -62,9 +63,10 @@ class CalibrationController(
   private val engine: SamplingEngine,
   private val repository: PressureRepository,
   private val store: CalibrationStore,
-  /** La pressione al mare dei provider **qui e adesso**, con il suo quando e il suo dove. */
-  private val reference: suspend () -> CalibrationReferenceSample?,
+  /** La pressione al mare dei provider **qui e adesso**, con il suo quando, il suo dove e la generazione wipe. */
+  private val reference: suspend (observedWipeGeneration: Long?) -> CalibrationReferenceSample?,
   private val scope: CoroutineScope,
+  private val wipeGuard: DataWipeGuard? = null,
 ) {
 
   data class Progress(
@@ -113,21 +115,36 @@ class CalibrationController(
   /** Il lavoro vero, eseguito dal servizio: la raffica intera, poi la stima. */
   suspend fun run(): CalibrationOutcome? {
     if (_progress.value != null) return null
+    val guard = wipeGuard
+    val observed = guard?.snapshotGeneration()
     val burstId = UUID.randomUUID().toString()
     val startedAt = System.currentTimeMillis()
     _progress.value = Progress(0, CalibrationBurst.DURATION_SECONDS)
+    suspend fun writeStore(block: suspend () -> Unit): Boolean = try {
+      if (guard != null && observed != null) {
+        guard.writeIfUnchanged(observed) { block(); true } != null
+      } else {
+        block()
+        true
+      }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      false
+    }
     try {
-      runCatching { store.setOutcome(null) }
+      writeStore { store.setOutcome(null) }
       val references = mutableListOf<CalibrationReferenceSample>()
       // Un riferimento **prima** di cominciare, non solo alla fine: se la rete c'e' adesso e fra
       // dieci minuti no, dieci minuti di campioni non si buttano per quello.
-      runCatching { reference() }.getOrNull()?.let { references += it }
+      runCatching { reference(observed) }.getOrNull()?.let { references += it }
 
       var elapsedSeconds = 0
       var stored = 0
       var segments = emptyList<CalibrationSegment>()
 
       while (true) {
+        if (guard != null && observed != null && guard.generation() != observed) return null
         val chunk = if (elapsedSeconds == 0) {
           CalibrationBurst.DURATION_SECONDS
         } else {
@@ -143,6 +160,7 @@ class CalibrationController(
           // una query sola sia dalla stima sia dal ritentativo.
           burstId = burstId,
           contextRefreshSeconds = CalibrationBurst.CONTEXT_REFRESH_SECONDS,
+          expectedWipeGeneration = observed,
         ) { completed, total ->
           _progress.value = if (extending) {
             // Da qui in poi il progresso conta i secondi **utili**, non quelli passati: dire a chi
@@ -152,8 +170,9 @@ class CalibrationController(
             Progress(completed, total)
           }
         }
+        if (guard != null && observed != null && guard.generation() != observed) return null
         elapsedSeconds += chunk
-        runCatching { reference() }.getOrNull()?.let { references += it }
+        runCatching { reference(observed) }.getOrNull()?.let { references += it }
         segments = CalibrationSegments.of(
           runCatching { repository.samplesOfBurst(burstId) }.getOrDefault(emptyList()),
         )
@@ -161,20 +180,21 @@ class CalibrationController(
         if (elapsedSeconds >= CalibrationBurst.MAX_DURATION_SECONDS) break
       }
 
+      if (guard != null && observed != null && guard.generation() != observed) return null
       if (stored == 0) {
-        runCatching { store.setOutcome(CalibrationOutcome.NO_READINGS) }
+        writeStore { store.setOutcome(CalibrationOutcome.NO_READINGS) }
         return CalibrationOutcome.NO_READINGS
       }
       if (segments.isEmpty()) {
         // Mezz'ora e nemmeno un minuto fermo: una stima si potrebbe anche fare, ma sarebbe la
         // pressione di una cabina spacciata per quella di un posto.
-        runCatching { store.setOutcome(CalibrationOutcome.TOO_MUCH_MOVEMENT) }
+        writeStore { store.setOutcome(CalibrationOutcome.TOO_MUCH_MOVEMENT) }
         return CalibrationOutcome.TOO_MUCH_MOVEMENT
       }
       if (references.isEmpty()) {
         // La raffica resta in archivio e in sospeso: la stima si ritenta appena i provider
         // rispondono, senza chiedere altri dieci minuti a nessuno.
-        runCatching {
+        writeStore {
           store.setPendingBurst(
             PendingCalibrationBurst(burstId, startedAt, System.currentTimeMillis()),
           )
@@ -184,15 +204,15 @@ class CalibrationController(
       }
       val record = CalibrationMath.estimateSegments(segments, references, System.currentTimeMillis())
       if (record == null) {
-        runCatching { store.setOutcome(CalibrationOutcome.TOO_FEW) }
+        writeStore { store.setOutcome(CalibrationOutcome.TOO_FEW) }
         return CalibrationOutcome.TOO_FEW
       }
-      val saved = runCatching {
+      val saved = writeStore {
         store.save(record)
         store.setPendingBurst(null)
         store.setOutcome(CalibrationOutcome.OK)
       }
-      return if (saved.isSuccess) CalibrationOutcome.OK else null
+      return if (saved) CalibrationOutcome.OK else null
     } finally {
       _progress.value = null
     }
@@ -210,38 +230,64 @@ class CalibrationController(
    */
   suspend fun retryPendingEstimate(): Boolean {
     if (_progress.value != null) return false
+    val guard = wipeGuard
+    val observed = guard?.snapshotGeneration()
     val pending = runCatching { store.pendingBurst.first() }.getOrNull() ?: return false
     // Qualcuno ha tarato nel frattempo (a mano, o un altro percorso): non c'e' piu' niente da
     // ritentare, e lasciare la raffica in sospeso significherebbe riprovare per sempre.
     if (runCatching { store.current() }.getOrNull() != null) {
-      runCatching { store.setPendingBurst(null) }
+      if (guard != null && observed != null) {
+        guard.writeIfUnchanged(observed) { runCatching { store.setPendingBurst(null) } }
+      } else {
+        runCatching { store.setPendingBurst(null) }
+      }
       return false
     }
     val samples = runCatching { repository.samplesOfBurst(pending.burstId) }.getOrDefault(emptyList())
     if (samples.isEmpty()) {
       // La potatura dell'archivio se l'e' portata via: non tornera'.
-      runCatching { store.setPendingBurst(null) }
+      if (guard != null && observed != null) {
+        guard.writeIfUnchanged(observed) { runCatching { store.setPendingBurst(null) } }
+      } else {
+        runCatching { store.setPendingBurst(null) }
+      }
       return false
     }
     val segments = CalibrationSegments.of(samples)
     if (segments.isEmpty()) {
-      runCatching {
+      val clearPending: suspend () -> Unit = {
         store.setPendingBurst(null)
         store.setOutcome(CalibrationOutcome.TOO_MUCH_MOVEMENT)
+      }
+      if (guard != null && observed != null) {
+        guard.writeIfUnchanged(observed) { runCatching { clearPending() } }
+      } else {
+        runCatching { clearPending() }
       }
       return false
     }
     // Il riferimento e' quello di adesso, e [CalibrationReferenceSample.weightFor] lo sconta per
     // la distanza nel tempo: la pressione al mare si muove piano, ma non e' immobile.
-    val target = runCatching { reference() }.getOrNull() ?: return false
+    val target = runCatching { reference(observed) }.getOrNull() ?: return false
     val record = CalibrationMath.estimateSegments(segments, listOf(target), System.currentTimeMillis())
       ?: return false
-    runCatching {
-      store.save(record)
-      store.setPendingBurst(null)
-      store.setOutcome(CalibrationOutcome.OK)
+    val writeRecord: suspend () -> Boolean = {
+      try {
+        store.save(record)
+        store.setPendingBurst(null)
+        store.setOutcome(CalibrationOutcome.OK)
+        true
+      } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        false
+      }
     }
-    return true
+    return if (guard != null && observed != null) {
+      guard.writeIfUnchanged(observed) { writeRecord() } == true
+    } else {
+      writeRecord()
+    }
   }
 
   private companion object {
@@ -313,7 +359,8 @@ class CalibrationService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    val controller = sensorRuntime().calibrationController
+    val runtime = sensorRuntime()
+    val controller = runtime.calibrationController
     startInForeground(controller, controller.progress.value)
     if (runJob?.isActive == true) return START_NOT_STICKY
 
@@ -339,6 +386,9 @@ class CalibrationService : Service() {
     runJob = scope.launch {
       var outcome: CalibrationOutcome? = null
       try {
+        if (!withContext(Dispatchers.Default) { runtime.ensureStorageRecovered() }) {
+          return@launch
+        }
         outcome = withContext(Dispatchers.Default) { controller.run() }
       } finally {
         collector.cancel()

@@ -31,16 +31,7 @@ private val Context.notificationStore: DataStore<Preferences> by preferencesData
 /** Le scelte sui canali; i default sono quelli di [NotificationChannelKind]. */
 class NotificationSettingsStore(private val context: Context) {
 
-  val settings: Flow<NotificationSettings> = context.notificationStore.data.map { preferences ->
-    NotificationSettings(
-      nowcastAlert = preferences[Keys.NowcastAlert] ?: NotificationChannelKind.NOWCAST_ALERT.defaultEnabled,
-      precipitation = preferences[Keys.Precipitation] ?: NotificationChannelKind.PRECIPITATION.defaultEnabled,
-      officialAlerts = preferences[Keys.OfficialAlerts] ?: NotificationChannelKind.OFFICIAL_ALERTS.defaultEnabled,
-      dailySummary = preferences[Keys.DailySummary] ?: NotificationChannelKind.DAILY_SUMMARY.defaultEnabled,
-      summaryHour = preferences[Keys.SummaryHour] ?: 7,
-      summaryMinute = preferences[Keys.SummaryMinute] ?: 30,
-    )
-  }
+  val settings: Flow<NotificationSettings> = context.notificationStore.data.map(::decodeSettings)
 
   suspend fun current(): NotificationSettings = settings.first()
 
@@ -54,6 +45,44 @@ class NotificationSettingsStore(private val context: Context) {
       it[Keys.SummaryMinute] = minute.coerceIn(0, 59)
     }
   }
+
+  /** Scrive tutte le preferenze dei canali in una sola transazione (ripristino backup). */
+  suspend fun replace(settings: NotificationSettings) {
+    context.notificationStore.edit {
+      it[Keys.NowcastAlert] = settings.nowcastAlert
+      it[Keys.Precipitation] = settings.precipitation
+      it[Keys.OfficialAlerts] = settings.officialAlerts
+      it[Keys.DailySummary] = settings.dailySummary
+      it[Keys.SummaryHour] = settings.summaryHour.coerceIn(0, 23)
+      it[Keys.SummaryMinute] = settings.summaryMinute.coerceIn(0, 59)
+    }
+  }
+
+  /** Rollback CAS atomico per-campo in una sola transazione `DataStore.edit`. */
+  suspend fun rollback(expected: NotificationSettings, previous: NotificationSettings) {
+    val expHour = expected.summaryHour.coerceIn(0, 23)
+    val expMin = expected.summaryMinute.coerceIn(0, 59)
+    context.notificationStore.edit { prefs ->
+      val current = decodeSettings(prefs)
+      if (current.nowcastAlert == expected.nowcastAlert) prefs[Keys.NowcastAlert] = previous.nowcastAlert
+      if (current.precipitation == expected.precipitation) prefs[Keys.Precipitation] = previous.precipitation
+      if (current.officialAlerts == expected.officialAlerts) prefs[Keys.OfficialAlerts] = previous.officialAlerts
+      if (current.dailySummary == expected.dailySummary) prefs[Keys.DailySummary] = previous.dailySummary
+      if (current.summaryHour == expHour && current.summaryMinute == expMin) {
+        prefs[Keys.SummaryHour] = previous.summaryHour.coerceIn(0, 23)
+        prefs[Keys.SummaryMinute] = previous.summaryMinute.coerceIn(0, 59)
+      }
+    }
+  }
+
+  private fun decodeSettings(preferences: Preferences): NotificationSettings = NotificationSettings(
+    nowcastAlert = preferences[Keys.NowcastAlert] ?: NotificationChannelKind.NOWCAST_ALERT.defaultEnabled,
+    precipitation = preferences[Keys.Precipitation] ?: NotificationChannelKind.PRECIPITATION.defaultEnabled,
+    officialAlerts = preferences[Keys.OfficialAlerts] ?: NotificationChannelKind.OFFICIAL_ALERTS.defaultEnabled,
+    dailySummary = preferences[Keys.DailySummary] ?: NotificationChannelKind.DAILY_SUMMARY.defaultEnabled,
+    summaryHour = preferences[Keys.SummaryHour] ?: 7,
+    summaryMinute = preferences[Keys.SummaryMinute] ?: 30,
+  )
 
   private object Keys {
     val NowcastAlert = booleanPreferencesKey("channel_nowcast_alert")

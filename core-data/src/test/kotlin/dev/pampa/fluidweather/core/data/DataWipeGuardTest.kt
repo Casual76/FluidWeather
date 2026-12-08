@@ -85,4 +85,54 @@ class DataWipeGuardTest {
     wipe.await()
     assertEquals(listOf("write", "wipe"), order)
   }
+
+  @Test
+  fun `una generazione letta durante wipe viene invalidata a fine wipe`() = runBlocking {
+    val guard = DataWipeGuard()
+    val wiping = CompletableDeferred<Unit>()
+    val release = CompletableDeferred<Unit>()
+    val wipe = async {
+      guard.wipe {
+        wiping.complete(Unit)
+        release.await()
+      }
+    }
+    wiping.await()
+
+    // Un lettore non bloccante che legge `generation()` a meta' wipe non puo' scrivere dopo.
+    val midWipeGen = guard.generation()
+    release.complete(Unit)
+    wipe.await()
+
+    var written = false
+    val result = guard.writeIfUnchanged(midWipeGen) {
+      written = true
+      "zombie"
+    }
+    assertNull(result)
+    assertEquals(false, written)
+  }
+
+  @Test
+  fun `snapshotGeneration attende la fine del wipe in corso`() = runBlocking {
+    val guard = DataWipeGuard()
+    val wiping = CompletableDeferred<Unit>()
+    val release = CompletableDeferred<Unit>()
+    val wipe = async {
+      guard.wipe {
+        wiping.complete(Unit)
+        release.await()
+      }
+    }
+    wiping.await()
+
+    val snap = async { guard.snapshotGeneration() }
+    delay(50)
+    assertTrue("snapshotGeneration deve attendere il wipe in corso", snap.isActive)
+
+    release.complete(Unit)
+    wipe.await()
+    val postWipeGen = snap.await()
+    assertEquals("ok", guard.writeIfUnchanged(postWipeGen) { "ok" })
+  }
 }

@@ -43,15 +43,7 @@ class UnitsStore(private val context: Context) {
 
   private val country = MutableStateFlow(Locale.getDefault().country)
 
-  val overrides: Flow<UnitOverrides> = context.unitsStore.data.map { preferences ->
-    UnitOverrides(
-      temperature = preferences[Keys.Temperature]?.let { name -> TemperatureUnit.entries.firstOrNull { it.name == name } },
-      wind = preferences[Keys.Wind]?.let { name -> WindUnit.entries.firstOrNull { it.name == name } },
-      pressure = preferences[Keys.Pressure]?.let { name -> PressureUnit.entries.firstOrNull { it.name == name } },
-      precipitation = preferences[Keys.Precipitation]?.let { name -> PrecipitationUnit.entries.firstOrNull { it.name == name } },
-      distance = preferences[Keys.Distance]?.let { name -> DistanceUnit.entries.firstOrNull { it.name == name } },
-    )
-  }
+  val overrides: Flow<UnitOverrides> = context.unitsStore.data.map(::decodeOverrides)
 
   /** Le unita' effettive: le scelte sopra il paese del locale corrente (aggiornato anche al cambio configurazione). */
   val preferences: Flow<UnitPreferences> = combine(overrides, country) { chosen, code ->
@@ -91,14 +83,51 @@ class UnitsStore(private val context: Context) {
 
   /** Ripristina in una sola transazione tutte le famiglie al default del paese del dispositivo. */
   suspend fun resetAll() {
+    replaceOverrides(UnitOverrides())
+  }
+
+  /** Applica tutti gli override delle unita' in una sola transazione (ripristino backup). */
+  suspend fun replaceOverrides(overrides: UnitOverrides) {
     context.unitsStore.edit {
-      it -= Keys.Temperature
-      it -= Keys.Wind
-      it -= Keys.Pressure
-      it -= Keys.Precipitation
-      it -= Keys.Distance
+      fun write(key: Preferences.Key<String>, value: String?) {
+        if (value == null) it -= key else it[key] = value
+      }
+      write(Keys.Temperature, overrides.temperature?.name)
+      write(Keys.Wind, overrides.wind?.name)
+      write(Keys.Pressure, overrides.pressure?.name)
+      write(Keys.Precipitation, overrides.precipitation?.name)
+      write(Keys.Distance, overrides.distance?.name)
     }
   }
+
+  /**
+   * Rollback CAS atomico per-campo in una sola transazione `DataStore.edit`: ripristina ogni
+   * famiglia da [previous] solo se e' ancora uguale a [expected] (preservando le modifiche utente
+   * intervenute nel mezzo).
+   */
+  suspend fun rollbackOverrides(expected: UnitOverrides, previous: UnitOverrides) {
+    context.unitsStore.edit { prefs ->
+      val current = decodeOverrides(prefs)
+      fun rollbackField(key: Preferences.Key<String>, cur: Enum<*>?, exp: Enum<*>?, prev: Enum<*>?) {
+        if (cur == exp) {
+          if (prev == null) prefs -= key else prefs[key] = prev.name
+        }
+      }
+      rollbackField(Keys.Temperature, current.temperature, expected.temperature, previous.temperature)
+      rollbackField(Keys.Wind, current.wind, expected.wind, previous.wind)
+      rollbackField(Keys.Pressure, current.pressure, expected.pressure, previous.pressure)
+      rollbackField(Keys.Precipitation, current.precipitation, expected.precipitation, previous.precipitation)
+      rollbackField(Keys.Distance, current.distance, expected.distance, previous.distance)
+    }
+  }
+
+  private fun decodeOverrides(preferences: Preferences): UnitOverrides = UnitOverrides(
+    temperature = preferences[Keys.Temperature]?.let { name -> TemperatureUnit.entries.firstOrNull { it.name == name } },
+    wind = preferences[Keys.Wind]?.let { name -> WindUnit.entries.firstOrNull { it.name == name } },
+    pressure = preferences[Keys.Pressure]?.let { name -> PressureUnit.entries.firstOrNull { it.name == name } },
+    precipitation = preferences[Keys.Precipitation]?.let { name -> PrecipitationUnit.entries.firstOrNull { it.name == name } },
+    distance = preferences[Keys.Distance]?.let { name -> DistanceUnit.entries.firstOrNull { it.name == name } },
+  )
 
   private suspend fun set(key: Preferences.Key<String>, value: String?) {
     context.unitsStore.edit { if (value == null) it -= key else it[key] = value }

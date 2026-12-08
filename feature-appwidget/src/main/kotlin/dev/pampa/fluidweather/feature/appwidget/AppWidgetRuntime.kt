@@ -47,6 +47,9 @@ interface AppWidgetRuntime {
 
   /** Dove porta il tocco. Lo dice `:app`, cosi' questo modulo non lo conosce. */
   val mainActivity: ComponentName
+
+  /** Risolve eventuali WAL provvisori o wipe interrotti prima che il widget legga le localita'. */
+  suspend fun ensureStorageRecovered(): Boolean = true
 }
 
 fun Context.appWidgetRuntime(): AppWidgetRuntime = applicationContext as AppWidgetRuntime

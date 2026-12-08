@@ -97,6 +97,88 @@ class WeatherToolHostBridgeTest {
   }
 
   @Test
+  fun `BridgedTool seqlock rejects provisional run and describe and accepts clean reads`() = runTest {
+    var seq = 10L // even = stable
+    val inner = object : WeatherTool() {
+      override val name = "osservazioni_recenti"
+      override val description = "Osservazioni"
+      override val group = ToolGroup.APP
+      override val parameters = JsonObject(emptyMap())
+      override suspend fun describe(args: JsonObject, ctx: ToolContext): ConfirmationText {
+        // Simulate a provisional restore starting (odd) and rolling back (next even) mid-describe!
+        seq += 1L
+        seq += 1L
+        return ConfirmationText("Eliminare Venezia?", "Osservazione provvisoria")
+      }
+      override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
+        // Simulate a provisional restore starting (odd) and rolling back (next even) mid-run!
+        seq += 1L
+        seq += 1L
+        return "- 10:00: Pioggia a Venezia"
+      }
+    }
+
+    val bridged = BridgedTool(
+      inner = inner,
+      guardProvisional = { block ->
+        runGuardedToolCall(
+          ensureRecovered = { true },
+          isRecoveryReady = { true },
+          provisionalSequence = { seq },
+          block = block,
+        )
+      },
+      guardDescribe = { block ->
+        runGuardedDescribeCall(
+          ensureRecovered = { true },
+          isRecoveryReady = { true },
+          provisionalSequence = { seq },
+          block = block,
+        )
+      },
+    )
+
+    val out = bridged.run(JsonObject(emptyMap()), ctx(), ToolExecution(operationId = "op-obs"))
+    assertEquals(ToolOutcome.ERROR, out.result?.outcome)
+    assertTrue("Provisional observation text must NEVER leak out of BridgedTool.run", !out.text.contains("Venezia"))
+
+    var describeRejected = false
+    try {
+      bridged.describe(JsonObject(emptyMap()), ctx())
+    } catch (_: IllegalStateException) {
+      describeRejected = true
+    }
+    assertTrue("BridgedTool.describe must reject provisional overlap", describeRejected)
+
+    // Odd seqlock (restore already active) rejects immediately before calling inner tool!
+    seq = 13L // odd = active provisional restore
+    var innerCalled = false
+    val oddInner = object : WeatherTool() {
+      override val name = "check_odd"
+      override val description = "Test"
+      override val group = ToolGroup.APP
+      override val parameters = JsonObject(emptyMap())
+      override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
+        innerCalled = true
+        return "should not run"
+      }
+    }
+    val oddOut = BridgedTool(
+      inner = oddInner,
+      guardProvisional = { block ->
+        runGuardedToolCall(
+          ensureRecovered = { true },
+          isRecoveryReady = { true },
+          provisionalSequence = { seq },
+          block = block,
+        )
+      },
+    ).run(JsonObject(emptyMap()), ctx(), ToolExecution(operationId = "op-odd"))
+    assertEquals(ToolOutcome.ERROR, oddOut.result?.outcome)
+    assertTrue("Tool body must NOT run while seqlock is odd", !innerCalled)
+  }
+
+  @Test
   fun `every ToolGroup maps to a BridgeGroup`() {
     ToolGroup.entries.forEach { group ->
       assertEquals(group.id, BridgeGroup.of(group).id)

@@ -100,6 +100,10 @@ android {
     buildConfig true
   }
 
+  testOptions {
+    unitTests.includeAndroidResources = true
+  }
+
   compileOptions {
     sourceCompatibility engine.javaVersion
     targetCompatibility engine.javaVersion
@@ -135,6 +139,9 @@ dependencies {
   implementation project(':engine-notify')    // notifiche, Live Updates e salute notifiche
   implementation project(':engine-ai')        // i tipi dei tool per il bridge
   implementation project(':engine-ai-bridge') // tool federati: il meteo per PampAI/Aria
+  implementation project(':engine-account')   // Account Pampa: aspetto condiviso, luoghi, backup, icone, wipe
+  implementation project(':engine-account-ui') // riga Account Pampa nelle Impostazioni
+  implementation project(':engine-feedback')  // «Segnala un problema» leggero (F8.69)
 
   implementation "androidx.activity:activity-compose:${engine.activityCompose}"
   implementation "androidx.navigation:navigation-compose:${engine.navigation}"
@@ -142,6 +149,8 @@ dependencies {
 
   testImplementation "junit:junit:${engine.junit}"
   testImplementation "org.jetbrains.kotlinx:kotlinx-coroutines-test:${engine.coroutinesTest}"
+  testImplementation "org.robolectric:robolectric:${engine.robolectric}"
+  testImplementation "androidx.test:core:${appVersions.androidxTestRunner}"
 
   androidTestImplementation platform("androidx.compose:compose-bom:${engine.composeBom}")
   androidTestImplementation "androidx.compose.ui:ui-test-junit4"

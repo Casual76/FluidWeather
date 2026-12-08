@@ -6,9 +6,15 @@ import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import dev.pampa.fluidweather.core.model.ObservedCondition
 import dev.pampa.fluidweather.core.model.Observation
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 
 /** Una segnalazione dell'utente, com'e' stata fatta: la verita' di riferimento che entra da lui. */
@@ -40,16 +46,157 @@ interface ObservationDao {
 
   @Query("DELETE FROM observations")
   suspend fun deleteAll()
+
+  @Query("SELECT COALESCE(MAX(id), 0) FROM observations")
+  suspend fun maxId(): Long
+
+  @Query("DELETE FROM observations WHERE id IN (:ids)")
+  suspend fun deleteByIds(ids: Collection<Long>)
+
+  @Transaction
+  suspend fun mergeMissing(incoming: List<ObservationEntity>): Set<Long> {
+    if (incoming.isEmpty()) return emptySet()
+    val existing = since(0L).map { it.dedupKey() }.toHashSet()
+    val insertedIds = HashSet<Long>()
+    for (entity in incoming) {
+      if (existing.add(entity.dedupKey())) {
+        insertedIds += insert(entity)
+      }
+    }
+    return insertedIds
+  }
+
+  @Transaction
+  suspend fun replaceAll(entities: List<ObservationEntity>) {
+    deleteAll()
+    entities.forEach { insert(it) }
+  }
+
+  /**
+   * Rollback atomico per ID primari in un'unica transazione SQLite: elimina ESATTAMENTE le righe
+   * inserite da [mergeMissing] (`insertedIds`), senza toccare ne' le righe preesistenti (incluse
+   * eventuali righe duplicate per chiave gia' eliminate dall'utente) ne' eventuali nuove righe
+   * aggiunte concorrentemente dopo il commit (anche se con chiave identica).
+   */
+  @Transaction
+  suspend fun rollbackRestored(insertedIds: Set<Long>) {
+    if (insertedIds.isEmpty()) return
+    insertedIds.chunked(500).forEach { chunk -> deleteByIds(chunk) }
+  }
+
+  /**
+   * Fallback crash-recovery se il processo muore subito dopo `mergeMissing` prima che gli
+   * `insertedIds` siano persistiti nel WAL: elimina solo le righe con `id > minExclusiveId`
+   * la cui chiave coincide con una voce del backup ([written]), senza toccare mai righe preesistenti.
+   */
+  @Transaction
+  suspend fun rollbackRestoredSince(minExclusiveId: Long, written: List<ObservationEntity>) {
+    if (written.isEmpty()) return
+    val writtenKeys = written.map { it.dedupKey() }.toHashSet()
+    val idsToDelete = since(0L)
+      .filter { it.id > minExclusiveId && it.dedupKey() in writtenKeys }
+      .map { it.id }
+    if (idsToDelete.isEmpty()) return
+    idsToDelete.chunked(500).forEach { chunk -> deleteByIds(chunk) }
+  }
 }
 
-/** L'archivio delle osservazioni: poche righe, ma sono le uniche scritte da un essere umano. */
-class ObservationRepository(private val dao: ObservationDao) {
+private data class ObservationDedupKey(
+  val timestampMillis: Long,
+  val condition: String,
+  val latitudeBits: Long?,
+  val longitudeBits: Long?,
+  val placeName: String?,
+)
 
-  fun recent(limit: Int = 10): Flow<List<Observation>> = dao.recent(limit).map { list -> list.mapNotNull { it.toModel() } }
+private fun Double.canonicalBits(): Long =
+  java.lang.Double.doubleToLongBits(if (this == 0.0) 0.0 else this)
+
+private fun ObservationEntity.dedupKey(): ObservationDedupKey = ObservationDedupKey(
+  timestampMillis = timestampMillis,
+  condition = condition,
+  latitudeBits = latitude?.takeIf { it.isFinite() }?.canonicalBits(),
+  longitudeBits = longitude?.takeIf { it.isFinite() }?.canonicalBits(),
+  placeName = placeName?.trim()?.takeIf { it.isNotEmpty() },
+)
+
+/** L'archivio delle osservazioni: poche righe, ma sono le uniche scritte da un essere umano. */
+class ObservationRepository(
+  private val dao: ObservationDao,
+  private val wipeGuard: DataWipeGuard? = null,
+  private val provisionalGate: StateFlow<Boolean>? = null,
+) {
+
+  /**
+   * Flusso reattivo usato da UI (`ReportScreen`) e tool Aria (`osservazioni_recenti`): mentre
+   * [provisionalGate] e' `true` (ripristino backup provvisorio o rollback in sospeso) sospende le
+   * emissioni via `flatMapLatest` e al rilascio rilegge sempre da zero su Room.
+   */
+  @OptIn(ExperimentalCoroutinesApi::class)
+  fun recent(limit: Int = 10): Flow<List<Observation>> = if (provisionalGate == null) {
+    dao.recent(limit).map { list -> list.mapNotNull { it.toModel() } }
+  } else {
+    provisionalGate.flatMapLatest { provisional ->
+      if (provisional) {
+        emptyFlow()
+      } else {
+        dao.recent(limit).map { list ->
+          if (provisionalGate.value) null else list.mapNotNull { it.toModel() }
+        }.filterNotNull()
+      }
+    }
+  }
 
   suspend fun since(sinceMillis: Long): List<Observation> = dao.since(sinceMillis).mapNotNull { it.toModel() }
 
+  suspend fun snapshotWipeGeneration(): Long? = wipeGuard?.snapshotGeneration()
+
+  /**
+   * Registra una segnalazione utente serializzandola su [wipeGuard]: impedisce che un inserimento
+   * locale concorrente cada fra `maxId()` e `mergeAll()` durante un ripristino backup o resusciti
+   * righe durante un wipe.
+   */
   suspend fun record(
+    condition: ObservedCondition,
+    timestampMillis: Long,
+    latitude: Double?,
+    longitude: Double?,
+    placeName: String?,
+  ): Observation {
+    val guard = wipeGuard
+    return if (guard == null) {
+      insertRow(condition, timestampMillis, latitude, longitude, placeName)
+    } else {
+      guard.withWipeState { insertRow(condition, timestampMillis, latitude, longitude, placeName) }
+    }
+  }
+
+  /**
+   * Variante protetta da generazione wipe: se tra la lettura delle coordinate/localita' e il
+   * salvataggio e' passato un wipe (`expectedWipeGeneration` non corrisponde piu'), scarta la
+   * scrittura e restituisce `null` senza mai reinserire coordinate pre-wipe.
+   */
+  suspend fun recordIfUnchanged(
+    condition: ObservedCondition,
+    timestampMillis: Long,
+    latitude: Double?,
+    longitude: Double?,
+    placeName: String?,
+    expectedWipeGeneration: Long?,
+  ): Observation? {
+    val guard = wipeGuard ?: return insertRow(condition, timestampMillis, latitude, longitude, placeName)
+    return if (expectedWipeGeneration != null) {
+      guard.writeIfUnchanged(expectedWipeGeneration) {
+        insertRow(condition, timestampMillis, latitude, longitude, placeName)
+      }
+    } else {
+      guard.withWipeState {
+        insertRow(condition, timestampMillis, latitude, longitude, placeName)
+      }
+    }
+  }
+
+  private suspend fun insertRow(
     condition: ObservedCondition,
     timestampMillis: Long,
     latitude: Double?,
@@ -68,9 +215,62 @@ class ObservationRepository(private val dao: ObservationDao) {
     return Observation(id, timestampMillis, condition, latitude, longitude, placeName)
   }
 
-  suspend fun delete(id: Long) = dao.delete(id)
+  suspend fun delete(id: Long) {
+    val guard = wipeGuard
+    if (guard == null) {
+      dao.delete(id)
+    } else {
+      guard.withWipeState { dao.delete(id) }
+    }
+  }
 
   suspend fun clear() = dao.deleteAll()
+
+  /**
+   * Unisce in una sola transazione Room le osservazioni non ancora presenti, confrontando anche le
+   * coordinate (normalizzate) cosi' due segnalazioni coeve in posti diversi non vengono fuse.
+   * Restituisce gli ID primari esattamente inseriti da questa chiamata (usati dal rollback atomico).
+   */
+  suspend fun mergeAll(observations: List<Observation>): Set<Long> {
+    val entities = observations.map { obs ->
+      ObservationEntity(
+        timestampMillis = obs.timestampMillis,
+        condition = obs.condition.name,
+        latitude = obs.latitude?.takeIf { it.isFinite() },
+        longitude = obs.longitude?.takeIf { it.isFinite() },
+        placeName = obs.placeName?.trim()?.takeIf { it.isNotEmpty() },
+      )
+    }
+    return dao.mergeMissing(entities)
+  }
+
+  /** Sostituisce atomicamente tutte le osservazioni preservando gli ID originali (usato nel rollback di un ripristino fallito). */
+  suspend fun replaceAll(observations: List<Observation>) {
+    dao.replaceAll(observations.toEntities(preserveId = true))
+  }
+
+  suspend fun maxId(): Long = dao.maxId()
+
+  /** Rollback atomico per ID primari: rimuove solo le righe inserite da [mergeAll]. */
+  suspend fun rollbackRestored(insertedIds: Set<Long>) {
+    dao.rollbackRestored(insertedIds)
+  }
+
+  /** Fallback crash-recovery: rimuove le sole righe con `id > minExclusiveId` appartenenti a [written]. */
+  suspend fun rollbackRestoredSince(minExclusiveId: Long, written: List<Observation>) {
+    dao.rollbackRestoredSince(minExclusiveId, written.toEntities(preserveId = false))
+  }
+
+  private fun List<Observation>.toEntities(preserveId: Boolean): List<ObservationEntity> = map { obs ->
+    ObservationEntity(
+      id = if (preserveId) obs.id.coerceAtLeast(0L) else 0L,
+      timestampMillis = obs.timestampMillis,
+      condition = obs.condition.name,
+      latitude = obs.latitude?.takeIf { it.isFinite() },
+      longitude = obs.longitude?.takeIf { it.isFinite() },
+      placeName = obs.placeName?.trim()?.takeIf { it.isNotEmpty() },
+    )
+  }
 
   private fun ObservationEntity.toModel(): Observation? {
     val parsed = runCatching { ObservedCondition.valueOf(condition) }.getOrNull() ?: return null

@@ -92,6 +92,14 @@ class ProviderKeysStore internal constructor(
     }
   }
 
+  /** Cancella tutte le chiavi API salvate nel vault (usato su uscita da remoto / wipe account). */
+  suspend fun clear() {
+    store.edit { it.clear() }
+    if (hadReadFailure.compareAndSet(true, false)) {
+      reloadTrigger.update { it + 1L }
+    }
+  }
+
   internal companion object {
     const val PREFIX = "key_"
     const val VAULT_SECTION = "provider_keys"

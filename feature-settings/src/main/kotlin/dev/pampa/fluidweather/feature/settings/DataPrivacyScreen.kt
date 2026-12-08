@@ -7,6 +7,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -17,6 +19,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.antigravity.fluidengine.account.AccountState
+import dev.antigravity.fluidengine.account.PampaAccount
+import dev.antigravity.fluidengine.account.ui.PampaAccountAction
+import dev.antigravity.fluidengine.account.ui.openPampaAccountAction
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
@@ -46,6 +55,7 @@ import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -62,6 +72,8 @@ class DataPrivacyDependencies(
   val learningRepository: LearningRepository,
   /** Cancella TUTTO l'archivio locale: campioni, verifiche, storico, osservazioni, taratura, istantanee, ultima posizione. */
   val wipeAll: suspend () -> Unit,
+  /** Backup cifrato E2E su Account Pampa (`sync.backup`); null solo nei test senza backup. */
+  val backup: BackupUiController? = null,
 )
 
 /**
@@ -82,8 +94,84 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
   val observationCount by produceState(initialValue = -1, epoch) {
     value = runCatching { deps.observations.since(0L).size }.getOrDefault(0)
   }
+  val accountStateFlow = remember(context) { PampaAccount.state(context) }
+  val accountState by accountStateFlow.collectAsState()
+  val currentAccountKey = (accountState as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
+  val lifecycleOwner = LocalLifecycleOwner.current
+  var backupReloadEpoch by remember { mutableStateOf(0) }
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        backupReloadEpoch++
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
+    }
+  }
+  // Ogni risultato di loadStatus() e' etichettato col `currentAccountKey` per cui e' stato caricato:
+  // al cambio account A -> B (o uscita) lo stato torna sincronamente a Loading nello stesso frame,
+  // senza mostrare ne' rendere cliccabili i pulsanti dell'account A prima del nuovo produceState.
+  val loadedBackupStatus by produceState<Pair<String?, BackupUiStatus>>(
+    initialValue = currentAccountKey to BackupUiStatus.Loading,
+    deps.backup,
+    accountState,
+    backupReloadEpoch,
+  ) {
+    val controller = deps.backup
+    if (controller == null) {
+      value = currentAccountKey to BackupUiStatus.Unavailable
+      return@produceState
+    }
+    value = currentAccountKey to BackupUiStatus.Loading
+    val loaded = try {
+      controller.loadStatus()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      BackupUiStatus.Unavailable
+    }
+    value = currentAccountKey to loaded
+  }
+  val backupStatus: BackupUiStatus = if (deps.backup == null) {
+    BackupUiStatus.Unavailable
+  } else if (loadedBackupStatus.first != currentAccountKey) {
+    BackupUiStatus.Loading
+  } else {
+    when (val raw = loadedBackupStatus.second) {
+      is BackupUiStatus.Available ->
+        if (currentAccountKey != null && raw.accountId == currentAccountKey) raw else BackupUiStatus.Loading
+      else -> raw
+    }
+  }
+  var backupBusyAccountKey by remember { mutableStateOf<String?>(null) }
+  // Ogni feedback e' legato all'accountKey che lo ha prodotto: sparisce istantaneamente nella stessa
+  // ricomposizione di un cambio account (senza aspettare LaunchedEffect).
+  var backupFeedback by remember { mutableStateOf<Pair<String?, String>?>(null) }
+  var pendingRestore by remember { mutableStateOf<BackupRestoreRequest?>(null) }
   var confirmWipe by remember { mutableStateOf(false) }
   val sweep = rememberFluidSweepController()
+  val backupBusy = backupBusyAccountKey != null && backupBusyAccountKey == currentAccountKey
+  val visibleBackupFeedback = backupFeedback?.takeIf { it.first == currentAccountKey }?.second
+
+  LaunchedEffect(accountState) {
+    backupBusyAccountKey = null
+    backupFeedback = null
+    pendingRestore = null
+  }
+  LaunchedEffect(backupStatus) {
+    val current = backupStatus
+    if (current !is BackupUiStatus.Available && current != BackupUiStatus.Loading) {
+      backupFeedback = null
+      pendingRestore = null
+    } else if (current is BackupUiStatus.Available) {
+      val pending = pendingRestore
+      if (pending != null && pending.accountId != current.accountId) {
+        pendingRestore = null
+      }
+    }
+  }
 
   FluidSweepHost(controller = sweep, modifier = Modifier.fillMaxSize()) {
     FluidScreen(title = stringResource(R.string.data_title), onBack = onBack) {
@@ -102,6 +190,107 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
       }
       item {
         FluidSectionFootnote(text = stringResource(R.string.data_ai_note))
+      }
+      item { FluidSectionHeader(title = stringResource(R.string.data_backup_section)) }
+      item {
+        val status = backupStatus
+        val latestDate = (status as? BackupUiStatus.Available)?.latest?.createdAt?.let { formatBackupDate(it) }
+        val backupSubtitle = visibleBackupFeedback ?: when (status) {
+          BackupUiStatus.Loading -> stringResource(R.string.data_backup_loading)
+          BackupUiStatus.NoStore -> stringResource(R.string.data_backup_no_store)
+          BackupUiStatus.StoreTooOld -> stringResource(R.string.data_backup_store_too_old)
+          BackupUiStatus.SignedOut -> stringResource(R.string.data_backup_signed_out)
+          BackupUiStatus.NoE2e -> stringResource(R.string.data_backup_no_e2e)
+          BackupUiStatus.Locked -> stringResource(R.string.data_backup_locked)
+          BackupUiStatus.Offline -> stringResource(R.string.data_backup_offline)
+          BackupUiStatus.Unavailable -> stringResource(R.string.data_backup_unavailable)
+          is BackupUiStatus.Available -> when (status.count) {
+            0 -> stringResource(R.string.data_backup_none)
+            1 -> stringResource(R.string.data_backup_available_one, latestDate.orEmpty())
+            else -> stringResource(R.string.data_backup_available_many, status.count, latestDate.orEmpty())
+          }
+        }
+        val storeAction = when (status) {
+          BackupUiStatus.NoStore -> PampaAccountAction.DOWNLOAD_STORE
+          BackupUiStatus.StoreTooOld -> PampaAccountAction.UPDATE_STORE
+          BackupUiStatus.SignedOut -> PampaAccountAction.SIGN_IN
+          else -> PampaAccountAction.OPEN_ACCOUNT
+        }
+        FluidListGroup {
+          FluidListRow(
+            title = stringResource(R.string.data_backup_title),
+            subtitle = backupSubtitle,
+            onClick = if (status is BackupUiStatus.Available || status is BackupUiStatus.Loading) {
+              null
+            } else {
+              { openPampaAccountAction(context, storeAction) }
+            },
+          )
+          val controller = deps.backup
+          if (controller != null && status is BackupUiStatus.Available) {
+            FluidListDivider()
+            FluidListRow(
+              title = stringResource(R.string.data_backup_now),
+              subtitle = stringResource(R.string.data_backup_now_desc),
+              badge = {
+                FluidButton(
+                  text = if (backupBusy) "…" else stringResource(R.string.data_backup_now),
+                  style = FluidButtonStyle.Tinted,
+                  enabled = !backupBusy,
+                  onClick = {
+                    val liveKey = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
+                    if (liveKey != status.accountId) return@FluidButton
+                    val actionAccountKey = status.accountId
+                    backupBusyAccountKey = actionAccountKey
+                    backupFeedback = null
+                    scope.launch {
+                      val result = try {
+                        controller.backupNow(expectedAccountId = actionAccountKey)
+                      } catch (cancelled: CancellationException) {
+                        throw cancelled
+                      } catch (_: Exception) {
+                        BackupActionResult.Failed
+                      }
+                      val afterKey = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
+                      if (afterKey == actionAccountKey) {
+                        backupFeedback = actionAccountKey to backupResultText(context, result)
+                        backupBusyAccountKey = null
+                        backupReloadEpoch++
+                      }
+                    }
+                  },
+                )
+              },
+            )
+            val latest = status.latest
+            if (latest != null) {
+              FluidListDivider()
+              FluidListRow(
+                title = stringResource(R.string.data_backup_restore),
+                subtitle = stringResource(R.string.data_backup_restore_desc, latestDate.orEmpty()),
+                badge = {
+                  FluidButton(
+                    text = if (backupBusy) "…" else stringResource(R.string.data_backup_restore_action),
+                    style = FluidButtonStyle.Tinted,
+                    enabled = !backupBusy,
+                    onClick = {
+                      val liveKey = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
+                      if (liveKey == status.accountId) {
+                        pendingRestore = BackupRestoreRequest(status.accountId, latest)
+                      }
+                    },
+                  )
+                },
+              )
+            }
+            FluidListDivider()
+            FluidListRow(
+              title = stringResource(R.string.data_backup_manage),
+              subtitle = stringResource(R.string.data_backup_manage_desc),
+              onClick = { openPampaAccountAction(context, PampaAccountAction.OPEN_ACCOUNT) },
+            )
+          }
+        }
       }
       item { FluidSectionHeader(title = stringResource(R.string.data_export)) }
       item {
@@ -162,6 +351,48 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
         }
       }
     }
+  }
+
+  val restoreTarget = pendingRestore?.takeIf { it.accountId == currentAccountKey }
+  if (restoreTarget != null) {
+    val formattedDate = formatBackupDate(restoreTarget.backup.createdAt)
+    FluidAlert(
+      onDismissRequest = { pendingRestore = null },
+      title = stringResource(R.string.data_backup_restore_confirm_title),
+      message = stringResource(R.string.data_backup_restore_confirm_desc, formattedDate),
+      actions = listOf(
+        FluidAlertAction(stringResource(R.string.common_cancel), onClick = { pendingRestore = null }),
+        FluidAlertAction(
+          stringResource(R.string.data_backup_restore_action),
+          emphasis = FluidAlertAction.Emphasis.Preferred,
+          onClick = {
+            pendingRestore = null
+            val controller = deps.backup ?: return@FluidAlertAction
+            val liveKeyAtClick = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
+            if (liveKeyAtClick != restoreTarget.accountId) return@FluidAlertAction
+            val actionAccountKey = restoreTarget.accountId
+            backupBusyAccountKey = actionAccountKey
+            backupFeedback = null
+            scope.launch {
+              val result = try {
+                controller.restore(restoreTarget.accountId, restoreTarget.backup)
+              } catch (cancelled: CancellationException) {
+                throw cancelled
+              } catch (_: Exception) {
+                BackupActionResult.Failed
+              }
+              val liveKey = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
+              if (liveKey == actionAccountKey) {
+                backupFeedback = actionAccountKey to backupResultText(context, result)
+                backupBusyAccountKey = null
+                epoch++
+                backupReloadEpoch++
+              }
+            }
+          },
+        ),
+      ),
+    )
   }
 
   if (confirmWipe) {

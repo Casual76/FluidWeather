@@ -176,6 +176,8 @@ fun HomeScreen(
   onOpenAiSettings: () -> Unit,
   /** Lo slot «Chiedi ad Aria» nella barra e sulla griglia; null = niente goccia. */
   assistant: HomeAssistantSlot? = null,
+  /** Luoghi condivisi da Pampa Store (`Places.ASK`) per il selettore localita'. */
+  sharedPlaces: HomeSharedPlacesSlot = HomeSharedPlacesSlot(),
   /** Una pagina nera di widget chiesta da fuori (l'assistente, un chip): si apre e si consuma. */
   requestedWidget: HomeWidget? = null,
   requestedWidgetPlaceId: Long? = null,
@@ -258,6 +260,7 @@ fun HomeScreen(
       onOpenRoutines = onOpenRoutines,
       onOpenAiSettings = onOpenAiSettings,
       assistant = assistant,
+      sharedPlaces = sharedPlaces,
       onRefresh = home.refresh,
       requestedWidget = requestedWidget.takeIf { widgetPlaceReady },
       requestedWidgetNonce = requestedWidgetNonce,
@@ -286,6 +289,7 @@ private fun HomeShell(
   onOpenRoutines: () -> Unit,
   onOpenAiSettings: () -> Unit,
   assistant: HomeAssistantSlot?,
+  sharedPlaces: HomeSharedPlacesSlot,
   onRefresh: () -> Unit,
   requestedWidget: HomeWidget?,
   requestedWidgetNonce: Long,
@@ -500,13 +504,16 @@ private fun HomeShell(
         places = places,
         selectedId = selectedPlace.id,
         deps = deps,
+        sharedPlaces = sharedPlaces,
         onDismiss = { locationOpen = false },
         onSelect = { place -> deps.selectedPlaceStore.select(place.id) },
-        onSaveAndSelect = { place ->
+        onSaveAndSelect = { place, expectedWipeGen ->
           scope.launch {
-            deps.savedLocations.save(place)
-            deps.selectedPlaceStore.select(place.id)
-            haptics.play(FluidHapticEvent.Confirm)
+            val saved = deps.savedLocations.save(place, expectedWipeGeneration = expectedWipeGen)
+            if (saved) {
+              deps.selectedPlaceStore.select(place.id)
+              haptics.play(FluidHapticEvent.Confirm)
+            }
           }
         },
         onRemove = { place ->

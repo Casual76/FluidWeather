@@ -102,8 +102,13 @@ private val Blue = Color(0xFF8FC7F0)
 private val ConditionShape = ContinuousCornerShape(FluidRadius.Group)
 private const val SubmitOriginKey = "report_submit"
 
-/** Dove e quando: risolto una volta all'apertura, mostrato sotto la domanda. */
-private data class ReportPlace(val latitude: Double?, val longitude: Double?, val name: String?)
+/** Dove e quando: risolto una volta all'apertura, legato alla generazione di wipe corrente. */
+private data class ReportPlace(
+  val latitude: Double?,
+  val longitude: Double?,
+  val name: String?,
+  val wipeGeneration: Long? = null,
+)
 
 /**
  * "Che tempo fa da te adesso?" in due tocchi (fase 14): una condizione, poi Segnala. L'osservazione
@@ -148,9 +153,14 @@ private fun ReportContent(deps: ReportDependencies) {
   val sweep = rememberFluidSweepController()
   val recent by deps.observations.recent(5).collectAsState(initial = emptyList())
   val place by produceState<ReportPlace?>(initialValue = null) {
-    val here = if (deps.locationProvider.hasPermission()) deps.locationProvider.snapshot() else null
+    val gen = deps.observations.snapshotWipeGeneration()
+    val here = if (deps.locationProvider.hasPermission()) {
+      deps.locationProvider.snapshot(observedWipeGeneration = gen)
+    } else {
+      null
+    }
     val name = here?.let { reverseGeocode(context, it.latitude, it.longitude) }
-    value = ReportPlace(here?.latitude, here?.longitude, name)
+    value = ReportPlace(here?.latitude, here?.longitude, name, wipeGeneration = gen)
   }
   var selected by remember { mutableStateOf<ObservedCondition?>(null) }
   var sent by remember { mutableStateOf<Observation?>(null) }
@@ -268,12 +278,14 @@ private fun ReportContent(deps: ReportDependencies) {
             val here = place
             submitting = true
             scope.launch {
-              val recorded = deps.observations.record(
+              val gen = here?.wipeGeneration ?: deps.observations.snapshotWipeGeneration()
+              val recorded = deps.observations.recordIfUnchanged(
                 condition = condition,
                 timestampMillis = System.currentTimeMillis(),
                 latitude = here?.latitude,
                 longitude = here?.longitude,
                 placeName = here?.name,
+                expectedWipeGeneration = gen,
               )
               if (recorded != null) {
                 // Il tasto resta in scena durante il micro-affondo e il lancio dell'onda: il

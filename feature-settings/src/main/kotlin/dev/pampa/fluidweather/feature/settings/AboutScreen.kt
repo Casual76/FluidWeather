@@ -7,6 +7,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import dev.antigravity.fluidengine.feedback.FluidFeedbackRow
+import dev.antigravity.fluidengine.feedback.LocalFluidFeedback
 import dev.antigravity.fluidengine.foundation.EngineBuild
 import dev.antigravity.fluidengine.foundation.EngineCompatibility
 import dev.antigravity.fluidengine.foundation.EngineConfig
@@ -151,6 +153,10 @@ fun AboutScreen(deps: AboutDependencies, onBack: () -> Unit) {
             title = stringResource(R.string.about_notice),
             subtitle = notice ?: stringResource(R.string.gate_update_required_text),
           )
+        }
+        if (LocalFluidFeedback.current != null) {
+          FluidListDivider()
+          FluidFeedbackRow()
         }
         FluidListDivider()
         FluidListRow(

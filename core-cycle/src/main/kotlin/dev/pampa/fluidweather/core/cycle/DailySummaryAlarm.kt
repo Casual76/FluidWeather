@@ -21,6 +21,9 @@ interface CycleRuntime {
 
   /** Rilegge l'impostazione e programma (o cancella) il prossimo riepilogo. */
   suspend fun rescheduleDailySummary()
+
+  /** Risolve eventuali WAL di ripristino provvisorio o wipe interrotti prima di leggere gli store. */
+  suspend fun ensureStorageRecovered(): Boolean = true
 }
 
 fun Context.cycleRuntime(): CycleRuntime = applicationContext as CycleRuntime
@@ -67,6 +70,7 @@ class DailySummaryReceiver : BroadcastReceiver() {
     val runtime = context.cycleRuntime()
     CoroutineScope(Dispatchers.Default).launch {
       try {
+        if (!runtime.ensureStorageRecovered()) return@launch
         runCatching { runtime.backgroundCycle.run(CycleTrigger.DAILY_SUMMARY) }
         runtime.rescheduleDailySummary()
       } finally {
@@ -85,6 +89,7 @@ class CycleBootReceiver : BroadcastReceiver() {
     val runtime = context.cycleRuntime()
     CoroutineScope(Dispatchers.Default).launch {
       try {
+        if (!runtime.ensureStorageRecovered()) return@launch
         runCatching { runtime.rescheduleDailySummary() }
       } finally {
         pending.finish()

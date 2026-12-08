@@ -14,6 +14,9 @@ interface SensorRuntime {
   val samplingHealth: SamplingHealth
   val latestActivityStore: LatestActivityStore
   val calibrationController: CalibrationController
+
+  /** Risolve eventuali WAL di ripristino provvisorio o wipe interrotti prima di leggere gli store. */
+  suspend fun ensureStorageRecovered(): Boolean = true
 }
 
 fun Context.sensorRuntime(): SensorRuntime = applicationContext as SensorRuntime

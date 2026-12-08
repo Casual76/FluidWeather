@@ -17,12 +17,15 @@ import dev.antigravity.fluidengine.foundation.live.FluidLiveUpdate
 import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.pampa.fluidweather.core.model.PressureTrend
 import dev.pampa.fluidweather.core.model.SampleSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.pampa.fluidweather.strings.R
 
@@ -88,6 +91,16 @@ internal object SurveillanceSnooze {
     return isSnoozedUntil(until, nowMillis)
   }
 
+  fun clear(context: Context) {
+    runCatching {
+      context.applicationContext
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .remove(KEY_UNTIL)
+        .apply()
+    }
+  }
+
   internal fun isSnoozedUntil(untilMillis: Long, nowMillis: Long): Boolean = untilMillis > nowMillis
 }
 
@@ -98,15 +111,19 @@ internal object SurveillanceSnooze {
  */
 class SurveillanceController(private val context: Context) {
 
-  fun start() {
+  fun start(wipeGeneration: Long? = null) {
     if (SurveillanceSnooze.isSnoozed(context)) return
     runCatching {
-      ContextCompat.startForegroundService(context, Intent(context, SurveillanceService::class.java))
+      val intent = Intent(context, SurveillanceService::class.java).apply {
+        if (wipeGeneration != null) putExtra(SurveillanceService.EXTRA_WIPE_GENERATION, wipeGeneration)
+      }
+      ContextCompat.startForegroundService(context, intent)
     }
   }
 
-  fun stop() {
-    context.stopService(Intent(context, SurveillanceService::class.java))
+  fun stop(clearSnooze: Boolean = false) {
+    if (clearSnooze) SurveillanceSnooze.clear(context)
+    runCatching { context.stopService(Intent(context, SurveillanceService::class.java)) }
   }
 }
 
@@ -128,14 +145,18 @@ class SurveillanceService : Service() {
     if (startedAtElapsedMillis == 0L) {
       startedAtElapsedMillis = SystemClock.elapsedRealtime()
     }
+    val requestedWipeGen = intent
+      ?.takeIf { it.hasExtra(EXTRA_WIPE_GENERATION) }
+      ?.getLongExtra(EXTRA_WIPE_GENERATION, -1L)
+      ?.takeIf { it >= 0L }
     startInForeground()
     latestStartId = startId
     loop.start(onFinished = {
       FluidNotify.get(this).liveUpdates.remove(SURVEILLANCE_LIVE_ID)
       ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
       stopSelfResult(latestStartId)
-    }) { withContext(Dispatchers.Default) { watch() } }
-    return START_STICKY
+    }) { withContext(Dispatchers.Default) { watch(requestedWipeGen) } }
+    return START_NOT_STICKY
   }
 
   override fun onDestroy() {
@@ -144,21 +165,49 @@ class SurveillanceService : Service() {
     super.onDestroy()
   }
 
-  private suspend fun watch() {
-    val engine = sensorRuntime().samplingEngine
-    val startedAt = System.currentTimeMillis()
-    var quietMinutes = 0
-    while (scope.isActive) {
-      // Missing hardware and an empty attempt both end this session without a minute retry loop.
-      if (engine.collect(source = SampleSource.SURVEILLANCE, durationSeconds = 0) == 0) return
-      engine.notifyPassCompleted(SampleSource.SURVEILLANCE)
-      val calm = !PressureTrend.callsForSurveillance(engine.currentTrend())
-      quietMinutes = if (calm) quietMinutes + 1 else 0
-      val expired = System.currentTimeMillis() - startedAt > MAX_RUNTIME_MILLIS
-      if (quietMinutes >= QUIET_MINUTES_TO_STOP || expired) {
-        return
+  private suspend fun watch(requestedWipeGen: Long?) {
+    val runtime = sensorRuntime()
+    if (!runtime.ensureStorageRecovered()) return
+    val engine = runtime.samplingEngine
+    val sessionGen = requestedWipeGen ?: engine.snapshotWipeGeneration()
+    if (sessionGen != null && !engine.isWipeGenerationCurrent(sessionGen)) return
+    coroutineScope {
+      val watchJob = launch {
+        val startedAt = System.currentTimeMillis()
+        var quietMinutes = 0
+        while (isActive) {
+          if (sessionGen != null && !engine.isWipeGenerationCurrent(sessionGen)) return@launch
+          // Missing hardware, empty attempt, or wipe invalidation all end this session cleanly.
+          if (engine.collect(
+              source = SampleSource.SURVEILLANCE,
+              durationSeconds = 0,
+              expectedWipeGeneration = sessionGen,
+            ) == 0
+          ) return@launch
+          if (sessionGen != null && !engine.isWipeGenerationCurrent(sessionGen)) return@launch
+          engine.notifyPassCompleted(SampleSource.SURVEILLANCE)
+          val calm = !PressureTrend.callsForSurveillance(engine.currentTrend())
+          quietMinutes = if (calm) quietMinutes + 1 else 0
+          val expired = System.currentTimeMillis() - startedAt > MAX_RUNTIME_MILLIS
+          if (quietMinutes >= QUIET_MINUTES_TO_STOP || expired) {
+            return@launch
+          }
+          delay(SAMPLE_INTERVAL_MILLIS)
+        }
       }
-      delay(SAMPLE_INTERVAL_MILLIS)
+      val wipeWatcher = if (sessionGen != null) {
+        launch {
+          engine.awaitWipeInvalidation(sessionGen)
+          watchJob.cancel(CancellationException("Surveillance aborted by data wipe"))
+        }
+      } else {
+        null
+      }
+      try {
+        watchJob.join()
+      } finally {
+        wipeWatcher?.cancel()
+      }
     }
   }
 
@@ -184,14 +233,15 @@ class SurveillanceService : Service() {
     ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
   }
 
-  private companion object {
-    const val NOTIFICATION_ID = 41
-    const val SAMPLE_INTERVAL_MILLIS = 60_000L
+  companion object {
+    const val EXTRA_WIPE_GENERATION = "dev.pampa.fluidweather.extra.WIPE_GENERATION"
+    internal const val NOTIFICATION_ID = 41
+    internal const val SAMPLE_INTERVAL_MILLIS = 60_000L
 
     /** Tanti minuti consecutivi di quiete, e la marcia si spegne da sola. */
-    const val QUIET_MINUTES_TO_STOP = 15
+    internal const val QUIET_MINUTES_TO_STOP = 15
 
     /** Comunque mai piu' di due ore di fila: al giro periodico successivo puo' riaccendersi. */
-    const val MAX_RUNTIME_MILLIS = 2 * 60 * 60_000L
+    internal const val MAX_RUNTIME_MILLIS = 2 * 60 * 60_000L
   }
 }

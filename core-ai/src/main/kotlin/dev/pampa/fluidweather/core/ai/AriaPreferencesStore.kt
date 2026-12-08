@@ -39,6 +39,14 @@ class AriaPreferencesStore internal constructor(
     dataStore.edit { it[KEY_INCLUDE_PAGE] = include }
   }
 
+  /** Rollback CAS atomico della preferenza pagina in una sola transazione `DataStore.edit`. */
+  suspend fun rollbackIncludePageByDefault(expected: Boolean, previous: Boolean) {
+    dataStore.edit { prefs ->
+      val current = prefs[KEY_INCLUDE_PAGE] ?: true
+      if (current == expected) prefs[KEY_INCLUDE_PAGE] = previous
+    }
+  }
+
   private companion object {
     val KEY_INCLUDE_PAGE = booleanPreferencesKey("include_page_by_default")
   }

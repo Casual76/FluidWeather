@@ -245,7 +245,7 @@
   <string name="data_observations">Your observations</string>
   <string name="data_observations_desc">The reports made by hand</string>
   <string name="data_on_phone">What is on the phone</string>
-  <string name="data_privacy_note">Everything lives here, in a SQLite database and a few preference files. No account, no backend, no analytics. Weather services only receive coordinates rounded to a hundred metres and a User-Agent saying who we are; personal keys travel only to their own service.</string>
+  <string name="data_privacy_note">Everything lives on this phone by default, in a SQLite database and preference files, with no telemetry or analytics. Weather services receive only coordinates rounded to a hundred metres and our User-Agent; personal provider keys stay encrypted in the local vault and travel only to their own service. If you use Pampa Account via Pampa Store, appearance, shared places (on consent), and end-to-end encrypted backups of your places and settings stay under your account keys.</string>
   <string name="data_readings">Barometer readings</string>
   <string name="data_readings_desc">The raw archive, bursts included</string>
   <string name="data_saved_download">Saved in Download: %1$s (%2$s readings).</string>

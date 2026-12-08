@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
+import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -107,8 +109,48 @@ abstract class FluidWeatherDatabase : RoomDatabase() {
 
   abstract fun rainEventDao(): RainEventDao
 
+  /**
+   * Barriera di durabilita' fisica su SQLite: forza un checkpoint WAL sincronizzato (`FULL`) e
+   * verifica `busy == 0` e `checkpointed == log` prima di ritirare un marker di wipe o un journal
+   * WAL dell'app. Impedisce che una perdita improvvisa di corrente su Android WAL (`synchronous=NORMAL`)
+   * annulli le `DELETE` appena eseguite dopo la rimozione del marker di recupero.
+   */
+  fun syncToDiskStrict() {
+    val db = openHelper.writableDatabase
+    db.query("PRAGMA wal_checkpoint(FULL)").use { cursor ->
+      if (cursor.moveToFirst()) {
+        val busy = cursor.getInt(0)
+        val logFrames = cursor.getInt(1)
+        val checkpointedFrames = cursor.getInt(2)
+        if (busy != 0 || (logFrames >= 0 && checkpointedFrames < logFrames)) {
+          throw IOException(
+            "Checkpoint SQLite incompleto (busy=$busy, log=$logFrames, checkpointed=$checkpointedFrames)",
+          )
+        }
+      }
+    }
+  }
+
   companion object {
-    fun build(context: Context): FluidWeatherDatabase =
+    private val DURABLE_SYNC_CALLBACK = object : Callback() {
+      override fun onOpen(db: SupportSQLiteDatabase) {
+        // Su Android API 30+ (minSdk = 31), `execPerConnectionSQL` applica `PRAGMA synchronous = FULL`
+        // a OGNI connessione del pool WAL (non solo a quella aperta da `onOpen`), garantendo `fsync`
+        // su ogni commit anche in caso di blackout subito dopo una `DELETE`.
+        if (db.isExecPerConnectionSQLSupported) {
+          db.execPerConnectionSQL("PRAGMA synchronous = FULL", null)
+        } else {
+          db.query("PRAGMA synchronous = FULL").use { it.moveToFirst() }
+        }
+      }
+    }
+
+    fun build(context: Context): FluidWeatherDatabase = buildWithName(context, "fluidweather.db")
+
+    /** Costruttore interno condiviso con i test di durabilita' su file WAL reale. */
+    fun buildForName(context: Context, name: String): FluidWeatherDatabase = buildWithName(context, name)
+
+    private fun buildWithName(context: Context, name: String): FluidWeatherDatabase =
       // Niente `fallbackToDestructiveMigration()`: c'era, contro il suo stesso commento, e
       // rendeva "gratis" ogni cambio di schema perche' cancellava in silenzio l'archivio
       // barometrico di chiunque. Ora un cambio di versione senza migrazione fa fallire l'apertura
@@ -119,8 +161,9 @@ abstract class FluidWeatherDatabase : RoomDatabase() {
       // prima — letture, verifiche, pesi della fusione, classifica generale, apprendimento —
       // perche' chi aggiorna da 1.4.5 ha mesi di barometro che non si riscrivono. Dalla 7 in poi
       // ogni cambio di schema porta la sua migrazione, e la sua fotografia in `schemas/`.
-      Room.databaseBuilder(context, FluidWeatherDatabase::class.java, "fluidweather.db")
+      Room.databaseBuilder(context, FluidWeatherDatabase::class.java, name)
         .addMigrations(*ALL_MIGRATIONS)
+        .addCallback(DURABLE_SYNC_CALLBACK)
         // Il declassamento e' l'unico caso in cui cancellare e' l'unica cosa che si puo' fare:
         // uno schema del futuro non si riporta indietro, e chi installa un APK piu' vecchio dal
         // Pampa Store si troverebbe altrimenti un'app che non apre nemmeno il database — e ogni

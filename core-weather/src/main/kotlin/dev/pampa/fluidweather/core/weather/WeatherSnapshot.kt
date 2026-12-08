@@ -658,31 +658,35 @@ class WeatherSnapshotRefresher(
 }
 
 /** Inherited by nested stages and repository async children; never renew an originating epoch. */
-internal class WeatherWipeEpoch(val guard: DataWipeGuard, val observed: Long) :
+class WeatherWipeEpoch(val guard: DataWipeGuard, val observed: Long) :
   AbstractCoroutineContextElement(Key) {
   companion object Key : CoroutineContext.Key<WeatherWipeEpoch>
+  fun isCurrent(): Boolean = guard.generation() == observed
   fun checkCurrent() {
-    if (guard.generation() != observed) throw CancellationException("Weather request invalidated by data wipe")
+    if (!isCurrent()) throw WeatherWipeInvalidatedException()
   }
   suspend fun <T : Any> write(block: suspend () -> T): T {
     currentCoroutineContext().ensureActive()
     return guard.writeIfUnchanged(observed) {
       currentCoroutineContext().ensureActive()
       block()
-    } ?: throw CancellationException("Weather request invalidated by data wipe")
+    } ?: throw WeatherWipeInvalidatedException()
   }
 }
 
-internal suspend fun weatherWipeEpoch(guard: DataWipeGuard?): WeatherWipeEpoch? {
+/** Segnala che una generazione di lavoro meteo e' stata invalidata da un wipe concorrente. */
+class WeatherWipeInvalidatedException : CancellationException("Weather request invalidated by data wipe")
+
+suspend fun weatherWipeEpoch(guard: DataWipeGuard?): WeatherWipeEpoch? {
   val inherited = currentCoroutineContext()[WeatherWipeEpoch]
   if (inherited != null) {
     require(guard == null || inherited.guard === guard) { "Weather stages must share DataWipeGuard" }
     return inherited
   }
-  return guard?.let { WeatherWipeEpoch(it, it.generation()) }
+  return guard?.let { WeatherWipeEpoch(it, it.snapshotGeneration()) }
 }
 
-internal suspend fun <T> withWeatherWipeEpoch(guard: DataWipeGuard?, block: suspend (WeatherWipeEpoch?) -> T): T {
+suspend fun <T> withWeatherWipeEpoch(guard: DataWipeGuard?, block: suspend (WeatherWipeEpoch?) -> T): T {
   val epoch = weatherWipeEpoch(guard)
   epoch?.checkCurrent()
   return if (epoch == null) block(null) else withContext(epoch) { block(epoch) }

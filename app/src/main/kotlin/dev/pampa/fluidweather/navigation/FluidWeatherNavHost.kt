@@ -38,6 +38,7 @@ import dev.antigravity.fluidengine.ui.page.FluidBackSwipe
 import dev.pampa.fluidweather.AppGraph
 import dev.pampa.fluidweather.BuildConfig
 import dev.pampa.fluidweather.MainActivity
+import dev.pampa.fluidweather.account.rememberHomeSharedPlaces
 import dev.pampa.fluidweather.core.ai.AriaPageBuilder
 import dev.pampa.fluidweather.core.ai.AriaPageSnapshot
 import dev.pampa.fluidweather.core.cycle.CycleTrigger
@@ -239,6 +240,7 @@ private fun FluidWeatherRoutes(
           calibrationController = graph.calibrationController,
           assistant = graph.aiAssistant,
           barometerAvailable = graph.barometer.isAvailable,
+          backup = graph.backupService,
         )
       }
       OnboardingScreen(
@@ -352,6 +354,7 @@ private fun FluidWeatherRoutes(
           locationProvider = graph.locationProvider,
         )
       }
+      val sharedPlaces = rememberHomeSharedPlaces(graph.wipeGuard, graph.remoteWipeEpoch)
       HomeScreen(
         deps = homeDeps,
         onOpenRadar = { navController.navigate(Routes.Radar) },
@@ -360,6 +363,7 @@ private fun FluidWeatherRoutes(
         onOpenRoutines = { navController.navigate(Routes.Routines) },
         onOpenAiSettings = { navController.navigate(Routes.Ai) },
         onOpenReport = { reportOpen = true },
+        sharedPlaces = sharedPlaces,
         assistant = HomeAssistantSlot(
           visible = remoteEnabled,
           active = remoteEnabled && ariaState.isOpen,
@@ -588,6 +592,7 @@ private fun FluidWeatherRoutes(
           rainEventStore = graph.rainEventStore,
           learningRepository = graph.learningRepository,
           wipeAll = { graph.wipeAllData() },
+          backup = graph.backupService,
         )
       }
       DataPrivacyScreen(deps = deps, onBack = { navController.popBackStack() })

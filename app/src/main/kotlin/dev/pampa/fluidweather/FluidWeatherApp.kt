@@ -2,6 +2,7 @@ package dev.pampa.fluidweather
 
 import android.app.Application
 import android.content.ComponentName
+import dev.antigravity.fluidengine.account.PampaAccount
 import dev.antigravity.fluidengine.net.EngineConditions
 import dev.pampa.fluidweather.core.cycle.BackgroundCycle
 import dev.pampa.fluidweather.core.cycle.CycleRuntime
@@ -16,6 +17,7 @@ import dev.pampa.fluidweather.core.ui.TutorialCatalog
 import dev.pampa.fluidweather.feature.appwidget.AppWidgetRuntime
 import dev.pampa.fluidweather.feature.appwidget.installAppWidgetUpdates
 import dev.pampa.fluidweather.feature.appwidget.notifyAppWidgetConfigurationChanged
+import dev.pampa.fluidweather.feedback.WeatherReportSection
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -73,6 +75,7 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
   override val appearanceSettings get() = graph.appearanceSettingsStore.settings
   override val weatherAccent get() = graph.weatherAccent
   override val mainActivity get() = ComponentName(this, MainActivity::class.java)
+  override suspend fun ensureStorageRecovered(): Boolean = graph.backupService.recoverOnStartup()
 
   override fun onCreate() {
     super.onCreate()
@@ -81,11 +84,28 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
     graph.crashLog.install(BuildConfig.VERSION_NAME)
     // Condizioni di rete, calore e risparmio energetico dell'engine 4.0 (luce vetro, aptica continua).
     EngineConditions.install(this)
+    // Account Pampa (Fase 7): registra il wipe da remoto e avvia il client per aspetto condiviso e famiglie d'icone.
+    PampaAccount.onWiped(this) {
+      graph.wipeOnRemoteSignOut()
+      // `wipeOnRemoteSignOut()` mantiene su disco il marker `"profile"` finche'
+      // `PampaAccountClient.wipeLocked()` non ha scritto durabilmente `CACHE_WIPED` e rilasciato
+      // `sessionLock`. `schedulePostWipeRecoveryIfIdle` accoda un singolo tentativo SOLO se
+      // `recoverOnStartup()` non e' gia' in esecuzione (impedisce loop fuori backoff su errori
+      // ripetuti di `CACHE_WIPED` o di un altro handler `onWiped`).
+      graph.backupService.schedulePostWipeRecoveryIfIdle(graph.applicationScope)
+    }
+    // Sezione diagnostica dell'app per «Segnala un problema» (engine-feedback, F8.94): solo metadati senza PII.
+    WeatherReportSection.install(this, graph)
     // I canali esistono prima della prima notifica: Android li vuole registrati, sempre.
     lastNotifyLocales = resources.configuration.locales.toLanguageTags()
     lastWidgetConfigSignature = widgetConfigSignature(resources.configuration)
     WeatherNotifyChannels.install(this, MainActivity::class.java)
     graph.applicationScope.launch {
+      // Prima di qualunque lettura/scheduler/widget: risolve eventuali wipe interrotti o WAL di
+      // ripristino provvisorio lasciati da un crash fra commit e conferma finale dell'account.
+      if (!graph.backupService.recoverOnStartup()) {
+        graph.backupService.startupRecoveryReady.first { it }
+      }
       // Ognuno nel suo `runCatching`: senza, bastava che `applyCurrentMode` lanciasse (un file di
       // preferenze corrotto, e prima non c'era un gestore della corruzione) perche' il
       // campionamento non venisse mai schedulato, in silenzio, per sempre.
@@ -102,23 +122,23 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
       // Una raffica di taratura rimasta senza riferimento e' ancora tutta in archivio: si ritenta
       // la stima invece di chiedere all'utente altri dieci minuti.
       runCatching { graph.calibrationController.retryPendingEstimate() }
+      // Il widget di sistema si ridisegna quando cambiano i dati, il tema o le unita'. Avviato
+      // solo dopo `recoverOnStartup()` per non esporre mai dati provvisori di un restore interrotto.
+      installAppWidgetUpdates(
+        context = this@FluidWeatherApp,
+        scope = graph.applicationScope,
+        snapshotUpdates = graph.weatherSnapshotStore.changes,
+        engineSettings = graph.engineSettingsStore.settings,
+        unitPreferences = graph.notificationUnits,
+        cachedInputUpdates = graph.weatherBriefService.cachedInputUpdates,
+        widgetStyles = graph.appearanceSettingsStore.settings.map { it.widgetStyle },
+        weatherAccent = graph.weatherAccent,
+      )
     }
     // La config remota (fase 18): si rinfresca solo se la copia in cache ha piu' di sei ore,
     // mai davanti al primo fotogramma; un download fallito lascia l'ultima risposta valida.
     graph.applicationScope.launch { runCatching { graph.remoteConfig.refreshIfStale() } }
     graph.applicationScope.launch { runCatching { markKnownTutorialsSeen() } }
-    // Il widget di sistema si ridisegna quando cambiano i dati, il tema o le unita'. Senza questo
-    // collettore cambiare accento non arriverebbe mai alla schermata Home.
-    installAppWidgetUpdates(
-      context = this,
-      scope = graph.applicationScope,
-      snapshotUpdates = graph.weatherSnapshotStore.changes,
-      engineSettings = graph.engineSettingsStore.settings,
-      unitPreferences = graph.notificationUnits,
-      cachedInputUpdates = graph.weatherBriefService.cachedInputUpdates,
-      widgetStyles = graph.appearanceSettingsStore.settings.map { it.widgetStyle },
-      weatherAccent = graph.weatherAccent,
-    )
   }
 
   private fun widgetConfigSignature(config: android.content.res.Configuration): String =

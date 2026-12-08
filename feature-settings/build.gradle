@@ -40,6 +40,10 @@ dependencies {
   implementation project(':engine-foundation')
   // L'aggiornamento in-app e l'avviso remoto nella pagina Informazioni (fase 18).
   implementation project(':engine-config')
+  // Account Pampa (riga Impostazioni, backup info) e «Segnala un problema» in Informazioni (Fase 7).
+  implementation project(':engine-account')
+  implementation project(':engine-account-ui')
+  implementation project(':engine-feedback')
   implementation "androidx.datastore:datastore-preferences:${engine.datastore}"
 
   // rememberLauncherForActivityResult per i permessi dalla diagnostica.

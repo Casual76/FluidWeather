@@ -10,6 +10,7 @@ import dev.antigravity.fluidengine.ai.bridge.ReadyState
 import dev.antigravity.fluidengine.ai.bridge.RemoteCall
 import dev.antigravity.fluidengine.ai.tools.AiTool as EngineTool
 import dev.antigravity.fluidengine.ai.tools.AiToolGroup
+import dev.antigravity.fluidengine.ai.tools.ConfirmationText
 import dev.antigravity.fluidengine.ai.tools.DelegatingAiTool
 import dev.antigravity.fluidengine.ai.tools.ToolExecution
 import dev.antigravity.fluidengine.ai.tools.ToolOutput
@@ -70,14 +71,21 @@ internal enum class BridgeGroup(
  *   `ToolOperationRef` e `ToolFreshness`), convertendo in `ToolOutput.error` solo i vecchi testi
  *   `errore:...` privi di esito tipizzato.
  */
-internal class BridgedTool(private val inner: EngineTool<ToolContext>) : DelegatingAiTool<ToolContext>(inner) {
+internal class BridgedTool(
+  private val inner: EngineTool<ToolContext>,
+  private val guardProvisional: suspend (block: suspend () -> ToolOutput) -> ToolOutput = { it() },
+  private val guardDescribe: suspend (block: suspend () -> ConfirmationText?) -> ConfirmationText? = { it() },
+) : DelegatingAiTool<ToolContext>(inner) {
   override val group: AiToolGroup = BridgeGroup.of(inner.group)
 
+  override suspend fun describe(args: JsonObject, ctx: ToolContext): ConfirmationText? =
+    guardDescribe { inner.describe(args, ctx) }
+
   override suspend fun run(args: JsonObject, ctx: ToolContext): ToolOutput =
-    adaptOutput(inner.run(args, ctx))
+    guardProvisional { adaptOutput(inner.run(args, ctx)) }
 
   override suspend fun run(args: JsonObject, ctx: ToolContext, execution: ToolExecution): ToolOutput =
-    adaptOutput(inner.run(args, ctx, execution))
+    guardProvisional { adaptOutput(inner.run(args, ctx, execution)) }
 
   private fun adaptOutput(output: ToolOutput): ToolOutput =
     if (output.result == null && output.text.startsWith("errore")) {
@@ -96,13 +104,45 @@ class WeatherToolHostProvider : AiToolHostProvider<ToolContext>() {
   private val app: FluidWeatherApp get() = context!!.applicationContext as FluidWeatherApp
 
   private val bridged: ToolRegistry<ToolContext> by lazy {
-    val tools = app.graph.aiAssistant.registry.tools.map { BridgedTool(it) }
+    val tools = app.graph.aiAssistant.registry.tools.map { tool ->
+      BridgedTool(
+        inner = tool,
+        guardProvisional = { block -> runGuardedAgainstProvisionalRestore(block) },
+        guardDescribe = { block -> runGuardedDescribeAgainstProvisionalRestore(block) },
+      )
+    }
     ToolRegistry(tools, BridgeGroup.entries.toList(), actionGroup = null)
+  }
+
+  private suspend fun runGuardedAgainstProvisionalRestore(block: suspend () -> ToolOutput): ToolOutput {
+    val backup = app.graph.backupService
+    return runGuardedToolCall(
+      ensureRecovered = { backup.recoverOnStartup() },
+      isRecoveryReady = { backup.startupRecoveryReady.value },
+      provisionalSequence = { backup.provisionalSequence() },
+      block = block,
+    )
+  }
+
+  private suspend fun runGuardedDescribeAgainstProvisionalRestore(
+    block: suspend () -> ConfirmationText?,
+  ): ConfirmationText? {
+    val backup = app.graph.backupService
+    return runGuardedDescribeCall(
+      ensureRecovered = { backup.recoverOnStartup() },
+      isRecoveryReady = { backup.startupRecoveryReady.value },
+      provisionalSequence = { backup.provisionalSequence() },
+      block = block,
+    )
   }
 
   override fun registry(): ToolRegistry<ToolContext> = bridged
 
   override suspend fun context(call: RemoteCall): ToolContext {
+    val backup = app.graph.backupService
+    check(backup.recoverOnStartup()) { "Archivio meteo in ripristino" }
+    val seqBefore = backup.provisionalSequence()
+    check((seqBefore and 1L) == 0L && backup.startupRecoveryReady.value) { "Archivio meteo in ripristino" }
     val assistant = app.graph.aiAssistant
     val sources = assistant.dataSources
     val locale = when {
@@ -118,6 +158,10 @@ class WeatherToolHostProvider : AiToolHostProvider<ToolContext>() {
       throw cancelled
     } catch (_: Exception) {
       null
+    }
+    val seqAfter = backup.provisionalSequence()
+    check(seqAfter == seqBefore && backup.startupRecoveryReady.value) {
+      "Archivio meteo in ripristino"
     }
     return ToolContext(
       sourcesProvider = { sources },
@@ -147,12 +191,61 @@ class WeatherToolHostProvider : AiToolHostProvider<ToolContext>() {
 
   /** Le localita' salvate: sono i nomi che l'utente dice a voce. */
   override fun vocabulary(): List<String> = runCatching {
-    runBlocking { app.graph.aiAssistant.dataSources.savedLocations.places.first().map { it.name } }
+    runBlocking {
+      val backup = app.graph.backupService
+      if (!backup.recoverOnStartup()) return@runBlocking emptyList()
+      val seqBefore = backup.provisionalSequence()
+      if ((seqBefore and 1L) != 0L || !backup.startupRecoveryReady.value) return@runBlocking emptyList()
+      val names = app.graph.aiAssistant.dataSources.savedLocations.places.first().map { it.name }
+      val seqAfter = backup.provisionalSequence()
+      if (seqAfter != seqBefore || !backup.startupRecoveryReady.value) {
+        return@runBlocking emptyList()
+      }
+      names
+    }
   }.getOrDefault(emptyList())
 
-  override fun ready(): ReadyState = ReadyState(true)
+  override fun ready(): ReadyState = ReadyState(
+    runCatching { runBlocking { app.graph.backupService.recoverOnStartup() } }.getOrDefault(false),
+  )
 
   override fun partsAuthority(): String? = null
+}
+
+internal suspend fun runGuardedToolCall(
+  ensureRecovered: suspend () -> Boolean,
+  isRecoveryReady: () -> Boolean,
+  provisionalSequence: () -> Long,
+  block: suspend () -> ToolOutput,
+): ToolOutput {
+  if (!ensureRecovered()) {
+    return ToolOutput.error("Archivio meteo in ripristino")
+  }
+  val seqBefore = provisionalSequence()
+  if ((seqBefore and 1L) != 0L || !isRecoveryReady()) {
+    return ToolOutput.error("Archivio meteo in ripristino")
+  }
+  val output = block()
+  val seqAfter = provisionalSequence()
+  if (seqAfter != seqBefore || !isRecoveryReady()) {
+    return ToolOutput.error("Archivio meteo in ripristino")
+  }
+  return output
+}
+
+internal suspend fun runGuardedDescribeCall(
+  ensureRecovered: suspend () -> Boolean,
+  isRecoveryReady: () -> Boolean,
+  provisionalSequence: () -> Long,
+  block: suspend () -> ConfirmationText?,
+): ConfirmationText? {
+  check(ensureRecovered()) { "Archivio meteo in ripristino" }
+  val seqBefore = provisionalSequence()
+  check((seqBefore and 1L) == 0L && isRecoveryReady()) { "Archivio meteo in ripristino" }
+  val text = block()
+  val seqAfter = provisionalSequence()
+  check(seqAfter == seqBefore && isRecoveryReady()) { "Archivio meteo in ripristino" }
+  return text
 }
 
 private fun OpenTarget.destination(): AppDestination = when (this) {

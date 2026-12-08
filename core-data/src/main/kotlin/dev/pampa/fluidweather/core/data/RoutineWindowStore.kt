@@ -35,6 +35,44 @@ class RoutineWindowStore internal constructor(private val store: DataStore<Prefe
   suspend fun remove(id: String) = update { old -> old.filterNot { it.id == id } }
   suspend fun clear() { store.edit { it.remove(KEY) } }
 
+  /** Sostituisce atomicamente tutti i Momenti (ripristino backup). */
+  suspend fun replaceAll(windows: List<RoutineWindow>) {
+    val encoded = RoutineWindowCodec.encode(windows)
+    store.edit { preferences ->
+      if (windows.isEmpty()) preferences.remove(KEY) else preferences[KEY] = encoded
+    }
+  }
+
+  /**
+   * Rollback atomico a 3 vie in una singola transazione `DataStore.edit`:
+   * - conserva ogni Momento aggiunto o modificato concorrentemente (anche se l'ID era in [written]);
+   * - non resuscita un Momento presente in [written] che l'utente ha esplicitamente rimosso dopo il commit;
+   * - rimuove i Momenti intatti importati dal backup ([written]) e ripristina [snapshot] entro i limiti codec.
+   */
+  suspend fun rollbackRestored(snapshot: List<RoutineWindow>, written: List<RoutineWindow>) {
+    val writtenById = written.associateBy { it.id }
+    store.edit { preferences ->
+      val current = RoutineWindowCodec.decode(preferences[KEY]) ?: emptyList()
+      val currentById = current.associateBy { it.id }
+      val concurrentKept = current.filter { rule ->
+        val fromBackup = writtenById[rule.id]
+        fromBackup == null || fromBackup != rule
+      }
+      val merged = mergePreservingSnapshotOrder(
+        snapshot = snapshot,
+        writtenById = writtenById,
+        currentById = currentById,
+        concurrentKept = concurrentKept,
+      )
+      if (merged == current) return@edit
+      if (merged.isEmpty()) {
+        preferences.remove(KEY)
+      } else {
+        preferences[KEY] = RoutineWindowCodec.encode(merged)
+      }
+    }
+  }
+
   private suspend fun update(transform: (List<RoutineWindow>) -> List<RoutineWindow>) {
     store.edit { preferences ->
       // Do not overwrite unreadable/future settings on an unrelated edit. Explicit clear recovers.
@@ -43,13 +81,126 @@ class RoutineWindowStore internal constructor(private val store: DataStore<Prefe
       preferences[KEY] = RoutineWindowCodec.encode(transform(old))
     }
   }
-  private companion object { val KEY = stringPreferencesKey("rules") }
+  companion object {
+    private val KEY = stringPreferencesKey("rules")
+
+    /** Verifica i limiti esatti del codec DataStore (1 MiB / 1024 regole / UTF-8) prima di scrivere. */
+    fun validate(windows: List<RoutineWindow>) {
+      RoutineWindowCodec.encode(windows)
+    }
+
+    /**
+     * Unisce rollback a 3 vie preservando l'ordine originale di [snapshot] anche quando una voce
+     * di snapshot e' stata modificata concorrentemente o si ripete un WAL non applicato (evita di
+     * spostare in coda una voce che era in testa), accodando solo le vere aggiunte nuove.
+     * In caso di superamento dei limiti codec, da' priorita' a tutte le voci in [concurrentKept].
+     */
+    fun mergePreservingSnapshotOrder(
+      snapshot: List<RoutineWindow>,
+      writtenById: Map<String, RoutineWindow>,
+      currentById: Map<String, RoutineWindow>,
+      concurrentKept: List<RoutineWindow>,
+    ): List<RoutineWindow> {
+      val snapshotIds = snapshot.map { it.id }.toHashSet()
+      val concurrentById = concurrentKept.associateBy { it.id }
+      val restoredInSnapshotOrder = snapshot.mapNotNull { snap ->
+        when {
+          snap.id in concurrentById -> concurrentById[snap.id]
+          snap.id !in writtenById || snap.id in currentById -> snap
+          else -> null
+        }
+      }
+      val trulyNewConcurrent = concurrentKept.filter { it.id !in snapshotIds }
+      val direct = restoredInSnapshotOrder + trulyNewConcurrent
+      if (RoutineWindowCodec.fitsWithinLimits(direct)) return direct
+
+      // Oltre i limiti codec: conserva prima tutte le voci concorrenti (modifiche + aggiunte nuove),
+      // poi riempie il budget residuo con le voci snapshot intatte, mantenendo l'ordine originale di snapshot.
+      val keptIds = HashSet<String>()
+      var usedBytes = RoutineWindowCodec.HEADER_BYTES
+      var usedCount = 0
+      for (rule in concurrentKept) {
+        val size = RoutineWindowCodec.ruleByteSize(rule) ?: continue
+        if (usedCount + 1 <= RoutineWindowCodec.MAX_RULES && usedBytes + size <= RoutineWindowCodec.MAX_BYTES) {
+          keptIds += rule.id
+          usedBytes += size
+          usedCount++
+        }
+      }
+      for (rule in restoredInSnapshotOrder) {
+        if (rule.id in keptIds) continue
+        val size = RoutineWindowCodec.ruleByteSize(rule) ?: continue
+        if (usedCount + 1 <= RoutineWindowCodec.MAX_RULES && usedBytes + size <= RoutineWindowCodec.MAX_BYTES) {
+          keptIds += rule.id
+          usedBytes += size
+          usedCount++
+        }
+      }
+      return restoredInSnapshotOrder.filter { it.id in keptIds } + trulyNewConcurrent.filter { it.id in keptIds }
+    }
+
+    /**
+     * Unisce [snapshot] e [concurrent] in tempo O(N) rispettando sempre i limiti del codec: se
+     * l'unione intera sfora `MAX_RULES` o `MAX_BYTES`, conserva integralmente [concurrent] (le
+     * aggiunte piu' recenti) e aggiunge quante piu' voci possibili di [snapshot] entro il budget.
+     */
+    fun mergePreservingConcurrent(
+      snapshot: List<RoutineWindow>,
+      concurrent: List<RoutineWindow>,
+    ): List<RoutineWindow> {
+      val direct = snapshot + concurrent
+      if (RoutineWindowCodec.fitsWithinLimits(direct)) return direct
+      val keptConcurrent = mutableListOf<RoutineWindow>()
+      var usedBytes = RoutineWindowCodec.HEADER_BYTES
+      var usedCount = 0
+      for (rule in concurrent) {
+        val size = RoutineWindowCodec.ruleByteSize(rule) ?: continue
+        if (usedCount + 1 <= RoutineWindowCodec.MAX_RULES && usedBytes + size <= RoutineWindowCodec.MAX_BYTES) {
+          keptConcurrent += rule
+          usedBytes += size
+          usedCount++
+        }
+      }
+      val keptSnapshot = mutableListOf<RoutineWindow>()
+      for (rule in snapshot) {
+        val size = RoutineWindowCodec.ruleByteSize(rule) ?: continue
+        if (usedCount + 1 <= RoutineWindowCodec.MAX_RULES && usedBytes + size <= RoutineWindowCodec.MAX_BYTES) {
+          keptSnapshot += rule
+          usedBytes += size
+          usedCount++
+        }
+      }
+      return keptSnapshot + keptConcurrent
+    }
+  }
 }
 
 /** Bounded, length-prefixed UTF-8, version 1; failure rejects the entire document. */
 internal object RoutineWindowCodec {
-  private const val MAX_BYTES = 1_048_576
-  private const val MAX_RULES = 1024
+  internal const val MAX_BYTES = 1_048_576
+  internal const val MAX_RULES = 1024
+  internal const val HEADER_BYTES = 8
+
+  internal fun ruleByteSize(w: RoutineWindow): Int? {
+    val idBytes = w.id.toByteArray(Charsets.UTF_8)
+    val nameBytes = w.name.toByteArray(Charsets.UTF_8)
+    if (idBytes.size > MAX_BYTES || nameBytes.size > MAX_BYTES) return null
+    if (idBytes.toString(Charsets.UTF_8) != w.id || nameBytes.toString(Charsets.UTF_8) != w.name) return null
+    return 4 + idBytes.size + 4 + nameBytes.size + 4 + 8 + 8
+  }
+
+  internal fun fitsWithinLimits(windows: List<RoutineWindow>): Boolean {
+    if (windows.size > MAX_RULES) return false
+    var total = HEADER_BYTES
+    val ids = HashSet<String>(windows.size)
+    for (w in windows) {
+      if (!ids.add(w.id)) return false
+      val size = ruleByteSize(w) ?: return false
+      total += size
+      if (total > MAX_BYTES) return false
+    }
+    return true
+  }
   fun encode(windows: List<RoutineWindow>): String {
     require(windows.size <= MAX_RULES && windows.map { it.id }.distinct().size == windows.size)
     val bytes = ByteArrayOutputStream()

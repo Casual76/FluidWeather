@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Shared places (Pampa Account / Pampa Store) -->
+  <string name="loc_pampa_section">Pampa places</string>
+  <string name="loc_pampa_connect_title">Use Pampa places</string>
+  <string name="loc_pampa_connect_desc">Add Home, Work, or School from Pampa Store</string>
+  <string name="loc_pampa_kind_home">Home</string>
+  <string name="loc_pampa_kind_work">Work</string>
+  <string name="loc_pampa_kind_school">School</string>
+  <string name="loc_pampa_kind_other">Shared place</string>
+
+  <!-- Encrypted E2E backup (Data & privacy + Onboarding) -->
+  <string name="data_backup_section">Pampa Account &amp; backup</string>
+  <string name="data_backup_title">Encrypted backup</string>
+  <string name="data_backup_loading">Checking Pampa Account backup…</string>
+  <string name="data_backup_no_store">Install Pampa Store to share appearance, places, and encrypted backups</string>
+  <string name="data_backup_store_too_old">Update Pampa Store to use Pampa Account and encrypted backups</string>
+  <string name="data_backup_signed_out">Sign in via Pampa Store to back up saved places, routines, and preferences</string>
+  <string name="data_backup_no_e2e">Turn on end-to-end encryption in Pampa Store to enable backups</string>
+  <string name="data_backup_locked">Unlock your account keys in Pampa Store to back up or restore</string>
+  <string name="data_backup_offline">Offline — try again when a connection is available</string>
+  <string name="data_backup_unavailable">Backup status is currently unavailable</string>
+  <string name="data_backup_none">No backup yet — includes places, routines, observations, and preferences; API keys and barometer history stay local</string>
+  <string name="data_backup_available_one">1 encrypted backup on your Pampa Account (latest: %1$s)</string>
+  <string name="data_backup_available_many">%1$d encrypted backups on your Pampa Account (latest: %2$s)</string>
+  <string name="data_backup_now">Back up now</string>
+  <string name="data_backup_now_desc">Encrypts and uploads places, routines, observations, and preferences</string>
+  <string name="data_backup_restore">Restore backup</string>
+  <string name="data_backup_restore_desc">Latest backup: %1$s</string>
+  <string name="data_backup_restore_confirm_title">Restore encrypted backup?</string>
+  <string name="data_backup_restore_confirm_desc">Your current saved places, routines, and preferences will be replaced with the backup from %1$s. Barometer history and API keys are untouched.</string>
+  <string name="data_backup_restore_action">Restore</string>
+  <string name="data_backup_manage">Pampa Account</string>
+  <string name="data_backup_manage_desc">Manage account, encryption keys, and devices in Pampa Store</string>
+  <string name="data_backup_result_uploaded">Encrypted backup saved.</string>
+  <string name="data_backup_result_unchanged">Backup is already up to date.</string>
+  <string name="data_backup_result_restored">Backup restored.</string>
+  <string name="data_backup_result_offline">Offline — could not reach the backup server.</string>
+  <string name="data_backup_result_locked">Unlock your Pampa Account keys in Pampa Store first.</string>
+  <string name="data_backup_result_no_e2e">Enable end-to-end encryption in Pampa Store first.</string>
+  <string name="data_backup_result_signed_out">Sign in to Pampa Store first.</string>
+  <string name="data_backup_result_failed">Backup operation could not be completed.</string>
+  <string name="onb_restore_backup">Restore backup (%1$s)</string>
+  <string name="onb_restore_done">Backup restored from your Pampa Account.</string>
+
+  <!-- engine-feedback custom diagnostic section -->
+  <string name="feedback_section_weather">Weather &amp; sensor status</string>
+</resources>

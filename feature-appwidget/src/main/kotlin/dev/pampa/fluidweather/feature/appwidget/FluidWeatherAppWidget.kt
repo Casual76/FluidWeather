@@ -193,6 +193,7 @@ class FluidWeatherAppWidget : GlanceAppWidget() {
     runtime: AppWidgetRuntime,
     widgetId: String,
   ): WidgetRenderBundle {
+    if (!runtime.ensureStorageRecovered()) return emptyFallbackBundle(context, runtime)
     val fallback = resolveWidgetPlace(runtime.snapshotStore, runtime.savedLocations)
     val read = widgetLocalRead {
       readAppWidgetBrief(runtime.cachedWeatherBriefs) {

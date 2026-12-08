@@ -27,19 +27,7 @@ private val Context.appearanceStore: DataStore<Preferences> by preferencesDataSt
 /** La persistenza delle scelte d'aspetto; il modello e la politica vivono in core-model. */
 class AppearanceSettingsStore(private val context: Context) {
 
-  val settings: Flow<AppearanceSettings> = context.appearanceStore.data.map { preferences ->
-    AppearanceSettings(
-      autoGlass = preferences[Keys.AutoGlass] ?: true,
-      manualLevel = preferences[Keys.ManualLevel]?.let { name ->
-        runCatching { GlassLevel.valueOf(name) }.getOrNull()
-      } ?: GlassLevel.FULL,
-      reduceOnPowerSave = preferences[Keys.ReduceOnPowerSave] ?: true,
-      glassMotionLight = preferences[Keys.GlassMotionLight] ?: false,
-      widgetStyle = preferences[Keys.WidgetStyle]?.let { name ->
-        runCatching { WidgetStyle.valueOf(name) }.getOrNull()
-      } ?: WidgetStyle.SKY,
-    )
-  }
+  val settings: Flow<AppearanceSettings> = context.appearanceStore.data.map(::decodeSettings)
 
   suspend fun current(): AppearanceSettings = settings.first()
 
@@ -62,6 +50,45 @@ class AppearanceSettingsStore(private val context: Context) {
   suspend fun setWidgetStyle(style: WidgetStyle) {
     context.appearanceStore.edit { it[Keys.WidgetStyle] = style.name }
   }
+
+  /** Scrive tutte le preferenze d'aspetto in una sola transazione (ripristino backup). */
+  suspend fun replace(settings: AppearanceSettings) {
+    context.appearanceStore.edit {
+      it[Keys.AutoGlass] = settings.autoGlass
+      it[Keys.ManualLevel] = settings.manualLevel.name
+      it[Keys.ReduceOnPowerSave] = settings.reduceOnPowerSave
+      it[Keys.GlassMotionLight] = settings.glassMotionLight
+      it[Keys.WidgetStyle] = settings.widgetStyle.name
+    }
+  }
+
+  /** Rollback CAS atomico per-campo in una sola transazione `DataStore.edit`. */
+  suspend fun rollback(expected: AppearanceSettings, previous: AppearanceSettings) {
+    context.appearanceStore.edit { prefs ->
+      val current = decodeSettings(prefs)
+      if (current.autoGlass == expected.autoGlass) prefs[Keys.AutoGlass] = previous.autoGlass
+      if (current.manualLevel == expected.manualLevel) prefs[Keys.ManualLevel] = previous.manualLevel.name
+      if (current.reduceOnPowerSave == expected.reduceOnPowerSave) {
+        prefs[Keys.ReduceOnPowerSave] = previous.reduceOnPowerSave
+      }
+      if (current.glassMotionLight == expected.glassMotionLight) {
+        prefs[Keys.GlassMotionLight] = previous.glassMotionLight
+      }
+      if (current.widgetStyle == expected.widgetStyle) prefs[Keys.WidgetStyle] = previous.widgetStyle.name
+    }
+  }
+
+  private fun decodeSettings(preferences: Preferences): AppearanceSettings = AppearanceSettings(
+    autoGlass = preferences[Keys.AutoGlass] ?: true,
+    manualLevel = preferences[Keys.ManualLevel]?.let { name ->
+      runCatching { GlassLevel.valueOf(name) }.getOrNull()
+    } ?: GlassLevel.FULL,
+    reduceOnPowerSave = preferences[Keys.ReduceOnPowerSave] ?: true,
+    glassMotionLight = preferences[Keys.GlassMotionLight] ?: false,
+    widgetStyle = preferences[Keys.WidgetStyle]?.let { name ->
+      runCatching { WidgetStyle.valueOf(name) }.getOrNull()
+    } ?: WidgetStyle.SKY,
+  )
 
   private object Keys {
     val AutoGlass = booleanPreferencesKey("glass_auto")
@@ -87,6 +114,16 @@ class HomeLayoutStore(private val context: Context) {
 
   suspend fun setOrder(ids: List<String>) {
     context.appearanceStore.edit { it[Keys.Order] = ids.joinToString(",") }
+  }
+
+  /** Rollback CAS atomico dell'ordine griglia in una sola transazione `DataStore.edit`. */
+  suspend fun rollback(expected: List<String>, previous: List<String>) {
+    context.appearanceStore.edit { prefs ->
+      val current = prefs[Keys.Order]?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
+      if (current == expected) {
+        prefs[Keys.Order] = previous.joinToString(",")
+      }
+    }
   }
 
   private object Keys {

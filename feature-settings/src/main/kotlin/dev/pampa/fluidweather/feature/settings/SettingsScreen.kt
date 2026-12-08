@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.feature.settings
 
 import androidx.compose.runtime.Composable
+import dev.antigravity.fluidengine.account.ui.PampaAccountRow
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
@@ -29,6 +30,11 @@ fun SettingsScreen(
   onOpenRoutines: () -> Unit,
 ) {
   FluidScreen(title = stringResource(R.string.settings_title), onBack = onBack) {
+    item {
+      FluidListGroup {
+        PampaAccountRow()
+      }
+    }
     item {
       FluidListGroup {
         FluidListRow(

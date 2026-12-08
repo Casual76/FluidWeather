@@ -9,8 +9,10 @@ import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.core.util.Consumer
+import dev.pampa.fluidweather.core.data.DataWipeGuard
 import dev.pampa.fluidweather.core.data.LastFixStore
 import dev.pampa.fluidweather.core.model.LastFix
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -74,6 +76,7 @@ class LocationProvider(
   private val context: Context,
   private val lastFixStore: LastFixStore? = null,
   private val clock: () -> Long = System::currentTimeMillis,
+  private val wipeGuard: DataWipeGuard? = null,
 ) {
 
   private val manager: LocationManager? = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
@@ -86,17 +89,51 @@ class LocationProvider(
   private fun hasCoarse(): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-  suspend fun snapshot(timeoutMillis: Long = 10_000): LocationSnapshot? {
+  suspend fun snapshot(
+    timeoutMillis: Long = 10_000,
+    observedWipeGeneration: Long? = null,
+  ): LocationSnapshot? {
     if (!hasPermission() || manager == null) return null
+    val guard = wipeGuard
+    val observed = observedWipeGeneration ?: guard?.snapshotGeneration()
+    if (guard != null && observed != null && guard.generation() != observed) return null
     return try {
-      LocationFallback.firstFix(
+      val fix = LocationFallback.firstFix(
         current = { freshFix(LocationFallback.currentBudgetMillis(timeoutMillis)) },
         lastKnown = { lastKnownFix() },
         totalTimeoutMillis = timeoutMillis,
-      )?.let { fix -> withTravelSpeed(fix) }?.also { fix ->
-        // Non lancia mai: un ultimo fix non scritto costa un giro, non la posizione di adesso.
-        runCatching { lastFixStore?.record(LastFix(fix.latitude, fix.longitude, fix.fixedAtMillis ?: clock())) }
+      )?.let { withTravelSpeed(it) } ?: return null
+      // Se e' passato un wipe durante l'acquisizione del fix, non scrive in `lastFixStore` e NON
+      // restituisce le coordinate pre-wipe al chiamante (es. taratura o ciclo meteo).
+      val store = lastFixStore
+      if (guard != null && observed != null) {
+        if (store != null) {
+          val record = LastFix(fix.latitude, fix.longitude, fix.fixedAtMillis ?: clock())
+          val stillCurrent = try {
+            guard.writeIfUnchanged(observed) {
+              store.record(record)
+              true
+            }
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Exception) {
+            // Un errore disco su lastFixStore non cancella il fix, se il wipe non e' passato.
+            if (guard.generation() == observed) true else null
+          }
+          if (stillCurrent == null) return null
+        } else if (guard.generation() != observed) {
+          return null
+        }
+      } else if (store != null) {
+        try {
+          store.record(LastFix(fix.latitude, fix.longitude, fix.fixedAtMillis ?: clock()))
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          // Un ultimo fix non scritto non invalida il fix appena letto.
+        }
       }
+      fix
     } catch (_: SecurityException) {
       // Il permesso puo' sparire fra il check e la chiamata (revoca dalle impostazioni).
       null
@@ -162,7 +199,13 @@ class LocationProvider(
    */
   private suspend fun withTravelSpeed(fix: LocationSnapshot): LocationSnapshot {
     if (fix.speedMetersPerSecond != null) return fix
-    val previous = runCatching { lastFixStore?.current() }.getOrNull() ?: return fix
+    val previous = try {
+      lastFixStore?.current()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      null
+    } ?: return fix
     val speed = TravelSpeed.between(previous, fix.latitude, fix.longitude, fix.fixedAtMillis ?: clock())
     return if (speed == null) fix else fix.copy(speedMetersPerSecond = speed)
   }

@@ -73,10 +73,14 @@ class AiAssistant(
     }
   }
 
-  /** Chiamata da `wipeAllData`: azzera sessione, diagnostica in memoria e residui BYOK su disco/Keystore. */
-  suspend fun clearOnWipe() {
+  /** Chiamata da `wipeAllData` / `wipeOnRemoteSignOut`: azzera sessione, diagnostica e residui BYOK. */
+  suspend fun clearOnWipe(strict: Boolean = false) {
     session.clear()
     session.clearDiagnostics()
-    LegacyByokCleanup.run(appContext)
+    if (strict) {
+      LegacyByokCleanup.runStrict(appContext)
+    } else {
+      LegacyByokCleanup.run(appContext)
+    }
   }
 }

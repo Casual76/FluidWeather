@@ -44,8 +44,9 @@ class WeatherActionExecutor(
       ActionOutcome.DONE
     }
     is AssistantAction.RecordObservation -> {
+      val observedGen = sources.observations.snapshotWipeGeneration()
       val here = try {
-        sources.locationProvider.snapshot(timeoutMillis = 5_000)
+        sources.locationProvider.snapshot(timeoutMillis = 5_000, observedWipeGeneration = observedGen)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
@@ -58,8 +59,15 @@ class WeatherActionExecutor(
       } catch (_: Exception) {
         null
       }
-      sources.observations.record(action.condition, clock(), here?.latitude, here?.longitude, placeName)
-      ActionOutcome.DONE
+      val recorded = sources.observations.recordIfUnchanged(
+        condition = action.condition,
+        timestampMillis = clock(),
+        latitude = here?.latitude,
+        longitude = here?.longitude,
+        placeName = placeName,
+        expectedWipeGeneration = observedGen,
+      )
+      if (recorded != null) ActionOutcome.DONE else ActionOutcome.UNAVAILABLE
     }
     is AssistantAction.SavePlace -> {
       sources.savedLocations.save(action.place)

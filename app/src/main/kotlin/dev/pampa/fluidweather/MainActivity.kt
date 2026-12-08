@@ -3,6 +3,7 @@ package dev.pampa.fluidweather
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -10,17 +11,30 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import kotlinx.coroutines.launch
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import dev.antigravity.fluidengine.account.PampaAccount
+import dev.antigravity.fluidengine.feedback.FluidFeedbackConfig
+import dev.antigravity.fluidengine.feedback.FluidFeedbackGitHub
+import dev.antigravity.fluidengine.feedback.FluidFeedbackHost
+import dev.antigravity.fluidengine.feedback.FluidFeedbackState
+import dev.antigravity.fluidengine.feedback.rememberFluidFeedbackState
+import dev.antigravity.fluidengine.foundation.EngineConfig
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
@@ -48,11 +62,20 @@ import dev.pampa.fluidweather.core.ui.AppRequest
 import dev.pampa.fluidweather.core.ui.LocalTutorialController
 import dev.pampa.fluidweather.core.ui.TutorialSurface
 import dev.pampa.fluidweather.feature.settings.AppUpdatePrompt
+import dev.pampa.fluidweather.feedback.FeedbackStorageBarrier
 import dev.pampa.fluidweather.navigation.FluidWeatherNavHost
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.theme.FluidWeatherTheme
-import androidx.compose.runtime.remember
-import dev.antigravity.fluidengine.foundation.EngineConfig
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class MainActivity : ComponentActivity() {
 
@@ -92,8 +115,41 @@ class MainActivity : ComponentActivity() {
   /** Il numero di serie delle richieste: vedi [AppRequest]. */
   private var requestSerial = 0L
 
+  private val activeFeedbackState = AtomicReference<FluidFeedbackState?>(null)
+  private val pendingFeedbackDispose = AtomicReference<CompletableDeferred<Unit>?>(null)
+  private val remoteWipeUiTrigger = mutableLongStateOf(0L)
+  private var unregisterWipeHook: (() -> Unit)? = null
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    remoteWipeUiTrigger.longValue = graph.remoteWipeEpoch.value
+    unregisterWipeHook = graph.registerRemoteWipeUiHook {
+      val disposeSignal = CompletableDeferred<Unit>()
+      withContext(Dispatchers.Main.immediate) {
+        activeFeedbackState.get()?.apply {
+          discard()
+          close()
+        }
+        when {
+          isDestroyed -> disposeSignal.complete(Unit)
+          lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) -> {
+            pendingFeedbackDispose.set(disposeSignal)
+            remoteWipeUiTrigger.longValue = graph.remoteWipeEpoch.value
+          }
+          else -> {
+            // In STOPPED il segnale si completa in onDestroy() DOPO che finish() ha davvero
+            // smontato il Recomposer e cancellato lo scope di FluidFeedbackHost, mai prima.
+            pendingFeedbackDispose.set(disposeSignal)
+            if (!isFinishing) {
+              finish()
+            }
+          }
+        }
+      }
+      if (Looper.myLooper() != Looper.getMainLooper()) {
+        withTimeoutOrNull(2_000L) { disposeSignal.await() }
+      }
+    }
     enableEdgeToEdge()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       window.isNavigationBarContrastEnforced = false
@@ -114,13 +170,42 @@ class MainActivity : ComponentActivity() {
       val engineSettings by graph.engineSettingsStore.settings.collectAsState(initial = initialSettings)
       val appearance by graph.appearanceSettingsStore.settings.collectAsState(initial = AppearanceSettings())
       val onboardingDone by graph.onboardingStore.done.collectAsState(initial = null)
+      val startupReady by graph.backupService.startupRecoveryReady.collectAsState()
+      val lifecycleOwner = LocalLifecycleOwner.current
+      LaunchedEffect(graph, lifecycleOwner, startupReady) {
+        if (!startupReady) {
+          lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val wakeups = Channel<Unit>(Channel.CONFLATED)
+            // Osserva SOLO callback `PampaAccount.onWiped` esterni a `recoverOnStartup()` (mai
+            // `remoteWipeEpoch` ne' re-entry durante recovery, che azzererebbero il backoff).
+            val watchWipe = launch(start = CoroutineStart.UNDISPATCHED) {
+              graph.externalRemoteWipeCompleted.drop(1).collect { wakeups.trySend(Unit) }
+            }
+            val watchAccount = launch(start = CoroutineStart.UNDISPATCHED) {
+              PampaAccount.state(applicationContext).drop(1).collect { wakeups.trySend(Unit) }
+            }
+            try {
+              var retryDelayMs = 500L
+              while (!graph.backupService.startupRecoveryReady.value) {
+                if (graph.backupService.recoverOnStartup()) break
+                withTimeoutOrNull(retryDelayMs) { wakeups.receive() }
+                retryDelayMs = (retryDelayMs * 2L).coerceAtMost(5_000L)
+              }
+            } finally {
+              watchWipe.cancel()
+              watchAccount.cancel()
+            }
+          }
+        }
+      }
       val remote by graph.remoteConfig.config.collectAsState(initial = EngineConfig.Fallback)
       val settings: EngineSettings? = engineSettings
       val done: Boolean? = onboardingDone
       val gate = remember(remote) { ReleaseGate.of(remote) }
-      if (settings == null || done == null) {
+      if (settings == null || done == null || !startupReady) {
         // Il primo fotogramma lascia visibile il fondo gia' dipinto sulla finestra da
-        // `fluidFirstFrame()`: niente rettangolo nero opaco che lampeggerebbe in tema chiaro.
+        // `fluidFirstFrame()` e trattiene la Home finche' `recoverOnStartup()` non ha risolto
+        // eventuali WAL di ripristino provvisorio o wipe interrotti.
         Box(Modifier.fillMaxSize())
       } else if (gate != null) {
         // Il manifest ha detto di fermarsi (fase 18): niente home, solo la frase e l'aggiornamento.
@@ -156,38 +241,78 @@ class MainActivity : ComponentActivity() {
             LocalFluidNotificationHostState provides notificationHost,
             LocalTutorialController provides graph.tutorialController,
           ) {
-            Box(Modifier.fillMaxSize()) {
-              // 1. Navigazione, selettori `FluidSelect` e tutorial: oscurati a TalkBack quando un
-              // modale radice (`FluidConfirmationDialog`, `FluidTimePickerSheet`, `AppUpdatePrompt`)
-              // blocca la pagina, e posizionati sotto modali/banner cosi' una tendina non puo' mai
-              // coprire avvisi di aggiornamento o allerte meteo.
-              Box(Modifier.fillMaxSize().fluidGlassModalObscured()) {
-                TutorialSurface(backdrop = chromeController.activeBackdrop.value) {
-                  FluidSelectHost(state = selectHost, modifier = Modifier.fillMaxSize()) {
-                    FluidWeatherNavHost(
-                      graph = graph,
-                      startAtOnboarding = !done,
-                      request = openRequest.value,
-                      onRequestConsumed = { openRequest.value = null },
-                    )
+            val remoteWipeEpoch by graph.remoteWipeEpoch.collectAsState()
+            val effectiveWipeEpoch = maxOf(remoteWipeEpoch, remoteWipeUiTrigger.longValue)
+            var savedWipeEpoch by rememberSaveable { mutableLongStateOf(effectiveWipeEpoch) }
+            // Su wipe da remoto (in primo piano, al ritorno da background o al ripristino da Bundle),
+            // `activeWipeEpoch` cambia subito nel frame corrente: smonta il vecchio `key(...)`,
+            // cancella eventuali export ZIP in corso in `FluidFeedbackHost`, azzera `shareItem` e
+            // scarta la bozza eventualmente presente nel Bundle della vecchia epoca.
+            val activeWipeEpoch = maxOf(savedWipeEpoch, effectiveWipeEpoch)
+            if (savedWipeEpoch != activeWipeEpoch) {
+              SideEffect { savedWipeEpoch = activeWipeEpoch }
+            }
+            key(activeWipeEpoch) {
+              val feedbackState = rememberFluidFeedbackState(
+                config = remember {
+                  FluidFeedbackConfig(
+                    appName = "FluidWeather",
+                    github = FluidFeedbackGitHub(owner = "Casual76", repo = "FluidWeather"),
+                  )
+                },
+              )
+              DisposableEffect(feedbackState) {
+                activeFeedbackState.set(feedbackState)
+                onDispose {
+                  activeFeedbackState.compareAndSet(feedbackState, null)
+                  pendingFeedbackDispose.getAndSet(null)?.complete(Unit)
+                }
+              }
+              LaunchedEffect(feedbackState, feedbackState.isOpen) {
+                if (feedbackState.isOpen) {
+                  val observed = graph.wipeGuard.snapshotGeneration()
+                  withContext(Dispatchers.IO) {
+                    graph.wipeGuard.writeIfUnchanged(observed) {
+                      FeedbackStorageBarrier.unsealIfNeeded(applicationContext)
+                    }
                   }
                 }
               }
-              // 2. Host dei modali di vetro radice sopra pagina e selettori.
-              FluidGlassModalHost(
-                state = rootModalHost,
-                backdrop = chromeController.activeBackdrop.value,
-              )
-              // 3. Banner di notifica in-app sempre in cima.
-              FluidNotificationHost(
-                state = notificationHost,
-                modifier = Modifier.align(Alignment.TopCenter),
-              )
-              // Il controllo degli aggiornamenti all'apertura: una versione nuova sul canale
-              // scelto si fa avanti da sola, invece di aspettare che qualcuno la vada a cercare.
-              // Non all'onboarding: chi installa adesso ha gia' l'ultima.
-              val updates = remember(graph) { graph.updateDependencies() }
-              AppUpdatePrompt(deps = updates, enabled = done)
+              FluidFeedbackHost(state = feedbackState) {
+                Box(Modifier.fillMaxSize()) {
+                  // 1. Navigazione, selettori `FluidSelect` e tutorial: oscurati a TalkBack quando un
+                  // modale radice (`FluidConfirmationDialog`, `FluidTimePickerSheet`, `AppUpdatePrompt`)
+                  // blocca la pagina, e posizionati sotto modali/banner cosi' una tendina non puo' mai
+                  // coprire avvisi di aggiornamento o allerte meteo.
+                  Box(Modifier.fillMaxSize().fluidGlassModalObscured()) {
+                    TutorialSurface(backdrop = chromeController.activeBackdrop.value) {
+                      FluidSelectHost(state = selectHost, modifier = Modifier.fillMaxSize()) {
+                        FluidWeatherNavHost(
+                          graph = graph,
+                          startAtOnboarding = !done,
+                          request = openRequest.value,
+                          onRequestConsumed = { openRequest.value = null },
+                        )
+                      }
+                    }
+                  }
+                  // 2. Host dei modali di vetro radice sopra pagina e selettori.
+                  FluidGlassModalHost(
+                    state = rootModalHost,
+                    backdrop = chromeController.activeBackdrop.value,
+                  )
+                  // 3. Banner di notifica in-app sempre in cima.
+                  FluidNotificationHost(
+                    state = notificationHost,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                  )
+                  // Il controllo degli aggiornamenti all'apertura: una versione nuova sul canale
+                  // scelto si fa avanti da sola, invece di aspettare che qualcuno la vada a cercare.
+                  // Non all'onboarding: chi installa adesso ha gia' l'ultima.
+                  val updates = remember(graph) { graph.updateDependencies() }
+                  AppUpdatePrompt(deps = updates, enabled = done)
+                }
+              }
             }
           }
         }
@@ -199,17 +324,36 @@ class MainActivity : ComponentActivity() {
   override fun onStart() {
     super.onStart()
     graph.appVisibility.set(true)
-    // Ogni volta che l'app torna davanti: se il campionamento tace da ore (Samsung l'ha messa in
-    // sospensione, il bucket l'ha rinviato), qui riparte da capo con una passata subito.
-    graph.applicationScope.launch { graph.samplingHealth.check(foreground = true) }
-    // Il giudice della pioggia e la climatologia del posto: al piu' una volta l'ora (il freno e' su
-    // disco), cosi' anche chi apre l'app ogni tanto vede le sue righe giudicate.
-    graph.applicationScope.launch { runCatching { graph.rainTruthMaintenance.runIfDue() } }
+    // Ogni volta che l'app torna davanti: prima risolve eventuali WAL provvisori o wipe interrotti,
+    // poi verifica campionamento e giudice pioggia cosi' nessuno legge mai dati non confermati.
+    graph.applicationScope.launch {
+      if (!graph.backupService.recoverOnStartup()) return@launch
+      runCatching { graph.samplingHealth.check(foreground = true) }
+      runCatching { graph.rainTruthMaintenance.runIfDue() }
+    }
+    // Rilegge stato account, aspetto condiviso e famiglia d'icone dallo Store al ritorno in primo piano.
+    graph.applicationScope.launch {
+      try {
+        PampaAccount.refresh(applicationContext)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        // Stato locale/cache resta valido fino al prossimo refresh o broadcast.
+      }
+    }
   }
 
   override fun onStop() {
     graph.appVisibility.set(false)
     super.onStop()
+  }
+
+  override fun onDestroy() {
+    unregisterWipeHook?.invoke()
+    unregisterWipeHook = null
+    activeFeedbackState.set(null)
+    pendingFeedbackDispose.getAndSet(null)?.complete(Unit)
+    super.onDestroy()
   }
 }
 

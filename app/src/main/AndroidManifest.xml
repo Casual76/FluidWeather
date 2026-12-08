@@ -36,10 +36,6 @@
         android:exported="true"
         android:launchMode="singleTask"
         android:theme="@style/Theme.FluidWeather">
-      <intent-filter>
-        <action android:name="android.intent.action.MAIN" />
-        <category android:name="android.intent.category.LAUNCHER" />
-      </intent-filter>
       <!-- Deep link interni dell'app (notifiche engine-notify, widget, assistente federato). -->
       <intent-filter>
         <action android:name="android.intent.action.VIEW" />
@@ -47,6 +43,75 @@
         <data android:scheme="fluidweather" android:host="open" />
       </intent-filter>
     </activity>
+    <!--
+        Famiglie d'icone Pampa Store (F10.8 / D-03): un solo alias acceso nel manifest (`default`);
+        `PampaAppIcons` in `engine-account` accende la famiglia scelta nello Store quando l'app e'
+        in sottofondo, senza mai lasciare il launcher senza icona.
+    -->
+    <activity-alias
+        android:name=".IconDefault"
+        android:enabled="true"
+        android:exported="true"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
+        android:targetActivity=".MainActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+      <meta-data
+          android:name="dev.pampa.account.ICON_SET"
+          android:value="default" />
+    </activity-alias>
+    <activity-alias
+        android:name=".IconTinted"
+        android:enabled="false"
+        android:exported="true"
+        android:icon="@mipmap/ic_launcher_tinted"
+        android:roundIcon="@mipmap/ic_launcher_tinted_round"
+        android:label="@string/app_name"
+        android:targetActivity=".MainActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+      <meta-data
+          android:name="dev.pampa.account.ICON_SET"
+          android:value="tinted" />
+    </activity-alias>
+    <activity-alias
+        android:name=".IconDark"
+        android:enabled="false"
+        android:exported="true"
+        android:icon="@mipmap/ic_launcher_dark"
+        android:roundIcon="@mipmap/ic_launcher_dark_round"
+        android:label="@string/app_name"
+        android:targetActivity=".MainActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+      <meta-data
+          android:name="dev.pampa.account.ICON_SET"
+          android:value="dark" />
+    </activity-alias>
+    <activity-alias
+        android:name=".IconClear"
+        android:enabled="false"
+        android:exported="true"
+        android:icon="@mipmap/ic_launcher_clear"
+        android:roundIcon="@mipmap/ic_launcher_clear_round"
+        android:label="@string/app_name"
+        android:targetActivity=".MainActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+      <meta-data
+          android:name="dev.pampa.account.ICON_SET"
+          android:value="clear" />
+    </activity-alias>
     <!--
         Gli strumenti del meteo per PampAI/Aria. Senza `android:permission` (dalla 3.0 del ponte
         non c'e' piu' un permesso `AI_TOOLS`, che impediva di installare due app con firme

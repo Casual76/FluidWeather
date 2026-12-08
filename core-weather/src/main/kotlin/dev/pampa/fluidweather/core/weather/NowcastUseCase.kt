@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.core.weather
 import dev.pampa.fluidweather.core.data.BarometerBaseline
 import dev.pampa.fluidweather.core.data.BarometerBaselineStore
 import dev.pampa.fluidweather.core.data.CalibrationStore
+import dev.pampa.fluidweather.core.data.DataWipeGuard
 import dev.pampa.fluidweather.core.data.LearningRepository
 import dev.pampa.fluidweather.core.data.LearningStore
 import dev.pampa.fluidweather.core.data.NowcastHistoryStore
@@ -35,6 +36,7 @@ import dev.pampa.fluidweather.nowcast.verdict.ModelVersions
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import dev.pampa.fluidweather.nowcast.verdict.toRecord
 import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -116,6 +118,8 @@ class NowcastUseCase(
    * riprodurle. Senza, il riferimento di tutti i posti ([V3Priors.pooled]).
    */
   private val localClimate: suspend (latitude: Double, longitude: Double) -> LocalClimate? = { _, _ -> null },
+  /** Guardiano condiviso col wipe: impedisce di scrivere storico verdetti o baseline dopo una cancellazione. */
+  private val wipeGuard: DataWipeGuard? = null,
 ) {
 
   /**
@@ -151,7 +155,7 @@ class NowcastUseCase(
     pointLongitude: Double? = null,
     /** UI acquisition must distinguish storage failure from confirmed empty data. */
     failOnLocalReadError: Boolean = false,
-  ): NowcastSnapshot {
+  ): NowcastSnapshot = withWeatherWipeEpoch(wipeGuard) { epoch ->
     val baseline = localRead(failOnLocalReadError) { baselineStore.current() }
     // L'ultima temperatura nota, non i quindici gradi standard: offline e online devono ridurre
     // con lo stesso righello, altrimenti la stessa serie mostra due pressioni diverse.
@@ -175,7 +179,13 @@ class NowcastUseCase(
       )
     }
 
-    val normal = runCatching { normalHpa(baseline, deviceCalibration, cleaning, temperature, nowMillis) }.getOrNull()
+    val normal = try {
+      normalHpa(baseline, deviceCalibration, cleaning, temperature, nowMillis, epoch)
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      null
+    }
     val point = pointOf(pointLatitude, pointLongitude, snapshot, baseline)
     val priors = priorsAt(point)
     val hasClimatology = priors.isLocal || climatologyKnownAt(point)
@@ -196,23 +206,31 @@ class NowcastUseCase(
     // la seconda con quello che si e' visto. Il motore e' aritmetica pura, e chiamarlo due volte
     // costa infinitamente meno che scaricare tile di radar a ogni giro.
     val blind = features?.let { engine.evaluate(it, learning, tier = tier) }
-    val observation = runCatching { observe(snapshot, blind, nowMillis) }.getOrNull()
+    val observation = try {
+      observe(snapshot, blind, nowMillis)
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      null
+    }
     val explanation = if (observation == null) blind else features?.let { engine.evaluate(it, learning, observation, tier) }
     val soloTier = noContextTier(priors)
     val solo = if (withSoloShadow) cleaning?.let { soloOf(engine, it, normal, learning, nowMillis, soloTier, priors, referenceKnown) } else null
 
-    if (record) explanation?.verdict?.let { runCatching { nowcastHistory.record(it.toRecord(nowMillis)) } }
-    runCatching { rememberAltitude(cleaning) }
+    if (record) explanation?.verdict?.let { verdict ->
+      writeGuarded(epoch) { nowcastHistory.record(verdict.toRecord(nowMillis)) }
+    }
+    writeGuarded(epoch) { rememberAltitude(cleaning) }
     // Solo il posto del telefono: la memoria lenta del barometro (temperatura e coordinate di casa)
     // non deve imparare da una localita' salvata o da un posto chiesto all'assistente, dove il
     // sensore non c'e'.
     if (snapshot?.placeKey == WeatherSnapshot.GPS_KEY) {
-      runCatching { baselineStore.observePlace(temperature, snapshot.latitude, snapshot.longitude) }
+      writeGuarded(epoch) { baselineStore.observePlace(temperature, snapshot.latitude, snapshot.longitude) }
     }
 
     val historyHours = cleaning?.historyHours ?: 0.0
     val blocked = samplingBlocked(samples, nowMillis, failOnLocalReadError)
-    return NowcastSnapshot(
+    NowcastSnapshot(
       nowMillis = nowMillis,
       samples = samples,
       calibration = calibration,
@@ -354,7 +372,23 @@ class NowcastUseCase(
 
   /** Retain legacy optional reads by default; interactive readers preserve failure identity. */
   private suspend fun <T> localRead(failOnError: Boolean, read: suspend () -> T): T? =
-    if (failOnError) read() else runCatching { read() }.getOrNull()
+    if (failOnError) read() else try {
+      read()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      null
+    }
+
+  private suspend fun writeGuarded(epoch: WeatherWipeEpoch?, block: suspend () -> Unit) {
+    try {
+      if (epoch != null) epoch.write { block() } else block()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      // Scrittura secondaria: non blocca la restituzione del verdetto.
+    }
+  }
 
   /** La tendenza pulita delle ultime [hours] ore: il cambio di marcia della sorveglianza. */
   suspend fun cleanTrend(hours: Int, nowMillis: Long): Double? =
@@ -368,7 +402,13 @@ class NowcastUseCase(
   ): RainObservation? {
     val minutely = RainObservations.fromMinutely(snapshot?.context, nowMillis)
     if (snapshot == null || !worthLookingAtRadar(minutely, blind)) return minutely
-    val radar = runCatching { radarObservation(snapshot.latitude, snapshot.longitude) }.getOrNull()
+    val radar = try {
+      radarObservation(snapshot.latitude, snapshot.longitude)
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      null
+    }
     return RainObservations.merge(minutely, radar)
   }
 
@@ -399,6 +439,7 @@ class NowcastUseCase(
     cleaning: CleaningResult?,
     temperatureCelsius: Double?,
     nowMillis: Long,
+    epoch: WeatherWipeEpoch?,
   ): Double? {
     val fresh = baseline?.normalHpa?.takeIf { nowMillis - baseline.normalUpdatedAtMillis < NORMAL_REFRESH_MILLIS }
     if (fresh != null) return fresh
@@ -418,7 +459,7 @@ class NowcastUseCase(
       altitude,
       temperatureCelsius ?: SeaLevel.STANDARD_TEMPERATURE_CELSIUS,
     )
-    runCatching { baselineStore.saveNormal(normal, nowMillis) }
+    writeGuarded(epoch) { baselineStore.saveNormal(normal, nowMillis) }
     return normal
   }
 
@@ -447,7 +488,7 @@ class NowcastUseCase(
     return learningMutex.withLock {
       // Ricontrollo dentro il lucchetto: chi ha aspettato in coda trova il lavoro gia' fatto.
       fresh(nowMillis)?.let { return@withLock it }
-      val state = runCatching {
+      val state = try {
         val maps = learningStore.snapshot()
         val records = if (maps.version == PlattRefitPolicy.VERSION) maps.records else emptyList()
         val withAnalogs = engine.analogPolicy.enabled
@@ -459,7 +500,11 @@ class NowcastUseCase(
           modelVersion = ModelVersions.TAG,
           includeCases = withAnalogs,
         )
-      }.getOrDefault(LearningState.EMPTY)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        LearningState.EMPTY
+      }
       learningCache = nowMillis to state
       state
     }

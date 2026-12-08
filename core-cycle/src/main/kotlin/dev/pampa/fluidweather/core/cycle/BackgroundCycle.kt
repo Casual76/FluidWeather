@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.core.cycle
 import android.content.Context
 import android.location.Geocoder
 import dev.pampa.fluidweather.core.data.CalibrationStore
+import dev.pampa.fluidweather.core.data.DataWipeGuard
 import dev.pampa.fluidweather.core.data.LastFixStore
 import dev.pampa.fluidweather.core.data.LatestActivityStore
 import dev.pampa.fluidweather.core.data.LearningRepository
@@ -25,6 +26,9 @@ import dev.pampa.fluidweather.core.weather.OfficialAlertsClient
 import dev.pampa.fluidweather.core.weather.NowcastUseCase
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotRefresher
+import dev.pampa.fluidweather.core.weather.WeatherWipeEpoch
+import dev.pampa.fluidweather.core.weather.WeatherWipeInvalidatedException
+import dev.pampa.fluidweather.core.weather.withWeatherWipeEpoch
 import dev.pampa.fluidweather.nowcast.cleaning.CalibrationMath
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
@@ -34,6 +38,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -167,16 +172,30 @@ class BackgroundCycle(
    * qui: il ciclo dice soltanto "e' un buon momento", non decide niente.
    */
   private val plattRefit: suspend (Long) -> Unit = {},
+  /** Guardiano condiviso con `wipeAllData` / `wipeOnRemoteSignOut`: impedisce a un ciclo avviato prima del wipe di scrivere dopo. */
+  private val wipeGuard: DataWipeGuard? = null,
 ) {
 
   private val mutex = Mutex()
 
   suspend fun run(trigger: CycleTrigger): CycleOutcome = mutex.withLock {
+    try {
+      withWeatherWipeEpoch(wipeGuard) { epoch ->
+        runInEpoch(trigger, epoch)
+      }
+    } catch (_: WeatherWipeInvalidatedException) {
+      CycleOutcome(texts.cycleNoPosition(), null, null, emptyList())
+    }
+  }
+
+  private suspend fun runInEpoch(trigger: CycleTrigger, epoch: WeatherWipeEpoch?): CycleOutcome {
     val now = clock()
-    val point = resolvePoint(now)
+    epoch?.checkCurrent()
+    val point = resolvePoint(now, epoch)
+    epoch?.checkCurrent()
     if (point == null) {
       val outcome = CycleOutcome(texts.cycleNoPosition(), null, null, emptyList())
-      record(now, outcome)
+      record(now, outcome, epoch)
       return outcome
     }
     val (key, latitude, longitude) = point
@@ -187,12 +206,20 @@ class BackgroundCycle(
     val cadenceMillis = samplingSettings.current().mode.cadenceMinutes * 60_000L
     val enough = RefreshBudget.enoughMillis(trigger, cadenceMillis)
     val cached = refresher.fresh(key, latitude, longitude, maxAgeMillis = DataAge.SHOWABLE_AGE_MILLIS)
+    epoch?.checkCurrent()
     val snapshot = when {
       cached != null && cached.ageMillis(now) <= enough -> cached
       // Senza nemmeno un trasporto acceso il giro fallirebbe dopo dieci timeout in parallelo.
       !networkLikelyAvailable() -> cached
-      else -> runCatching { refresher.refresh(key, latitude, longitude) }.getOrNull() ?: cached
+      else -> try {
+        refresher.refresh(key, latitude, longitude)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        null
+      } ?: cached
     }
+    epoch?.checkCurrent()
 
     // 2) Il verdetto locale (stadi 1-5) dal caso d'uso condiviso con la home (fase 19): barometro
     // pulito + contesto dell'opinione piu' completa; lo storico dei verdetti si scrive qui.
@@ -215,27 +242,48 @@ class BackgroundCycle(
     // torna il giro e' gia' iscritto; qui resta quello che dipende dal verdetto di questo passo.
     val registeredNow = snapshot?.predictionsRegisteredAtMillis?.let { abs(now - it) < 5 * 60_000L } == true
     if (explanation != null && features != null && registeredNow) {
-      refineCalibration(cleaning, snapshot, now)
+      refineCalibration(cleaning, snapshot, now, epoch)
     }
+    epoch?.checkCurrent()
     // La ristima non dipende da questo verdetto ne' da questo giro: legata al giro iscritto adesso
     // saltava ogni volta che il ciclo non coincideva con un giro dei provider. Il passo di sei ore
     // e la versione li decide la politica, non il ciclo.
-    if (here) runCatching { plattRefit(now) }
+    if (here) {
+      try {
+        plattRefit(now)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        // Non blocca il resto del ciclo.
+      }
+    }
+    epoch?.checkCurrent()
 
     // 3) Le allerte ufficiali, solo se il canale e' acceso: niente rete per niente.
     val settings = notificationSettings.current()
     val context = if (settings.officialAlerts || trigger == CycleTrigger.DAILY_SUMMARY) {
-      runCatching { placeContext.resolve(latitude, longitude) }.getOrNull()
+      try {
+        placeContext.resolve(latitude, longitude)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        null
+      }
     } else {
       null
     }
     val alerts: List<OfficialAlert> = if (settings.officialAlerts && context != null) {
-      runCatching {
+      try {
         officialAlerts.forPoint(latitude, longitude, context.countryCode, context.areaCandidates)
-      }.getOrDefault(emptyList())
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        emptyList()
+      }
     } else {
       emptyList()
     }
+    epoch?.checkCurrent()
 
     // 4) La politica decide, il registro ricorda, la consegna sceglie il mezzo.
     // Stessa soglia della riga in testata: l'app e il centro notifiche devono essere d'accordo su
@@ -260,8 +308,16 @@ class BackgroundCycle(
         rainingNow = nowcast?.observation?.rainingNow == true,
       ),
     )
-    val delivered = decision.notifications.filter { deliver(it) }.toMutableList()
-    if (decision.cancelNowcastAlert) notifier.cancel(AlertPolicy.NOWCAST_ID)
+    epoch?.checkCurrent()
+    val delivered = mutableListOf<AppNotification>()
+    for (notification in decision.notifications) {
+      val posted = if (epoch != null) epoch.write { deliver(notification) } else deliver(notification)
+      if (posted) delivered += notification
+    }
+    if (decision.cancelNowcastAlert) {
+      if (epoch != null) epoch.write { notifier.cancel(AlertPolicy.NOWCAST_ID) }
+      else notifier.cancel(AlertPolicy.NOWCAST_ID)
+    }
     var nextLedger = decision.ledger
 
     // 5) La potatura degli archivi, una volta al giorno.
@@ -270,7 +326,7 @@ class BackgroundCycle(
     // e tiene gia' il mutex, quindi non serve ne' un altro schedulatore ne' un'altra sveglia. Le
     // quattro funzioni erano tutte scritte e nessuna aveva un chiamante: `pressure_samples`
     // cresceva per sempre, ed e' proprio l'archivio su cui vive l'offline.
-    if (trigger == CycleTrigger.DAILY_SUMMARY) pruneArchives(now)
+    if (trigger == CycleTrigger.DAILY_SUMMARY) pruneArchives(now, epoch)
 
     // 6) Il riepilogo, quando e' la sua ora e non e' gia' uscito oggi.
     if (trigger == CycleTrigger.DAILY_SUMMARY && settings.dailySummary) {
@@ -286,9 +342,12 @@ class BackgroundCycle(
           texts = texts,
           dataAtMillis = snapshot?.fetchedAtMillis,
         )
-        if (summary != null && deliver(summary)) {
-          delivered += summary
-          nextLedger = nextLedger.copy(summaryEpochDay = today)
+        if (summary != null) {
+          val posted = if (epoch != null) epoch.write { deliver(summary) } else deliver(summary)
+          if (posted) {
+            delivered += summary
+            nextLedger = nextLedger.copy(summaryEpochDay = today)
+          }
         }
       }
     }
@@ -304,28 +363,47 @@ class BackgroundCycle(
       delivered = delivered.size,
     )
     val outcome = CycleOutcome(note, snapshot, verdict, delivered)
-    ledgerStore.update { nextLedger.copy(lastCycleAtMillis = now, lastCycleNote = note) }
+    if (epoch != null) {
+      epoch.write { ledgerStore.update { nextLedger.copy(lastCycleAtMillis = now, lastCycleNote = note) } }
+    } else {
+      ledgerStore.update { nextLedger.copy(lastCycleAtMillis = now, lastCycleNote = note) }
+    }
 
     // 7) Per ultimo il lavoro senza fretta: a notifiche consegnate e registro scritto, un giudice
     // lento non puo' ritardare niente a nessuno. Ma tiene il mutex, quindi ha un tetto: un giro di
     // rete appeso non deve bloccare tutti i cicli che verranno.
-    runCatching { withTimeoutOrNull(AFTER_CYCLE_TIMEOUT_MILLIS) { afterCycle() } }
-    outcome
+    epoch?.checkCurrent()
+    try {
+      withTimeoutOrNull(AFTER_CYCLE_TIMEOUT_MILLIS) { afterCycle() }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      // Non invalida l'esito gia' completato del ciclo.
+    }
+    return outcome
   }
 
   /**
-   * Le quattro potature, ognuna col suo motivo scritto dove vive la costante.
+   * Le cinque potature, ognuna col suo motivo scritto dove vive la costante.
    *
-   * `runCatching` una per una: un archivio che non si lascia potare (file bloccato, disco pieno)
-   * non deve impedire agli altri tre di farlo, e soprattutto non deve far fallire il ciclo, che
-   * qui e' arrivato per mandare il riepilogo.
+   * Una per una sotto [WeatherWipeEpoch]: un errore di disco su un archivio non blocca gli altri,
+   * ma un wipe concorrente o una cancellazione interrompono subito la potatura.
    */
-  private suspend fun pruneArchives(now: Long) {
-    runCatching { pressureRepository.prune(now) }
-    runCatching { nowcastHistory.prune(now) }
-    runCatching { learningRepository.prune(now) }
-    runCatching { verificationStore.prune(now) }
-    runCatching { rainEventStore.prune(now) }
+  private suspend fun pruneArchives(now: Long, epoch: WeatherWipeEpoch?) {
+    suspend fun safePrune(block: suspend () -> Unit) {
+      try {
+        if (epoch != null) epoch.write { block() } else block()
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        // Non blocca gli altri archivi ne' il riepilogo.
+      }
+    }
+    safePrune { pressureRepository.prune(now) }
+    safePrune { nowcastHistory.prune(now) }
+    safePrune { learningRepository.prune(now) }
+    safePrune { verificationStore.prune(now) }
+    safePrune { rainEventStore.prune(now) }
   }
 
   /**
@@ -339,13 +417,31 @@ class BackgroundCycle(
    * Meglio non limare che limare storto: una taratura non aggiornata resta valida, una taratura
    * spostata verso un riferimento sbagliato no, e nessuno se ne accorge.
    */
-  private suspend fun refineCalibration(cleaning: dev.pampa.fluidweather.nowcast.cleaning.CleaningResult?, snapshot: WeatherSnapshot?, now: Long) {
-    val record = runCatching { calibrationStore.current() }.getOrNull() ?: return
+  private suspend fun refineCalibration(
+    cleaning: dev.pampa.fluidweather.nowcast.cleaning.CleaningResult?,
+    snapshot: WeatherSnapshot?,
+    now: Long,
+    epoch: WeatherWipeEpoch?,
+  ) {
+    val record = try {
+      calibrationStore.current()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      null
+    } ?: return
     val local = cleaning?.cleaned?.lastOrNull()?.takeIf { abs(it.timestampMillis - now) <= 30 * 60_000L } ?: return
     val fresh = snapshot?.takeIf { it.ageMillis(now) <= REFINE_MAX_SNAPSHOT_AGE_MILLIS } ?: return
     val hour = fresh.fused.hourAround(now) ?: return
     val reference = hour.values[FusionVariables.PRESSURE_MSL]?.value ?: return
-    runCatching { calibrationStore.save(CalibrationMath.refine(record, local.seaLevelPressureHpa, reference, now)) }
+    val refined = CalibrationMath.refine(record, local.seaLevelPressureHpa, reference, now)
+    try {
+      if (epoch != null) epoch.write { calibrationStore.save(refined) } else calibrationStore.save(refined)
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      // Una mancata scrittura di affinamento non deve bloccare il ciclo.
+    }
   }
 
   /** In primo piano il banner in-app, altrimenti la tendina (decisione 2026-09-02). */
@@ -359,22 +455,48 @@ class BackgroundCycle(
    * Il fix nuovo in background spesso non arriva: senza l'ultimo fix recente il giro finiva sulla
    * localita' salvata, dove il barometro non parla, e la classifica perdeva il caso.
    */
-  private suspend fun resolvePoint(now: Long): ResolvedPoint? {
+  private suspend fun resolvePoint(now: Long, epoch: WeatherWipeEpoch?): ResolvedPoint? {
     val permitted = locationProvider.hasPermission()
-    val current = if (permitted) locationProvider.snapshot(timeoutMillis = LOCATION_TIMEOUT_MILLIS) else null
+    val current = if (permitted) {
+      locationProvider.snapshot(
+        timeoutMillis = LOCATION_TIMEOUT_MILLIS,
+        observedWipeGeneration = epoch?.observed,
+      )
+    } else {
+      null
+    }
+    epoch?.checkCurrent()
+    val lastFix = try {
+      lastFixStore.current()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      null
+    }
+    val lastInTransit = try {
+      latestActivityStore.lastInTransitMillis()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      null
+    }
+    epoch?.checkCurrent()
     return PointResolver.resolve(
       nowMillis = now,
       locationPermitted = permitted,
       currentFix = current?.let { FixSample(it.latitude, it.longitude, it.fixedAtMillis ?: now) },
-      lastFix = runCatching { lastFixStore.current() }.getOrNull()
-        ?.let { FixSample(it.latitude, it.longitude, it.fixedAtMillis) },
-      lastInTransitMillis = runCatching { latestActivityStore.lastInTransitMillis() }.getOrNull(),
+      lastFix = lastFix?.let { FixSample(it.latitude, it.longitude, it.fixedAtMillis) },
+      lastInTransitMillis = lastInTransit,
       firstSavedPlace = savedLocations.places.first().firstOrNull { !it.isGps },
     )
   }
 
-  private suspend fun record(now: Long, outcome: CycleOutcome) {
-    ledgerStore.update { it.copy(lastCycleAtMillis = now, lastCycleNote = outcome.note) }
+  private suspend fun record(now: Long, outcome: CycleOutcome, epoch: WeatherWipeEpoch?) {
+    if (epoch != null) {
+      epoch.write { ledgerStore.update { it.copy(lastCycleAtMillis = now, lastCycleNote = outcome.note) } }
+    } else {
+      ledgerStore.update { it.copy(lastCycleAtMillis = now, lastCycleNote = outcome.note) }
+    }
   }
 
   private companion object {

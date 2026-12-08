@@ -38,9 +38,12 @@ import dev.antigravity.fluidengine.ui.fluid.fluidPressable
 import dev.antigravity.fluidengine.ui.fluid.icons.Check
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -51,9 +54,16 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.antigravity.fluidengine.account.AccountState
+import dev.antigravity.fluidengine.account.PampaAccount
 import dev.antigravity.fluidengine.foundation.AccentMode
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
+import dev.antigravity.fluidengine.ui.fluid.FluidAlert
+import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
@@ -83,6 +93,7 @@ import dev.pampa.fluidweather.core.ui.rememberBackgroundAccess
 import dev.pampa.fluidweather.core.ui.deviceGlassTier
 import dev.pampa.fluidweather.core.ui.toSceneQuality
 import java.time.LocalTime
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import dev.pampa.fluidweather.strings.R
 import androidx.compose.ui.res.stringResource
@@ -99,6 +110,8 @@ class OnboardingDependencies(
   val assistant: AiAssistant,
   /** Senza barometro non si chiede ne' l'attivita', ne' la cadenza, ne' la taratura. */
   val barometerAvailable: Boolean = true,
+  /** Backup cifrato E2E su Account Pampa per proporre il ripristino al primo avvio. */
+  val backup: BackupUiController? = null,
 )
 
 /**
@@ -167,6 +180,55 @@ private fun OnboardingPages(deps: OnboardingDependencies, onFinished: () -> Unit
   }
   val activityGranted = remember(permissionEpoch) { granted(Manifest.permission.ACTIVITY_RECOGNITION) }
   val access = rememberBackgroundAccess()
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val accountStateFlow = remember(context) { PampaAccount.state(context) }
+  val accountState by accountStateFlow.collectAsState()
+  val currentAccountKey = (accountState as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
+  var backupReloadEpoch by remember { mutableIntStateOf(0) }
+  var availableBackup by remember { mutableStateOf<BackupRestoreRequest?>(null) }
+  var pendingRestore by remember { mutableStateOf<BackupRestoreRequest?>(null) }
+  var restoringAccountKey by remember { mutableStateOf<String?>(null) }
+  // Messaggio e stato di ripristino completato sono legati all'accountKey: cambiare da A a B non
+  // lascia il messaggio di A e non nasconde il pulsante di ripristino per B.
+  var restoreMessage by remember { mutableStateOf<Pair<String?, String>?>(null) }
+  var restoredAccountKey by remember { mutableStateOf<String?>(null) }
+  val restoringBackup = restoringAccountKey != null && restoringAccountKey == currentAccountKey
+  val visibleRestoreMessage = restoreMessage?.takeIf { it.first == currentAccountKey }?.second
+
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        backupReloadEpoch++
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
+    }
+  }
+
+  LaunchedEffect(accountState) {
+    restoringAccountKey = null
+    pendingRestore = null
+    restoreMessage = null
+  }
+
+  LaunchedEffect(deps.backup, accountState, backupReloadEpoch) {
+    val controller = deps.backup ?: return@LaunchedEffect
+    val status = try {
+      controller.loadStatus()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      BackupUiStatus.Unavailable
+    }
+    val nextCandidate = (status as? BackupUiStatus.Available)
+      ?.let { avail -> avail.latest?.let { BackupRestoreRequest(avail.accountId, it) } }
+    availableBackup = nextCandidate
+    if (nextCandidate == null || pendingRestore?.accountId != nextCandidate.accountId) {
+      pendingRestore = null
+    }
+  }
 
   fun next() {
     scope.launch { pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(pages.size - 1)) }
@@ -199,6 +261,26 @@ private fun OnboardingPages(deps: OnboardingDependencies, onFinished: () -> Unit
             },
           ) {
             FluidButton(text = stringResource(R.string.common_next), onClick = { next() }, fillWidth = true)
+            val candidate = availableBackup?.takeIf { it.accountId == currentAccountKey }
+            if (candidate != null && deps.backup != null && restoredAccountKey != candidate.accountId) {
+              Spacer(Modifier.height(10.dp))
+              FluidButton(
+                text = if (restoringBackup) "…" else stringResource(R.string.onb_restore_backup, formatBackupDate(candidate.backup.createdAt)),
+                style = FluidButtonStyle.Tinted,
+                enabled = !restoringBackup,
+                onClick = {
+                  val liveKey = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
+                  if (liveKey == candidate.accountId) {
+                    pendingRestore = candidate
+                  }
+                },
+                fillWidth = true,
+              )
+            }
+            visibleRestoreMessage?.let { msg ->
+              Spacer(Modifier.height(10.dp))
+              Text(msg, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
+            }
           }
           OnboardingPage.LOCATION -> Page(
             eyebrow = stringResource(if (deps.barometerAvailable) R.string.onb_step_location else R.string.onb_step_location_of_two),
@@ -347,6 +429,51 @@ private fun OnboardingPages(deps: OnboardingDependencies, onFinished: () -> Unit
         pageLabel = { page, count -> String.format(pageLabelTemplate, page, count) },
       )
     }
+  }
+
+  val restoreTarget = pendingRestore?.takeIf { it.accountId == currentAccountKey }
+  if (restoreTarget != null) {
+    val formatted = formatBackupDate(restoreTarget.backup.createdAt)
+    FluidAlert(
+      onDismissRequest = { pendingRestore = null },
+      title = stringResource(R.string.data_backup_restore_confirm_title),
+      message = stringResource(R.string.data_backup_restore_confirm_desc, formatted),
+      actions = listOf(
+        FluidAlertAction(stringResource(R.string.common_cancel), onClick = { pendingRestore = null }),
+        FluidAlertAction(
+          stringResource(R.string.data_backup_restore_action),
+          emphasis = FluidAlertAction.Emphasis.Preferred,
+          onClick = {
+            pendingRestore = null
+            val controller = deps.backup ?: return@FluidAlertAction
+            val liveKeyAtClick = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
+            if (liveKeyAtClick != restoreTarget.accountId) return@FluidAlertAction
+            val actionAccountKey = restoreTarget.accountId
+            restoringAccountKey = actionAccountKey
+            restoreMessage = null
+            scope.launch {
+              val result = try {
+                controller.restore(restoreTarget.accountId, restoreTarget.backup)
+              } catch (cancelled: CancellationException) {
+                throw cancelled
+              } catch (_: Exception) {
+                BackupActionResult.Failed
+              }
+              val liveKey = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
+              if (liveKey == actionAccountKey) {
+                restoringAccountKey = null
+                if (result is BackupActionResult.Restored) {
+                  restoredAccountKey = actionAccountKey
+                  restoreMessage = actionAccountKey to context.getString(R.string.onb_restore_done)
+                } else {
+                  restoreMessage = actionAccountKey to backupResultText(context, result)
+                }
+              }
+            }
+          },
+        ),
+      ),
+    )
   }
 }
 
