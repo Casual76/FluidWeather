@@ -15,8 +15,7 @@ import dev.pampa.fluidweather.core.cycle.InAppAlertBus
 import dev.pampa.fluidweather.core.cycle.PlaceContextResolver
 import dev.pampa.fluidweather.core.cycle.SystemNotifier
 import dev.pampa.fluidweather.core.ai.AiAssistant
-import dev.pampa.fluidweather.core.ai.summary.AiWeatherSummaryService
-import dev.antigravity.fluidengine.ai.provider.ProviderFactory
+import dev.pampa.fluidweather.core.ai.summary.DeterministicWeatherSummaryGateway
 import dev.pampa.fluidweather.core.ai.data.AiDataSources
 import dev.pampa.fluidweather.core.weather.radar.RadarObservations
 import dev.pampa.fluidweather.core.weather.radar.RadarSampler
@@ -94,12 +93,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.retryWhen
-import kotlinx.coroutines.delay
-import java.io.IOException
 import kotlin.math.abs
 import dev.pampa.fluidweather.core.cycle.ResourceNotificationTexts
 import dev.pampa.fluidweather.core.data.UnitsStore
@@ -466,13 +459,10 @@ class AppGraph(context: Context) {
     )
   }
 
-  // L'assistente IA (fase 19): chiavi cifrate, tre provider, tool sui dati, radar numerico, voce.
+  // Ecosistema IA PampAI-first (D-01): superficie «Chiedi ad Aria» via AiAssistClient + tool federati v2.
   val aiAssistant: AiAssistant = AiAssistant(
     context = appContext,
     scope = applicationScope,
-    userAgent = Release.userAgent,
-    referer = Release.REPOSITORY_URL,
-    appTitle = "FluidWeather",
     radarSampler = radarSampler,
     remoteConfig = remoteConfig,
     reportError = { error, label -> crashLog.record(error, label) },
@@ -513,30 +503,14 @@ class AppGraph(context: Context) {
     },
   )
 
-  /** Explicit-request selection only, independent from the assistant conversation. */
-  val weatherSummaryService = AiWeatherSummaryService(
-    providers = { aiAssistant.providers.ordered(ProviderFactory.Kind.CHAT) },
-    enabled = { aiAssistant.enabled.first() },
-  )
-
-  init {
-    applicationScope.launch {
-      // Metadata only: key edits emit here without reading or retaining plaintext credentials.
-      combine(aiAssistant.keys.states, aiAssistant.settings.settings, aiAssistant.remoteEnabled) { _, _, _ -> Unit }
-        .retryWhen { cause, _ ->
-          weatherSummaryService.clear()
-          if (cause is IOException) { delay(30_000L); true } else false
-        }
-        .collect { weatherSummaryService.clear() }
-    }
-  }
+  /** Riepilogo rapido della Home: 100% deterministico sui fatti meteo locali (nessun LLM BYOK). */
+  val weatherSummaryService = DeterministicWeatherSummaryGateway()
 
   /** Dati e privacy: via tutto l'archivio locale; le impostazioni restano. */
   suspend fun wipeAllData() {
     // Sotto il guardiano: chi sta scrivendo in background (ristima, giudice, registratore) o finisce
     // prima o, se aveva letto prima della cancellazione, si accorge che e' passata e non scrive.
     wipeGuard.wipe {
-      weatherSummaryService.clear()
       weatherBriefService.clear()
       pressureRepository.clear()
       verificationStore.clear()
@@ -555,7 +529,7 @@ class AppGraph(context: Context) {
       weatherSnapshotStore.clear()
       File(appContext.cacheDir, "providers").deleteRecursively()
       radarTiles.clear()
-      aiAssistant.diagnostics.clear()
+      aiAssistant.clearOnWipe()
     }
     // La cache dell'apprendimento da un'ora teneva in vita le mappe appena cancellate.
     nowcastUseCase.invalidateLearning()

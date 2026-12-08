@@ -13,14 +13,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.core.content.OnConfigurationChangedProvider
 import androidx.core.util.Consumer
 import androidx.core.view.WindowCompat
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistPage
+import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaHome
+import dev.antigravity.fluidengine.aiui.aria.fluidAskAriaPage
+import dev.antigravity.fluidengine.aiui.aria.rememberFluidAskAriaState
 import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHealthPage
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidSurfaceSide
@@ -30,31 +38,37 @@ import dev.antigravity.fluidengine.ui.page.FluidBackSwipe
 import dev.pampa.fluidweather.AppGraph
 import dev.pampa.fluidweather.BuildConfig
 import dev.pampa.fluidweather.MainActivity
+import dev.pampa.fluidweather.core.ai.AriaPageBuilder
+import dev.pampa.fluidweather.core.ai.AriaPageSnapshot
 import dev.pampa.fluidweather.core.cycle.CycleTrigger
 import dev.pampa.fluidweather.feature.appwidget.WidgetShowcaseDependencies
 import dev.pampa.fluidweather.feature.appwidget.WidgetShowcaseScreen
 import dev.pampa.fluidweather.feature.benchmark.BenchmarkDependencies
 import dev.pampa.fluidweather.feature.benchmark.BenchmarkSheet
-import dev.pampa.fluidweather.core.ai.tools.OpenTarget
+import dev.pampa.fluidweather.core.ui.AppDeepLink
 import dev.pampa.fluidweather.core.ui.AppDestination
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.ui.AppRequest
 import dev.pampa.fluidweather.core.ui.AppScreen
 import dev.pampa.fluidweather.core.ui.HomeWidget
 import dev.pampa.fluidweather.core.ui.WidgetPlaceTarget
+import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.feature.assistant.AiSettingsDependencies
 import dev.pampa.fluidweather.feature.assistant.AiSettingsScreen
-import dev.pampa.fluidweather.feature.assistant.AssistantNavigator
-import dev.pampa.fluidweather.feature.assistant.AssistantOverlay
-import dev.pampa.fluidweather.feature.assistant.AssistantOverlayState
-import dev.pampa.fluidweather.feature.assistant.OverlayMode
-import dev.pampa.fluidweather.feature.home.HomeAssistantBar
-import androidx.compose.runtime.rememberCoroutineScope
+import dev.pampa.fluidweather.feature.assistant.AriaAskOverlay
+import dev.pampa.fluidweather.feature.assistant.rememberAriaUnavailable
+import dev.pampa.fluidweather.feature.home.HomeAriaContext
+import dev.pampa.fluidweather.feature.home.HomeAssistantSlot
+import dev.pampa.fluidweather.feature.home.HomeBarHeight
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import dev.pampa.fluidweather.feature.home.HomeDependencies
 import dev.pampa.fluidweather.feature.home.HomeScreen
+import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.strings.TimeFormats
+import dev.pampa.fluidweather.strings.WeatherBriefFormatter
+import dev.pampa.fluidweather.strings.dataAgeLabel
+import dev.pampa.fluidweather.strings.labelRes
 import dev.pampa.fluidweather.feature.radar.RadarDependencies
 import dev.pampa.fluidweather.feature.radar.RadarScreen
 import dev.pampa.fluidweather.feature.report.ReportDependencies
@@ -295,40 +309,32 @@ private fun FluidWeatherRoutes(
           null -> Unit
         }
       }
-      // L'assistente (fase 19): il tasto nella barra, l'overlay sopra la home, i deep link.
+      // «Chiedi ad Aria» 4.0 (D-01 PampAI-first): la Perla nella barra, la superficie sopra la Home.
       val assistant = graph.aiAssistant
-      val assistantEnabled by assistant.enabled.collectAsState(initial = false)
-      val assistantState by assistant.session.state.collectAsState()
-      val overlayState = remember { AssistantOverlayState() }
-      val scope = rememberCoroutineScope()
-      val navigator = remember(graph, navController) {
-        object : AssistantNavigator {
-          override fun open(target: OpenTarget) {
-            when (target) {
-              OpenTarget.RADAR -> navController.navigate(Routes.Radar)
-              OpenTarget.BENCHMARK -> benchmarkOpen = true
-              OpenTarget.REPORT -> reportOpen = true
-              OpenTarget.SETTINGS -> navController.navigate(Routes.Settings)
-              OpenTarget.AI_SETTINGS -> navController.navigate(Routes.Ai)
-              OpenTarget.NOWCAST -> requestedWidget = HomeWidget.NOWCAST
-              OpenTarget.HOURLY -> requestedWidget = HomeWidget.HOURLY
-              OpenTarget.DAILY -> requestedWidget = HomeWidget.DAILY
-              OpenTarget.PRECIPITATION -> requestedWidget = HomeWidget.PRECIPITATION
-              OpenTarget.PRESSURE -> requestedWidget = HomeWidget.PRESSURE
-              OpenTarget.AIR_QUALITY -> requestedWidget = HomeWidget.AIR_QUALITY
-              OpenTarget.SUN -> requestedWidget = HomeWidget.SUN
-              OpenTarget.MOON -> requestedWidget = HomeWidget.MOON
-              OpenTarget.DETAILS -> requestedWidget = HomeWidget.DETAILS
-            }
-          }
-
-          override fun selectPlace(name: String) {
-            scope.launch {
-              val saved = graph.savedLocationsRepository.places.first().firstOrNull { !it.isGps && it.name.equals(name, ignoreCase = true) }
-              val place = saved ?: runCatching { graph.geocodingClient.search(name) }.getOrNull()?.firstOrNull()?.also { graph.savedLocationsRepository.save(it) }
-              place?.let { graph.selectedPlaceStore.select(it.id) }
-            }
-          }
+      val remoteEnabled by assistant.remoteEnabled.collectAsState(initial = true)
+      val ariaStatus by assistant.session.status.collectAsState()
+      val ariaState = rememberFluidAskAriaState()
+      var installHintText by remember { mutableStateOf<String?>(null) }
+      val ariaUnavailable = rememberAriaUnavailable(
+        assistant = assistant,
+        status = ariaStatus,
+        onInstallHint = { installHintText = it },
+      )
+      val density = LocalDensity.current
+      val ariaExtraBottom = if (ariaState.isOpen) {
+        with(density) { ariaState.occupiedHeightPx.toDp() }
+      } else {
+        0.dp
+      }
+      LaunchedEffect(benchmarkOpen, reportOpen, requestedWidget) {
+        if (benchmarkOpen || reportOpen || requestedWidget != null) {
+          ariaState.onPageInteraction()
+        }
+      }
+      LaunchedEffect(remoteEnabled) {
+        if (!remoteEnabled) {
+          if (ariaState.isOpen) ariaState.close()
+          assistant.session.clear()
         }
       }
       val benchmarkDeps = remember(graph) {
@@ -354,13 +360,26 @@ private fun FluidWeatherRoutes(
         onOpenRoutines = { navController.navigate(Routes.Routines) },
         onOpenAiSettings = { navController.navigate(Routes.Ai) },
         onOpenReport = { reportOpen = true },
-        assistant = HomeAssistantBar(
-          enabled = assistantEnabled,
-          active = overlayState.mode != OverlayMode.HIDDEN,
-          working = assistantState.isBusy,
-          onTap = { overlayState.openVoice() },
-          onLongPress = { overlayState.openText() },
-          onBounds = { overlayState.originBounds = it },
+        assistant = HomeAssistantSlot(
+          visible = remoteEnabled,
+          active = remoteEnabled && ariaState.isOpen,
+          pageModifier = if (remoteEnabled) Modifier.fluidAskAriaPage(ariaState) else Modifier,
+          extraBottomPadding = if (remoteEnabled) ariaExtraBottom else 0.dp,
+          onAskFromSummary = if (remoteEnabled) {
+            { if (!ariaState.isOpen) ariaState.onHome() }
+          } else {
+            null
+          },
+          barButton = { backdrop, modifier ->
+            FluidAskAriaHome(
+              state = ariaState,
+              backdrop = backdrop,
+              size = HomeBarHeight,
+              markSize = 26.dp,
+              unavailable = ariaUnavailable,
+              modifier = modifier,
+            )
+          },
         ),
         requestedWidget = requestedWidget,
         requestedWidgetPlaceId = requestedWidgetPlaceId,
@@ -393,9 +412,23 @@ private fun FluidWeatherRoutes(
             onDismiss = { reportOpen = false },
           )
         },
-        overlay = { chrome ->
-          if (assistantEnabled || overlayState.mode != OverlayMode.HIDDEN) {
-            AssistantOverlay(assistant = assistant, overlay = overlayState, backdrop = chrome, navigator = navigator)
+        overlay = { chrome, ariaContext ->
+          if (remoteEnabled) {
+            val (ariaPageTitle, ariaPageProvider) = rememberHomeAriaPageProvider(
+              ctx = ariaContext,
+              benchmarkOpen = benchmarkOpen,
+              reportOpen = reportOpen,
+            )
+            AriaAskOverlay(
+              assistant = assistant,
+              ariaState = ariaState,
+              pageTitle = ariaPageTitle,
+              pageProvider = ariaPageProvider,
+              backdrop = chrome,
+              bottomBarClearance = HomeBarHeight + 18.dp,
+              installHintText = installHintText,
+              onDismissInstallHint = { installHintText = null },
+            )
           }
         },
       )
@@ -571,6 +604,112 @@ private fun FluidWeatherRoutes(
       AboutScreen(deps = deps, onBack = { navController.popBackStack() })
     }
   }
+}
+
+/**
+ * Espone il titolo leggero per `FluidComposerPagePill` e un provider live `() -> AiAssistPage`
+ * che calcola `now = System.currentTimeMillis()`, `dataAgeLabel` e `rainSummary` al momento
+ * effettivo dell'invio, del «Riprova» o dell'apertura di «Cosa vede Aria» (mai congelati).
+ */
+@Composable
+private fun rememberHomeAriaPageProvider(
+  ctx: HomeAriaContext,
+  benchmarkOpen: Boolean,
+  reportOpen: Boolean,
+): Pair<String, () -> AiAssistPage> {
+  val context = LocalContext.current
+  val resources = context.resources
+  val locale = LocalLocale.current.platformLocale
+  val units = rememberUnitFormatter()
+  val activeWidget = ctx.activeWidget
+  val maxC = ctx.maxC
+  val minC = ctx.minC
+  val activeSheetTitle = when {
+    benchmarkOpen -> stringResource(R.string.bench_title)
+    reportOpen -> stringResource(R.string.report_title)
+    activeWidget != null -> stringResource(activeWidget.titleRes)
+    else -> null
+  }
+  val temperatureText = ctx.temperatureC?.let { units.degrees(it) }
+  val conditionText = ctx.kind?.labelRes()?.let { stringResource(it) }
+  val highLowText = if (maxC != null && minC != null) {
+    stringResource(R.string.home_max_min, units.degrees(maxC), units.degrees(minC))
+  } else {
+    null
+  }
+  val nowcastLine = ctx.verdict?.takeIf { ctx.barometerApplies }?.let { verdict ->
+    val level = stringResource(verdict.level.labelRes())
+    val maxProb = verdict.windows.maxOfOrNull { (it.probability * 100.0).toInt() }
+    if (maxProb != null) {
+      "${stringResource(R.string.widget_nowcast)}: $level ($maxProb%)"
+    } else {
+      "${stringResource(R.string.widget_nowcast)}: $level"
+    }
+  }
+  val airLine = ctx.airQuality?.let { aqi ->
+    val band = stringResource(aqi.band.labelRes())
+    "${stringResource(R.string.widget_air)}: AQI ${aqi.europeanAqi} ($band)"
+  }
+  val sunLine = ctx.sunTimesToday?.let { sun ->
+    val parts = listOfNotNull(
+      sun.sunriseMillis?.let { "${stringResource(R.string.sun_rise)} ${TimeFormats.time(it)}" },
+      sun.sunsetMillis?.let { "${stringResource(R.string.sun_set)} ${TimeFormats.time(it)}" },
+    )
+    parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+  }
+  val address = remember(ctx.placeId, activeWidget, benchmarkOpen, reportOpen) {
+    val destination = when {
+      benchmarkOpen -> AppDestination.Screen(AppScreen.BENCHMARK)
+      reportOpen -> AppDestination.Screen(AppScreen.REPORT)
+      activeWidget != null -> AppDestination.Widget(activeWidget, ctx.placeId)
+      else -> AppDestination.Home(ctx.placeId)
+    }
+    AppDeepLink.uri(destination).toString()
+  }
+  val pageTitle = remember(ctx.placeName, temperatureText) {
+    listOfNotNull(ctx.placeName.trim().ifEmpty { "FluidWeather" }, temperatureText?.takeIf { it.isNotBlank() })
+      .joinToString(" · ")
+  }
+  val provider = remember(
+    ctx,
+    units,
+    locale,
+    resources,
+    temperatureText,
+    activeSheetTitle,
+    conditionText,
+    highLowText,
+    nowcastLine,
+    airLine,
+    sunLine,
+    address,
+  ) {
+    {
+      val now = System.currentTimeMillis()
+      val rainSummary = ctx.brief?.let { brief ->
+        WeatherBriefFormatter.document(resources, brief, ctx.placeName, units, locale, now)
+          .facts
+          .firstOrNull { it.id == "rain" }
+          ?.text
+      }
+      AriaPageBuilder.build(
+        AriaPageSnapshot(
+          placeLabel = ctx.placeName,
+          temperatureText = temperatureText,
+          conditionText = conditionText,
+          highLowText = highLowText,
+          rainSummary = rainSummary,
+          nowcastLine = nowcastLine,
+          airQualityLine = airLine,
+          sunLine = sunLine,
+          activeSheetTitle = activeSheetTitle,
+          dataAgeLine = dataAgeLabel(resources, ctx.dataAtMillis, now),
+          pageAddress = address,
+        ),
+      )
+    }
+  }
+  return pageTitle to provider
 }
 
 /**

@@ -1,8 +1,16 @@
 package dev.pampa.fluidweather.core.ai.tools
 
 import dev.antigravity.fluidengine.ai.tools.Schema
+import dev.antigravity.fluidengine.ai.tools.ToolExecution
+import dev.antigravity.fluidengine.ai.tools.ToolFreshness
+import dev.antigravity.fluidengine.ai.tools.ToolOutcome
+import dev.antigravity.fluidengine.ai.tools.ToolOutput
+import dev.antigravity.fluidengine.ai.tools.ToolResultDetails
 import dev.antigravity.fluidengine.ai.tools.ToolText
-import dev.pampa.fluidweather.core.ai.data.PlaceResolver
+import dev.pampa.fluidweather.core.ai.data.ResolvedPlace
+import dev.pampa.fluidweather.core.ai.data.WeatherPlaceResolver
+import dev.pampa.fluidweather.core.ai.grounding.SharedWeatherFactsOutcome
+import dev.pampa.fluidweather.core.ai.grounding.sharedWeatherFactsOutcome
 import dev.antigravity.fluidengine.ai.tools.Args.int
 import dev.antigravity.fluidengine.ai.tools.Args.list
 import dev.antigravity.fluidengine.ai.tools.Args.str
@@ -27,7 +35,7 @@ internal object ToolPhrases {
   const val NO_DATA = "nessun dato: i servizi meteo non hanno ancora risposto per questo posto"
 
   fun header(ctx: ToolContext, place: dev.pampa.fluidweather.core.ai.data.ResolvedPlace, snapshot: WeatherSnapshot): String {
-    val ageMin = ((System.currentTimeMillis() - snapshot.fetchedAtMillis) / 60_000.0).roundToInt()
+    val ageMin = ((ctx.nowMillis - snapshot.fetchedAtMillis) / 60_000.0).roundToInt().coerceAtLeast(0)
     val providers = snapshot.fetches.filter { it.ok }.joinToString { it.providerId }
     return if (ctx.locale.language == "it") "Luogo: ${place.label}; dati di $ageMin min fa; fonti: $providers. Campioni del MODELLO, non misure; risoluzione sorgente sconosciuta, campioni mancanti sconosciuti; fuso ${ctx.zone.id}."
     else "Place: ${place.label}; data $ageMin min old; sources: $providers. MODEL samples, not measurements; unknown source resolution, missing samples unknown; zone ${ctx.zone.id}."
@@ -37,37 +45,56 @@ internal object ToolPhrases {
 internal fun FusedHour.value(variable: String): Double? = values[variable]?.value
 
 internal fun ToolContext.kindLabel(kind: dev.pampa.fluidweather.core.model.WeatherKind?): String =
-  kind?.labelRes()?.let { string(it) } ?: "—"
+  kind?.labelRes()?.let { res ->
+    kotlin.runCatching { string(res) }.getOrElse { kind.name.lowercase().replace('_', ' ') }
+  } ?: "—"
 
 internal fun ToolContext.timeLabel(millis: Long): String = TimeFormats.time(millis, zone, locale)
 internal fun ToolContext.dayTimeLabel(millis: Long): String = TimeFormats.dayTime(millis, zone, locale)
 
 /** Le condizioni di adesso, tutte insieme: l'equivalente della testata piu' il widget dei dettagli. */
-class NowTool(private val resolver: PlaceResolver) : WeatherTool() {
+class NowTool internal constructor(
+  private val resolver: WeatherPlaceResolver,
+  private val sharedFacts: suspend (ResolvedPlace, ToolContext) -> SharedWeatherFactsOutcome,
+) : WeatherTool() {
+  constructor(resolver: WeatherPlaceResolver) : this(
+    resolver = resolver,
+    sharedFacts = { place, ctx -> sharedWeatherFactsOutcome(place, resolver, ctx) },
+  )
+
   override val name = "adesso"
   override val group = ToolGroup.HOURLY
   override val description = "Le condizioni di adesso: temperatura, percepita, umidita', vento, pressione, nuvole, UV, visibilita', pioggia prevista in quest'ora."
   override val parameters = Schema.obj(mapOf("luogo" to Schema.place))
 
-  override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
-    val snapshot = resolver.snapshot(place) ?: return ToolPhrases.NO_DATA
+  override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
+    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
+    val snapshot = resolver.snapshot(place) ?: return ToolOutput(ToolPhrases.NO_DATA)
     val ctx = ctx.atPlace(place, snapshot)
-    val shared = dev.pampa.fluidweather.core.ai.grounding.sharedWeatherFacts(place, resolver, ctx)
+    val shared = sharedFacts(place, ctx)
+    if (shared.invalidated) {
+      return ToolOutput(
+        text = shared.text,
+        result = ToolResultDetails(outcome = ToolOutcome.UNCERTAIN),
+      )
+    }
     val hour = snapshot.fused.nearestHour(ctx.nowMillis)?.first
-      ?.takeIf { abs(it.timestampMillis - ctx.nowMillis) <= 90 * 60_000L } ?: return ToolPhrases.NO_DATA
+      ?.takeIf { abs(it.timestampMillis - ctx.nowMillis) <= 90 * 60_000L } ?: return ToolOutput(ToolPhrases.NO_DATA)
     val u = ctx.units
     val t = hour.value(FusionVariables.TEMPERATURE)
     val rh = hour.value(FusionVariables.HUMIDITY)
     val wind = hour.value(FusionVariables.WIND_SPEED)
     val dew = hour.value(FusionVariables.DEW_POINT)
-    return ToolText.build {
+    val feelsLike = if (t != null && rh != null && wind != null) ApparentTemperature.celsius(t, rh, wind) else null
+    val rainProb = hour.value(FusionVariables.PRECIP_PROBABILITY)
+    val conditionText = ctx.kindLabel(hour.kind)
+    val text = ToolText.build {
       line(ToolPhrases.header(ctx, place, snapshot))
-      line(shared)
+      if (shared.text.isNotBlank()) line(shared.text)
       line("ora di riferimento del modello (non misura attuale)", ctx.timeLabel(hour.timestampMillis))
-      line("condizione", ctx.kindLabel(hour.kind))
+      line("condizione", conditionText)
       line("temperatura", t?.let { u.temperature(it) })
-      if (t != null && rh != null && wind != null) line("percepita", u.temperature(ApparentTemperature.celsius(t, rh, wind)))
+      if (feelsLike != null) line("percepita", u.temperature(feelsLike))
       line("umidita'", rh?.let { "${it.roundToInt()}%" })
       line("punto di rugiada", dew?.let { "${u.temperature(it)} (${ctx.string(dewPointLabelRes(it))})" })
       val direction = hour.windDirectionDeg
@@ -83,16 +110,39 @@ class NowTool(private val resolver: PlaceResolver) : WeatherTool() {
       line("nuvole", hour.value(FusionVariables.CLOUD_COVER)?.let { "${it.roundToInt()}%" })
       line("indice UV", hour.value(FusionVariables.UV_INDEX)?.let { "${it.roundToInt()} (${ctx.string(uvLabelRes(it))})" })
       line("visibilita'", hour.value(FusionVariables.VISIBILITY)?.let { "${u.visibilityMeters(it)} (${ctx.string(visibilityLabelRes(it))})" })
-      line("probabilita' di pioggia in quest'ora", hour.value(FusionVariables.PRECIP_PROBABILITY)?.let { "${it.roundToInt()}%" })
+      line("probabilita' di pioggia in quest'ora", rainProb?.let { "${it.roundToInt()}%" })
       line("pioggia prevista in quest'ora", hour.value(FusionVariables.PRECIPITATION)?.let { u.precipitation(it) })
       val weights = snapshot.fused.providerWeights.entries.sortedByDescending { it.value }.take(3)
       if (weights.isNotEmpty()) line("servizi con piu' peso", weights.joinToString(", ") { "${it.key} ${(it.value * 100).roundToInt()}%" })
     }
+    val freshness = snapshotFreshness(snapshot, ctx.nowMillis)
+    val card = if (freshness.stale == true) {
+      null
+    } else {
+      WeatherToolCards.weatherNow(
+        place = place.label,
+        condition = conditionText,
+        kind = hour.kind,
+        temperatureC = t,
+        observedAtMillis = hour.timestampMillis,
+        zone = ctx.zone,
+        feelsLikeC = feelsLike,
+        rainProbabilityPercent = rainProb,
+      )
+    }
+    return ToolOutput(
+      text = text,
+      result = ToolResultDetails(
+        outcome = ToolOutcome.COMPLETED,
+        freshness = freshness,
+        card = card,
+      ),
+    )
   }
 }
 
 /** Ora per ora: le variabili chieste, sulle prossime ore, con passo che cresce se la finestra e' lunga. */
-class HourlyForecastTool(private val resolver: PlaceResolver) : WeatherTool() {
+class HourlyForecastTool(private val resolver: WeatherPlaceResolver) : WeatherTool() {
   override val name = "previsione_oraria"
   override val group = ToolGroup.HOURLY
   override val description = "Previsione ora per ora da 'da_ore' a 'a_ore' ore da adesso (max 48): condizione, temperatura, pioggia, vento; altre variabili su richiesta."
@@ -105,9 +155,9 @@ class HourlyForecastTool(private val resolver: PlaceResolver) : WeatherTool() {
     ),
   )
 
-  override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
-    val snapshot = resolver.snapshot(place) ?: return ToolPhrases.NO_DATA
+  override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
+    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
+    val snapshot = resolver.snapshot(place) ?: return ToolOutput(ToolPhrases.NO_DATA)
     val ctx = ctx.atPlace(place, snapshot)
     val from = (args.int("da_ore") ?: 0).coerceIn(0, 240)
     val to = (args.int("a_ore") ?: (from + 12)).coerceIn(from + 1, 240)
@@ -115,17 +165,18 @@ class HourlyForecastTool(private val resolver: PlaceResolver) : WeatherTool() {
     val start = ctx.nowMillis + from * 3_600_000L
     val end = ctx.nowMillis + to * 3_600_000L
     val hours = snapshot.fused.hours.filter { it.timestampMillis in (start - 30 * 60_000L)..end }.sortedBy { it.timestampMillis }
-    if (hours.isEmpty()) return "nessuna ora fusa nell'intervallo (orizzonte dei servizi: ${(snapshot.fused.hours.maxOfOrNull { it.timestampMillis }?.let { (it - ctx.nowMillis) / 3_600_000 } ?: 0)} h)"
+    if (hours.isEmpty()) return ToolOutput("nessuna ora fusa nell'intervallo (orizzonte dei servizi: ${(snapshot.fused.hours.maxOfOrNull { it.timestampMillis }?.let { (it - ctx.nowMillis) / 3_600_000 } ?: 0)} h)")
     val step = when {
       hours.size <= 24 -> 1
       hours.size <= 48 -> 2
       else -> 3
     }
+    val sampled = hours.filterIndexed { index, _ -> index % step == 0 }
     val u = ctx.units
-    return ToolText.build {
+    val text = ToolText.build {
       line(ToolPhrases.header(ctx, place, snapshot))
       if (step > 1) line("(una riga ogni $step ore)")
-      hours.filterIndexed { index, _ -> index % step == 0 }.forEach { hour ->
+      sampled.forEach { hour ->
         val parts = mutableListOf<String>()
         parts += ctx.dayTimeLabel(hour.timestampMillis)
         parts += ctx.kindLabel(hour.kind)
@@ -142,6 +193,16 @@ class HourlyForecastTool(private val resolver: PlaceResolver) : WeatherTool() {
         line(parts.joinToString(" · "))
       }
     }
+    val freshness = snapshotFreshness(snapshot, ctx.nowMillis)
+    val card = if (freshness.stale == true) null else WeatherToolCards.weatherHours(place.label, sampled, ctx.zone)
+    return ToolOutput(
+      text = text,
+      result = ToolResultDetails(
+        outcome = ToolOutcome.COMPLETED,
+        freshness = freshness,
+        card = card,
+      ),
+    )
   }
 
   private fun labelOf(variable: String): String = VARIABLES.entries.first { it.value == variable }.key

@@ -4,25 +4,32 @@ import android.content.res.Resources
 import dev.antigravity.fluidengine.ai.tools.AiTool
 import dev.antigravity.fluidengine.ai.tools.AiToolGroup
 import dev.antigravity.fluidengine.ai.tools.Schema
+import dev.antigravity.fluidengine.ai.tools.ToolCard
+import dev.antigravity.fluidengine.ai.tools.ToolError
+import dev.antigravity.fluidengine.ai.tools.ToolExecution
+import dev.antigravity.fluidengine.ai.tools.ToolFreshness
+import dev.antigravity.fluidengine.ai.tools.ToolOperationRef
+import dev.antigravity.fluidengine.ai.tools.ToolOutcome
 import dev.antigravity.fluidengine.ai.tools.ToolOutput
 import dev.antigravity.fluidengine.ai.tools.ToolRegistry
+import dev.antigravity.fluidengine.ai.tools.ToolResultDetails
 import dev.pampa.fluidweather.core.ai.data.AiDataSources
 import dev.pampa.fluidweather.core.ai.data.ResolvedPlace
+import dev.pampa.fluidweather.core.model.DataAge
+import dev.pampa.fluidweather.core.model.DataFreshness
+import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.strings.UnitFormatter
 import java.time.ZoneId
 import java.util.Locale
 import kotlinx.serialization.json.JsonObject
 
 /**
- * I gruppi del catalogo a due stadi: lo stadio 1 sceglie i gruppi, lo stadio 2 riceve i tool di
- * quei gruppi. Gli id sono le parole che il modello legge nello schema, quindi in italiano come
- * il resto dei tool; il testo di stato ("Leggo il nowcast") lo aggiunge la UI dalla chiave.
+ * I gruppi del catalogo esposto ad Aria tramite `WeatherToolHostProvider`.
  */
 enum class ToolGroup(
   override val id: String,
   override val statusKey: String,
   override val hint: String,
-  /** Vero per il gruppo che scrive: un suo tool puo' restare sospeso sul si' dell'utente (60 s per conferma). */
   override val awaitsConfirmation: Boolean = false,
 ) : AiToolGroup {
   PLACES("luogo", "places", "cercare o elencare localita', salvate o nuove"),
@@ -58,54 +65,116 @@ class ToolContext(
   val selected: ResolvedPlace?,
   val actionsEnabled: Boolean,
   val actions: ActionSink,
+  /** Orologio del turno: in produzione `System::currentTimeMillis`, nei test JVM deterministico. */
+  val clock: () -> Long = { nowMillis },
 ) {
-  /** Pigri, cosi' un test dell'orchestratore costruisce un contesto senza Android sotto. */
+  /** Pigri, cosi' un test JVM costruisce un contesto senza Android sotto. */
   val sources: AiDataSources by lazy { sourcesProvider() }
   val units: UnitFormatter by lazy { unitsProvider() }
   val resources: Resources by lazy { resourcesProvider() }
 
   fun string(res: Int): String = resources.getString(res)
   fun string(res: Int, vararg args: Any): String = resources.getString(res, *args)
+  val isItalian: Boolean get() = locale.language.equals("it", ignoreCase = true)
 }
 
 /**
- * Un tool del meteo, nel vocabolario di `engine-ai`. I tool di FluidWeather rispondono con testo
- * (righe `chiave: valore`, "errore: ..." quando qualcosa manca) e nessuno porta allegati: scrivono
- * [answer], e il passaggio a [ToolOutput] lo fa questa classe, in un posto solo.
+ * Un tool del meteo, nel vocabolario di `engine-ai` (protocollo v2).
  *
- * Qui stanno anche i metadati che servono a chi chiama i tool da fuori (PampAI/Aria, dal bridge):
- * il gruppo APP e' fatto di azioni, e quelle che scrivono qualcosa chiedono conferma prima.
+ * I tool semplici implementano [answer]; i tool che producono schede [ToolCard] validate o esiti
+ * tipizzati di scrittura (`ToolOutcome`, `ToolOperationRef`, `ToolFreshness`) sovrascrivono
+ * [execute].
  */
 abstract class WeatherTool : AiTool<ToolContext> {
   abstract override val group: ToolGroup
 
-  /** Il risultato e' testo compatto per il modello: righe `chiave: valore`, mai JSON verboso. */
-  abstract suspend fun answer(args: JsonObject, ctx: ToolContext): String
+  /** Testo compatto per il modello: righe `chiave: valore`, mai JSON verboso. */
+  open suspend fun answer(args: JsonObject, ctx: ToolContext): String = ""
 
-  final override suspend fun run(args: JsonObject, ctx: ToolContext): ToolOutput {
-    val result = answer(args, ctx)
-    val grounding = kotlinx.coroutines.currentCoroutineContext()[dev.pampa.fluidweather.core.ai.grounding.ChatGrounding]
-      ?: return ToolOutput(result)
-    val qualified = if (name in setOf("meteo_riepilogo", "finestra_asciutta", "spiega_meteo")) result else when (group) {
-      ToolGroup.HOURLY, ToolGroup.DAILY, ToolGroup.PLACES -> if (ctx.locale.language == "it")
-        "Previsione MODELLO sui soli campioni disponibili, non misura o orario di inizio/fine. Lacune e valori mancanti restano sconosciuti.\n$result"
-        else "MODEL forecast for available samples only, not a measurement or onset/end time. Gaps and missing values remain unknown.\n$result"
-      ToolGroup.NOWCAST -> if (ctx.locale.language == "it")
-        "Diagnostica del sensore e del modello barometrico del telefono; non stabilisce pioggia attuale o ETA.\n$result"
-        else "Phone sensor and barometer model diagnostics; does not establish current rain or ETA.\n$result"
-      else -> result
+  /** Punto di estensione v2: restituisce testo + eventuali `ToolResultDetails` e `ToolCard`. */
+  protected open suspend fun execute(
+    args: JsonObject,
+    ctx: ToolContext,
+    execution: ToolExecution?,
+  ): ToolOutput {
+    val text = answer(args, ctx)
+    return if (text.startsWith("errore")) {
+      ToolOutput.error(text.removePrefix("errore:").trim())
+    } else {
+      ToolOutput(text)
     }
-    return ToolOutput(grounding.returned(qualified, System.currentTimeMillis(),
-      name in WRITES || name in setOf("seleziona_localita", "apri", "unita_imposta")))
   }
+
+  final override suspend fun run(args: JsonObject, ctx: ToolContext): ToolOutput =
+    execute(args, ctx, execution = null)
+
+  final override suspend fun run(args: JsonObject, ctx: ToolContext, execution: ToolExecution): ToolOutput =
+    execute(args, ctx, execution = execution)
 
   override val isAction: Boolean get() = group == ToolGroup.APP
   override val needsConfirmation: Boolean get() = name in WRITES
 
-  companion object {
-    /** I tool che scrivono qualcosa: dentro l'app chiedono conferma da se', da fuori la chiede il chiamante. */
-    val WRITES = setOf("avvia_raffica", "registra_osservazione", "salva_luogo", "localita_rimuovi", "osservazione_elimina", "calibrazione_stato")
+  protected fun actionOutput(
+    outcome: ActionOutcome,
+    doneText: String,
+    execution: ToolExecution?,
+    card: ToolCard? = null,
+    actionsOffText: String = DEFAULT_ACTIONS_OFF,
+  ): ToolOutput = when (outcome) {
+    ActionOutcome.DONE -> ToolOutput(
+      text = doneText,
+      result = ToolResultDetails(
+        outcome = ToolOutcome.COMPLETED,
+        operation = execution?.let { ToolOperationRef(it.operationId, "fluidweather") },
+        card = card?.validated(),
+      ),
+    )
+    ActionOutcome.REJECTED -> ToolOutput(
+      text = "l'utente ha annullato",
+      result = ToolResultDetails(
+        outcome = ToolOutcome.ERROR,
+        operation = execution?.let { ToolOperationRef(it.operationId, "fluidweather") },
+        error = ToolError("rejected", "l'utente ha annullato", retryable = false),
+      ),
+    )
+    ActionOutcome.TIMEOUT -> ToolOutput(
+      text = "nessuna conferma dall'utente: non fatto",
+      result = ToolResultDetails(
+        outcome = ToolOutcome.ERROR,
+        operation = execution?.let { ToolOperationRef(it.operationId, "fluidweather") },
+        error = ToolError("timeout", "nessuna conferma dall'utente", retryable = false),
+      ),
+    )
+    ActionOutcome.UNAVAILABLE -> ToolOutput(
+      text = actionsOffText,
+      result = ToolResultDetails(
+        outcome = ToolOutcome.ERROR,
+        operation = execution?.let { ToolOperationRef(it.operationId, "fluidweather") },
+        error = ToolError("unavailable", actionsOffText, retryable = false),
+      ),
+    )
   }
+
+  companion object {
+    internal const val DEFAULT_ACTIONS_OFF =
+      "azione non disponibile al momento: l'utente puo' completarla direttamente in FluidWeather"
+
+    /** I tool che scrivono qualcosa: sul ponte richiedono conferma esplicita con `describe()`. */
+    val WRITES = setOf(
+      "avvia_raffica",
+      "registra_osservazione",
+      "salva_luogo",
+      "localita_rimuovi",
+      "osservazione_elimina",
+      "calibrazione_stato",
+    )
+  }
+}
+
+/** Freschezza onesta dello snapshot: marca `stale = true` quando supera `DataAge.STALE_AFTER_MILLIS`. */
+internal fun snapshotFreshness(snapshot: WeatherSnapshot, nowMillis: Long): ToolFreshness {
+  val stale = DataAge.of(snapshot.fetchedAtMillis, nowMillis) != DataFreshness.FRESH
+  return ToolFreshness(observedAtMillis = snapshot.fetchedAtMillis, stale = stale)
 }
 
 /** Il parametro che quasi ogni tool ha: dove. */
@@ -117,9 +186,22 @@ fun weatherRegistry(tools: List<WeatherTool>): ToolRegistry<ToolContext> =
   ToolRegistry(tools, groups = ToolGroup.entries, actionGroup = ToolGroup.APP)
 
 /** Preserve request capabilities while formatting a consulted place's actual zone. */
-internal fun ToolContext.atPlace(place: ResolvedPlace, snapshot: dev.pampa.fluidweather.core.weather.WeatherSnapshot): ToolContext {
-  val resolved = dev.pampa.fluidweather.core.model.WeatherZones.resolve(place.zoneId,
-    dev.pampa.fluidweather.core.ai.grounding.consultedSnapshotZone(place, snapshot), ZoneId.systemDefault())
-  return ToolContext({ sources }, { units }, { resources }, locale, resolved.zoneId,
-    System.currentTimeMillis(), selected, actionsEnabled, actions)
+internal fun ToolContext.atPlace(place: ResolvedPlace, snapshot: WeatherSnapshot): ToolContext {
+  val resolved = dev.pampa.fluidweather.core.model.WeatherZones.resolve(
+    place.zoneId,
+    dev.pampa.fluidweather.core.ai.grounding.consultedSnapshotZone(place, snapshot),
+    ZoneId.systemDefault(),
+  )
+  return ToolContext(
+    sourcesProvider = { sources },
+    unitsProvider = { units },
+    resourcesProvider = { resources },
+    locale = locale,
+    zone = resolved.zoneId,
+    nowMillis = clock(),
+    selected = selected,
+    actionsEnabled = actionsEnabled,
+    actions = actions,
+    clock = clock,
+  )
 }

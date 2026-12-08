@@ -984,8 +984,8 @@
   <string name="trigger_pass">passata</string>
   <string name="trigger_summary">riepilogo</string>
   <string name="trigger_surveillance">sorveglianza</string>
-  <string name="tut_ai_button_text">Tocca per parlare, tieni premuto per scrivere.</string>
-  <string name="tut_ai_button_title">L\'assistente</string>
+  <string name="tut_ai_button_text">Tocca per chiedere ad Aria del meteo.</string>
+  <string name="tut_ai_button_title">Chiedi ad Aria</string>
   <string name="tut_benchmark_text">Il barometro gareggia coi provider, sulle stesse verifiche.</string>
   <string name="tut_benchmark_title">La classifica</string>
   <string name="tut_burst_text">Due minuti di misure fitte: il sensore da vicino.</string>
@@ -1109,7 +1109,7 @@
   <string name="window_phrase_3_6">fra tre e sei ore</string>
   <string name="window_phrase_other">nelle prossime ore</string>
   <string name="your_barometer">Il tuo barometro</string>
-  <string name="a11y_assistant_button">Assistente: tocca per parlare, tieni premuto per scrivere</string>
+  <string name="a11y_assistant_button">Chiedi ad Aria</string>
   <string name="a11y_assistant_card">Risposta dell\'assistente</string>
   <string name="ai_action_burst">Avviare la raffica del barometro (5 minuti)?</string>
   <string name="ai_action_observation">Registrare l\'osservazione \"%1$s\"?</string>
@@ -1126,7 +1126,7 @@
   <string name="ai_ask_placeholder">Chiedi a FluidWeather…</string>
   <string name="ai_cancel">Annulla</string>
   <string name="ai_confirm">Conferma</string>
-  <string name="ai_diagnostics_link">Ultime richieste, token, quote</string>
+  <string name="ai_diagnostics_link">Stato PampAI, strumenti esposti, ultime richieste</string>
   <string name="ai_enabled">Assistente attivo</string>
   <string name="ai_enabled_desc">Un tasto fra la pillola della località e il menu: tocca per parlare, tieni premuto per scrivere</string>
   <string name="ai_error_blocked">Il servizio ha rifiutato la richiesta</string>
@@ -1204,7 +1204,7 @@
   <string name="ai_prefs_section">Preferenze</string>
   <string name="ai_privacy_note">Le domande e i dati meteo necessari a rispondere vanno a Groq, Google o OpenRouter con la tua chiave. La località viaggia come nome e coordinate arrotondate. Nulla viene salvato oltre a queste impostazioni.</string>
   <string name="ai_send">Invia</string>
-  <string name="ai_settings_desc">Chiavi Groq, Gemini, OpenRouter, modelli, voce, azioni</string>
+  <string name="ai_settings_desc">Chiedi ad Aria tramite PampAI, pagina condivisa e strumenti meteo</string>
   <string name="ai_speak">Leggi le risposte ad alta voce</string>
   <string name="ai_speak_desc">Solo in modalità vocale, con la voce di sistema</string>
   <string name="ai_status_air">Misuro l\'aria…</string>
@@ -1243,7 +1243,7 @@
   <string name="ai_thinking_high">Alto</string>
   <string name="ai_thinking_low">Basso</string>
   <string name="ai_thinking_medium">Medio</string>
-  <string name="ai_title">Assistente IA</string>
+  <string name="ai_title">Aria e PampAI</string>
   <string name="ai_tutorial_gemini_1">Apri aistudio.google.com/apikey col tuo account Google.</string>
   <string name="ai_tutorial_gemini_2">Accetta le condizioni: progetto e chiave vengono creati per te.</string>
   <string name="ai_tutorial_gemini_3">Premi \"Create API key\" se serve e copia la chiave.</string>
@@ -1258,7 +1258,7 @@
   <string name="ai_tutorial_openrouter_4">Incollala qui e premi Verifica.</string>
   <string name="ai_tutorial_title">Come ottenere una chiave gratuita</string>
   <string name="ai_use_voice">Parla</string>
-  <string name="data_ai_note">Assistente IA: le domande e i dati meteo necessari vanno a Groq, Google o OpenRouter con la tua chiave; sul telefono restano solo le impostazioni.</string>
+  <string name="data_ai_note">Aria: le domande e, se attiva, l\'anteprima della schermata passano a PampAI su questo telefono e da lì al fornitore IA configurato in PampAI. Tramite gli strumenti dell\'app Aria può leggere località salvate, coordinate, previsioni, barometro e osservazioni (chiedendo conferma prima di salvare, rimuovere o registrare dati). FluidWeather non salva chiavi API né cronologie di chat IA.</string>
   <string name="diag_ai_cost">costo %1$s</string>
   <string name="diag_ai_groups">gruppi: %1$s</string>
   <string name="diag_ai_none">Nessuna richiesta in questa sessione</string>
@@ -1269,7 +1269,7 @@
   <string name="diag_ai_quota_tokens">%1$d token residui</string>
   <string name="diag_ai_request_meta">%1$s · %2$d passi · %3$d ms</string>
   <string name="diag_ai_requests">Ultime richieste</string>
-  <string name="diag_ai_section">Assistente IA</string>
+  <string name="diag_ai_section">Aria e PampAI</string>
   <string name="diag_ai_state">Stato</string>
   <string name="diag_ai_switched">poi %1$s</string>
   <string name="diag_ai_tokens">token %1$d in / %2$d out</string>
@@ -1281,10 +1281,10 @@
   <string name="onb_ai_no">No, magari dopo</string>
   <string name="onb_ai_no_desc">Potrai attivarlo dalle Impostazioni quando vuoi</string>
   <string name="onb_ai_not_ready">Senza una chiave verificata l\'assistente resta spento</string>
-  <string name="onb_ai_text">Chiedi della pioggia, del barometro, del radar o dei provider, a voce o scrivendo. Funziona con una tua chiave gratuita (Groq, Gemini o OpenRouter); domande e dati necessari vanno a quel servizio. Spento di default.</string>
-  <string name="onb_ai_title">Un assistente, se lo vuoi</string>
+  <string name="onb_ai_text">Aria è l\'assistente delle app Pampa e vive in PampAI. Può leggere previsioni fuse, radar e barometro senza incollare alcuna chiave API qui.</string>
+  <string name="onb_ai_title">Chiedi ad Aria, tramite PampAI</string>
   <string name="onb_ai_yes">Sì, lo configuro</string>
   <string name="onb_ai_yes_desc">Basta una chiave gratuita</string>
-  <string name="onb_step_ai">Assistente</string>
+  <string name="onb_step_ai">Aria</string>
   <string name="onb_page_label">Pagina %1$d di %2$d</string>
 </resources>

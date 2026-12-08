@@ -1,129 +1,306 @@
 package dev.pampa.fluidweather.feature.assistant
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import dev.antigravity.fluidengine.ai.keys.AiSettings
-import dev.antigravity.fluidengine.ai.keys.VerifyResult
-import dev.antigravity.fluidengine.aiui.settings.FluidAiLock
-import dev.antigravity.fluidengine.aiui.settings.FluidAiSettingsActions
-import dev.antigravity.fluidengine.aiui.settings.FluidAiSettingsOptions
-import dev.antigravity.fluidengine.aiui.settings.FluidAiSettingsSlots
-import dev.antigravity.fluidengine.aiui.settings.FluidAiSettingsState
-import dev.antigravity.fluidengine.aiui.settings.fluidAiSettingsSection
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistConsentState
+import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistEntry
+import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistError
+import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistTexts
+import dev.antigravity.fluidengine.aiui.aria.FluidAriaMark
+import dev.antigravity.fluidengine.aiui.aria.FluidAriaState
+import dev.antigravity.fluidengine.ui.fluid.FluidButton
+import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassSheet
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
+import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
+import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
+import dev.antigravity.fluidengine.ui.fluid.FluidSheetDetent
+import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
+import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
+import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.tutorial.fluidTutorialAnchor
 import dev.pampa.fluidweather.core.ai.AiAssistant
+import dev.pampa.fluidweather.core.ai.AriaPreferences
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
 import dev.pampa.fluidweather.strings.R
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/** Cosa serve alla pagina: l'assistente, e dove si va per la diagnostica. */
+/** Cosa serve alla pagina Impostazioni → Aria e PampAI. */
 class AiSettingsDependencies(
   val assistant: AiAssistant,
   val onOpenDiagnostics: () -> Unit,
 )
 
 /**
- * Impostazioni -> Assistente IA: la sezione di `engine-ai-ui` (interruttore, chiavi con tutorial e
- * verifica, ordine dei servizi con trascinamento, modelli nel vetro, preferenze, microfono, privacy)
- * e, in coda, il link alla diagnostica. Qui resta il dominio dell'app: il blocco a distanza del
- * manifest (`locked`), il suggerimento al primo uso, le parole nelle due lingue.
+ * Impostazioni → Aria e PampAI (D-01 PampAI-first, F9.11):
+ * - stato del collegamento con PampAI (`AiAssistEntry.of(status)`) e azione contestuale;
+ * - permessi di accesso/pagina e preferenza di inclusione della pagina;
+ * - riepilogo degli strumenti federati esposti ad Aria;
+ * - zero campi per chiavi API, zero selezione modelli locale, zero permesso microfono.
  */
 @Composable
 fun AiSettingsScreen(deps: AiSettingsDependencies, onBack: () -> Unit) {
   val assistant = deps.assistant
+  val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  val settings by assistant.settings.settings.collectAsState(initial = AiSettings())
-  val keyStates by assistant.keys.states.collectAsState(initial = emptyMap())
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  val language = fluidLanguage()
+
+  val status by assistant.session.status.collectAsState()
   val remoteOn by assistant.remoteEnabled.collectAsState(initial = true)
-  val catalogues by assistant.catalogs.catalogues.collectAsState()
-  val keyInfo by assistant.verifier.keyInfo.collectAsState()
-  val strings = rememberAiSettingsStrings()
-  val suspendedReason = stringResource(R.string.ai_suspended_remote)
-  val verified = keyStates.filterValues { it.verified }.keys
+  val prefs by assistant.preferences.preferences.collectAsState(initial = AriaPreferences())
+  var installHint by remember { mutableStateOf<String?>(null) }
 
-  // I cataloghi si leggono dal disco all'apertura e si rinfrescano se vecchi di un giorno.
-  LaunchedEffect(verified) {
-    verified.forEach { provider -> scope.launch { assistant.verifier.refreshIfStale(provider) } }
+  LaunchedEffect(assistant, lifecycle) {
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      assistant.session.refreshStatus()
+    }
   }
 
-  val state = FluidAiSettingsState(
-    settings = settings,
-    keys = keyStates,
-    catalogues = catalogues,
-    keyInfo = keyInfo,
-    locked = if (remoteOn) null else FluidAiLock(suspendedReason),
-  )
-  val actions = remember(assistant) {
-    FluidAiSettingsActions(
-      saveAndVerify = { provider, key ->
-        try {
-          if (key != null) assistant.keys.set(provider, key)
-          assistant.verifier.verify(provider)
-        } catch (e: CancellationException) {
-          throw e
-        } catch (e: Throwable) {
-          // Qui si tocca il Keystore, il disco e la rete: la traccia va al quaderno della Diagnostica.
-          assistant.reportError(e, "verifica chiave ${provider.id}")
-          throw e
+  val consentLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.StartActivityForResult(),
+  ) {
+    scope.launch { assistant.session.refreshStatus() }
+  }
+
+  val entry = remember(status, language) { AiAssistEntry.of(status, language.tag) }
+  val notAuthorized = status?.error?.code == AiAssistError.NotAuthorized
+  val hostFound = status?.hostPackage != null && !notAuthorized
+
+  fun runEntryAction(action: String) {
+    when (action) {
+      AiAssistEntry.ActionInstall, AiAssistEntry.ActionUpdate -> {
+        val intent = assistant.assistClient.installIntent()
+        if (intent != null) {
+          runCatching { context.startActivity(intent) }
+            .onFailure { installHint = AiAssistTexts.installHint(language.tag) }
+        } else {
+          installHint = AiAssistTexts.installHint(language.tag)
         }
-      },
-      removeKey = { provider -> scope.launch { assistant.keys.set(provider, null) } },
-      setEnabled = { scope.launch { assistant.settings.setEnabled(it) } },
-      setChatOrder = { scope.launch { assistant.settings.setChatOrder(it) } },
-      setSttOrder = { scope.launch { assistant.settings.setSttOrder(it) } },
-      setModel = { provider, tier, id -> scope.launch { assistant.settings.setModel(provider, tier, id) } },
-      setSttModel = { provider, id -> scope.launch { assistant.settings.setSttModel(provider, id) } },
-      setOpenRouterFallbacks = { scope.launch { assistant.settings.setOpenRouterFallbacks(it) } },
-      setOpenRouterDataPolicy = { scope.launch { assistant.settings.setOpenRouterDataPolicy(it) } },
-      refreshCatalogue = { provider -> scope.launch { assistant.verifier.refreshIfStale(provider, force = true) } },
-      setThinking = { scope.launch { assistant.settings.setThinking(it) } },
-      setSpeakReplies = { scope.launch { assistant.settings.setSpeakReplies(it) } },
-      setActionsEnabled = { scope.launch { assistant.settings.setActionsEnabled(it) } },
-    )
+      }
+      AiAssistEntry.ActionOpen -> {
+        assistant.assistClient.openIntent()?.let { runCatching { context.startActivity(it) } }
+      }
+    }
   }
-  val diagnosticsTitle = stringResource(R.string.diag_title)
-  val diagnosticsLink = stringResource(R.string.ai_diagnostics_link)
 
-  FluidScreen(title = stringResource(R.string.ai_title), onBack = onBack) {
-    fluidAiSettingsSection(
-      state = state,
-      actions = actions,
-      strings = strings,
-      // Un solo modello per servizio (niente router e niente profondo): e' quello che l'app ha sempre avuto.
-      options = FluidAiSettingsOptions(tiers = false, recentRequests = false),
-      slots = FluidAiSettingsSlots(
-        beforeKeys = {
-          item(key = "ai-tutorial") {
-            // Il suggerimento al primo uso si aggancia a una riga sottile in cima: la sezione
-            // dell'engine disegna da se' il gruppo dell'interruttore, e non porta un'ancora.
-            TutorialSlot(screen = TutorialScreen.AI)
-            Spacer(Modifier.fluidTutorialAnchor("ai_state_group").fillMaxWidth().height(1.dp))
-          }
-        },
-        footer = {
-          item(key = "ai-diagnostics") {
-            FluidListGroup {
-              FluidListRow(title = diagnosticsTitle, subtitle = diagnosticsLink, onClick = deps.onOpenDiagnostics)
+  FluidScreen(title = stringResource(R.string.aria_settings_title), onBack = onBack) {
+    item(key = "aria-tutorial") {
+      TutorialSlot(screen = TutorialScreen.AI)
+      Spacer(Modifier.fluidTutorialAnchor("ai_state_group").fillMaxWidth().height(1.dp))
+    }
+
+    item(key = "aria-status-header") {
+      FluidSectionHeader(title = stringResource(R.string.aria_status_section))
+    }
+
+    item(key = "aria-status-card") {
+      FluidListGroup {
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+          ) {
+            FluidAriaMark(
+              state = when {
+                !remoteOn -> FluidAriaState.Idle
+                status == null -> FluidAriaState.Thinking
+                entry.enabled -> FluidAriaState.Idle
+                else -> FluidAriaState.Error
+              },
+              size = 30.dp,
+              animated = remoteOn && entry.enabled,
+            )
+            Column(Modifier.weight(1f)) {
+              Text(
+                text = when {
+                  !remoteOn -> stringResource(R.string.ai_suspended_remote)
+                  status == null -> stringResource(R.string.aria_status_checking)
+                  entry.enabled -> stringResource(R.string.aria_status_ready)
+                  else -> entry.note ?: stringResource(R.string.aria_status_unavailable)
+                },
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              if (remoteOn && entry.enabled) {
+                Text(
+                  text = stringResource(R.string.aria_status_ready_desc),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
             }
           }
-        },
-      ),
-      glass = false,
-    )
+
+          if (remoteOn) {
+            when {
+              entry.enabled && hostFound -> {
+                FluidButton(
+                  text = stringResource(R.string.aria_action_open_pampai),
+                  style = FluidButtonStyle.Tinted,
+                  fillWidth = true,
+                  onClick = {
+                    assistant.assistClient.openIntent()?.let { runCatching { context.startActivity(it) } }
+                  },
+                )
+              }
+              entry.action != null && entry.actionLabel != null -> {
+                FluidButton(
+                  text = entry.actionLabel!!,
+                  style = FluidButtonStyle.Tinted,
+                  fillWidth = true,
+                  onClick = { runEntryAction(entry.action!!) },
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (remoteOn && hostFound) {
+      item(key = "aria-consent-header") {
+        FluidSectionHeader(title = stringResource(R.string.aria_consent_section))
+      }
+      item(key = "aria-consent-group") {
+        FluidListGroup {
+          FluidToggleRow(
+            title = stringResource(R.string.aria_include_page_default),
+            subtitle = stringResource(R.string.aria_include_page_default_desc),
+            checked = prefs.includePageByDefault,
+            onCheckedChange = { include ->
+              scope.launch { assistant.preferences.setIncludePageByDefault(include) }
+            },
+          )
+          FluidListDivider()
+          FluidListRow(
+            title = stringResource(R.string.aria_consent_app),
+            subtitle = "",
+            meta = consentLabel(status?.appConsent),
+          )
+          FluidListDivider()
+          FluidListRow(
+            title = stringResource(R.string.aria_consent_page),
+            subtitle = "",
+            meta = consentLabel(status?.pageConsent),
+          )
+          val needsAsk = status?.appConsent == AiAssistConsentState.NotAsked ||
+            status?.pageConsent == AiAssistConsentState.NotAsked
+          if (needsAsk) {
+            FluidListDivider()
+            FluidListRow(
+              title = stringResource(R.string.aria_consent_manage),
+              subtitle = "",
+              disclosure = true,
+              onClick = {
+                assistant.assistClient.consentIntent(page = true)?.let { intent ->
+                  runCatching { consentLauncher.launch(intent) }
+                }
+              },
+            )
+          } else if (hostFound) {
+            FluidListDivider()
+            FluidListRow(
+              title = stringResource(R.string.aria_consent_manage_in_pampai),
+              subtitle = "",
+              disclosure = true,
+              onClick = {
+                assistant.assistClient.openIntent()?.let { runCatching { context.startActivity(it) } }
+              },
+            )
+          }
+        }
+      }
+    }
+
+    item(key = "aria-tools-header") {
+      FluidSectionHeader(title = stringResource(R.string.aria_tools_section))
+    }
+    item(key = "aria-tools-card") {
+      FluidListGroup {
+        FluidListRow(
+          title = stringResource(R.string.aria_tools_title, assistant.registry.tools.size),
+          subtitle = stringResource(R.string.aria_tools_desc),
+        )
+      }
+      FluidSectionFootnote(stringResource(R.string.aria_what_sees_footnote))
+    }
+
+    item(key = "aria-diagnostics") {
+      FluidListGroup {
+        FluidListRow(
+          title = stringResource(R.string.diag_title),
+          subtitle = stringResource(R.string.ai_diagnostics_link),
+          onClick = deps.onOpenDiagnostics,
+        )
+      }
+    }
   }
+
+  FluidGlassSheet(
+    visible = installHint != null,
+    onDismissRequest = { installHint = null },
+    detents = setOf(FluidSheetDetent.Medium),
+    paneTitle = stringResource(R.string.aria_settings_title),
+  ) {
+    Column(
+      modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+      Text(
+        text = stringResource(R.string.aria_settings_title),
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+      Text(
+        text = installHint.orEmpty(),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      FluidButton(
+        text = stringResource(R.string.aria_what_sees_done),
+        onClick = { installHint = null },
+        style = FluidButtonStyle.Tinted,
+        fillWidth = true,
+      )
+    }
+  }
+}
+
+@Composable
+private fun consentLabel(state: AiAssistConsentState?): String = when (state) {
+  AiAssistConsentState.Allowed -> stringResource(R.string.aria_consent_allowed)
+  AiAssistConsentState.Denied -> stringResource(R.string.aria_consent_denied)
+  AiAssistConsentState.NotAsked, null -> stringResource(R.string.aria_consent_not_asked)
 }

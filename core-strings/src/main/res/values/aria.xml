@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- F9.11: Aria is the assistant, PampAI is the app. -->
+  <string name="aria_title">Ask Aria</string>
+  <string name="aria_settings_title">Aria &amp; PampAI</string>
+  <string name="aria_status_section">Aria connection</string>
+  <string name="aria_status_checking">Checking PampAI…</string>
+  <string name="aria_status_ready">Aria is ready</string>
+  <string name="aria_status_ready_desc">Connected to PampAI · keys and models stay in PampAI</string>
+  <string name="aria_status_unavailable">Aria isn\'t available</string>
+  <string name="aria_action_open_pampai">Open PampAI</string>
+  <string name="aria_consent_section">Permissions and page</string>
+  <string name="aria_consent_app">Use Aria from FluidWeather</string>
+  <string name="aria_consent_page">Send this page to Aria</string>
+  <string name="aria_consent_allowed">Allowed</string>
+  <string name="aria_consent_denied">Not allowed</string>
+  <string name="aria_consent_not_asked">Ask on first use</string>
+  <string name="aria_consent_manage">Review permission</string>
+  <string name="aria_consent_manage_in_pampai">Change in PampAI</string>
+  <string name="aria_include_page_default">Include current page by default</string>
+  <string name="aria_include_page_default_desc">You can turn it off before any question in What Aria sees</string>
+  <string name="aria_tools_section">Weather tools for Aria</string>
+  <string name="aria_tools_title">%1$d federated tools · 6 visual cards</string>
+  <string name="aria_tools_desc">Aria can read fused forecasts, radar, barometer, alerts and places directly from FluidWeather. Actions that save or change data always ask your confirmation in PampAI.</string>
+  <string name="aria_what_sees_title">What Aria sees</string>
+  <string name="aria_what_sees_page_row">Page «%1$s»</string>
+  <string name="aria_what_sees_chars">%1$s of %2$s characters · sent only with your question</string>
+  <string name="aria_what_sees_excluded">The page isn\'t sent: Aria only receives your question.</string>
+  <string name="aria_what_sees_footnote">Aria doesn\'t see the rest of the app. Keys and models stay in PampAI.</string>
+  <string name="aria_what_sees_done">Done</string>
+  <string name="aria_note_page_sent">Aria read the page «%1$s» (%2$d characters)</string>
+  <string name="aria_copied">Answer copied</string>
+  <string name="aria_suggestion_now">How is the weather right now?</string>
+  <string name="aria_suggestion_rain">Will it rain in the next few hours?</string>
+  <string name="aria_suggestion_tomorrow">What\'s the forecast for tomorrow?</string>
+  <string name="aria_suggestion_barometer">What does the barometer say?</string>
+  <string name="aria_onb_ready">Aria is ready via PampAI</string>
+  <string name="aria_diag_host">Host app</string>
+  <string name="aria_diag_protocol">Protocol v%1$d</string>
+  <string name="aria_diag_scopes">Granted scopes</string>
+  <string name="aria_diag_tools">Exposed tools</string>
+  <string name="aria_diag_tools_value">%1$d tools · 6 cards v1</string>
+  <string name="aria_diag_recent">Recent Aria requests</string>
+  <string name="aria_diag_none">No Aria requests in this session.</string>
+  <string name="aria_diag_row_ok">Completed · %1$d steps · %2$d ms</string>
+  <string name="aria_diag_row_err">Error: %1$s · %2$d ms</string>
+  <string name="aria_diag_with_page">with page</string>
+  <string name="aria_diag_without_page">question only</string>
+  <string name="aria_summary_ask">Ask Aria</string>
+  <string name="aria_waiting_confirmation">Waiting for your confirmation</string>
+</resources>

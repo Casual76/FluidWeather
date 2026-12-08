@@ -1,73 +1,91 @@
 package dev.pampa.fluidweather.core.ai.tools
 
-import dev.antigravity.fluidengine.ai.tools.Schema
-import dev.antigravity.fluidengine.ai.tools.ToolText
-import dev.pampa.fluidweather.core.ai.data.PlaceResolver
-import dev.pampa.fluidweather.core.ai.data.WeatherPlaceResolver
 import dev.antigravity.fluidengine.ai.tools.Args.str
+import dev.antigravity.fluidengine.ai.tools.ConfirmationText
+import dev.antigravity.fluidengine.ai.tools.Schema
+import dev.antigravity.fluidengine.ai.tools.ToolExecution
+import dev.antigravity.fluidengine.ai.tools.ToolOutcome
+import dev.antigravity.fluidengine.ai.tools.ToolOutput
+import dev.antigravity.fluidengine.ai.tools.ToolResultDetails
+import dev.antigravity.fluidengine.ai.tools.ToolText
+import dev.pampa.fluidweather.core.ai.data.WeatherPlaceResolver
 import dev.pampa.fluidweather.core.model.ObservedCondition
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.strings.labelRes
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonObject
 
-private const val ACTIONS_OFF = "le azioni nell'app sono disattivate nelle impostazioni dell'assistente: l'utente puo' farlo a mano"
-
-private fun outcomeText(outcome: ActionOutcome, done: String): String = when (outcome) {
-  ActionOutcome.DONE -> done
-  ActionOutcome.REJECTED -> "l'utente ha annullato"
-  ActionOutcome.TIMEOUT -> "nessuna conferma dall'utente: non fatto"
-  ActionOutcome.UNAVAILABLE -> ACTIONS_OFF
-}
-
 /** Cambia la localita' mostrata in home (subito, senza conferma). */
-class SelectPlaceTool(private val resolver: PlaceResolver) : WeatherTool() {
+class SelectPlaceTool(private val resolver: WeatherPlaceResolver) : WeatherTool() {
   override val name = "seleziona_localita"
   override val group = ToolGroup.APP
   override val description = "Mostra in home un'altra localita' (salvata o nuova): la seleziona subito."
   override val parameters = Schema.obj(mapOf("luogo" to Schema.str("nome della localita', oppure 'qui' per la posizione attuale")), required = listOf("luogo"))
 
-  override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-    if (!ctx.actionsEnabled) return ACTIONS_OFF
-    val resolved = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
+  override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
+    if (!ctx.actionsEnabled) return actionOutput(ActionOutcome.UNAVAILABLE, "", execution)
+    val resolved = resolver.resolve(args.str("luogo"), ctx.selected)
+      ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
     val place = when {
       resolved.isGps -> Place.gps()
-      resolved.placeId != null -> ctx.sources.savedLocations.places.first().firstOrNull { it.id == resolved.placeId } ?: return ToolPhrases.PLACE_NOT_FOUND
-      else -> return "\"${resolved.label}\" non e' fra le localita' salvate: usa salva_luogo prima, oppure l'utente la cerca dalla pillola"
+      resolved.placeId != null -> ctx.sources.savedLocations.places.first().firstOrNull { it.id == resolved.placeId }
+        ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
+      else -> return ToolOutput("\"${resolved.label}\" non e' fra le localita' salvate: usa salva_luogo prima, oppure l'utente la cerca dalla pillola")
     }
-    val outcome = ctx.actions.perform(AssistantAction.SelectPlace(place))
-    return outcomeText(outcome, "fatto: in home ora c'e' ${resolved.label}")
+    return actionOutput(ctx.actions.perform(AssistantAction.SelectPlace(place)), "fatto: in home ora c'e' ${resolved.label}", execution)
   }
 }
 
-/** Apre una pagina o la pagina nera di un widget (subito). */
+/** Apre una pagina o la pagina di dettaglio di un widget (subito). */
 class OpenPageTool : WeatherTool() {
   override val name = "apri"
   override val group = ToolGroup.APP
   override val description = "Apre una pagina dell'app: radar, benchmark, segnalazione, impostazioni, impostazioni-ia, oppure la pagina di un widget (nowcast, orario, giornaliero, precipitazioni, pressione, aria, sole, luna, dettagli)."
   override val parameters = Schema.obj(mapOf("pagina" to Schema.str("cosa aprire", OpenTarget.entries.map { it.id })), required = listOf("pagina"))
 
-  override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-    if (!ctx.actionsEnabled) return ACTIONS_OFF
-    val target = OpenTarget.fromId(args.str("pagina")) ?: return "errore: pagina sconosciuta"
-    val outcome = ctx.actions.perform(AssistantAction.Open(target))
-    return outcomeText(outcome, "fatto: aperto ${target.id}")
+  override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
+    if (!ctx.actionsEnabled) return actionOutput(ActionOutcome.UNAVAILABLE, "", execution)
+    val target = OpenTarget.fromId(args.str("pagina")) ?: return ToolOutput.error("pagina sconosciuta")
+    return actionOutput(ctx.actions.perform(AssistantAction.Open(target)), "fatto: aperto ${target.id}", execution)
   }
 }
 
 /** Avvia la raffica manuale del barometro (con conferma). */
-class StartBurstTool : WeatherTool() {
+class StartBurstTool internal constructor(
+  private val burstRunning: (ToolContext) -> Boolean,
+  private val calibrationRunning: (ToolContext) -> Boolean,
+) : WeatherTool() {
+  constructor() : this(
+    burstRunning = { ctx -> ctx.sources.manualBurst.progress.value != null },
+    calibrationRunning = { ctx -> ctx.sources.calibrationController.progress.value != null },
+  )
+
   override val name = "avvia_raffica"
   override val group = ToolGroup.APP
   override val description = "Avvia la raffica manuale del barometro (5 minuti di letture a 1 Hz) per un verdetto piu' preciso. Chiede conferma all'utente."
   override val parameters = Schema.obj(emptyMap())
 
-  override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-    if (!ctx.actionsEnabled) return ACTIONS_OFF
-    if (ctx.sources.manualBurst.progress.value != null) return "una raffica e' gia' in corso"
-    if (ctx.sources.calibrationController.progress.value != null) return "la taratura iniziale e' in corso: la raffica non serve adesso"
-    val outcome = ctx.actions.perform(AssistantAction.StartBurst)
-    return outcomeText(outcome, "fatto: raffica avviata, durera' 5 minuti")
+  override suspend fun describe(args: JsonObject, ctx: ToolContext): ConfirmationText = if (ctx.isItalian) {
+    ConfirmationText(
+      title = "Avvia la raffica del barometro",
+      detail = "5 minuti di letture a 1 Hz per affinare il verdetto locale",
+    )
+  } else {
+    ConfirmationText(
+      title = "Start barometer burst",
+      detail = "5 minutes of 1 Hz readings to refine the local verdict",
+    )
+  }
+
+  override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
+    if (!ctx.actionsEnabled) return actionOutput(ActionOutcome.UNAVAILABLE, "", execution)
+    if (burstRunning(ctx)) {
+      return ToolOutput("una raffica e' gia' in corso", result = ToolResultDetails(ToolOutcome.COMPLETED))
+    }
+    if (calibrationRunning(ctx)) {
+      return ToolOutput("la taratura iniziale e' in corso: la raffica non serve adesso", result = ToolResultDetails(ToolOutcome.COMPLETED))
+    }
+    return actionOutput(ctx.actions.perform(AssistantAction.StartBurst), "fatto: raffica avviata, durera' 5 minuti", execution)
   }
 }
 
@@ -81,30 +99,119 @@ class RecordObservationTool : WeatherTool() {
     required = listOf("condizione"),
   )
 
-  override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-    if (!ctx.actionsEnabled) return ACTIONS_OFF
-    val raw = args.str("condizione")?.uppercase() ?: return "errore: manca la condizione"
-    val condition = ObservedCondition.entries.firstOrNull { it.name == raw } ?: return "errore: condizione sconosciuta"
-    val outcome = ctx.actions.perform(AssistantAction.RecordObservation(condition))
-    return outcomeText(outcome, "fatto: registrato \"${ctx.string(condition.labelRes())}\"")
+  override suspend fun describe(args: JsonObject, ctx: ToolContext): ConfirmationText {
+    val raw = args.str("condizione")?.uppercase()
+    val condition = ObservedCondition.entries.firstOrNull { it.name == raw }
+    val label = condition?.let { runCatching { ctx.string(it.labelRes()) }.getOrNull() }
+      ?: condition?.name?.lowercase()?.replace('_', ' ')
+    return if (ctx.isItalian) {
+      ConfirmationText(
+        title = if (label != null) "Registra osservazione: $label" else "Registra un'osservazione meteo",
+        detail = "Aggiorna la verifica locale del barometro",
+      )
+    } else {
+      ConfirmationText(
+        title = if (label != null) "Record observation: $label" else "Record a weather observation",
+        detail = "Updates local barometer verification",
+      )
+    }
+  }
+
+  override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
+    if (!ctx.actionsEnabled) return actionOutput(ActionOutcome.UNAVAILABLE, "", execution)
+    val raw = args.str("condizione")?.uppercase() ?: return ToolOutput.error("manca la condizione")
+    val condition = ObservedCondition.entries.firstOrNull { it.name == raw } ?: return ToolOutput.error("condizione sconosciuta")
+    val label = runCatching { ctx.string(condition.labelRes()) }.getOrElse { condition.name.lowercase() }
+    return actionOutput(ctx.actions.perform(AssistantAction.RecordObservation(condition)), "fatto: registrato \"$label\"", execution)
   }
 }
 
-/** Salva una localita' nuova (con conferma). */
-class SavePlaceTool(private val resolver: WeatherPlaceResolver) : WeatherTool() {
+/** Salva una localita' nuova (con conferma): `describe()` ed `execute()` condividono `resolveTarget()`. */
+class SavePlaceTool internal constructor(
+  private val resolver: WeatherPlaceResolver,
+  private val savedPlaces: suspend (ToolContext) -> List<Place>,
+) : WeatherTool() {
+  constructor(resolver: WeatherPlaceResolver) : this(
+    resolver = resolver,
+    savedPlaces = { ctx -> ctx.sources.savedLocations.places.first() },
+  )
+
+  internal sealed interface SaveTarget {
+    data class Resolved(val place: Place, val alreadySaved: Boolean) : SaveTarget
+    data object MissingName : SaveTarget
+    data object NotFound : SaveTarget
+  }
+
   override val name = "salva_luogo"
   override val group = ToolGroup.APP
   override val description = "Salva una localita' fra quelle dell'utente, cercandola per nome. Chiede conferma."
   override val parameters = Schema.obj(mapOf("nome" to Schema.str("nome del posto")), required = listOf("nome"))
 
-  override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-    if (!ctx.actionsEnabled) return ACTIONS_OFF
-    val query = args.str("nome") ?: return ToolFailure.MISSING_NAME.text(ctx)
-    val found = resolver.search(query, limit = 1).firstOrNull() ?: return ToolFailure.SEARCH_EMPTY.text(ctx)
-    val already = ctx.sources.savedLocations.places.first().any { it.id == found.id }
-    if (already) return "${found.name} e' gia' salvata"
-    val outcome = ctx.actions.perform(AssistantAction.SavePlace(found))
-    return outcomeText(outcome, "fatto: salvata ${found.name}${found.region?.let { ", $it" } ?: ""}")
+  internal suspend fun resolveTarget(args: JsonObject, ctx: ToolContext): SaveTarget {
+    val query = args.str("nome")?.trim()?.takeIf { it.isNotEmpty() } ?: return SaveTarget.MissingName
+    val found = resolver.search(query, limit = 1).firstOrNull() ?: return SaveTarget.NotFound
+    val already = savedPlaces(ctx).any { !it.isGps && it.id == found.id }
+    return SaveTarget.Resolved(found, already)
+  }
+
+  override suspend fun describe(args: JsonObject, ctx: ToolContext): ConfirmationText = when (val target = resolveTarget(args, ctx)) {
+    is SaveTarget.Resolved -> {
+      val cleanName = WeatherToolCards.cleanText(target.place.name, 80) ?: target.place.name
+      val cleanRegion = WeatherToolCards.cleanText(target.place.region, 80)
+      if (target.alreadySaved) {
+        if (ctx.isItalian) {
+          ConfirmationText(
+            title = "«$cleanName» è già nelle località salvate",
+            detail = "Nessuna modifica verrà applicata",
+          )
+        } else {
+          ConfirmationText(
+            title = "\"$cleanName\" is already in saved places",
+            detail = "No changes will be made",
+          )
+        }
+      } else if (ctx.isItalian) {
+        ConfirmationText(
+          title = "Salva «$cleanName» nelle località",
+          detail = listOfNotNull(cleanRegion, "Verrà aggiunta alle località salvate in FluidWeather").joinToString(" · "),
+        )
+      } else {
+        ConfirmationText(
+          title = "Save \"$cleanName\" to places",
+          detail = listOfNotNull(cleanRegion, "It will be added to your saved places in FluidWeather").joinToString(" · "),
+        )
+      }
+    }
+    SaveTarget.MissingName, SaveTarget.NotFound -> if (ctx.isItalian) {
+      ConfirmationText("Località non trovata", "Nessuna località verrà salvata")
+    } else {
+      ConfirmationText("Place not found", "No place will be saved")
+    }
+  }
+
+  override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
+    if (!ctx.actionsEnabled) return actionOutput(ActionOutcome.UNAVAILABLE, "", execution)
+    return when (val target = resolveTarget(args, ctx)) {
+      SaveTarget.MissingName -> ToolOutput.error(ToolFailure.MISSING_NAME.text(ctx))
+      SaveTarget.NotFound -> ToolOutput.error(ToolFailure.SEARCH_EMPTY.text(ctx))
+      is SaveTarget.Resolved -> {
+        val found = target.place
+        val card = WeatherToolCards.placesPlace(found.name, found.latitude, found.longitude, found.region)
+        if (target.alreadySaved) {
+          ToolOutput(
+            text = "${found.name} e' gia' salvata",
+            result = ToolResultDetails(outcome = ToolOutcome.COMPLETED, card = card),
+          )
+        } else {
+          actionOutput(
+            outcome = ctx.actions.perform(AssistantAction.SavePlace(found)),
+            doneText = "fatto: salvata ${found.name}${found.region?.let { ", $it" } ?: ""}",
+            execution = execution,
+            card = card,
+          )
+        }
+      }
+    }
   }
 }
 

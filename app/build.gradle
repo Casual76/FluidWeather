@@ -140,6 +140,9 @@ dependencies {
   implementation "androidx.navigation:navigation-compose:${engine.navigation}"
   implementation "androidx.lifecycle:lifecycle-runtime-compose:${engine.lifecycle}"
 
+  testImplementation "junit:junit:${engine.junit}"
+  testImplementation "org.jetbrains.kotlinx:kotlinx-coroutines-test:${engine.coroutinesTest}"
+
   androidTestImplementation platform("androidx.compose:compose-bom:${engine.composeBom}")
   androidTestImplementation "androidx.compose.ui:ui-test-junit4"
   androidTestImplementation "androidx.test.espresso:espresso-core:${appVersions.espressoCore}"

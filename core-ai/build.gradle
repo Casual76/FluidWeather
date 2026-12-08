@@ -13,6 +13,12 @@ android {
     minSdk engine.minSdk
   }
 
+  testOptions {
+    unitTests {
+      includeAndroidResources = true
+    }
+  }
+
   compileOptions {
     sourceCompatibility engine.javaVersion
     targetCompatibility engine.javaVersion
@@ -29,10 +35,9 @@ dependencies {
   api project(':core-weather')
   api project(':core-sensor')
   api project(':core-cycle')
-  // Il trasporto e l'orchestrazione dell'assistente: provider, chiavi, stream, failover, router,
-  // orchestratore, stati, voce. Qui resta solo il dominio del meteo. `api` perche' la UI
-  // (:feature-assistant) e il bridge (:app) parlano gli stessi tipi (AssistantState, ProviderId...).
+  // Il contratto dei tool e del ponte verso PampAI/Aria (D-01): nessuno stack BYOK locale.
   api project(':engine-ai')
+  api project(':engine-ai-bridge')
   // EngineFlag e EngineRemoteConfig per l'interruttore remoto; EngineHttp.download per le tile del radar.
   implementation project(':engine-foundation')
   implementation project(':engine-config')
@@ -46,4 +51,5 @@ dependencies {
 
   testImplementation "junit:junit:${engine.junit}"
   testImplementation "org.jetbrains.kotlinx:kotlinx-coroutines-test:${engine.coroutinesTest}"
+  testImplementation "org.robolectric:robolectric:${engine.robolectric}"
 }

@@ -38,6 +38,8 @@ fun HomeSummarySheet(
   onDismiss: () -> Unit,
   onOpenAiSettings: () -> Unit,
   active: Boolean = true,
+  onAskAria: (() -> Unit)? = null,
+  showAiAction: Boolean = true,
 ) {
   // Keep the portal registered while closed so its engine-owned exit motion can finish.
   val title = stringResource(R.string.weather_summary_ui_title)
@@ -48,7 +50,7 @@ fun HomeSummarySheet(
     presentation = FluidGlassModalPresentation.Sheet,
     paneTitle = title,
   ) {
-    HomeSummarySession(brief, placeLabel, gateway, configured, generation, onDismiss, onOpenAiSettings, visible && active, owner)
+    HomeSummarySession(brief, placeLabel, gateway, configured, generation, onDismiss, onOpenAiSettings, visible && active, owner, onAskAria, showAiAction)
   }
 }
 
@@ -58,6 +60,8 @@ private fun HomeSummarySession(
   generation: () -> Long, onDismiss: () -> Unit, onOpenAiSettings: () -> Unit,
   owned: Boolean,
   owner: SummarySheetOwner,
+  onAskAria: (() -> Unit)?,
+  showAiAction: Boolean,
 ) {
   val context = LocalContext.current
   val config = LocalConfiguration.current
@@ -131,16 +135,27 @@ private fun HomeSummarySession(
       HomeSummaryPhase.DEFAULT -> R.string.weather_summary_ui_optional
     }), style = MaterialTheme.typography.bodySmall,
       modifier = Modifier.testTag("weather_summary_status").semantics { liveRegion = LiveRegionMode.Polite })
-    if (phase == HomeSummaryPhase.LOADING) {
-      FluidButton(stringResource(R.string.weather_summary_ui_cancel), { controller.cancel() },
-        fillWidth = true, grip = FluidPressGrip.YieldsToScroll, modifier = Modifier.testTag("weather_summary_cancel"))
-    } else if (!configured || phase == HomeSummaryPhase.NOT_CONFIGURED) {
-      FluidButton(stringResource(R.string.weather_summary_ui_settings), { controller.pause(); onDismiss(); onOpenAiSettings() },
-        fillWidth = true, grip = FluidPressGrip.YieldsToScroll, modifier = Modifier.testTag("weather_summary_settings"))
-    } else if (!controller.wiped) {
-      FluidButton(stringResource(if (phase in setOf(HomeSummaryPhase.FAILED, HomeSummaryPhase.CANCELLED, HomeSummaryPhase.INVALIDATED)) R.string.weather_summary_ui_retry else R.string.glance_ai),
-        { controller.request(configured) }, enabled = resumed && owned, fillWidth = true,
-        grip = FluidPressGrip.YieldsToScroll, modifier = Modifier.testTag("weather_summary_request"))
+    if (onAskAria != null && showAiAction) {
+      FluidButton(
+        text = stringResource(R.string.aria_summary_ask),
+        onClick = { controller.pause(); onDismiss(); onAskAria() },
+        enabled = resumed && owned,
+        fillWidth = true,
+        grip = FluidPressGrip.YieldsToScroll,
+        modifier = Modifier.testTag("weather_summary_ask_aria"),
+      )
+    } else if (showAiAction) {
+      if (phase == HomeSummaryPhase.LOADING) {
+        FluidButton(stringResource(R.string.weather_summary_ui_cancel), { controller.cancel() },
+          fillWidth = true, grip = FluidPressGrip.YieldsToScroll, modifier = Modifier.testTag("weather_summary_cancel"))
+      } else if (!configured || phase == HomeSummaryPhase.NOT_CONFIGURED) {
+        FluidButton(stringResource(R.string.weather_summary_ui_settings), { controller.pause(); onDismiss(); onOpenAiSettings() },
+          fillWidth = true, grip = FluidPressGrip.YieldsToScroll, modifier = Modifier.testTag("weather_summary_settings"))
+      } else if (!controller.wiped) {
+        FluidButton(stringResource(if (phase in setOf(HomeSummaryPhase.FAILED, HomeSummaryPhase.CANCELLED, HomeSummaryPhase.INVALIDATED)) R.string.weather_summary_ui_retry else R.string.glance_ai),
+          { controller.request(configured) }, enabled = resumed && owned, fillWidth = true,
+          grip = FluidPressGrip.YieldsToScroll, modifier = Modifier.testTag("weather_summary_request"))
+      }
     }
     FluidButton(stringResource(R.string.weather_summary_ui_close), { controller.pause(); onDismiss() },
       style = FluidButtonStyle.Plain, fillWidth = true, grip = FluidPressGrip.YieldsToScroll)

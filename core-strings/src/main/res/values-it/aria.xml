@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- F9.11: Aria è l'assistente, PampAI è l'app. -->
+  <string name="aria_title">Chiedi ad Aria</string>
+  <string name="aria_settings_title">Aria e PampAI</string>
+  <string name="aria_status_section">Collegamento ad Aria</string>
+  <string name="aria_status_checking">Controllo PampAI…</string>
+  <string name="aria_status_ready">Aria è pronta</string>
+  <string name="aria_status_ready_desc">Collegata a PampAI · chiavi e modelli restano in PampAI</string>
+  <string name="aria_status_unavailable">Aria non è disponibile</string>
+  <string name="aria_action_open_pampai">Apri PampAI</string>
+  <string name="aria_consent_section">Permessi e pagina</string>
+  <string name="aria_consent_app">Usa Aria da FluidWeather</string>
+  <string name="aria_consent_page">Manda la pagina ad Aria</string>
+  <string name="aria_consent_allowed">Consentito</string>
+  <string name="aria_consent_denied">Non consentito</string>
+  <string name="aria_consent_not_asked">Chiedi al primo uso</string>
+  <string name="aria_consent_manage">Gestisci il consenso</string>
+  <string name="aria_consent_manage_in_pampai">Cambia in PampAI</string>
+  <string name="aria_include_page_default">Includi questa pagina di default</string>
+  <string name="aria_include_page_default_desc">Puoi toglierla prima di ogni domanda in Cosa vede Aria</string>
+  <string name="aria_tools_section">Strumenti meteo per Aria</string>
+  <string name="aria_tools_title">%1$d strumenti federati · 6 schede visive</string>
+  <string name="aria_tools_desc">Aria può leggere previsioni fuse, radar, barometro, allerte e località direttamente da FluidWeather. Le azioni che salvano o modificano dati chiedono sempre conferma in PampAI.</string>
+  <string name="aria_what_sees_title">Cosa vede Aria</string>
+  <string name="aria_what_sees_page_row">La pagina «%1$s»</string>
+  <string name="aria_what_sees_chars">%1$s caratteri su %2$s · passa solo con la domanda</string>
+  <string name="aria_what_sees_excluded">La pagina non parte: Aria riceve solo la domanda.</string>
+  <string name="aria_what_sees_footnote">Aria non vede il resto dell\'app. Le chiavi e i modelli restano in PampAI.</string>
+  <string name="aria_what_sees_done">Fatto</string>
+  <string name="aria_note_page_sent">Aria ha letto la pagina «%1$s» (%2$d caratteri)</string>
+  <string name="aria_copied">Risposta copiata</string>
+  <string name="aria_suggestion_now">Com\'è il tempo adesso?</string>
+  <string name="aria_suggestion_rain">Piove nelle prossime ore?</string>
+  <string name="aria_suggestion_tomorrow">Che tempo fa domani?</string>
+  <string name="aria_suggestion_barometer">Cosa dice il barometro?</string>
+  <string name="aria_onb_ready">Aria è pronta tramite PampAI</string>
+  <string name="aria_diag_host">App ospite</string>
+  <string name="aria_diag_protocol">Protocollo v%1$d</string>
+  <string name="aria_diag_scopes">Ambiti concessi</string>
+  <string name="aria_diag_tools">Strumenti esposti</string>
+  <string name="aria_diag_tools_value">%1$d strumenti · 6 schede v1</string>
+  <string name="aria_diag_recent">Ultime richieste ad Aria</string>
+  <string name="aria_diag_none">Nessuna richiesta ad Aria in questa sessione.</string>
+  <string name="aria_diag_row_ok">Completata · %1$d passaggi · %2$d ms</string>
+  <string name="aria_diag_row_err">Errore: %1$s · %2$d ms</string>
+  <string name="aria_diag_with_page">con pagina</string>
+  <string name="aria_diag_without_page">solo domanda</string>
+  <string name="aria_summary_ask">Chiedi ad Aria</string>
+  <string name="aria_waiting_confirmation">Aspetto la tua conferma</string>
+</resources>

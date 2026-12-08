@@ -1,9 +1,16 @@
 package dev.pampa.fluidweather.core.ai.tools
 
 import dev.antigravity.fluidengine.ai.tools.Schema
+import dev.antigravity.fluidengine.ai.tools.ToolExecution
+import dev.antigravity.fluidengine.ai.tools.ToolOutcome
+import dev.antigravity.fluidengine.ai.tools.ToolOutput
+import dev.antigravity.fluidengine.ai.tools.ToolResultDetails
 import dev.antigravity.fluidengine.ai.tools.ToolText
 import dev.pampa.fluidweather.core.ai.data.PlaceResolver
 import dev.pampa.fluidweather.core.ai.data.ResolvedPlace
+import dev.pampa.fluidweather.core.ai.data.WeatherPlaceResolver
+import dev.pampa.fluidweather.core.ai.grounding.SharedWeatherFactsOutcome
+import dev.pampa.fluidweather.core.ai.grounding.sharedWeatherFactsOutcome
 import dev.pampa.fluidweather.core.weather.radar.DbzPalette
 import dev.pampa.fluidweather.core.weather.radar.RadarSample
 import dev.pampa.fluidweather.core.weather.radar.RadarTrend
@@ -16,20 +23,50 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.CancellationException
 
 /** Pioggia e neve nelle prossime ore: probabilita', accumuli, inizio e fine, tipo. */
-class UpcomingPrecipitationTool(private val resolver: PlaceResolver) : WeatherTool() {
+class UpcomingPrecipitationTool internal constructor(
+  private val resolver: WeatherPlaceResolver,
+  private val sharedFacts: suspend (ResolvedPlace, ToolContext) -> SharedWeatherFactsOutcome,
+) : WeatherTool() {
+  constructor(resolver: WeatherPlaceResolver) : this(
+    resolver = resolver,
+    sharedFacts = { place, ctx -> sharedWeatherFactsOutcome(place, resolver, ctx) },
+  )
+
   override val name = "pioggia_prossime_ore"
   override val group = ToolGroup.PRECIP
   override val description = "Precipitazioni previste ora per ora nelle prossime N ore (max 48): probabilita', quantita', tipo (pioggia/neve/temporale), valutazione condivisa di pioggia e transizioni; dettagli del modello distinti."
   override val parameters = Schema.obj(mapOf("luogo" to Schema.place, "ore" to Schema.int("quante ore avanti (1-48)", 1, 48)))
 
-  override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
-    val facts = dev.pampa.fluidweather.core.ai.grounding.sharedWeatherFacts(place, resolver, ctx)
-    val detail = HourlyForecastTool(resolver).answer(kotlinx.serialization.json.buildJsonObject {
-      put("luogo", kotlinx.serialization.json.JsonPrimitive(""))
-      put("a_ore", kotlinx.serialization.json.JsonPrimitive((args.int("ore") ?: 12).coerceIn(1, 48)))
-    }, ToolContext({ ctx.sources }, { ctx.units }, { ctx.resources }, ctx.locale, ctx.zone, ctx.nowMillis, place, ctx.actionsEnabled, ctx.actions))
-    return "$facts\n\nMODEL forecast samples (not measurements or onset/end times; gaps remain unknown):\n$detail"
+  override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
+    val place = resolver.resolve(args.str("luogo"), ctx.selected)
+      ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
+    val facts = sharedFacts(place, ctx)
+    if (facts.invalidated) {
+      return ToolOutput(
+        text = facts.text,
+        result = ToolResultDetails(outcome = ToolOutcome.UNCERTAIN),
+      )
+    }
+    val detailOut = HourlyForecastTool(resolver).run(
+      kotlinx.serialization.json.buildJsonObject {
+        put("luogo", kotlinx.serialization.json.JsonPrimitive(""))
+        put("a_ore", kotlinx.serialization.json.JsonPrimitive((args.int("ore") ?: 12).coerceIn(1, 48)))
+      },
+      ToolContext({ ctx.sources }, { ctx.units }, { ctx.resources }, ctx.locale, ctx.zone, ctx.nowMillis, place, ctx.actionsEnabled, ctx.actions, ctx.clock),
+    )
+    val detailOk = detailOut.result?.outcome == ToolOutcome.COMPLETED
+    val combinedResult = if (detailOk) {
+      detailOut.result
+    } else {
+      ToolResultDetails(
+        outcome = ToolOutcome.PARTIAL,
+        freshness = detailOut.result?.freshness,
+      )
+    }
+    return ToolOutput(
+      text = "${facts.text}\n\nMODEL forecast samples (not measurements or onset/end times; gaps remain unknown):\n${detailOut.text}",
+      result = combinedResult,
+    )
   }
 
   companion object {

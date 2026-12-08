@@ -90,12 +90,8 @@ class PlaceResolver(private val sources: AiDataSources) : WeatherPlaceResolver {
    * L'istantanea del posto: quella in cache se ha meno di [maxAgeMillis], altrimenti un giro
    * nuovo. Per i posti al volo il giro non registra previsioni da verificare.
    */
-  override suspend fun snapshot(place: ResolvedPlace, maxAgeMillis: Long): WeatherSnapshot? {
-    val result = snapshotUntracked(place, maxAgeMillis)
-    kotlinx.coroutines.currentCoroutineContext()[dev.pampa.fluidweather.core.ai.grounding.ChatGrounding]
-      ?.observe(place.snapshotKey, result, place.name)
-    return result
-  }
+  override suspend fun snapshot(place: ResolvedPlace, maxAgeMillis: Long): WeatherSnapshot? =
+    snapshotUntracked(place, maxAgeMillis)
 
   private suspend fun snapshotUntracked(place: ResolvedPlace, maxAgeMillis: Long): WeatherSnapshot? {
     sources.snapshotRefresher.fresh(place.snapshotKey, place.latitude, place.longitude, maxAgeMillis)?.let { return it }

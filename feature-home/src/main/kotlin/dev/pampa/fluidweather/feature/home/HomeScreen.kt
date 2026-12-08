@@ -52,6 +52,7 @@ import dev.pampa.fluidweather.core.ui.icons.Air
 import dev.pampa.fluidweather.core.ui.icons.WaterDrop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -71,6 +72,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import dev.antigravity.fluidengine.foundation.AccentMode
@@ -104,11 +106,15 @@ import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
 import dev.antigravity.fluidengine.ui.fluidphysics.FluidMorphMenuHost
 import dev.antigravity.fluidengine.ui.fluidphysics.rememberFluidMorphMenuState
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.pampa.fluidweather.core.model.AirQualityNow
 import dev.pampa.fluidweather.core.model.AppearanceSettings
 import dev.pampa.fluidweather.core.model.GlassLevel
 import dev.pampa.fluidweather.core.model.GlassPolicy
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.PlaceCycle
+import dev.pampa.fluidweather.core.model.SunTimes
+import dev.pampa.fluidweather.core.model.WeatherBrief
+import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.ui.GlassTile
 import dev.pampa.fluidweather.core.ui.GridReorder
 import dev.pampa.fluidweather.core.ui.HomeWidget
@@ -133,6 +139,28 @@ import dev.pampa.fluidweather.strings.labelRes
 import dev.pampa.fluidweather.strings.windowLabelRes
 
 /**
+ * Fotografia del meteo attualmente visibile sulla Home (e dell'eventuale foglio aperto), esposta
+ * all'overlay «Chiedi ad Aria» per costruire `AiAssistPage` senza accoppiare `feature-home` a
+ * `engine-ai-bridge`.
+ */
+@Immutable
+data class HomeAriaContext(
+  val placeId: Long,
+  val placeName: String,
+  val temperatureC: Double?,
+  val kind: WeatherKind?,
+  val minC: Double?,
+  val maxC: Double?,
+  val brief: WeatherBrief?,
+  val verdict: NowcastVerdict?,
+  val barometerApplies: Boolean,
+  val airQuality: AirQualityNow?,
+  val sunTimesToday: SunTimes.Times?,
+  val activeWidget: HomeWidget?,
+  val dataAtMillis: Long?,
+)
+
+/**
  * La home: cielo a tutto schermo, testata compatta con risposta immediata, griglia di
  * tessere in vetro riordinabile a pressione lunga, barra flottante a tre isole. Qui comanda
  * il cielo: il sottoalbero e' sempre in tema scuro, qualunque cosa dica il sistema.
@@ -146,8 +174,8 @@ fun HomeScreen(
   onOpenReport: () -> Unit,
   onOpenRoutines: () -> Unit,
   onOpenAiSettings: () -> Unit,
-  /** Il tasto dell'assistente nella barra (fase 19); null = niente tasto. */
-  assistant: HomeAssistantBar? = null,
+  /** Lo slot «Chiedi ad Aria» nella barra e sulla griglia; null = niente goccia. */
+  assistant: HomeAssistantSlot? = null,
   /** Una pagina nera di widget chiesta da fuori (l'assistente, un chip): si apre e si consuma. */
   requestedWidget: HomeWidget? = null,
   requestedWidgetPlaceId: Long? = null,
@@ -163,8 +191,8 @@ fun HomeScreen(
   /** Fogli di dettaglio esterni (Benchmark, Segnalazione) ospitati dentro l'host di vetro della Home. */
   externalSheetKey: Any? = null,
   sheets: @Composable (onDetentChange: (FluidSheetDetent) -> Unit) -> Unit = {},
-  /** Cio' che sta sopra tutto (l'overlay dell'assistente), col backdrop della chrome per il vetro. */
-  overlay: @Composable BoxScope.(GlassBackdropState) -> Unit = {},
+  /** Cio' che sta sopra tutto («Chiedi ad Aria»), col backdrop della chrome e il contesto visibile. */
+  overlay: @Composable BoxScope.(GlassBackdropState, HomeAriaContext) -> Unit = { _, _ -> },
 ) {
   val context = LocalContext.current
   val appearance by deps.appearanceStore.settings.collectAsState(initial = AppearanceSettings())
@@ -257,7 +285,7 @@ private fun HomeShell(
   onOpenReport: () -> Unit,
   onOpenRoutines: () -> Unit,
   onOpenAiSettings: () -> Unit,
-  assistant: HomeAssistantBar?,
+  assistant: HomeAssistantSlot?,
   onRefresh: () -> Unit,
   requestedWidget: HomeWidget?,
   requestedWidgetNonce: Long,
@@ -267,7 +295,7 @@ private fun HomeShell(
   coveredByPage: Boolean,
   externalSheetKey: Any?,
   sheets: @Composable (onDetentChange: (FluidSheetDetent) -> Unit) -> Unit,
-  overlay: @Composable BoxScope.(GlassBackdropState) -> Unit,
+  overlay: @Composable BoxScope.(GlassBackdropState, HomeAriaContext) -> Unit,
 ) {
   val haptics = rememberFluidHaptics()
   val canvasBackdrop = rememberGlassBackdrop()
@@ -388,8 +416,10 @@ private fun HomeShell(
           if (finalOrder != null) scope.launch { deps.layoutStore.setOrder(finalOrder) }
         },
         onOpenWidget = { selectedWidget = it },
+        extraBottomPadding = assistant?.extraBottomPadding ?: 0.dp,
         modifier = Modifier
           .fillMaxSize()
+          .then(assistant?.pageModifier ?: Modifier)
           .fluidGlassModalObscured()
           .glassBackdropSource(contentBackdrop, frozen = scrolling),
       )
@@ -404,16 +434,23 @@ private fun HomeShell(
         modifier = Modifier.align(Alignment.TopCenter).fluidGlassModalObscured(),
       )
 
+      val resolvedPlaceName = if (selectedPlace.isGps) {
+        state.locationName ?: stringResource(R.string.place_my_location)
+      } else {
+        selectedPlace.name
+      }
       HomeSummarySheet(
         visible = summaryOpen,
         brief = state.weatherBrief?.takeIf { it.precipitation.place?.id == selectedPlace.id },
-        placeLabel = if (selectedPlace.isGps) state.locationName ?: stringResource(R.string.place_my_location) else selectedPlace.name,
+        placeLabel = resolvedPlaceName,
         gateway = deps.weatherSummaryGateway,
-        configured = assistant?.enabled == true,
+        configured = assistant?.visible == true,
         generation = deps.dataGeneration,
         onDismiss = { summaryOpen = false },
         onOpenAiSettings = onOpenAiSettings,
         active = !coveredByPage && selectedWidget == null && externalSheetKey == null && !locationOpen && assistant?.active != true,
+        onAskAria = assistant?.onAskFromSummary,
+        showAiAction = assistant?.visible == true,
       )
 
       WidgetSheetHost(
@@ -504,9 +541,24 @@ private fun HomeShell(
         loading = state.loading || selectedWidget != null || externalSheetKey != null || locationOpen,
         hidden = if (state.verdict == null || state.verdict?.level == AlertLevel.QUIETE) setOf("home_alert_row") else emptySet(),
       )
-      // L'overlay dell'assistente (aureola, pillola compressa, card) sta sotto l'host dei fogli
-      // modali cosi' un foglio aperto da un chip non viene mai coperto dalla pillola in cima.
-      overlay(chromeBackdrop)
+      // L'overlay «Chiedi ad Aria» sta sotto l'host dei fogli modali cosi' un foglio aperto non
+      // viene mai coperto dal campo o dalla pillola di Aria.
+      val ariaContext = HomeAriaContext(
+        placeId = selectedPlace.id,
+        placeName = resolvedPlaceName,
+        temperatureC = state.temperatureC,
+        kind = state.weatherBrief?.current?.kind ?: state.kind,
+        minC = state.minC,
+        maxC = state.maxC,
+        brief = state.weatherBrief?.takeIf { it.precipitation.place?.id == selectedPlace.id },
+        verdict = state.verdict.takeIf { state.barometerApplies },
+        barometerApplies = state.barometerApplies,
+        airQuality = state.airQuality,
+        sunTimesToday = state.sunTimesToday,
+        activeWidget = selectedWidget,
+        dataAtMillis = state.dataAtMillis,
+      )
+      overlay(chromeBackdrop, ariaContext)
       // Ultimo nella scatola: i fogli di vetro (dettaglio, Benchmark, Segnalazione, LocationPane)
       // stanno sopra la barra, il menu' e la pillola compressa dell'assistente.
       FluidGlassModalHost(state = modalHost, backdrop = chromeBackdrop)
@@ -535,6 +587,7 @@ private fun HomeGrid(
   onMove: (String, String) -> Unit,
   onDrop: () -> Unit,
   onOpenWidget: (HomeWidget) -> Unit,
+  extraBottomPadding: Dp = 0.dp,
   modifier: Modifier = Modifier,
 ) {
   val haptics = rememberFluidHaptics()
@@ -594,7 +647,12 @@ private fun HomeGrid(
         },
       )
     },
-    contentPadding = PaddingValues(start = sidePadding, end = sidePadding, top = 0.dp, bottom = 130.dp),
+    contentPadding = PaddingValues(
+      start = sidePadding,
+      end = sidePadding,
+      top = 0.dp,
+      bottom = maxOf(130.dp, extraBottomPadding + 24.dp),
+    ),
     horizontalArrangement = Arrangement.spacedBy(12.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {

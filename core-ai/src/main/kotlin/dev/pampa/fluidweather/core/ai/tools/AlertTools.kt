@@ -1,30 +1,63 @@
 package dev.pampa.fluidweather.core.ai.tools
 
 import dev.antigravity.fluidengine.ai.tools.Schema
+import dev.antigravity.fluidengine.ai.tools.ToolExecution
+import dev.antigravity.fluidengine.ai.tools.ToolOutcome
+import dev.antigravity.fluidengine.ai.tools.ToolOutput
+import dev.antigravity.fluidengine.ai.tools.ToolResultDetails
 import dev.antigravity.fluidengine.ai.tools.ToolText
-import dev.pampa.fluidweather.core.ai.data.PlaceResolver
+import dev.pampa.fluidweather.core.ai.data.WeatherPlaceResolver
 import dev.antigravity.fluidengine.ai.tools.Args.str
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
+import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.strings.labelRes
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 
 /** Le allerte ufficiali (NWS negli USA, Meteoalarm in Europa) per il posto, senza reinterpretarle. */
-class OfficialAlertsTool(private val resolver: PlaceResolver) : WeatherTool() {
+class OfficialAlertsTool internal constructor(
+  private val resolver: WeatherPlaceResolver,
+  private val fetchAlerts: suspend (Double, Double, ToolContext) -> Pair<String?, List<OfficialAlert>>,
+) : WeatherTool() {
+  constructor(resolver: WeatherPlaceResolver) : this(
+    resolver = resolver,
+    fetchAlerts = { lat, lon, ctx ->
+      val context = try {
+        ctx.sources.placeContext.resolve(lat, lon)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        null
+      }
+      context?.countryCode to ctx.sources.officialAlerts.forPoint(lat, lon, context?.countryCode, context?.areaCandidates ?: emptyList())
+    },
+  )
+
   override val name = "allerte_ufficiali"
   override val group = ToolGroup.ALERTS
   override val description = "Le allerte ufficiali attive per il posto (protezione civile / servizi nazionali): evento, severita', inizio e fine, area, fonte. Riportarle senza reinterpretarle."
   override val parameters = Schema.obj(mapOf("luogo" to Schema.place))
 
-  override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
-    val context = runCatching { ctx.sources.placeContext.resolve(place.latitude, place.longitude) }.getOrNull()
-    val alerts = runCatching {
-      ctx.sources.officialAlerts.forPoint(place.latitude, place.longitude, context?.countryCode, context?.areaCandidates ?: emptyList())
-    }.getOrElse { return ToolFailure.ALERTS_UNAVAILABLE.text(ctx) }
+  override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
+    val place = resolver.resolve(args.str("luogo"), ctx.selected)
+      ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
+    val (countryCode, alerts) = try {
+      fetchAlerts(place.latitude, place.longitude, ctx)
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      return ToolOutput.error(ToolFailure.ALERTS_UNAVAILABLE.text(ctx))
+    }
     val active = alerts.filter { it.isActive(ctx.nowMillis) }
-    if (active.isEmpty()) return "nessuna allerta ufficiale attiva per ${place.label}" + (context?.countryCode?.let { " (paese $it)" } ?: "")
-    return ToolText.build {
+    if (active.isEmpty()) {
+      val msg = "nessuna allerta ufficiale attiva per ${place.label}" + (countryCode?.let { " (paese $it)" } ?: "")
+      return ToolOutput(
+        text = msg,
+        result = ToolResultDetails(outcome = ToolOutcome.COMPLETED),
+      )
+    }
+    val text = ToolText.build {
       line("luogo", place.label)
       active.take(6).forEach { alert ->
         line("- ${alert.event}" + (alert.severity?.let { " [$it]" } ?: ""), alert.headline ?: "")
@@ -37,6 +70,14 @@ class OfficialAlertsTool(private val resolver: PlaceResolver) : WeatherTool() {
       }
       if (active.size > 6) line("(altre ${active.size - 6} allerte)")
     }
+    val card = WeatherToolCards.weatherAlert(place.label, active, ctx.zone)
+    return ToolOutput(
+      text = text,
+      result = ToolResultDetails(
+        outcome = ToolOutcome.COMPLETED,
+        card = card,
+      ),
+    )
   }
 }
 

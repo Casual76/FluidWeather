@@ -58,7 +58,6 @@ import dev.pampa.fluidweather.core.weather.NowcastUseCase
 import dev.pampa.fluidweather.core.weather.WeatherRound
 import dev.pampa.fluidweather.feature.assistant.aiDiagnosticsSection
 import dev.pampa.fluidweather.feature.assistant.rememberAiDiagnostics
-import dev.pampa.fluidweather.feature.assistant.rememberAiSettingsStrings
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
 import dev.pampa.fluidweather.nowcast.features.FeatureExtractor
 import dev.pampa.fluidweather.nowcast.tide.TideSource
@@ -106,7 +105,6 @@ class DiagnosticsDependencies(
 @Composable
 fun DiagnosticsScreen(deps: DiagnosticsDependencies, onBack: () -> Unit, onOpenHaptics: () -> Unit) {
   val aiDiagnostics = rememberAiDiagnostics(deps.assistant)
-  val aiStrings = rememberAiSettingsStrings()
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
 
@@ -566,7 +564,7 @@ fun DiagnosticsScreen(deps: DiagnosticsDependencies, onBack: () -> Unit, onOpenH
       }
     }
 
-    aiDiagnosticsSection(aiDiagnostics, aiStrings)
+    aiDiagnosticsSection(aiDiagnostics)
   }
 
   FluidConfirmationDialog(

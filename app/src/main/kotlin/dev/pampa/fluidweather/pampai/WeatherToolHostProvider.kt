@@ -1,29 +1,34 @@
 package dev.pampa.fluidweather.pampai
 
-import android.content.Context
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
-import dev.pampa.fluidweather.FluidWeatherApp
-import dev.pampa.fluidweather.MainActivity
-import dev.pampa.fluidweather.core.ai.tools.ActionOutcome
-import dev.pampa.fluidweather.core.ai.tools.ActionSink
-import dev.pampa.fluidweather.core.ai.tools.AssistantAction
-import dev.pampa.fluidweather.core.ai.tools.ToolContext
-import dev.pampa.fluidweather.core.ai.tools.OpenTarget
-import dev.pampa.fluidweather.core.ui.AppDeepLink
-import dev.pampa.fluidweather.core.ui.AppDestination
-import dev.pampa.fluidweather.core.ui.AppScreen
-import dev.pampa.fluidweather.core.ui.HomeWidget
-import dev.pampa.fluidweather.strings.UnitFormatter
+import android.content.res.Configuration
+import android.content.res.Resources
 import dev.antigravity.fluidengine.ai.bridge.AiToolHostProvider
 import dev.antigravity.fluidengine.ai.bridge.ReadyState
 import dev.antigravity.fluidengine.ai.bridge.RemoteCall
 import dev.antigravity.fluidengine.ai.tools.AiTool as EngineTool
 import dev.antigravity.fluidengine.ai.tools.AiToolGroup
+import dev.antigravity.fluidengine.ai.tools.DelegatingAiTool
+import dev.antigravity.fluidengine.ai.tools.ToolExecution
 import dev.antigravity.fluidengine.ai.tools.ToolOutput
 import dev.antigravity.fluidengine.ai.tools.ToolRegistry
+import dev.pampa.fluidweather.FluidWeatherApp
+import dev.pampa.fluidweather.MainActivity
+import dev.pampa.fluidweather.core.ai.tools.ActionOutcome
+import dev.pampa.fluidweather.core.ai.tools.ActionSink
+import dev.pampa.fluidweather.core.ai.tools.AssistantAction
+import dev.pampa.fluidweather.core.ai.tools.OpenTarget
+import dev.pampa.fluidweather.core.ai.tools.ToolContext
+import dev.pampa.fluidweather.core.ui.AppDeepLink
+import dev.pampa.fluidweather.core.ui.AppDestination
+import dev.pampa.fluidweather.core.ui.AppScreen
+import dev.pampa.fluidweather.core.ui.HomeWidget
+import dev.pampa.fluidweather.strings.UnitFormatter
 import java.time.ZoneId
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -33,7 +38,7 @@ import kotlinx.serialization.json.JsonObject
  * nomi che il router di PampAI legge per capire quando aprire il meteo, e da qui in poi vivono
  * prefissati (`meteo_orario`, `meteo_precipitazioni`) nel catalogo di Aria.
  */
-private enum class BridgeGroup(
+internal enum class BridgeGroup(
   override val id: String,
   override val statusKey: String,
   override val hint: String,
@@ -57,31 +62,34 @@ private enum class BridgeGroup(
 }
 
 /**
- * Un tool di Fluid Weather visto da Aria. I tool sono gia' nel vocabolario dell'engine
- * (`WeatherTool`, con i suoi metadati: azione, conferma); qui cambia solo il gruppo, con i
- * suggerimenti scritti per il router di PampAI, e l'errore riscritto nella forma di
- * [ToolOutput.error], come prima.
+ * Involucro protocollo v2 per i tool di FluidWeather esposti ad Aria:
+ * - sottoclassa [DelegatingAiTool] (implementa `AiToolWrapper`, quindi è trasparente a `FluidUntrusted`
+ *   e delega automaticamente `describe(args, ctx)` al tool interno);
+ * - inoltra `ToolExecution` (`requestId`) in `run(args, ctx, execution)`;
+ * - preserva integralmente `ToolResultDetails` (incluse le `ToolCard` validate, `ToolOutcome`,
+ *   `ToolOperationRef` e `ToolFreshness`), convertendo in `ToolOutput.error` solo i vecchi testi
+ *   `errore:...` privi di esito tipizzato.
  */
-private class BridgedTool(private val inner: EngineTool<ToolContext>) : EngineTool<ToolContext> {
-  override val name: String = inner.name
+internal class BridgedTool(private val inner: EngineTool<ToolContext>) : DelegatingAiTool<ToolContext>(inner) {
   override val group: AiToolGroup = BridgeGroup.of(inner.group)
-  override val description: String = inner.description
-  override val parameters: JsonObject = inner.parameters
 
-  /** Le azioni dell'app: chi le chiama da fuori deve chiedere prima. */
-  override val isAction: Boolean = inner.isAction
-  override val needsConfirmation: Boolean = inner.needsConfirmation
+  override suspend fun run(args: JsonObject, ctx: ToolContext): ToolOutput =
+    adaptOutput(inner.run(args, ctx))
 
-  override suspend fun run(args: JsonObject, ctx: ToolContext): ToolOutput {
-    val text = inner.run(args, ctx).text
-    return if (text.startsWith("errore")) ToolOutput.error(text.removePrefix("errore:").trim()) else ToolOutput(text)
-  }
+  override suspend fun run(args: JsonObject, ctx: ToolContext, execution: ToolExecution): ToolOutput =
+    adaptOutput(inner.run(args, ctx, execution))
+
+  private fun adaptOutput(output: ToolOutput): ToolOutput =
+    if (output.result == null && output.text.startsWith("errore")) {
+      ToolOutput.error(output.text.removePrefix("errore:").trim())
+    } else {
+      output
+    }
 }
 
 /**
- * Fluid Weather vista da PampAI/Aria: gli stessi strumenti dell'assistente interno, eseguiti qui
- * dove ci sono i dati fusi, il barometro e le localita' salvate. Il permesso e' `signature`: solo
- * un'app firmata con la stessa chiave puo' chiamare.
+ * Fluid Weather vista da PampAI/Aria: gli strumenti meteo eseguiti nel processo dell'app dove
+ * vivono i dati fusi, il barometro e le localita' salvate. Protetto dalla firma dell'app.
  */
 class WeatherToolHostProvider : AiToolHostProvider<ToolContext>() {
 
@@ -97,20 +105,37 @@ class WeatherToolHostProvider : AiToolHostProvider<ToolContext>() {
   override suspend fun context(call: RemoteCall): ToolContext {
     val assistant = app.graph.aiAssistant
     val sources = assistant.dataSources
-    val resources = context!!.resources
-    val units = UnitFormatter(resources, sources.unitsStore.current(), Locale.getDefault())
-    val selected = runCatching { assistant.resolver.selected() }.getOrNull()
+    val locale = when {
+      call.language.startsWith("en", ignoreCase = true) -> Locale.ENGLISH
+      call.language.startsWith("it", ignoreCase = true) -> Locale.ITALIAN
+      else -> Locale.getDefault()
+    }
+    val resources = localizedResources(context!!, locale)
+    val units = UnitFormatter(resources, sources.unitsStore.current(), locale)
+    val selected = try {
+      assistant.resolver.selected()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      null
+    }
     return ToolContext(
       sourcesProvider = { sources },
       unitsProvider = { units },
       resourcesProvider = { resources },
-      locale = Locale.getDefault(),
+      locale = locale,
       zone = ZoneId.systemDefault(),
       nowMillis = System.currentTimeMillis(),
       selected = selected,
       actionsEnabled = true,
       actions = BridgeActionSink(app, context!!),
+      clock = System::currentTimeMillis,
     )
+  }
+
+  private fun localizedResources(base: Context, locale: Locale): Resources {
+    val config = Configuration(base.resources.configuration).apply { setLocale(locale) }
+    return base.createConfigurationContext(config).resources
   }
 
   override fun domain(): String = "meteo"
@@ -130,13 +155,6 @@ class WeatherToolHostProvider : AiToolHostProvider<ToolContext>() {
   override fun partsAuthority(): String? = null
 }
 
-/**
- * Dove porta ogni bersaglio dell'assistente, nel vocabolario che l'app legge davvero.
- *
- * Prima l'Uri si costruiva dall'id di [OpenTarget], che e' **italiano** (`orario`, `pressione`,
- * `luna`), mentre `MainActivity` conosceva solo `"nowcast"` e `"hourly"`: ogni "apri" di Aria
- * tranne il nowcast portava l'app davanti sulla home nuda, senza che niente segnalasse l'errore.
- */
 private fun OpenTarget.destination(): AppDestination = when (this) {
   OpenTarget.RADAR -> AppDestination.Screen(AppScreen.RADAR)
   OpenTarget.BENCHMARK -> AppDestination.Screen(AppScreen.BENCHMARK)
@@ -154,17 +172,11 @@ private fun OpenTarget.destination(): AppDestination = when (this) {
   OpenTarget.DETAILS -> AppDestination.Widget(HomeWidget.DETAILS)
 }
 
-/** Le azioni chieste da fuori: gia' confermate. "Apri" porta anche l'app davanti. */
+/** Le azioni chieste da fuori: gia' confermate lato PampAI. "Apri" porta anche l'app davanti. */
 private class BridgeActionSink(private val app: FluidWeatherApp, private val context: Context) : ActionSink {
   override suspend fun perform(action: AssistantAction): ActionOutcome {
-    val outcome = app.graph.aiAssistant.session.performPreConfirmed(action)
+    val outcome = app.graph.aiAssistant.actionExecutor.performPreConfirmed(action)
     if (action is AssistantAction.Open) {
-      // Aprire qualcosa che resta dietro non e' aprire niente: si porta l'app davanti con lo
-      // stesso Uri che scrive il widget e che `MainActivity` rilegge.
-      //
-      // Componente esplicito e non `getLaunchIntentForPackage`: mettere un `setData` sull'intent
-      // del launcher ne rompe la corrispondenza con la radice del task, ed era la seconda strada
-      // per ritrovarsi due home impilate.
       val intent = Intent(Intent.ACTION_VIEW)
         .setComponent(ComponentName(context, MainActivity::class.java))
         .setData(AppDeepLink.uri(action.target.destination()))

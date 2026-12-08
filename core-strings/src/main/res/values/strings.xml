@@ -984,8 +984,8 @@
   <string name="trigger_pass">pass</string>
   <string name="trigger_summary">summary</string>
   <string name="trigger_surveillance">watch</string>
-  <string name="tut_ai_button_text">Tap to speak, press and hold to type.</string>
-  <string name="tut_ai_button_title">The assistant</string>
+  <string name="tut_ai_button_text">Tap to ask Aria about the weather.</string>
+  <string name="tut_ai_button_title">Ask Aria</string>
   <string name="tut_benchmark_text">The barometer competes with the providers, on the same checks.</string>
   <string name="tut_benchmark_title">The ranking</string>
   <string name="tut_burst_text">Two minutes of dense sampling: the sensor up close.</string>
@@ -1109,7 +1109,7 @@
   <string name="window_phrase_3_6">in three to six hours</string>
   <string name="window_phrase_other">in the next hours</string>
   <string name="your_barometer">Your barometer</string>
-  <string name="a11y_assistant_button">Assistant: tap to talk, hold to type</string>
+  <string name="a11y_assistant_button">Ask Aria</string>
   <string name="a11y_assistant_card">Assistant answer</string>
   <string name="ai_action_burst">Start the barometer burst (5 minutes)?</string>
   <string name="ai_action_observation">Record the observation \"%1$s\"?</string>
@@ -1126,7 +1126,7 @@
   <string name="ai_ask_placeholder">Ask FluidWeather…</string>
   <string name="ai_cancel">Cancel</string>
   <string name="ai_confirm">Confirm</string>
-  <string name="ai_diagnostics_link">Last requests, tokens, quotas</string>
+  <string name="ai_diagnostics_link">PampAI connection, bridge tools, recent requests</string>
   <string name="ai_enabled">Assistant on</string>
   <string name="ai_enabled_desc">A button between the location pill and the menu: tap to talk, hold to type</string>
   <string name="ai_error_blocked">The service refused the request</string>
@@ -1204,7 +1204,7 @@
   <string name="ai_prefs_section">Preferences</string>
   <string name="ai_privacy_note">Your questions and the weather data needed to answer them go to Groq, Google or OpenRouter with your key. The place travels as a name and rounded coordinates. Nothing is stored beyond these settings.</string>
   <string name="ai_send">Send</string>
-  <string name="ai_settings_desc">Groq, Gemini, OpenRouter keys, models, voice, actions</string>
+  <string name="ai_settings_desc">Ask Aria via PampAI, page context and weather tools</string>
   <string name="ai_speak">Read answers aloud</string>
   <string name="ai_speak_desc">Voice mode only, with the system voice</string>
   <string name="ai_status_air">Measuring the air…</string>
@@ -1243,7 +1243,7 @@
   <string name="ai_thinking_high">High</string>
   <string name="ai_thinking_low">Low</string>
   <string name="ai_thinking_medium">Medium</string>
-  <string name="ai_title">AI assistant</string>
+  <string name="ai_title">Aria &amp; PampAI</string>
   <string name="ai_tutorial_gemini_1">Open aistudio.google.com/apikey with your Google account.</string>
   <string name="ai_tutorial_gemini_2">Accept the terms: a project and a key are created for you.</string>
   <string name="ai_tutorial_gemini_3">Press \"Create API key\" if needed and copy the key.</string>
@@ -1258,7 +1258,7 @@
   <string name="ai_tutorial_openrouter_4">Paste it here and press Verify.</string>
   <string name="ai_tutorial_title">How to get a free key</string>
   <string name="ai_use_voice">Speak</string>
-  <string name="data_ai_note">AI assistant: questions and the weather data needed go to Groq, Google or OpenRouter with your key; only the settings stay on the phone.</string>
+  <string name="data_ai_note">Aria: questions and, when enabled, the visible screen preview pass to PampAI on this phone and from there to the AI provider configured in PampAI. Through app tools Aria can read your saved places, coordinates, forecasts, barometer data, and observations (asking before saving, removing, or recording data). FluidWeather stores no API keys and no AI chat history.</string>
   <string name="diag_ai_cost">cost %1$s</string>
   <string name="diag_ai_groups">groups: %1$s</string>
   <string name="diag_ai_none">No request in this session</string>
@@ -1269,7 +1269,7 @@
   <string name="diag_ai_quota_tokens">%1$d tokens left</string>
   <string name="diag_ai_request_meta">%1$s · %2$d steps · %3$d ms</string>
   <string name="diag_ai_requests">Last requests</string>
-  <string name="diag_ai_section">AI assistant</string>
+  <string name="diag_ai_section">Aria &amp; PampAI</string>
   <string name="diag_ai_state">State</string>
   <string name="diag_ai_switched">then %1$s</string>
   <string name="diag_ai_tokens">tokens %1$d in / %2$d out</string>
@@ -1281,10 +1281,10 @@
   <string name="onb_ai_no">No, maybe later</string>
   <string name="onb_ai_no_desc">You can turn it on from Settings at any time</string>
   <string name="onb_ai_not_ready">Without a verified key the assistant stays off</string>
-  <string name="onb_ai_text">Ask about rain, the barometer, the radar or the providers, by voice or by typing. It runs on a free key of your own (Groq, Gemini or OpenRouter); questions and the needed data go to that service. Off by default.</string>
-  <string name="onb_ai_title">An assistant, if you want one</string>
+  <string name="onb_ai_text">Aria is the assistant of the Pampa apps and lives in PampAI. It can read your fused forecast, radar and barometer without pasting any API keys here.</string>
+  <string name="onb_ai_title">Ask Aria, via PampAI</string>
   <string name="onb_ai_yes">Yes, set it up</string>
   <string name="onb_ai_yes_desc">One free key is enough</string>
-  <string name="onb_step_ai">Assistant</string>
+  <string name="onb_step_ai">Aria</string>
   <string name="onb_page_label">Page %1$d of %2$d</string>
 </resources>

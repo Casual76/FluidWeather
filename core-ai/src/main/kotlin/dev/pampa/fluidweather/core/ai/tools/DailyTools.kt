@@ -1,8 +1,12 @@
 package dev.pampa.fluidweather.core.ai.tools
 
 import dev.antigravity.fluidengine.ai.tools.Schema
+import dev.antigravity.fluidengine.ai.tools.ToolExecution
+import dev.antigravity.fluidengine.ai.tools.ToolFreshness
+import dev.antigravity.fluidengine.ai.tools.ToolOutcome
+import dev.antigravity.fluidengine.ai.tools.ToolOutput
+import dev.antigravity.fluidengine.ai.tools.ToolResultDetails
 import dev.antigravity.fluidengine.ai.tools.ToolText
-import dev.pampa.fluidweather.core.ai.data.PlaceResolver
 import dev.pampa.fluidweather.core.ai.data.WeatherPlaceResolver
 import dev.antigravity.fluidengine.ai.tools.Args.int
 import dev.antigravity.fluidengine.ai.tools.Args.str
@@ -16,22 +20,22 @@ import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonObject
 
 /** I prossimi giorni, uno per riga: l'aggregato condiviso con la pagina del giornaliero. */
-class DailyForecastTool(private val resolver: PlaceResolver) : WeatherTool() {
+class DailyForecastTool(private val resolver: WeatherPlaceResolver) : WeatherTool() {
   override val name = "previsione_giorni"
   override val group = ToolGroup.DAILY
   override val description = "I prossimi giorni (max 10): condizione prevalente, minima, massima, probabilita' e quantita' di pioggia, vento massimo, alba e tramonto."
   override val parameters = Schema.obj(mapOf("luogo" to Schema.place, "giorni" to Schema.int("quanti giorni (1-10)", 1, 10)))
 
-  override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
-    val snapshot = resolver.snapshot(place) ?: return ToolPhrases.NO_DATA
+  override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
+    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
+    val snapshot = resolver.snapshot(place) ?: return ToolOutput(ToolPhrases.NO_DATA)
     val ctx = ctx.atPlace(place, snapshot)
     val days = (args.int("giorni") ?: 7).coerceIn(1, 10)
     val today = Instant.ofEpochMilli(ctx.nowMillis).atZone(ctx.zone).toLocalDate()
     val summaries = DailyAggregate.of(snapshot.fused.hours, ctx.zone, place.latitude, place.longitude, today, days)
-    if (summaries.isEmpty()) return ToolPhrases.NO_DATA
+    if (summaries.isEmpty()) return ToolOutput(ToolPhrases.NO_DATA)
     val u = ctx.units
-    return ToolText.build {
+    val text = ToolText.build {
       line(ToolPhrases.header(ctx, place, snapshot))
       summaries.forEach { day ->
         val parts = mutableListOf<String>()
@@ -51,6 +55,32 @@ class DailyForecastTool(private val resolver: PlaceResolver) : WeatherTool() {
         line(parts.joinToString(" · "))
       }
     }
+    val freshness = snapshotFreshness(snapshot, ctx.nowMillis)
+    val card = if (freshness.stale == true) {
+      null
+    } else if (summaries.size == 1) {
+      val only = summaries.single()
+      val temps = only.hours.mapNotNull { it.value(FusionVariables.TEMPERATURE)?.takeIf(Double::isFinite) }
+      WeatherToolCards.weatherDay(
+        place = place.label,
+        date = only.date,
+        condition = ctx.kindLabel(only.kind),
+        kind = only.kind,
+        minC = temps.minOrNull(),
+        maxC = temps.maxOrNull(),
+        rainProbabilityPercent = only.precipitationProbabilityMaxPercent,
+      )
+    } else {
+      WeatherToolCards.weatherWeek(place.label, summaries) { kind -> ctx.kindLabel(kind) }
+    }
+    return ToolOutput(
+      text = text,
+      result = ToolResultDetails(
+        outcome = ToolOutcome.COMPLETED,
+        freshness = freshness,
+        card = card,
+      ),
+    )
   }
 }
 
@@ -61,25 +91,26 @@ class DayDetailTool(private val resolver: WeatherPlaceResolver) : WeatherTool() 
   override val description = "Il dettaglio di un giorno (data AAAA-MM-GG, 'oggi' o 'domani'): notte, mattina, pomeriggio, sera, con temperature, pioggia e vento per fascia."
   override val parameters = Schema.obj(mapOf("luogo" to Schema.place, "data" to Schema.str("AAAA-MM-GG, oppure oggi / domani")), required = listOf("data"))
 
-  override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
-    val snapshot = resolver.snapshot(place) ?: return ToolPhrases.NO_DATA
+  override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
+    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
+    val snapshot = resolver.snapshot(place) ?: return ToolOutput(ToolPhrases.NO_DATA)
     val ctx = ctx.atPlace(place, snapshot)
     val today = Instant.ofEpochMilli(ctx.nowMillis).atZone(ctx.zone).toLocalDate()
     val date = when (val raw = args.str("data")?.lowercase()) {
       null, "oggi", "today" -> today
       "domani", "tomorrow" -> today.plusDays(1)
       "dopodomani" -> today.plusDays(2)
-      else -> try { LocalDate.parse(raw) } catch (e: DateTimeParseException) { return ToolFailure.INVALID_DATE.text(ctx) }
+      else -> try { LocalDate.parse(raw) } catch (e: DateTimeParseException) { return ToolOutput(ToolFailure.INVALID_DATE.text(ctx)) }
     }
     val day = DailyAggregate.of(snapshot.fused.hours, ctx.zone, place.latitude, place.longitude, date, 1).firstOrNull { it.date == date }
-      ?: return "nessun dato per il ${TimeFormats.shortDate(date, ctx.locale)}: fuori dall'orizzonte dei servizi"
+      ?: return ToolOutput("nessun dato per il ${TimeFormats.shortDate(date, ctx.locale)}: fuori dall'orizzonte dei servizi")
     val u = ctx.units
-    return ToolText.build {
+    val temperatures = day.hours.mapNotNull { it.value(FusionVariables.TEMPERATURE)?.takeIf(Double::isFinite) }
+    val conditionText = ctx.kindLabel(day.kind)
+    val text = ToolText.build {
       line(ToolPhrases.header(ctx, place, snapshot))
       line("giorno", TimeFormats.longDate(date, ctx.locale))
-      line("prevalente", ctx.kindLabel(day.kind))
-      val temperatures = day.hours.mapNotNull { it.value(FusionVariables.TEMPERATURE) }
+      line("prevalente", conditionText)
       if (temperatures.isNotEmpty()) line("minima / massima dei campioni", "${u.temperature(temperatures.min())} / ${u.temperature(temperatures.max())}")
       DailyAggregate.parts(day, ctx.zone).forEach { part ->
         val label = when (part.part) {
@@ -108,5 +139,27 @@ class DayDetailTool(private val resolver: WeatherPlaceResolver) : WeatherTool() 
       val sunset = day.sunsetMillis
       if (sunrise != null && sunset != null) line("alba / tramonto", "${ctx.timeLabel(sunrise)} / ${ctx.timeLabel(sunset)}")
     }
+    val freshness = snapshotFreshness(snapshot, ctx.nowMillis)
+    val card = if (freshness.stale == true) {
+      null
+    } else {
+      WeatherToolCards.weatherDay(
+        place = place.label,
+        date = date,
+        condition = conditionText,
+        kind = day.kind,
+        minC = temperatures.minOrNull(),
+        maxC = temperatures.maxOrNull(),
+        rainProbabilityPercent = day.precipitationProbabilityMaxPercent,
+      )
+    }
+    return ToolOutput(
+      text = text,
+      result = ToolResultDetails(
+        outcome = ToolOutcome.COMPLETED,
+        freshness = freshness,
+        card = card,
+      ),
+    )
   }
 }

@@ -14,6 +14,13 @@ android {
     minSdk engine.minSdk
   }
 
+  testOptions {
+    unitTests {
+      returnDefaultValues = true
+      includeAndroidResources = true
+    }
+  }
+
   buildFeatures {
     compose true
   }
@@ -30,16 +37,22 @@ android {
 
 dependencies {
   implementation project(':engine-ui')
-  // L'interfaccia dell'assistente: overlay, card, impostazioni, chiavi. Sta sopra engine-ui ed engine-ai.
+  // L'interfaccia «Chiedi ad Aria» 4.0 (PampAI-first): superficie, impostazioni e diagnostica.
   api project(':engine-ai-ui')
   implementation project(':core-ui')
   api project(':core-ai')
   implementation project(':engine-storage')
   implementation project(':engine-foundation')
 
-  // rememberLauncherForActivityResult per il permesso del microfono dalle impostazioni.
+  // rememberLauncherForActivityResult per il flusso di consenso PampAI (`AiAssistConsent`).
   implementation "androidx.activity:activity-compose:${engine.activityCompose}"
   implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:${engine.coroutines}"
 
   testImplementation "junit:junit:${engine.junit}"
+  testImplementation "org.jetbrains.kotlinx:kotlinx-coroutines-test:${engine.coroutinesTest}"
+  testImplementation "org.robolectric:robolectric:${engine.robolectric}"
+  testImplementation platform("androidx.compose:compose-bom:${engine.composeBom}")
+  testImplementation "androidx.compose.ui:ui-test-junit4"
+  debugImplementation platform("androidx.compose:compose-bom:${engine.composeBom}")
+  debugImplementation "androidx.compose.ui:ui-test-manifest"
 }
