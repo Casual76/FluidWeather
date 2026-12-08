@@ -3,8 +3,10 @@ package dev.pampa.fluidweather.feature.appwidget
 import android.content.ComponentName
 import android.content.Context
 import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.ui.theme.AccentPreset
 import dev.pampa.fluidweather.core.data.NowcastHistoryStore
 import dev.pampa.fluidweather.core.data.SavedLocationsRepository
+import dev.pampa.fluidweather.core.model.AppearanceSettings
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotStore
 import kotlinx.coroutines.flow.Flow
@@ -34,8 +36,14 @@ interface AppWidgetRuntime {
    */
   val unitPreferences: StateFlow<UnitPreferences>
 
-  /** Serve al collettore che ridisegna quando cambia l'aspetto, non al disegno. */
+  /** Tema, accento e AMOLED dell'app: usati per la modalita' «Tema app» (`engineWidgetPalette`). */
   val engineSettings: Flow<EngineSettings>
+
+  /** Scelta dello stile del widget (`SKY` di serie oppure `APP_THEME`). */
+  val appearanceSettings: Flow<AppearanceSettings>
+
+  /** Accento meteo corrente dell'app (o null prima che la home abbia caricato il cielo). */
+  val weatherAccent: StateFlow<AccentPreset?>
 
   /** Dove porta il tocco. Lo dice `:app`, cosi' questo modulo non lo conosce. */
   val mainActivity: ComponentName

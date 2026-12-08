@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Anteprima reale del widget nel selettore del launcher (API 31+, `android:previewLayout`).
+  Progettata per la taglia dichiarata 2x2 (`minWidth`/`minHeight` 110 dp) senza tagli nemmeno
+  con font ingranditi (1.3x): solo classi RemoteViews (`LinearLayout`, `ImageView`, `TextView`),
+  zero `<View>`, ogni `TextView` con `maxLines="1"` ed `ellipsize="end"`, testi localizzati.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/appwidget_preview_bg"
+    android:orientation="vertical"
+    android:padding="8dp">
+
+  <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:gravity="center_vertical"
+      android:orientation="horizontal">
+
+    <TextView
+        android:id="@+id/preview_city"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:text="@string/appwidget_preview_city"
+        android:textColor="@color/appwidget_preview_ink"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+
+    <ImageView
+        android:id="@+id/preview_icon"
+        android:layout_width="15dp"
+        android:layout_height="15dp"
+        android:layout_marginStart="4dp"
+        android:contentDescription="@null"
+        android:src="@drawable/ic_weather_partly_cloudy" />
+  </LinearLayout>
+
+  <TextView
+      android:id="@+id/preview_temp"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="3dp"
+      android:ellipsize="end"
+      android:fontFamily="sans-serif-light"
+      android:includeFontPadding="false"
+      android:maxLines="1"
+      android:text="@string/appwidget_preview_temp"
+      android:textColor="@color/appwidget_preview_ink"
+      android:textSize="22sp" />
+
+  <TextView
+      android:id="@+id/preview_condition"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="2dp"
+      android:ellipsize="end"
+      android:includeFontPadding="false"
+      android:maxLines="1"
+      android:text="@string/appwidget_preview_condition"
+      android:textColor="@color/appwidget_preview_ink"
+      android:textSize="10sp" />
+
+  <TextView
+      android:id="@+id/preview_range"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="1dp"
+      android:ellipsize="end"
+      android:includeFontPadding="false"
+      android:maxLines="1"
+      android:text="@string/appwidget_preview_range"
+      android:textColor="@color/appwidget_preview_ink_secondary"
+      android:textSize="10sp" />
+</LinearLayout>

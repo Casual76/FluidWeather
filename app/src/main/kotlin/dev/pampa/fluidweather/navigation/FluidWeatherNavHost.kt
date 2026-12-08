@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.navigation
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.res.Configuration
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -28,7 +29,10 @@ import dev.antigravity.fluidengine.ui.navigation.composable
 import dev.antigravity.fluidengine.ui.page.FluidBackSwipe
 import dev.pampa.fluidweather.AppGraph
 import dev.pampa.fluidweather.BuildConfig
+import dev.pampa.fluidweather.MainActivity
 import dev.pampa.fluidweather.core.cycle.CycleTrigger
+import dev.pampa.fluidweather.feature.appwidget.WidgetShowcaseDependencies
+import dev.pampa.fluidweather.feature.appwidget.WidgetShowcaseScreen
 import dev.pampa.fluidweather.feature.benchmark.BenchmarkDependencies
 import dev.pampa.fluidweather.feature.benchmark.BenchmarkSheet
 import dev.pampa.fluidweather.core.ai.tools.OpenTarget
@@ -100,6 +104,7 @@ private object Routes {
   const val Notifications = "settings/notifications"
   const val NotificationHealth = "settings/notifications/health"
   const val Appearance = "settings/appearance"
+  const val WidgetShowcase = "settings/widget"
   const val Units = "settings/units"
   const val Diagnostics = "settings/diagnostics"
   const val Haptics = "settings/diagnostics/haptics"
@@ -418,6 +423,7 @@ private fun FluidWeatherRoutes(
         onOpenAi = { navController.navigate(Routes.Ai) },
         onOpenNotifications = { navController.navigate(Routes.Notifications) },
         onOpenAppearance = { navController.navigate(Routes.Appearance) },
+        onOpenWidget = { navController.navigate(Routes.WidgetShowcase) },
         onOpenUnits = { navController.navigate(Routes.Units) },
         onOpenDiagnostics = { navController.navigate(Routes.Diagnostics) },
         onOpenData = { navController.navigate(Routes.Data) },
@@ -491,6 +497,22 @@ private fun FluidWeatherRoutes(
         AppearanceDependencies(engineSettings = graph.engineSettingsStore, appearanceStore = graph.appearanceSettingsStore)
       }
       AppearanceScreen(deps = deps, onBack = { navController.popBackStack() })
+    }
+    composable(Routes.WidgetShowcase) {
+      val context = LocalContext.current
+      val deps = remember(graph, context) {
+        WidgetShowcaseDependencies(
+          engineSettings = graph.engineSettingsStore.settings,
+          appearanceStore = graph.appearanceSettingsStore,
+          weatherAccent = graph.weatherAccent,
+          snapshotStore = graph.weatherSnapshotStore,
+          savedLocations = graph.savedLocationsRepository,
+          nowcastHistory = graph.nowcastHistoryStore,
+          cachedWeatherBriefs = graph.weatherBriefService,
+          mainActivity = ComponentName(context, MainActivity::class.java),
+        )
+      }
+      WidgetShowcaseScreen(deps = deps, onBack = { navController.popBackStack() })
     }
     composable(Routes.Units) {
       val deps = remember(graph) { UnitsDependencies(unitsStore = graph.unitsStore) }

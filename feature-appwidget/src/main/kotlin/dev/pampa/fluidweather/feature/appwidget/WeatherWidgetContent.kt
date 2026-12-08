@@ -1,8 +1,18 @@
 package dev.pampa.fluidweather.feature.appwidget
 
+import android.content.Context
 import android.content.Intent
+import android.os.Build
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.glance.ColorFilter
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
@@ -10,6 +20,9 @@ import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.appwidget.cornerRadius
+import androidx.glance.background
+import androidx.glance.color.ColorProvider as DayNightColorProvider
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -24,23 +37,252 @@ import androidx.glance.layout.size
 import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
-import androidx.glance.background
-import androidx.compose.ui.unit.sp
-import dev.pampa.fluidweather.strings.labelRes
-import dev.antigravity.fluidengine.widget.engineWidgetTextStyle
-import dev.antigravity.fluidengine.widget.EngineWidgetShape
-import androidx.glance.appwidget.cornerRadius
 import androidx.glance.unit.ColorProvider
+import dev.antigravity.fluidengine.foundation.AccentMode
+import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.ui.theme.AccentPreset
+import dev.antigravity.fluidengine.ui.theme.fluidColorScheme
+import dev.antigravity.fluidengine.widget.EngineWidgetPalette
+import dev.antigravity.fluidengine.widget.EngineWidgetShape
+import dev.antigravity.fluidengine.widget.EngineWidgetTone
+import dev.antigravity.fluidengine.widget.engineWidgetIsDark
+import dev.antigravity.fluidengine.widget.engineWidgetTextStyle
 import dev.pampa.fluidweather.core.ui.AppDeepLink
 import dev.pampa.fluidweather.core.ui.AppDestination
 import dev.pampa.fluidweather.core.ui.HomeWidget
+import dev.pampa.fluidweather.core.ui.WeatherAccent
 import dev.pampa.fluidweather.feature.appwidget.R as WidgetR
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.TimeFormats
 import dev.pampa.fluidweather.strings.UnitFormatter
+import dev.pampa.fluidweather.strings.labelRes
+import kotlin.math.pow
 import androidx.compose.ui.graphics.Color as ComposeColor
 
-/** Production Glance content shared by the launcher and the debug RemoteViews host. */
+/**
+ * Superficie e tavolozza cromatica del widget (D-06):
+ * - [PaintedSky] (default): cielo atmosferico dipinto con testo bianco ad alto contrasto.
+ * - [AppTheme]: superficie e colori derivati dal catalogo completo dell'app (`WeatherAccent.palettes`
+ *   + `fluidColorScheme`), con badge scuro verificato per icone meteo multicolore e barre di
+ *   temperatura con contrasto grafico garantito >= 3:1 su ogni combinazione di tema e accento.
+ */
+sealed interface WeatherWidgetSurface {
+  data class PaintedSky(val bitmap: android.graphics.Bitmap) : WeatherWidgetSurface
+  data class AppTheme internal constructor(
+    val palette: EngineWidgetPalette,
+    /** Badge scuro verificato dietro alle icone meteo multicolore (>= 4.5:1 su sole/nuvole/pioggia). */
+    val iconBadge: ColorProvider,
+    /** Traccia neutra della barra temperatura. */
+    val rangeTrack: ColorProvider,
+    /** Riempimento della barra temperatura con contrasto >= 3:1 contro traccia e superficie. */
+    val rangeFill: ColorProvider,
+    /** Colori risolti giorno/notte, utili per verifiche automatiche di contrasto. */
+    internal val resolvedColors: ResolvedAppThemeColors,
+  ) : WeatherWidgetSurface
+}
+
+internal data class ResolvedAppThemeColors(
+  val dayBackground: ComposeColor,
+  val nightBackground: ComposeColor,
+  val dayOnSurface: ComposeColor,
+  val nightOnSurface: ComposeColor,
+  val dayIconBadge: ComposeColor,
+  val nightIconBadge: ComposeColor,
+  val dayRangeTrack: ComposeColor,
+  val nightRangeTrack: ComposeColor,
+  val dayRangeFill: ComposeColor,
+  val nightRangeFill: ComposeColor,
+)
+
+internal fun relativeLuminance(color: ComposeColor): Double {
+  fun channel(v: Float): Double =
+    if (v <= 0.03928f) v / 12.92 else ((v + 0.055) / 1.055).pow(2.4)
+  return 0.2126 * channel(color.red) + 0.7152 * channel(color.green) + 0.0722 * channel(color.blue)
+}
+
+internal fun contrastRatio(a: ComposeColor, b: ComposeColor): Double {
+  val l1 = relativeLuminance(a)
+  val l2 = relativeLuminance(b)
+  val hi = maxOf(l1, l2)
+  val lo = minOf(l1, l2)
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+internal fun ensureGraphicContrast(
+  foreground: ComposeColor,
+  against: List<ComposeColor>,
+  isDark: Boolean,
+  minRatio: Double = 3.2,
+): ComposeColor {
+  if (against.all { contrastRatio(foreground, it) >= minRatio }) return foreground
+  val target = if (isDark) ComposeColor.White else ComposeColor(0xFF101318)
+  var lo = 0f
+  var hi = 1f
+  var best = target
+  repeat(14) {
+    val mid = (lo + hi) * 0.5f
+    val candidate = lerp(foreground, target, mid)
+    if (against.all { contrastRatio(candidate, it) >= minRatio }) {
+      best = candidate
+      hi = mid
+    } else {
+      lo = mid
+    }
+  }
+  return best
+}
+
+/**
+ * Risolve lo schema Material del widget usando esattamente `WeatherAccent.palettes` come
+ * `FluidWeatherTheme`, garantendo parita' anche per preferenze legacy salvate come `#rrggbb`.
+ */
+internal fun resolveWidgetColorScheme(
+  context: Context,
+  settings: EngineSettings,
+  weatherAccent: AccentPreset?,
+  launcherIsDark: Boolean,
+): ColorScheme {
+  val resolvedDark = engineWidgetIsDark(settings, launcherIsDark)
+  val dynamic = if (
+    settings.dynamicColorEnabled &&
+    settings.accentMode == AccentMode.DYNAMIC &&
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+  ) {
+    if (resolvedDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+  } else {
+    null
+  }
+  return fluidColorScheme(
+    settings = settings,
+    isDark = resolvedDark,
+    brand = weatherAccent ?: WeatherAccent.Amethyst,
+    presets = WeatherAccent.palettes,
+    dynamicScheme = dynamic,
+  )
+}
+
+/** Costruisce la superficie «Tema app» con contrasto garantito giorno/notte su ogni preset. */
+fun appThemeWidgetSurface(
+  context: Context,
+  settings: EngineSettings,
+  weatherAccent: AccentPreset? = null,
+): WeatherWidgetSurface.AppTheme {
+  val dayScheme = resolveWidgetColorScheme(context, settings, weatherAccent, launcherIsDark = false)
+  val nightScheme = resolveWidgetColorScheme(context, settings, weatherAccent, launcherIsDark = true)
+  val dayIsDark = engineWidgetIsDark(settings, launcherIsDark = false)
+  val nightIsDark = engineWidgetIsDark(settings, launcherIsDark = true)
+  return appThemeWidgetSurfaceOf(dayScheme, nightScheme, dayIsDark, nightIsDark)
+}
+
+internal fun appThemeWidgetSurfaceOf(
+  dayScheme: ColorScheme,
+  nightScheme: ColorScheme,
+  dayIsDark: Boolean,
+  nightIsDark: Boolean,
+): WeatherWidgetSurface.AppTheme {
+  fun pair(select: ColorScheme.() -> ComposeColor): ColorProvider =
+    DayNightColorProvider(day = dayScheme.select(), night = nightScheme.select())
+
+  fun tone(container: ColorScheme.() -> ComposeColor, content: ColorScheme.() -> ComposeColor) =
+    EngineWidgetTone(container = pair(container), content = pair(content))
+
+  fun tintedTone(content: ColorScheme.() -> ComposeColor) = EngineWidgetTone(
+    container = DayNightColorProvider(
+      day = dayScheme.content().copy(alpha = 0.16f).compositeOver(dayScheme.surfaceContainerLow),
+      night = nightScheme.content().copy(alpha = 0.16f).compositeOver(nightScheme.surfaceContainerLow),
+    ),
+    content = pair(content),
+  )
+
+  fun fixedTone(lightContent: ComposeColor, darkContent: ComposeColor) = EngineWidgetTone(
+    container = DayNightColorProvider(
+      day = lightContent.copy(alpha = 0.16f).compositeOver(dayScheme.surfaceContainerLow),
+      night = darkContent.copy(alpha = 0.16f).compositeOver(nightScheme.surfaceContainerLow),
+    ),
+    content = DayNightColorProvider(day = lightContent, night = darkContent),
+  )
+
+  val palette = EngineWidgetPalette(
+    background = pair { background },
+    card = pair { surfaceContainerLow },
+    hairline = DayNightColorProvider(
+      day = dayScheme.onSurface.copy(alpha = 0.12f).compositeOver(dayScheme.background),
+      night = nightScheme.onSurface.copy(alpha = 0.12f).compositeOver(nightScheme.background),
+    ),
+    onSurface = pair { onSurface },
+    onSurfaceVariant = pair { onSurfaceVariant },
+    accent = pair { primary },
+    accentContainer = pair { primaryContainer },
+    onAccentContainer = pair { onPrimaryContainer },
+    attention = pair { error },
+    primaryTone = tone({ primaryContainer }, { onPrimaryContainer }),
+    secondaryTone = tone({ secondaryContainer }, { onSecondaryContainer }),
+    warningTone = fixedTone(ComposeColor(0xFFB64000), ComposeColor(0xFFFFB74D)),
+    dangerTone = tintedTone { error },
+    successTone = fixedTone(ComposeColor(0xFF1B5E20), ComposeColor(0xFF81C784)),
+    neutralTone = tone({ surfaceContainerHigh }, { onSurfaceVariant }),
+  )
+
+  // Badge scuro lievemente tinto con l'accento: assicura contrasto >= 5:1 contro sole giallo,
+  // nuvola bianca/azzurra, pioggia e luna in tutti i temi e preset (inclusi Arancio e Verde in chiaro).
+  fun badgeColor(scheme: ColorScheme): ComposeColor {
+    val base = ComposeColor(0xFF1D2A3C)
+    val tinted = scheme.primary.copy(alpha = 0.10f).compositeOver(base)
+    return ensureGraphicContrast(
+      foreground = tinted,
+      against = IconHighlightSamples,
+      isDark = false,
+      minRatio = 4.8,
+    )
+  }
+
+  fun trackColor(scheme: ColorScheme, isDark: Boolean): ComposeColor =
+    scheme.onSurface.copy(alpha = if (isDark) 0.18f else 0.14f).compositeOver(scheme.background)
+
+  fun fillColor(scheme: ColorScheme, track: ComposeColor, isDark: Boolean): ComposeColor =
+    ensureGraphicContrast(
+      foreground = scheme.primary,
+      against = listOf(track, scheme.background),
+      isDark = isDark,
+      minRatio = 3.2,
+    )
+
+  val dayBadge = badgeColor(dayScheme)
+  val nightBadge = badgeColor(nightScheme)
+  val dayTrack = trackColor(dayScheme, dayIsDark)
+  val nightTrack = trackColor(nightScheme, nightIsDark)
+  val dayFill = fillColor(dayScheme, dayTrack, dayIsDark)
+  val nightFill = fillColor(nightScheme, nightTrack, nightIsDark)
+
+  return WeatherWidgetSurface.AppTheme(
+    palette = palette,
+    iconBadge = DayNightColorProvider(day = dayBadge, night = nightBadge),
+    rangeTrack = DayNightColorProvider(day = dayTrack, night = nightTrack),
+    rangeFill = DayNightColorProvider(day = dayFill, night = nightFill),
+    resolvedColors = ResolvedAppThemeColors(
+      dayBackground = dayScheme.background,
+      nightBackground = nightScheme.background,
+      dayOnSurface = dayScheme.onSurface,
+      nightOnSurface = nightScheme.onSurface,
+      dayIconBadge = dayBadge,
+      nightIconBadge = nightBadge,
+      dayRangeTrack = dayTrack,
+      nightRangeTrack = nightTrack,
+      dayRangeFill = dayFill,
+      nightRangeFill = nightFill,
+    ),
+  )
+}
+
+/** Colori chiave dei vettori meteo (`ic_weather_*`): sole, pioggia, nuvola ombra, nuvola chiara. */
+internal val IconHighlightSamples = listOf(
+  ComposeColor(0xFFFFCF54), // sole
+  ComposeColor(0xFF7BCCFF), // gocce di pioggia
+  ComposeColor(0xFFC7D4E5), // bordo nuvola
+  ComposeColor(0xFFFFFFFF), // nuvola
+)
+
+/** Compatibilita' con i punti che passano direttamente la bitmap del cielo dipinto. */
 @Composable
 fun WeatherWidgetContent(
   model: AppWidgetModel,
@@ -48,16 +290,39 @@ fun WeatherWidgetContent(
   nowMillis: Long,
   target: Intent,
   sky: android.graphics.Bitmap,
+) = WeatherWidgetContent(model, units, nowMillis, target, WeatherWidgetSurface.PaintedSky(sky))
+
+/** Production Glance content shared by the launcher, the showcase and the debug RemoteViews host. */
+@Composable
+fun WeatherWidgetContent(
+  model: AppWidgetModel,
+  units: UnitFormatter,
+  nowMillis: Long,
+  target: Intent,
+  surface: WeatherWidgetSurface,
+  /** Taglia del bucket responsive scelto dal launcher; in produzione coincide con `LocalSize.current`. */
+  layoutSize: DpSize = LocalSize.current,
 ) {
   val resources = LocalContext.current.resources
-  val density = WidgetDensity.of(LocalSize.current.width.value, LocalSize.current.height.value)
+  val density = WidgetDensity.of(layoutSize.width.value, layoutSize.height.value)
   val enlarged = resources.configuration.fontScale > 1.15f
-  val short = LocalSize.current.height.value < 150
+  val short = layoutSize.height.value < 150
   val placeSize = if (enlarged) 11 else if (density.compact) 13 else 17
-  val heroSize = if (enlarged) { if (density.compact || short) 24 else 32 } else if (density.compact) 32 else if (LocalSize.current.height.value < 180) 36 else 44
+  val heroSize = if (enlarged) { if (density.compact || short) 24 else 32 } else if (density.compact) 32 else if (layoutSize.height.value < 180) 36 else 44
   val detailSize = if (enlarged) 10 else 11
-  val ink = ColorProvider(ComposeColor.White)
-  val secondary = ColorProvider(ComposeColor.White.copy(alpha = 0.85f))
+  val ink: ColorProvider = when (surface) {
+    is WeatherWidgetSurface.PaintedSky -> ColorProvider(ComposeColor.White)
+    is WeatherWidgetSurface.AppTheme -> surface.palette.onSurface
+  }
+  val secondary: ColorProvider = when (surface) {
+    is WeatherWidgetSurface.PaintedSky -> ColorProvider(ComposeColor.White.copy(alpha = 0.85f))
+    is WeatherWidgetSurface.AppTheme -> surface.palette.onSurfaceVariant
+  }
+  val separatorColor: ColorProvider = when (surface) {
+    is WeatherWidgetSurface.PaintedSky -> ColorProvider(ComposeColor.White.copy(alpha = 0.22f))
+    is WeatherWidgetSurface.AppTheme -> surface.palette.hairline
+  }
+  val iconBadge: ColorProvider? = (surface as? WeatherWidgetSurface.AppTheme)?.iconBadge
   val place = model.placeName ?: resources.getString(R.string.place_my_location)
   val condition = model.kind?.labelRes()?.let(resources::getString) ?: "\u2014"
   val age = widgetAgeMinutes(model.dataAtMillis, nowMillis)
@@ -69,22 +334,31 @@ fun WeatherWidgetContent(
   }
   val stale = age == null || age >= 90
   val validTime = if (model.usesHourlyForecast) model.forecastAtMillis?.let {
-    resources.getString(R.string.widget_quality_valid_time,
-      TimeFormats.time(it, model.zone, resources.configuration.locales[0]))
+    resources.getString(
+      R.string.widget_quality_valid_time,
+      TimeFormats.time(it, model.zone, resources.configuration.locales[0]),
+    )
   } ?: resources.getString(R.string.widget_quality_valid_time_unknown) else null
   val compactFallback = density.compact && enlarged && stale && validTime != null
   val displayedHeroSize = if (compactFallback) 20 else heroSize
+  val backgroundModifier = when (surface) {
+    is WeatherWidgetSurface.PaintedSky -> GlanceModifier.background(ImageProvider(surface.bitmap), contentScale = ContentScale.Crop)
+    is WeatherWidgetSurface.AppTheme -> GlanceModifier.background(surface.palette.background)
+  }
   Column(
     modifier = GlanceModifier.fillMaxSize()
-      .background(ImageProvider(sky), contentScale = ContentScale.Crop)
+      .then(backgroundModifier)
       .cornerRadius(EngineWidgetShape.Container)
-      .padding(horizontal = density.padding.dp, vertical = when {
-        compactFallback -> (density.padding - 3).dp
-        density.compact -> density.padding.dp
-        LocalSize.current.height.value < 200 -> 4.dp
-        LocalSize.current.height.value >= 330 -> 8.dp
-        else -> density.padding.dp
-      })
+      .padding(
+        horizontal = density.padding.dp,
+        vertical = when {
+          compactFallback -> (density.padding - 3).dp
+          density.compact -> density.padding.dp
+          layoutSize.height.value < 200 -> 4.dp
+          layoutSize.height.value >= 330 -> 8.dp
+          else -> density.padding.dp
+        },
+      )
       .clickable(actionStartActivity(target)),
   ) {
     if (model.isEmpty) {
@@ -96,7 +370,8 @@ fun WeatherWidgetContent(
     if (density.compact) {
       Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
         Label(place, ink, placeSize, FontWeight.Medium, GlanceModifier.defaultWeight())
-        WeatherIcon(model.iconRes, 14)
+        // Nella cella compatta 110x110 il badge mantiene l'ingombro originale di 14 dp.
+        WeatherIcon(model.iconRes, 14, iconBadge, preserveOuterSize = true)
       }
       Label(model.temperatureC?.takeIf { it.isFinite() }?.let { units.degrees(it) } ?: "\u2014", ink, displayedHeroSize)
       // The icon carries conditions in the square cell; stale age takes precedence over range
@@ -111,24 +386,29 @@ fun WeatherWidgetContent(
           Label(model.temperatureC?.takeIf { it.isFinite() }?.let { units.degrees(it) } ?: "\u2014", ink, heroSize)
         }
         Column(GlanceModifier.defaultWeight(), horizontalAlignment = Alignment.Horizontal.End) {
-          WeatherIcon(model.iconRes, if (enlarged) 18 else 22)
-          if ((LocalSize.current.width.value >= 220 && LocalSize.current.height.value >= 180) || validTime != null || short)
-          Label(validTime ?: if (short && stale) ageText else condition, ink, if (enlarged) 10 else 12,
-            modifier = GlanceModifier.clickable(actionStartActivity(widgetIntent(target, HomeWidget.NOWCAST))), maxLines = 2)
+          WeatherIcon(model.iconRes, if (enlarged) 18 else 22, iconBadge)
+          if ((layoutSize.width.value >= 220 && layoutSize.height.value >= 180) || validTime != null || short)
+            Label(
+              validTime ?: if (short && stale) ageText else condition,
+              ink,
+              if (enlarged) 10 else 12,
+              modifier = GlanceModifier.clickable(actionStartActivity(widgetIntent(target, HomeWidget.NOWCAST))),
+              maxLines = 2,
+            )
           if (validTime != null && short && stale) Label(ageText, secondary, detailSize)
           else RangeLine(model, units, secondary, detailSize)
         }
       }
       if (density.hourCount > 0 && model.hours.isNotEmpty()) {
-        Spacer(GlanceModifier.height(if (LocalSize.current.height.value < 200) 2.dp else 4.dp))
-        Separator()
-        Spacer(GlanceModifier.height(if (LocalSize.current.height.value < 200) 2.dp else 4.dp))
-        HourStrip(model, units, ink, secondary, target, density.hourCount, enlarged)
+        Spacer(GlanceModifier.height(if (layoutSize.height.value < 200) 2.dp else 4.dp))
+        Separator(separatorColor)
+        Spacer(GlanceModifier.height(if (layoutSize.height.value < 200) 2.dp else 4.dp))
+        HourStrip(model, units, ink, secondary, iconBadge, target, density.hourCount, enlarged, layoutSize)
       }
       if (density.dayCount > 0 && model.days.isNotEmpty()) {
         Column(GlanceModifier.fillMaxWidth()) {
           Spacer(GlanceModifier.height(4.dp))
-          Separator()
+          Separator(separatorColor)
           val days = model.days.take(density.dayCount)
           val domain = widgetRangeDomain(days)
           days.forEach { day ->
@@ -137,16 +417,29 @@ fun WeatherWidgetContent(
                 .clickable(actionStartActivity(widgetIntent(target, HomeWidget.DAILY))),
               verticalAlignment = Alignment.Vertical.CenterVertically,
             ) {
-              Label(day.date.format(java.time.format.DateTimeFormatter.ofPattern("EEE", resources.configuration.locales[0])),
-                ink, 11, FontWeight.Medium, GlanceModifier.width(if (enlarged) 38.dp else 32.dp))
-              WeatherIcon(day.iconRes, 18)
+              Label(
+                day.date.format(java.time.format.DateTimeFormatter.ofPattern("EEE", resources.configuration.locales[0])),
+                ink,
+                11,
+                FontWeight.Medium,
+                GlanceModifier.width(if (enlarged) 38.dp else 32.dp),
+              )
+              WeatherIcon(day.iconRes, 18, iconBadge)
               Spacer(GlanceModifier.width(4.dp))
-              Label(day.minC?.takeIf(Double::isFinite)?.let(units::degrees) ?: "\u2014",
-                secondary, 11, modifier = GlanceModifier.width(if (enlarged) 38.dp else 30.dp))
-              RangeBar(day, domain, enlarged, GlanceModifier.defaultWeight())
+              Label(
+                day.minC?.takeIf(Double::isFinite)?.let(units::degrees) ?: "\u2014",
+                secondary,
+                11,
+                modifier = GlanceModifier.width(if (enlarged) 38.dp else 30.dp),
+              )
+              RangeBar(day, domain, enlarged, surface, layoutSize, GlanceModifier.defaultWeight())
               Spacer(GlanceModifier.width(6.dp))
-              Label(day.maxC?.takeIf(Double::isFinite)?.let(units::degrees) ?: "\u2014",
-                ink, 11, modifier = GlanceModifier.width(if (enlarged) 38.dp else 30.dp))
+              Label(
+                day.maxC?.takeIf(Double::isFinite)?.let(units::degrees) ?: "\u2014",
+                ink,
+                11,
+                modifier = GlanceModifier.width(if (enlarged) 38.dp else 30.dp),
+              )
             }
           }
         }
@@ -162,17 +455,55 @@ fun WeatherWidgetContent(
 
 @Composable
 private fun Label(
-  text: String, color: ColorProvider, size: Int,
-  weight: FontWeight = FontWeight.Normal, modifier: GlanceModifier = GlanceModifier,
+  text: String,
+  color: ColorProvider,
+  size: Int,
+  weight: FontWeight = FontWeight.Normal,
+  modifier: GlanceModifier = GlanceModifier,
   maxLines: Int = 1,
-) = Text(text, modifier = modifier,
-  style = engineWidgetTextStyle(color = color, size = size.sp, weight = weight), maxLines = maxLines)
+) = Text(
+  text,
+  modifier = modifier,
+  style = engineWidgetTextStyle(color = color, size = size.sp, weight = weight),
+  maxLines = maxLines,
+)
 
 @Composable
-private fun WeatherIcon(icon: Int, size: Int) = Image(
-  provider = ImageProvider(icon), contentDescription = null,
-  modifier = GlanceModifier.size(size.dp),
-)
+private fun WeatherIcon(
+  icon: Int,
+  size: Int,
+  badge: ColorProvider?,
+  preserveOuterSize: Boolean = false,
+) {
+  if (badge == null) {
+    Image(
+      provider = ImageProvider(icon),
+      contentDescription = null,
+      modifier = GlanceModifier.size(size.dp),
+    )
+  } else {
+    val outer = if (preserveOuterSize) size else size + if (size <= 16) 4 else 6
+    val inner = if (preserveOuterSize) (size - 3).coerceAtLeast(10) else size
+    Box(
+      modifier = GlanceModifier.size(outer.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      // Drawable ovale tinto via ColorFilter: resta circolare anche su Android 8-11 (API 26-30),
+      // dove Glance ignora `cornerRadius`.
+      Image(
+        provider = ImageProvider(WidgetR.drawable.widget_badge_circle),
+        contentDescription = null,
+        colorFilter = ColorFilter.tint(badge),
+        modifier = GlanceModifier.fillMaxSize(),
+      )
+      Image(
+        provider = ImageProvider(icon),
+        contentDescription = null,
+        modifier = GlanceModifier.size(inner.dp),
+      )
+    }
+  }
+}
 
 @Composable
 private fun RangeLine(model: AppWidgetModel, units: UnitFormatter, ink: ColorProvider, size: Int) {
@@ -184,8 +515,15 @@ private fun rangeText(min: Double?, max: Double?, units: UnitFormatter): String 
 
 @Composable
 private fun HourStrip(
-  model: AppWidgetModel, units: UnitFormatter, ink: ColorProvider, secondary: ColorProvider,
-  target: Intent, count: Int, enlarged: Boolean,
+  model: AppWidgetModel,
+  units: UnitFormatter,
+  ink: ColorProvider,
+  secondary: ColorProvider,
+  iconBadge: ColorProvider?,
+  target: Intent,
+  count: Int,
+  enlarged: Boolean,
+  layoutSize: DpSize,
 ) {
   val locale = LocalContext.current.resources.configuration.locales[0]
   Row(
@@ -194,10 +532,15 @@ private fun HourStrip(
     model.hours.take(count).forEach { hour ->
       Column(GlanceModifier.defaultWeight(), horizontalAlignment = Alignment.Horizontal.CenterHorizontally) {
         Label(TimeFormats.hour(hour.timestampMillis, model.zone, locale), secondary, if (enlarged) 10 else 11)
-        Spacer(GlanceModifier.height(if (LocalSize.current.height.value < 200) 2.dp else 4.dp))
-        WeatherIcon(hour.iconRes, if (enlarged) 18 else 20)
-        Spacer(GlanceModifier.height(if (LocalSize.current.height.value < 200) 2.dp else 4.dp))
-        Label(hour.temperatureC?.takeIf { it.isFinite() }?.let { units.degrees(it) } ?: "\u2014", ink, if (enlarged) 11 else 13, FontWeight.Medium)
+        Spacer(GlanceModifier.height(if (layoutSize.height.value < 200) 2.dp else 4.dp))
+        WeatherIcon(hour.iconRes, if (enlarged) 18 else 20, iconBadge)
+        Spacer(GlanceModifier.height(if (layoutSize.height.value < 200) 2.dp else 4.dp))
+        Label(
+          hour.temperatureC?.takeIf { it.isFinite() }?.let { units.degrees(it) } ?: "\u2014",
+          ink,
+          if (enlarged) 11 else 13,
+          FontWeight.Medium,
+        )
       }
     }
   }
@@ -213,24 +556,61 @@ private fun widgetIntent(base: Intent, widget: HomeWidget): Intent {
 }
 
 @Composable
-private fun Separator() = Box(GlanceModifier.fillMaxWidth().height(1.dp)
-  .background(ComposeColor.White.copy(alpha = 0.22f))) {}
+private fun Separator(color: ColorProvider) = Box(
+  GlanceModifier.fillMaxWidth().height(1.dp).background(color),
+) {}
 
 /** Vector-like Glance boxes: no per-size or per-day bitmap allocation. */
 @Composable
-private fun RangeBar(day: AppWidgetDay, domain: ClosedFloatingPointRange<Double>?, enlarged: Boolean, modifier: GlanceModifier) {
+private fun RangeBar(
+  day: AppWidgetDay,
+  domain: ClosedFloatingPointRange<Double>?,
+  enlarged: Boolean,
+  surface: WeatherWidgetSurface,
+  layoutSize: DpSize,
+  modifier: GlanceModifier,
+) {
   val fractions = widgetRangeFractions(day, domain)
-  val width = (LocalSize.current.width.value - 24 - (if (enlarged) 38 + 38 + 38 else 32 + 30 + 30) - 18 - 4 - 6).coerceAtLeast(2f)
+  val iconWidth = if (surface is WeatherWidgetSurface.AppTheme) 24 else 18
+  val width = (layoutSize.width.value - 24 - (if (enlarged) 38 + 38 + 38 else 32 + 30 + 30) - iconWidth - 4 - 6).coerceAtLeast(2f)
   val start = fractions?.first ?: 0f
   val end = fractions?.second ?: 0f
-  Box(modifier.height(5.dp).background(ImageProvider(WidgetR.drawable.widget_temperature_track))) {
+  Box(modifier.height(5.dp)) {
+    when (surface) {
+      is WeatherWidgetSurface.PaintedSky -> Image(
+        provider = ImageProvider(WidgetR.drawable.widget_temperature_track),
+        contentDescription = null,
+        contentScale = ContentScale.FillBounds,
+        modifier = GlanceModifier.fillMaxSize(),
+      )
+      is WeatherWidgetSurface.AppTheme -> Image(
+        provider = ImageProvider(WidgetR.drawable.widget_pill_mask),
+        contentDescription = null,
+        contentScale = ContentScale.FillBounds,
+        colorFilter = ColorFilter.tint(surface.rangeTrack),
+        modifier = GlanceModifier.fillMaxSize(),
+      )
+    }
     if (fractions != null) {
       Row(GlanceModifier.fillMaxWidth()) {
         val barWidth = (width * (end - start)).coerceAtLeast(2f).coerceAtMost(width)
         val offset = (width * start).coerceAtMost(width - barWidth)
         if (offset > 0f) Spacer(GlanceModifier.width(offset.dp))
-        Box(GlanceModifier.width(barWidth.dp).height(5.dp)
-          .background(ImageProvider(WidgetR.drawable.widget_temperature_range))) {}
+        when (surface) {
+          is WeatherWidgetSurface.PaintedSky -> Image(
+            provider = ImageProvider(WidgetR.drawable.widget_temperature_range),
+            contentDescription = null,
+            contentScale = ContentScale.FillBounds,
+            modifier = GlanceModifier.width(barWidth.dp).height(5.dp),
+          )
+          is WeatherWidgetSurface.AppTheme -> Image(
+            provider = ImageProvider(WidgetR.drawable.widget_pill_mask),
+            contentDescription = null,
+            contentScale = ContentScale.FillBounds,
+            colorFilter = ColorFilter.tint(surface.rangeFill),
+            modifier = GlanceModifier.width(barWidth.dp).height(5.dp),
+          )
+        }
       }
     }
   }

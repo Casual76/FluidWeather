@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fallback grafico per android:previewImage su Android 8-11 (API 26-30). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="250dp"
+    android:height="140dp"
+    android:viewportWidth="250"
+    android:viewportHeight="140">
+  <path android:pathData="M24,0 H226 A24,24 0 0 1 250,24 V116 A24,24 0 0 1 226,140 H24 A24,24 0 0 1 0,116 V24 A24,24 0 0 1 24,0 Z">
+    <aapt:attr name="android:fillColor">
+      <gradient
+          android:startX="125"
+          android:startY="0"
+          android:endX="125"
+          android:endY="140"
+          android:type="linear">
+        <item android:offset="0" android:color="#FF1B5288" />
+        <item android:offset="1" android:color="#FF3E78AD" />
+      </gradient>
+    </aapt:attr>
+  </path>
+  <!-- Sole e nuvola stilizzati in alto a destra -->
+  <path
+      android:fillColor="#FFFFCF54"
+      android:pathData="M210,32 m-12,0 a12,12 0 1,0 24,0 a12,12 0 1,0 -24,0" />
+  <path
+      android:fillColor="#D9FFFFFF"
+      android:pathData="M180,54 C172,54 167,49 167,43 C167,37 172,33 178,33 C180,25 187,21 195,21 C204,21 210,27 211,34 C219,34 224,39 224,45 C224,50 219,54 212,54 Z" />
+  <!-- Righe tipografiche stilizzate a sinistra -->
+  <path
+      android:fillColor="#E6FFFFFF"
+      android:pathData="M18,22 H84 A4,4 0 0 1 88,26 V28 A4,4 0 0 1 84,32 H18 A4,4 0 0 1 14,28 V26 A4,4 0 0 1 18,22 Z" />
+  <path
+      android:fillColor="#FFFFFFFF"
+      android:pathData="M18,40 H64 A6,6 0 0 1 70,46 V60 A6,6 0 0 1 64,66 H18 A6,6 0 0 1 12,60 V46 A6,6 0 0 1 18,40 Z" />
+  <!-- Separatore e 4 colonnine orarie in basso -->
+  <path
+      android:fillColor="#38FFFFFF"
+      android:pathData="M14,80 H236 V81.5 H14 Z" />
+  <path
+      android:fillColor="#B3FFFFFF"
+      android:pathData="M26,92 H52 V98 H26 Z M84,92 H110 V98 H84 Z M142,92 H168 V98 H142 Z M200,92 H226 V98 H200 Z" />
+  <path
+      android:fillColor="#FFFFFFFF"
+      android:pathData="M24,108 H54 V118 H24 Z M82,108 H112 V118 H82 Z M140,108 H170 V118 H140 Z M198,108 H228 V118 H198 Z" />
+</vector>

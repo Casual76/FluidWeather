@@ -2,118 +2,236 @@ package dev.pampa.fluidweather.feature.appwidget
 
 import android.content.Context
 import android.content.Intent
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.glance.GlanceId
-import androidx.glance.GlanceModifier
-import androidx.glance.Image
-import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.provideContent
-import androidx.glance.action.clickable
-import androidx.glance.appwidget.action.actionStartActivity
-import androidx.glance.layout.Alignment
-import androidx.glance.layout.Column
-import androidx.glance.layout.ContentScale
-import androidx.glance.layout.Row
-import androidx.glance.layout.Spacer
-import androidx.glance.layout.fillMaxSize
-import androidx.glance.layout.fillMaxWidth
-import androidx.glance.layout.height
-import androidx.glance.layout.padding
-import androidx.glance.layout.size
-import androidx.glance.layout.width
-import androidx.glance.text.FontWeight
-import androidx.glance.text.Text
-import androidx.glance.background
-import androidx.compose.ui.unit.sp
-import dev.pampa.fluidweather.strings.labelRes
-import dev.antigravity.fluidengine.widget.engineWidgetTextStyle
-import dev.antigravity.fluidengine.widget.EngineWidgetShape
-import androidx.glance.appwidget.cornerRadius
-import kotlinx.coroutines.flow.first
-import androidx.glance.unit.ColorProvider
-import dev.pampa.fluidweather.core.model.*
+import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.pampa.fluidweather.core.data.SavedLocationsRepository
+import dev.pampa.fluidweather.core.model.AppearanceSettings
+import dev.pampa.fluidweather.core.model.NowcastVerdictRecord
+import dev.pampa.fluidweather.core.model.Place
+import dev.pampa.fluidweather.core.model.UnitPreferences
+import dev.pampa.fluidweather.core.model.WeatherZoneSource
+import dev.pampa.fluidweather.core.model.WeatherZones
+import dev.pampa.fluidweather.core.model.WidgetStyle
 import dev.pampa.fluidweather.core.ui.AppDeepLink
 import dev.pampa.fluidweather.core.ui.AppDestination
-import dev.pampa.fluidweather.core.ui.HomeWidget
+import dev.pampa.fluidweather.core.ui.WeatherAccent
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
-import dev.pampa.fluidweather.strings.R
-import dev.pampa.fluidweather.strings.TimeFormats
+import dev.pampa.fluidweather.core.weather.WeatherSnapshotStore
 import dev.pampa.fluidweather.strings.UnitFormatter
-import androidx.compose.ui.graphics.Color as ComposeColor
+import kotlin.math.ceil
+import kotlin.math.hypot
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+/** Taglie responsive condivise fra launcher (`SizeMode.Responsive`) e vetrina in-app. */
+internal object AppWidgetSizes {
+  val Small = DpSize(110.dp, 110.dp)
+  val Square = DpSize(180.dp, 180.dp)
+  val Medium = DpSize(250.dp, 110.dp)
+  val Large = DpSize(250.dp, 200.dp)
+  val Expanded = DpSize(250.dp, 340.dp)
+  val PhoneWide = DpSize(320.dp, 170.dp)
+  val Wide = DpSize(350.dp, 180.dp)
+  val WideExpanded = DpSize(350.dp, 350.dp)
+
+  val ResponsiveSet: Set<DpSize> = setOf(Small, Square, Medium, Large, Expanded, PhoneWide, Wide, WideExpanded)
+
+  /**
+   * Replica la selezione `RemoteViews` di AOSP e Glance 1.1.1 per `SizeMode.Responsive`:
+   * accetta ogni taglia dichiarata con `ceil(actual.width) + 1 > w && ceil(actual.height) + 1 > h`,
+   * scegliendo fra queste la distanza euclidea minima (`hypot(actual.width - w, actual.height - h)`),
+   * con fallback alla piu' piccola se nessuna entra.
+   */
+  fun responsiveBucketFor(actual: DpSize): DpSize {
+    val maxW = ceil(actual.width.value) + 1f
+    val maxH = ceil(actual.height.value) + 1f
+    val fitting = ResponsiveSet.filter { it.width.value < maxW && it.height.value < maxH }
+    return fitting.minWithOrNull(
+      compareBy<DpSize> { candidate ->
+        hypot(
+          (actual.width.value - candidate.width.value).toDouble(),
+          (actual.height.value - candidate.height.value).toDouble(),
+        )
+      }.thenByDescending { it.width.value * it.height.value },
+    ) ?: ResponsiveSet.minBy { it.width.value * it.height.value }
+  }
+}
+
+internal suspend fun resolveWidgetPlace(
+  snapshotStore: WeatherSnapshotStore,
+  savedLocations: SavedLocationsRepository,
+): AppWidgetPlace? {
+  widgetLocalRead { snapshotStore.read(WeatherSnapshot.GPS_KEY) }
+    ?.takeIf { widgetSnapshotMatches(Place.gps(), it) }?.let { snapshot ->
+      return AppWidgetPlace(
+        Place.gps().copy(
+          latitude = snapshot.latitude,
+          longitude = snapshot.longitude,
+          zoneId = snapshot.zoneId ?: snapshot.context?.zoneId,
+        ),
+        snapshot,
+      )
+    }
+  val saved = widgetLocalRead { savedLocations.places.first().firstOrNull { !it.isGps } } ?: return null
+  val snapshot = widgetLocalRead { snapshotStore.read(WeatherSnapshot.keyFor(saved.id)) }
+    ?.takeIf { widgetSnapshotMatches(saved, it) }
+  return AppWidgetPlace(saved, snapshot)
+}
+
+private data class WidgetRenderBundle(
+  val models: Map<AppWidgetTier, AppWidgetModel>,
+  val surfaces: Map<AppWidgetTier, WeatherWidgetSurface>,
+  val units: UnitPreferences,
+  val nowMillis: Long,
+  val target: Intent,
+)
+
+internal suspend fun <T> buildRetryingWipe(
+  maxAttempts: Int = 3,
+  build: suspend () -> T,
+): T? {
+  repeat(maxAttempts) {
+    try {
+      return build()
+    } catch (cancelled: CancellationException) {
+      // Una CancellationException lanciata da DataWipeGuard/WeatherWipeEpoch non deve uccidere la
+      // coroutine del collettore: propaga solo se questa coroutine stessa e' stata cancellata.
+      currentCoroutineContext().ensureActive()
+    }
+  }
+  return null
+}
+
+internal suspend fun <T> collectWidgetRevisions(
+  revisions: StateFlow<Long>,
+  startRevision: Long,
+  build: suspend () -> T,
+  onBundle: (T) -> Unit,
+) {
+  var lastSeen = startRevision
+  revisions.collect { rev ->
+    if (rev != lastSeen) {
+      lastSeen = rev
+      val next = buildRetryingWipe(build = build)
+      if (next != null) onBundle(next)
+    }
+  }
+}
 
 /**
  * Il widget sulla schermata Home di Android.
  *
- * Non va in rete e non chiede il GPS: disegna quello che il ciclo ha gia' scritto su disco. E' cio'
- * che limita l'aggiornamento agli input locali condivisi con l'app.
+ * Non va in rete e non chiede il GPS: disegna quello che il ciclo ha gia' scritto su disco.
+ * Di serie disegna la **scena dipinta della home** ([WidgetStyle.SKY]); in alternativa segue
+ * la tavolozza dell'app ([WidgetStyle.APP_THEME]).
  *
- * Lo sfondo e' la **scena dipinta della home**, con il meteo di adesso: il sole o la luna (con la
- * sua fase vera) dove stanno davvero, le nuvole secondo la copertura, la pioggia e la neve. Glance
- * non ha una tela, quindi la scena si rasterizza in una bitmap piccola (vedi [SkyScene]) — ma e'
- * la stessa funzione che dipinge il cielo dell'app, non una copia. Sopra si scrive in bianco: sul
- * cielo notturno i colori del tema chiaro sarebbero illeggibili, e questo widget deve somigliare
- * all'app, non al launcher.
+ * Lo stato di rendering vive in un `StateFlow` osservato dentro `provideContent`, cosi' una
+ * sessione Glance 1.1.1 ancora attiva si ridisegna subito quando cambiano stile, tema, accento,
+ * unita', configurazione o dati senza aspettare la scadenza della sessione.
  */
 class FluidWeatherAppWidget : GlanceAppWidget() {
 
-  /**
-   * `Responsive` e non `Exact`: i layout si calcolano una volta sola e viaggiano insieme, cosi'
-   * il launcher sceglie al ridimensionamento senza risvegliare il processo dell'app. Su API 26-30,
-   * dove `Exact` rifarebbe la composizione a ogni trascinamento, la differenza si vede.
-   */
-  override val sizeMode = SizeMode.Responsive(setOf(Small, Square, Medium, Large, Expanded, PhoneWide, Wide, WideExpanded))
+  override val sizeMode = SizeMode.Responsive(AppWidgetSizes.ResponsiveSet)
 
   override suspend fun provideGlance(context: Context, id: GlanceId) {
     val runtime = context.appWidgetRuntime()
-    val fallback = resolvePlace(runtime)
-    val read = widgetLocalRead { readAppWidgetBrief(runtime.cachedWeatherBriefs) { resolvePlace(runtime) } }
+    val startRevision = AppWidgetRefreshBus.revision.value
+    val initial = buildRetryingWipe { buildBundle(context, runtime, id.toString()) }
+      ?: emptyFallbackBundle(context, runtime)
+    val state = MutableStateFlow(initial)
+
+    coroutineScope {
+      val updater = launch(Dispatchers.Default) {
+        collectWidgetRevisions(
+          revisions = AppWidgetRefreshBus.revision,
+          startRevision = startRevision,
+          build = { buildBundle(context, runtime, id.toString()) },
+          onBundle = { state.value = it },
+        )
+      }
+      try {
+        provideContent {
+          val bundle by state.collectAsState()
+          val tier = tierFor(LocalSize.current)
+          val model = bundle.models.getValue(tier)
+          val surface = bundle.surfaces.getValue(tier)
+          WeatherWidgetContent(
+            model = model,
+            units = UnitFormatter(LocalContext.current.resources, bundle.units),
+            nowMillis = bundle.nowMillis,
+            target = bundle.target,
+            surface = surface,
+          )
+        }
+      } finally {
+        updater.cancel()
+      }
+    }
+  }
+
+  private suspend fun buildBundle(
+    context: Context,
+    runtime: AppWidgetRuntime,
+    widgetId: String,
+  ): WidgetRenderBundle {
+    val fallback = resolveWidgetPlace(runtime.snapshotStore, runtime.savedLocations)
+    val read = widgetLocalRead {
+      readAppWidgetBrief(runtime.cachedWeatherBriefs) {
+        resolveWidgetPlace(runtime.snapshotStore, runtime.savedLocations)
+      }
+    }
     val readToken = runtime.cachedWeatherBriefs.cachedInputUpdates.value
-    val place = read?.first ?: fallback?.takeIf { resolvePlace(runtime) == it }
+    val place = read?.first ?: fallback?.takeIf {
+      resolveWidgetPlace(runtime.snapshotStore, runtime.savedLocations) == it
+    }
     val brief = read?.second
     val verdict = widgetLocalRead { runtime.nowcastHistory.since(0L).lastOrNull() }
       ?.takeIf { place?.place?.isGps == true && it.variant == NowcastVerdictRecord.VARIANT_INDEPENDENT }
     val units = runtime.unitPreferences.value
-    // FLAG_ACTIVITY_SINGLE_TOP e' la cintura di sicurezza: la cinghia e' il launchMode
-    // `singleTask` dichiarato nel manifest, ma un intent che dice esplicitamente "non impilarti"
-    // costa niente e resta giusto se un domani quella riga del manifest cambia.
+    val appearance = widgetLocalRead { runtime.appearanceSettings.first() } ?: AppearanceSettings()
+    val engineSettings = widgetLocalRead { runtime.engineSettings.first() } ?: EngineSettings()
+    val currentAccent = runtime.weatherAccent.value
+
     val target = Intent(Intent.ACTION_VIEW)
       .setComponent(runtime.mainActivity)
       .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
-    // Recheck after history IO too; no mixed snapshot/location on a suspended read.
-    val stable = place != null && resolvePlace(runtime) == place &&
+    val stable = place != null &&
+      resolveWidgetPlace(runtime.snapshotStore, runtime.savedLocations) == place &&
       readToken == runtime.cachedWeatherBriefs.cachedInputUpdates.value
-    // Only the stable resolved place may become a navigation target. No coordinates or IO.
     val targetPlaceId = place?.place?.id.takeIf { stable }
     target.setData(AppDeepLink.uri(AppDestination.Home(targetPlaceId)))
+
     val now = System.currentTimeMillis()
     val snapshot = place?.snapshot.takeIf { stable }
     val sharedBrief = brief.takeIf { stable }
-    val zone = WeatherZones.resolve(place?.place?.zoneId, snapshot?.zoneId ?: snapshot?.context?.zoneId,
-      java.time.ZoneId.systemDefault())
-    // La fotografia della luna, una volta per aggiornamento: senza, il cielo disegna quella
-    // procedurale, che e' meno luna ma non lascia il widget vuoto.
-    val moon = runCatching {
-      ImageBitmap.imageResource(context.resources, dev.pampa.fluidweather.core.ui.R.drawable.moon_nearside)
-    }.getOrNull()
-    // I modelli e i cieli si costruiscono QUI, una volta per taglia, non dentro `provideContent`.
-    //
-    // Quattro layout responsive condividono tre bitmap (Large ed Expanded usano la stessa scena).
-    // Con `SizeMode.Responsive` la composable gira una volta per ogni taglia dichiarata: quello
-    // che nasce li' dentro nasce tre volte. Con il vecchio gradiente da 8 KB non si notava; con
-    // una scena vera sarebbero tre bitmap invece di tre riferimenti alla stessa, e il budget di
-    // `RemoteViews` (circa un megabyte e mezzo per aggiornamento) non lo regge.
-    val scenes = AppWidgetTier.entries.associateWith { tier ->
-      val model = AppWidgetModelBuilder.of(
+    val zone = WeatherZones.resolve(
+      place?.place?.zoneId,
+      snapshot?.zoneId ?: snapshot?.context?.zoneId,
+      java.time.ZoneId.systemDefault(),
+    )
+
+    val models = AppWidgetTier.entries.associateWith { tier ->
+      AppWidgetModelBuilder.of(
         snapshot = snapshot,
         placeName = place?.place?.name?.takeIf { stable && it.isNotBlank() },
         verdict = verdict.takeIf { stable },
@@ -123,55 +241,85 @@ class FluidWeatherAppWidget : GlanceAppWidget() {
         brief = sharedBrief,
         zoneFallback = zone.source == WeatherZoneSource.DEVICE_FALLBACK,
       )
-      model to SkyScene.of(
-        tier = tier,
-        kind = model.skyKind,
-        cloudCoverPercent = model.cloudCover,
-        latitude = model.latitude,
-        longitude = model.longitude,
+    }
+
+    val surfaces: Map<AppWidgetTier, WeatherWidgetSurface> = if (appearance.widgetStyle == WidgetStyle.APP_THEME) {
+      val sample = models.getValue(AppWidgetTier.LARGE)
+      val weatherAccent = currentAccent
+        ?: if (!sample.isEmpty) WeatherAccent.presetFor(sample.skyKind, sample.dayPhase) else null
+      val themed = appThemeWidgetSurface(context, engineSettings, weatherAccent)
+      AppWidgetTier.entries.associateWith { themed }
+    } else {
+      val moon = runCatching {
+        ImageBitmap.imageResource(context.resources, dev.pampa.fluidweather.core.ui.R.drawable.moon_nearside)
+      }.getOrNull()
+      models.mapValues { (tier, model) ->
+        WeatherWidgetSurface.PaintedSky(
+          SkyScene.of(
+            tier = tier,
+            kind = model.skyKind,
+            cloudCoverPercent = model.cloudCover,
+            latitude = model.latitude,
+            longitude = model.longitude,
+            nowMillis = now,
+            moon = moon,
+            atmosphere = model.atmosphere,
+            zone = zone.zoneId,
+          ),
+        )
+      }
+    }
+
+    AppWidgetRefreshBus.recordRendered(
+      widgetId = widgetId,
+      key = AppWidgetRenderKey.of(appearance.widgetStyle, engineSettings, currentAccent, units),
+    )
+
+    return WidgetRenderBundle(
+      models = models,
+      surfaces = surfaces,
+      units = units,
+      nowMillis = now,
+      target = target,
+    )
+  }
+
+  private fun emptyFallbackBundle(context: Context, runtime: AppWidgetRuntime): WidgetRenderBundle {
+    val now = System.currentTimeMillis()
+    val zone = java.time.ZoneId.systemDefault()
+    val units = runtime.unitPreferences.value
+    val target = Intent(Intent.ACTION_VIEW)
+      .setComponent(runtime.mainActivity)
+      .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+      .setData(AppDeepLink.uri(AppDestination.Home(null)))
+    val models = AppWidgetTier.entries.associateWith { tier ->
+      AppWidgetModelBuilder.of(
+        snapshot = null,
+        placeName = null,
+        verdict = null,
         nowMillis = now,
-        moon = moon,
-        atmosphere = model.atmosphere,
-        zone = zone.zoneId,
+        tier = tier,
+        zone = zone,
+        brief = null,
+        zoneFallback = true,
       )
     }
-
-    provideContent {
-      val tier = tierFor(LocalSize.current)
-      val (model, sky) = scenes.getValue(tier)
-      WeatherWidgetContent(model, UnitFormatter(LocalContext.current.resources, units), now, target, sky)
+    val surfaces: Map<AppWidgetTier, WeatherWidgetSurface> = models.mapValues { (tier, model) ->
+      WeatherWidgetSurface.PaintedSky(
+        SkyScene.of(
+          tier = tier,
+          kind = model.skyKind,
+          cloudCoverPercent = model.cloudCover,
+          latitude = model.latitude,
+          longitude = model.longitude,
+          nowMillis = now,
+          moon = null,
+          atmosphere = model.atmosphere,
+          zone = zone,
+        ),
+      )
     }
-  }
-
-  /**
-   * Dove sei, e cosa si sa di li'.
-   *
-   * Si parte dall'**istantanea**, non dalla posizione: il ciclo l'ha gia' scritta con dentro le
-   * proprie coordinate, e un fix GPS costerebbe fino a quindici secondi mentre il launcher aspetta.
-   * Senza permesso o senza istantanea del GPS si ripiega sulla prima localita' salvata, che e' la
-   * stessa regola del ciclo in background.
-   */
-  private suspend fun resolvePlace(runtime: AppWidgetRuntime): AppWidgetPlace? {
-    widgetLocalRead { runtime.snapshotStore.read(WeatherSnapshot.GPS_KEY) }
-      ?.takeIf { widgetSnapshotMatches(Place.gps(), it) }?.let { snapshot ->
-        return AppWidgetPlace(Place.gps().copy(latitude = snapshot.latitude, longitude = snapshot.longitude,
-          zoneId = snapshot.zoneId ?: snapshot.context?.zoneId), snapshot)
-      }
-    val saved = widgetLocalRead { runtime.savedLocations.places.first().firstOrNull { !it.isGps } } ?: return null
-    val snapshot = widgetLocalRead { runtime.snapshotStore.read(WeatherSnapshot.keyFor(saved.id)) }
-      ?.takeIf { widgetSnapshotMatches(saved, it) }
-    return AppWidgetPlace(saved, snapshot)
-  }
-
-  private companion object {
-    val Small = DpSize(110.dp, 110.dp)
-    val Square = DpSize(180.dp, 180.dp)
-    val Medium = DpSize(250.dp, 110.dp)
-    val Large = DpSize(250.dp, 200.dp)
-    val Expanded = DpSize(250.dp, 340.dp)
-    val PhoneWide = DpSize(320.dp, 170.dp)
-    val Wide = DpSize(350.dp, 180.dp)
-    val WideExpanded = DpSize(350.dp, 350.dp)
+    return WidgetRenderBundle(models, surfaces, units, now, target)
   }
 }
 

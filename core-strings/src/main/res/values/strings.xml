@@ -12,6 +12,10 @@
   <string name="appwidget_label">FluidWeather</string>
   <string name="appwidget_description">Temperature, barometer verdict and the next hours, on the sky of the moment.</string>
   <string name="appwidget_empty">Open FluidWeather once to fill this in</string>
+  <string name="appwidget_preview_city">Milan</string>
+  <string name="appwidget_preview_condition">Partly cloudy</string>
+  <string name="appwidget_preview_range">↑24°  ↓14°</string>
+  <string name="appwidget_preview_temp">21°</string>
   <string name="a11y_open_widget">Open %1$s</string>
   <string name="a11y_progress">Progress %1$s%%</string>
   <string name="a11y_radar_frame">Radar frame: %1$s</string>
@@ -900,6 +904,15 @@
   <string name="settings_providers_desc">The constellation, personal keys, the override</string>
   <string name="settings_title">Settings</string>
   <string name="settings_units_desc">Temperature, wind, pressure, rain, distances</string>
+  <string name="settings_widget_desc">Live preview, sizes, style and Add to Home</string>
+  <string name="settings_widget_title">Home screen widget</string>
+  <string name="widget_showcase_preview_header">Preview and sizes</string>
+  <string name="widget_showcase_style_header">Widget style</string>
+  <string name="widget_showcase_style_sky">Painted sky</string>
+  <string name="widget_showcase_style_sky_desc">Live weather sky with sun, moon, clouds and rain</string>
+  <string name="widget_showcase_style_theme">App theme</string>
+  <string name="widget_showcase_style_theme_desc">Follows light, dark, AMOLED and your chosen accent color</string>
+  <string name="widget_showcase_save_error">Could not save the widget style. Tap again to retry.</string>
   <string name="summary_barometer">Barometer %1$s (%2$s)</string>
   <string name="summary_local_alert">local alert</string>
   <string name="summary_rain">rain %1$s%% around %2$s</string>

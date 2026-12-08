@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Maschera circolare tinta via ColorFilter per i badge icone su tutte le API 26-36. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+  <solid android:color="#FFFFFFFF" />
+</shape>

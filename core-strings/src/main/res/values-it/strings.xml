@@ -12,6 +12,10 @@
   <string name="appwidget_label">FluidWeather</string>
   <string name="appwidget_description">Temperatura, verdetto del barometro e prossime ore, sul cielo del momento.</string>
   <string name="appwidget_empty">Apri FluidWeather una volta per riempirlo</string>
+  <string name="appwidget_preview_city">Milano</string>
+  <string name="appwidget_preview_condition">Parzialmente nuvoloso</string>
+  <string name="appwidget_preview_range">↑24°  ↓14°</string>
+  <string name="appwidget_preview_temp">21°</string>
   <string name="a11y_open_widget">Apri %1$s</string>
   <string name="a11y_progress">Avanzamento %1$s%%</string>
   <string name="a11y_radar_frame">Fotogramma del radar: %1$s</string>
@@ -900,6 +904,15 @@
   <string name="settings_providers_desc">La costellazione, le chiavi personali, l\'override</string>
   <string name="settings_title">Impostazioni</string>
   <string name="settings_units_desc">Temperatura, vento, pressione, pioggia, distanze</string>
+  <string name="settings_widget_desc">Anteprima dal vivo, taglie, stile e Aggiungi alla Home</string>
+  <string name="settings_widget_title">Widget schermata Home</string>
+  <string name="widget_showcase_preview_header">Anteprima e taglie</string>
+  <string name="widget_showcase_style_header">Stile del widget</string>
+  <string name="widget_showcase_style_sky">Cielo dipinto</string>
+  <string name="widget_showcase_style_sky_desc">Sfondo atmosferico del momento con sole, luna, nuvole e pioggia</string>
+  <string name="widget_showcase_style_theme">Tema app</string>
+  <string name="widget_showcase_style_theme_desc">Segue tema chiaro, scuro, AMOLED e il colore scelto nell\'app</string>
+  <string name="widget_showcase_save_error">Salvataggio dello stile non riuscito. Tocca di nuovo per riprovare.</string>
   <string name="summary_barometer">Barometro %1$s (%2$s)</string>
   <string name="summary_local_alert">allerta locale</string>
   <string name="summary_rain">pioggia %1$s%% verso le %2$s</string>

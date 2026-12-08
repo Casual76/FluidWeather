@@ -21,6 +21,7 @@ fun SettingsScreen(
   onOpenAi: () -> Unit,
   onOpenNotifications: () -> Unit,
   onOpenAppearance: () -> Unit,
+  onOpenWidget: () -> Unit,
   onOpenUnits: () -> Unit,
   onOpenDiagnostics: () -> Unit,
   onOpenData: () -> Unit,
@@ -64,6 +65,12 @@ fun SettingsScreen(
           title = stringResource(R.string.appear_title),
           subtitle = stringResource(R.string.settings_appearance_desc),
           onClick = onOpenAppearance,
+        )
+        FluidListDivider()
+        FluidListRow(
+          title = stringResource(R.string.settings_widget_title),
+          subtitle = stringResource(R.string.settings_widget_desc),
+          onClick = onOpenWidget,
         )
         FluidListDivider()
         FluidListRow(

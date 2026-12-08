@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Anteprima diurna del widget nel selettore del launcher: cielo sereno/nuvoloso leggibile. -->
+  <color name="appwidget_preview_bg_top">#FF1B5288</color>
+  <color name="appwidget_preview_bg_bottom">#FF3E78AD</color>
+  <color name="appwidget_preview_ink">#FFFFFFFF</color>
+  <color name="appwidget_preview_ink_secondary">#D9FFFFFF</color>
+</resources>

@@ -15,6 +15,7 @@ import dev.pampa.fluidweather.core.sensor.SensorRuntime
 import dev.pampa.fluidweather.core.ui.TutorialCatalog
 import dev.pampa.fluidweather.feature.appwidget.AppWidgetRuntime
 import dev.pampa.fluidweather.feature.appwidget.installAppWidgetUpdates
+import dev.pampa.fluidweather.feature.appwidget.notifyAppWidgetConfigurationChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -30,6 +31,7 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
     private set
 
   private var lastNotifyLocales: String? = null
+  private var lastWidgetConfigSignature: String? = null
 
   override val samplingEngine: SamplingEngine get() = graph.samplingEngine
   override val samplingScheduler: SamplingScheduler get() = graph.samplingScheduler
@@ -52,6 +54,11 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
     if (::graph.isInitialized) {
       val code = newConfig.locales.get(0)?.country ?: java.util.Locale.getDefault().country
       graph.unitsStore.refreshCountry(code)
+      val widgetConfig = widgetConfigSignature(newConfig)
+      if (widgetConfig != lastWidgetConfigSignature) {
+        lastWidgetConfigSignature = widgetConfig
+        notifyAppWidgetConfigurationChanged(this, graph.applicationScope)
+      }
     }
   }
 
@@ -63,6 +70,8 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
   override val nowcastHistory get() = graph.nowcastHistoryStore
   override val unitPreferences get() = graph.notificationUnits
   override val engineSettings get() = graph.engineSettingsStore.settings
+  override val appearanceSettings get() = graph.appearanceSettingsStore.settings
+  override val weatherAccent get() = graph.weatherAccent
   override val mainActivity get() = ComponentName(this, MainActivity::class.java)
 
   override fun onCreate() {
@@ -74,6 +83,7 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
     EngineConditions.install(this)
     // I canali esistono prima della prima notifica: Android li vuole registrati, sempre.
     lastNotifyLocales = resources.configuration.locales.toLanguageTags()
+    lastWidgetConfigSignature = widgetConfigSignature(resources.configuration)
     WeatherNotifyChannels.install(this, MainActivity::class.java)
     graph.applicationScope.launch {
       // Ognuno nel suo `runCatching`: senza, bastava che `applyCurrentMode` lanciasse (un file di
@@ -103,13 +113,16 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
       context = this,
       scope = graph.applicationScope,
       snapshotUpdates = graph.weatherSnapshotStore.changes,
-      engineSettings = graph.engineSettingsStore.settings.map {
-        listOf(it.themeMode, it.accentMode, it.customAccentName, it.dynamicColorEnabled, it.amoledEnabled)
-      },
+      engineSettings = graph.engineSettingsStore.settings,
       unitPreferences = graph.notificationUnits,
       cachedInputUpdates = graph.weatherBriefService.cachedInputUpdates,
+      widgetStyles = graph.appearanceSettingsStore.settings.map { it.widgetStyle },
+      weatherAccent = graph.weatherAccent,
     )
   }
+
+  private fun widgetConfigSignature(config: android.content.res.Configuration): String =
+    "${config.locales.toLanguageTags()}|${config.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK}|${config.fontScale}"
 
   /**
    * Chi aggiorna non si rivede spiegare l'app che usa da mesi (fase 21): al primo avvio dopo un

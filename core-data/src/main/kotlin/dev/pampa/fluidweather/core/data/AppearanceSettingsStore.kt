@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.pampa.fluidweather.core.model.AppearanceSettings
 import dev.pampa.fluidweather.core.model.GlassLevel
+import dev.pampa.fluidweather.core.model.WidgetStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -34,6 +35,9 @@ class AppearanceSettingsStore(private val context: Context) {
       } ?: GlassLevel.FULL,
       reduceOnPowerSave = preferences[Keys.ReduceOnPowerSave] ?: true,
       glassMotionLight = preferences[Keys.GlassMotionLight] ?: false,
+      widgetStyle = preferences[Keys.WidgetStyle]?.let { name ->
+        runCatching { WidgetStyle.valueOf(name) }.getOrNull()
+      } ?: WidgetStyle.SKY,
     )
   }
 
@@ -55,11 +59,16 @@ class AppearanceSettingsStore(private val context: Context) {
     context.appearanceStore.edit { it[Keys.GlassMotionLight] = enabled }
   }
 
+  suspend fun setWidgetStyle(style: WidgetStyle) {
+    context.appearanceStore.edit { it[Keys.WidgetStyle] = style.name }
+  }
+
   private object Keys {
     val AutoGlass = booleanPreferencesKey("glass_auto")
     val ManualLevel = stringPreferencesKey("glass_manual_level")
     val ReduceOnPowerSave = booleanPreferencesKey("glass_reduce_on_power_save")
     val GlassMotionLight = booleanPreferencesKey("glass_motion_light")
+    val WidgetStyle = stringPreferencesKey("widget_style")
   }
 }
 
