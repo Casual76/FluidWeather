@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -39,14 +41,18 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import dev.antigravity.fluidengine.ui.fluid.FluidNumericText
 import dev.antigravity.fluidengine.ui.fluid.FluidSheetDetent
 import dev.antigravity.fluidengine.ui.fluid.icons.CalendarMonth
+import dev.antigravity.fluidengine.ui.fluid.icons.ChevronRight
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.GridView
 import dev.antigravity.fluidengine.ui.fluid.icons.Insights
 import dev.antigravity.fluidengine.ui.fluid.icons.Nightlight
+import dev.antigravity.fluidengine.ui.fluid.icons.OpenInNew
 import dev.antigravity.fluidengine.ui.fluid.icons.Schedule
 import dev.antigravity.fluidengine.ui.fluid.icons.Speed
+import dev.antigravity.fluidengine.ui.fluid.icons.Warning
 import dev.antigravity.fluidengine.ui.fluid.icons.WbSunny
 import dev.pampa.fluidweather.core.ui.icons.Air
 import dev.pampa.fluidweather.core.ui.icons.WaterDrop
@@ -71,11 +77,19 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import dev.antigravity.fluidengine.foundation.AccentMode
+import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.fluid.FluidEdgeOverscrollState
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassButton
@@ -109,28 +123,35 @@ import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.model.AirQualityNow
 import dev.pampa.fluidweather.core.model.AppearanceSettings
 import dev.pampa.fluidweather.core.model.GlassLevel
-import dev.pampa.fluidweather.core.model.GlassPolicy
+import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.PlaceCycle
 import dev.pampa.fluidweather.core.model.SunTimes
 import dev.pampa.fluidweather.core.model.WeatherBrief
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.ui.BlackSheet
+import dev.pampa.fluidweather.core.ui.BlackSheetNote
+import dev.pampa.fluidweather.core.ui.BlackSheetSectionTitle
 import dev.pampa.fluidweather.core.ui.GlassTile
 import dev.pampa.fluidweather.core.ui.GridReorder
 import dev.pampa.fluidweather.core.ui.HomeWidget
 import dev.pampa.fluidweather.core.ui.LocalWeatherEngineSettings
+import dev.pampa.fluidweather.core.ui.SceneBudget
+import dev.pampa.fluidweather.core.ui.SceneBudgetPolicy
 import dev.pampa.fluidweather.core.ui.WidgetPlaceTarget
 import dev.pampa.fluidweather.core.ui.SkyState
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
 import dev.pampa.fluidweather.core.ui.WeatherAccent
+import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.WeatherScene
 import dev.pampa.fluidweather.core.ui.deviceGlassTier
 import dev.pampa.fluidweather.core.ui.isPowerSaveActive
 import dev.pampa.fluidweather.core.ui.toGlassCeiling
-import dev.pampa.fluidweather.core.ui.toSceneQuality
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
+import dev.pampa.fluidweather.strings.TimeFormats
+import java.time.ZoneId
 import kotlinx.coroutines.launch
 import dev.pampa.fluidweather.strings.R
 import androidx.compose.ui.res.stringResource
@@ -198,9 +219,18 @@ fun HomeScreen(
 ) {
   val context = LocalContext.current
   val appearance by deps.appearanceStore.settings.collectAsState(initial = AppearanceSettings())
+  val conditions by FluidDeviceConditions.state.collectAsState()
+  val decorativeMotion = LocalFluidMotionPolicy.current.allowDecorativeMotion
   val deviceTier = remember { deviceGlassTier(context) }
-  val powerSave = remember { isPowerSaveActive(context) }
-  val glassLevel = GlassPolicy.resolve(appearance, powerSave, deviceTier)
+  val sceneBudget = remember(appearance, deviceTier, conditions, decorativeMotion) {
+    SceneBudgetPolicy.resolve(
+      appearance = appearance,
+      deviceTier = deviceTier,
+      conditions = conditions,
+      decorativeMotionAllowed = decorativeMotion,
+      fallbackPowerSave = isPowerSaveActive(context),
+    )
+  }
 
   // La localita' che comanda la home: GPS o una salvata (fase 10).
   // Null distinguishes Room's first read from a genuinely empty saved-place repository.
@@ -249,7 +279,7 @@ fun HomeScreen(
   ) {
     HomeShell(
       state = state,
-      glassLevel = glassLevel,
+      sceneBudget = sceneBudget,
       deps = deps,
       places = places,
       selectedPlace = selectedPlace,
@@ -278,7 +308,7 @@ fun HomeScreen(
 @Composable
 private fun HomeShell(
   state: HomeUiState,
-  glassLevel: GlassLevel,
+  sceneBudget: SceneBudget,
   deps: HomeDependencies,
   places: List<Place>,
   selectedPlace: Place,
@@ -305,6 +335,7 @@ private fun HomeShell(
   val canvasBackdrop = rememberGlassBackdrop()
   val contentBackdrop = rememberGlassBackdrop()
   val chromeBackdrop = rememberCombinedGlassBackdrop(canvasBackdrop, contentBackdrop)
+  val glassLevel = sceneBudget.glassLevel
   val levelState = rememberUpdatedState(glassLevel)
   val glassQuality = rememberFluidGlassQuality(ceiling = { levelState.value.toGlassCeiling() })
 
@@ -345,9 +376,15 @@ private fun HomeShell(
   val order = liveOrder ?: HomeWidget.ordered(storedOrder).map { it.id }
   val drag = remember(gridState) { GridDragController(gridState) }
   var selectedWidget by remember(selectedPlace.id) { mutableStateOf<HomeWidget?>(null) }
+  var officialAlertsOpen by remember(selectedPlace.id) { mutableStateOf(false) }
+  var officialAlertsLarge by remember(selectedPlace.id) { mutableStateOf(false) }
+  var widgetSheetLarge by remember { mutableStateOf(false) }
+  var externalSheetLarge by remember { mutableStateOf(false) }
   LaunchedEffect(homeRequestNonce) {
     homeRequestNonce?.let { nonce ->
       selectedWidget = null
+      officialAlertsOpen = false
+      officialAlertsLarge = false
       onHomeRequestConsumed(nonce)
     }
   }
@@ -362,17 +399,22 @@ private fun HomeShell(
   // La pillola e il suo pannello: il pannello nasce dal rettangolo della pillola.
   var locationOpen by remember { mutableStateOf(false) }
   var summaryOpen by remember { mutableStateOf(false) }
-  var widgetSheetLarge by remember { mutableStateOf(false) }
-  var externalSheetLarge by remember { mutableStateOf(false) }
   LaunchedEffect(selectedWidget) { widgetSheetLarge = false }
   LaunchedEffect(externalSheetKey) { externalSheetLarge = false }
+  LaunchedEffect(officialAlertsOpen) { if (!officialAlertsOpen) officialAlertsLarge = false }
+  LaunchedEffect(state.officialAlerts.isEmpty()) {
+    if (state.officialAlerts.isEmpty()) {
+      officialAlertsOpen = false
+      officialAlertsLarge = false
+    }
+  }
   var pillBounds by remember { mutableStateOf<Rect?>(null) }
   val modalHost = rememberFluidGlassModalHostState()
 
   // Con FluidGlassSheet a detent (D-04), a Medium il foglio e' vetro liquido che rifrange il cielo
   // animato sotto: il cielo si ferma solo quando il foglio sale a Large (opaco) o la Home e'
   // coperta da una pagina di navigazione.
-  val covered = widgetSheetLarge || externalSheetLarge || locationOpen || coveredByPage
+  val covered = widgetSheetLarge || externalSheetLarge || officialAlertsLarge || locationOpen || coveredByPage
   // Durante lo scorrimento le sorgenti si congelano: il riflesso nella barra non insegue piu' il
   // contenuto per la durata del fling, e in cambio non si ri-registra due volte per fotogramma
   // tutto quello che c'e' sullo schermo. Coperta da una pagina di navigazione, la home resta
@@ -388,8 +430,9 @@ private fun HomeShell(
         atmosphere = homeSkyAtmosphere(state, deps, selectedPlace,
           active = !covered && gridState.firstVisibleItemIndex == 0),
       ),
-      quality = glassLevel.toSceneQuality(),
+      quality = sceneBudget.quality,
       running = !covered && gridState.firstVisibleItemIndex == 0,
+      frameIntervalMillis = sceneBudget.frameIntervalMillis,
       modifier = Modifier
         .fillMaxSize()
         .glassBackdropSource(canvasBackdrop, frozen = scrolling),
@@ -404,6 +447,7 @@ private fun HomeShell(
         state = state,
         onOpenRoutines = onOpenRoutines,
         onOpenSummary = { summaryOpen = true },
+        onOpenOfficialAlerts = { officialAlertsOpen = true },
         gridState = gridState,
         overscroll = overscroll,
         collapse = collapse,
@@ -465,6 +509,15 @@ private fun HomeShell(
         onDismiss = {
           widgetSheetLarge = false
           selectedWidget = null
+        },
+      )
+      OfficialAlertsSheet(
+        visible = officialAlertsOpen && state.officialAlerts.isNotEmpty(),
+        alerts = state.officialAlerts,
+        onDetentChange = { detent -> officialAlertsLarge = detent == FluidSheetDetent.Large },
+        onDismiss = {
+          officialAlertsLarge = false
+          officialAlertsOpen = false
         },
       )
       sheets { detent -> externalSheetLarge = detent == FluidSheetDetent.Large }
@@ -576,6 +629,7 @@ private fun HomeShell(
 // ------------------------------------------------------------------------------------ griglia
 
 private const val HEADER_KEY = "header"
+private const val OFFICIAL_ALERTS_KEY = "official_alerts"
 private const val ALERT_KEY = "alert"
 private const val ROUTINES_KEY = "routines"
 
@@ -584,6 +638,7 @@ private fun HomeGrid(
   state: HomeUiState,
   onOpenRoutines: () -> Unit,
   onOpenSummary: () -> Unit,
+  onOpenOfficialAlerts: () -> Unit,
   gridState: LazyGridState,
   collapse: HeaderCollapseState,
   flingBehavior: FlingBehavior,
@@ -664,7 +719,18 @@ private fun HomeGrid(
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     item(key = HEADER_KEY, span = { GridItemSpan(maxLineSpan) }) {
-      HomeHeader(state = state, gridState = gridState, collapse = collapse, onOpenSummary = onOpenSummary)
+      HomeHeader(
+        state = state,
+        gridState = gridState,
+        collapse = collapse,
+        onOpenSummary = onOpenSummary,
+        onOpenWidget = onOpenWidget,
+      )
+    }
+    if (state.officialAlerts.isNotEmpty()) {
+      item(key = OFFICIAL_ALERTS_KEY, span = { GridItemSpan(maxLineSpan) }) {
+        OfficialAlertBanner(alerts = state.officialAlerts, onClick = onOpenOfficialAlerts)
+      }
     }
     item(key = ROUTINES_KEY, span = { GridItemSpan(maxLineSpan) }) {
       HomeRoutineWindows(state.weatherBrief?.routines.orEmpty(), state.routineReadError, onOpenRoutines)
@@ -742,9 +808,32 @@ private fun widgetIcon(widget: HomeWidget) = when (widget) {
 // ------------------------------------------------------------------------------------ testata
 
 @Composable
-private fun HomeHeader(state: HomeUiState, gridState: LazyGridState, collapse: HeaderCollapseState, onOpenSummary: () -> Unit) {
+private fun HomeHeader(
+  state: HomeUiState,
+  gridState: LazyGridState,
+  collapse: HeaderCollapseState,
+  onOpenSummary: () -> Unit,
+  onOpenWidget: (HomeWidget) -> Unit,
+) {
+  var chipNowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+  LaunchedEffect(Unit) {
+    while (true) {
+      delay(60_000L)
+      chipNowMillis = System.currentTimeMillis()
+    }
+  }
+  val decisionChips = remember(state.fusedHours, state.weatherBrief, state.airQuality, state.dataAtMillis, chipNowMillis / 60_000L) {
+    HomeDecisionChips.evaluate(state, chipNowMillis)
+  }
   Column(Modifier.fillMaxWidth()) {
     HomeWeatherHero(state, gridState, collapse)
+    if (decisionChips.isNotEmpty()) {
+      HomeDecisionChipRow(
+        chips = decisionChips,
+        onOpenWidget = onOpenWidget,
+        modifier = Modifier.padding(bottom = 10.dp),
+      )
+    }
     HomeRainOverview(
       brief = state.weatherBrief,
       locationName = state.locationName.orEmpty(),
@@ -792,14 +881,27 @@ private fun HomeWeatherHero(state: HomeUiState, gridState: LazyGridState, collap
     // esattamente 88sp in orizzontale e 108sp in verticale scalando con `textScale`, con
     // `lineHeight` proporzionale così le cifre non debordano mai dal proprio box.
     val heroSize = heroDisplay.fontSize * (if (landscape) 2.59f else 3.18f)
-    Text(
-      text = state.temperatureC?.let { units.degrees(it) } ?: "—",
+    val heroStyle = heroDisplay.copy(
       fontSize = heroSize,
       lineHeight = heroSize * 1.05f,
       fontWeight = FontWeight.ExtraLight,
-      style = heroDisplay.copy(fontFamily = MaterialTheme.typography.bodyLarge.fontFamily, shadow = shadow),
-      color = Color.White,
+      fontFamily = MaterialTheme.typography.bodyLarge.fontFamily,
+      shadow = shadow,
     )
+    if (state.temperatureC != null) {
+      FluidNumericText(
+        text = units.degrees(state.temperatureC),
+        value = state.temperatureC,
+        style = heroStyle,
+        color = Color.White,
+      )
+    } else {
+      Text(
+        text = "—",
+        style = heroStyle,
+        color = Color.White,
+      )
+    }
     Text(
       text = state.kind?.labelRes()?.let { stringResource(it) } ?: if (state.loading) "…" else "",
       style = MaterialTheme.typography.titleMedium.copy(shadow = shadow),
@@ -878,6 +980,165 @@ private fun CompactHeader(
 
 // -------------------------------------------------------------------------------------- righe
 
+/** Ordina le allerte ufficiali per gravita' CAP / MeteoAlarm / NWS decrescente (stabile a parita'). */
+internal fun sortOfficialAlerts(alerts: List<OfficialAlert>): List<OfficialAlert> =
+  alerts.sortedBy { alertSeverityRank(it.severity) }
+
+private fun alertSeverityRank(severity: String?): Int = when (severity?.trim()?.lowercase()) {
+  "extreme", "red" -> 0
+  "severe", "orange" -> 1
+  "moderate", "yellow" -> 2
+  else -> 3
+}
+
+/** Banner delle allerte ufficiali (MeteoAlarm / NWS) in Home: un tocco apre il bollettino completo. */
+@Composable
+private fun OfficialAlertBanner(alerts: List<OfficialAlert>, onClick: () -> Unit) {
+  val ordered = remember(alerts) { sortOfficialAlerts(alerts) }
+  val lead = ordered.firstOrNull() ?: return
+  val accent = WeatherColors.alertSeverity(lead.severity)
+  val a11y = stringResource(R.string.home_official_alert_a11y, lead.event)
+  GlassTile(
+    onClick = onClick,
+    onClickLabel = a11y,
+    modifier = Modifier.testTag("home_official_alert_banner"),
+  ) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Icon(
+        imageVector = FluidIcons.Warning,
+        contentDescription = null,
+        tint = accent,
+        modifier = Modifier.size(20.dp),
+      )
+      Spacer(Modifier.width(10.dp))
+      Column(Modifier.weight(1f)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Text(
+            text = lead.event,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+          if (ordered.size > 1) {
+            Spacer(Modifier.width(6.dp))
+            Text(
+              text = pluralStringResource(R.plurals.home_official_alert_more, ordered.size - 1, ordered.size - 1),
+              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+              color = accent,
+            )
+          }
+        }
+        val subtitle = lead.headline ?: lead.areaDescription ?: lead.source.label
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      Spacer(Modifier.width(6.dp))
+      Icon(
+        imageVector = FluidIcons.ChevronRight,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+        modifier = Modifier.size(18.dp),
+      )
+    }
+  }
+}
+
+@Composable
+private fun OfficialAlertsSheet(
+  visible: Boolean,
+  alerts: List<OfficialAlert>,
+  onDetentChange: (FluidSheetDetent) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val ordered = remember(alerts) { sortOfficialAlerts(alerts) }
+  val uriHandler = LocalUriHandler.current
+  val zone = remember { ZoneId.systemDefault() }
+  BlackSheet(
+    title = stringResource(R.string.home_official_alerts_title),
+    onDismiss = onDismiss,
+    visible = visible,
+    onDetentChange = onDetentChange,
+  ) {
+    ordered.forEachIndexed { index, alert ->
+      if (index > 0) Spacer(Modifier.height(12.dp))
+      val accent = WeatherColors.alertSeverity(alert.severity)
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+          imageVector = FluidIcons.Warning,
+          contentDescription = null,
+          tint = accent,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+          text = alert.event,
+          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+          color = Color.White,
+        )
+      }
+      alert.areaDescription?.takeIf { it.isNotBlank() }?.let { area ->
+        BlackSheetNote("${stringResource(R.string.notif_official_area).trimEnd()} $area")
+      }
+      alert.expiresMillis?.let { expires ->
+        BlackSheetNote(stringResource(R.string.home_official_alert_until, TimeFormats.dayTime(expires, zone)))
+      }
+      alert.headline?.takeIf { it.isNotBlank() }?.let { headline ->
+        Spacer(Modifier.height(6.dp))
+        Text(text = headline, style = MaterialTheme.typography.bodyMedium, color = Color.White)
+      }
+      alert.description?.takeIf { it.isNotBlank() }?.let { desc ->
+        Spacer(Modifier.height(6.dp))
+        BlackSheetNote(desc)
+      }
+      alert.instruction?.takeIf { it.isNotBlank() }?.let { instr ->
+        Spacer(Modifier.height(6.dp))
+        BlackSheetSectionTitle(stringResource(R.string.home_official_alert_instruction))
+        Text(text = instr, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.9f))
+      }
+      Spacer(Modifier.height(6.dp))
+      val sourceLine = buildString {
+        append(stringResource(R.string.notif_official_source).trimEnd())
+        append(' ')
+        append(alert.source.label)
+        alert.sender?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
+      }
+      BlackSheetNote(sourceLine)
+      BlackSheetNote(stringResource(R.string.notif_official_verbatim).trim())
+      val link = alert.link?.takeIf { it.startsWith("https://", ignoreCase = true) }
+      if (link != null) {
+        Spacer(Modifier.height(6.dp))
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          modifier = Modifier
+            .heightIn(min = 44.dp)
+            .clickable(role = Role.Button) { runCatching { uriHandler.openUri(link) } }
+            .padding(vertical = 6.dp),
+        ) {
+          Text(
+            text = stringResource(R.string.home_official_alert_open_source),
+            style = MaterialTheme.typography.labelLarge,
+            color = accent,
+          )
+          Spacer(Modifier.width(6.dp))
+          Icon(
+            imageVector = FluidIcons.OpenInNew,
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(16.dp),
+          )
+        }
+      }
+    }
+  }
+}
+
 /** La riga d'allerta del barometro: compare solo quando il barometro ha qualcosa da dire. */
 @Composable
 private fun BarometerAlertRow(verdict: NowcastVerdict) {
@@ -922,7 +1183,7 @@ private class GridDragController(private val gridState: LazyGridState) {
   private fun widgetCells(): List<GridReorder.CellBounds> =
     gridState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
       val key = info.key as? String ?: return@mapNotNull null
-      if (key == HEADER_KEY || key == ALERT_KEY || key == ROUTINES_KEY) return@mapNotNull null
+      if (key == HEADER_KEY || key == OFFICIAL_ALERTS_KEY || key == ALERT_KEY || key == ROUTINES_KEY) return@mapNotNull null
       GridReorder.CellBounds(
         key = key,
         left = info.offset.x.toFloat(),

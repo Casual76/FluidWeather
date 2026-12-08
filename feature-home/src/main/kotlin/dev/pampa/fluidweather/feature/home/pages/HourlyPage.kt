@@ -12,6 +12,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import dev.antigravity.fluidengine.ui.fluid.FluidChartRangeHighlight
+import dev.antigravity.fluidengine.ui.fluid.FluidChartSeries
+import dev.antigravity.fluidengine.ui.fluid.FluidLineChart
 import dev.antigravity.fluidengine.ui.fluid.FluidSheetDetent
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.pampa.fluidweather.core.ui.icons.Navigation
@@ -26,7 +29,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.UnitMath
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.core.ui.BlackSheetLazy
 import dev.pampa.fluidweather.feature.home.HomeUiState
@@ -36,6 +41,7 @@ import dev.pampa.fluidweather.feature.home.isNightAt
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.UnitFormatter
 import dev.pampa.fluidweather.strings.compassPoint
+import java.util.Locale
 
 /**
  * Una riga oraria **gia' scritta**: qui non c'e' niente da calcolare, solo da disporre.
@@ -66,7 +72,12 @@ internal class HourlyDay(val label: String, val rows: List<HourlyRow>)
  * L'orario, precalcolato una volta per ora invece che a ogni ricomposizione. Il filtro, il
  * raggruppamento per giorno e tutte le stringhe si fanno qui, fuori dalla composizione.
  */
-internal class HourlyModel(val days: List<HourlyDay>, val providers: Int) {
+internal class HourlyModel(
+  val days: List<HourlyDay>,
+  val providers: Int,
+  val chartTemps: List<Float?> = emptyList(),
+  val chartLabels: List<String> = emptyList(),
+) {
 
   companion object {
     fun of(
@@ -78,6 +89,13 @@ internal class HourlyModel(val days: List<HourlyDay>, val providers: Int) {
     ): HourlyModel? {
       val hours = state.fusedHours.filter { it.timestampMillis >= nowMillis - 3_600_000L }
       if (hours.isEmpty()) return null
+      val next24 = hours.take(24)
+      val chartTemps = next24.map { h ->
+        h.values[FusionVariables.TEMPERATURE]?.value
+          ?.takeIf { it.isFinite() }
+          ?.let { UnitMath.temperature(it, units.units.temperature).toFloat() }
+      }
+      val chartLabels = next24.map { fmtHour(it.timestampMillis) }
       val today = localDate(nowMillis)
       val days = hours
         .groupBy { localDate(it.timestampMillis) }
@@ -110,7 +128,12 @@ internal class HourlyModel(val days: List<HourlyDay>, val providers: Int) {
             },
           )
         }
-      return HourlyModel(days, state.providersResponding)
+      return HourlyModel(
+        days = days,
+        providers = state.providersResponding,
+        chartTemps = if (chartTemps.count { it != null } >= 2) chartTemps else emptyList(),
+        chartLabels = if (chartTemps.count { it != null } >= 2) chartLabels else emptyList(),
+      )
     }
   }
 }
@@ -129,6 +152,25 @@ internal fun LazyListScope.hourlyPage(model: HourlyModel?) {
   if (model == null) {
     item(key = "hourly-empty") { PageNote(stringResource(R.string.common_waiting_providers)) }
     return
+  }
+  if (model.chartTemps.size >= 2 && model.chartTemps.size == model.chartLabels.size) {
+    item(key = "hourly-temp-chart") {
+      val title = stringResource(R.string.hourly_chart_title)
+      PageSection(title)
+      FluidLineChart(
+        series = listOf(FluidChartSeries(label = stringResource(R.string.common_temperature), color = WeatherColors.Twilight)),
+        points = listOf(model.chartTemps),
+        xLabels = model.chartLabels,
+        fill = false,
+        startAtZero = false,
+        showLegend = false,
+        height = 136.dp,
+        valueText = { v -> String.format(Locale.getDefault(), "%.0f°", v) },
+        deltaText = { from, to -> formatSignedNumber(to - from, 1, "°") },
+        rangeHighlight = FluidChartRangeHighlight.Band,
+        contentDescription = title,
+      )
+    }
   }
   model.days.forEach { day ->
     item(key = "hourly-day-${day.label}") {

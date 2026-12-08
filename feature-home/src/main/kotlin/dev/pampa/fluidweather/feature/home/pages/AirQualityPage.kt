@@ -1,6 +1,5 @@
 package dev.pampa.fluidweather.feature.home.pages
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,16 +12,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
+import dev.antigravity.fluidengine.ui.fluid.FluidChartRangeHighlight
+import dev.antigravity.fluidengine.ui.fluid.FluidChartSeries
+import dev.antigravity.fluidengine.ui.fluid.FluidGauge
+import dev.antigravity.fluidengine.ui.fluid.FluidGaugeStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidGaugeThreshold
+import dev.antigravity.fluidengine.ui.fluid.FluidLineChart
 import dev.pampa.fluidweather.core.model.AqiBand
+import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.feature.home.HomeUiState
 import dev.pampa.fluidweather.feature.home.aqiColor
 import dev.pampa.fluidweather.strings.R
 import androidx.compose.ui.res.stringResource
 import dev.pampa.fluidweather.strings.labelRes
+import kotlin.math.roundToInt
 
 /**
  * La pagina della qualita' dell'aria: l'indice europeo con la sua scala, gli inquinanti uno a
@@ -38,22 +45,26 @@ internal fun AirQualityPage(state: HomeUiState) {
   }
 
   PageSection(stringResource(R.string.aq_index_title))
-  BigStat("${air.europeanAqi}", null, stringResource(air.band.labelRes()), color = aqiColor(air.band))
-  Spacer(Modifier.height(10.dp))
-  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-    AqiBand.entries.forEach { band ->
-      Box(
-        Modifier
-          .weight(1f)
-          .height(if (band == air.band) 12.dp else 8.dp)
-          .background(aqiColor(band).copy(alpha = if (band == air.band) 1f else 0.45f), ContinuousCornerShape(4.dp)),
-      )
-    }
-  }
-  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-    Text(stringResource(R.string.aqi_good), style = MaterialTheme.typography.labelSmall, color = Faint)
-    Text(stringResource(R.string.aqi_moderate), style = MaterialTheme.typography.labelSmall, color = Faint)
-    Text(stringResource(R.string.aqi_extremely_poor), style = MaterialTheme.typography.labelSmall, color = Faint)
+  val aqiBandLabel = stringResource(air.band.labelRes())
+  val aqiThresholds = listOf(
+    FluidGaugeThreshold(21f, label = stringResource(R.string.aqi_fair), color = WeatherColors.aqi(AqiBand.FAIR)),
+    FluidGaugeThreshold(41f, label = stringResource(R.string.aqi_moderate), color = WeatherColors.aqi(AqiBand.MODERATE)),
+    FluidGaugeThreshold(61f, label = stringResource(R.string.aqi_poor), color = WeatherColors.aqi(AqiBand.POOR)),
+    FluidGaugeThreshold(81f, label = stringResource(R.string.aqi_very_poor), color = WeatherColors.aqi(AqiBand.VERY_POOR)),
+    FluidGaugeThreshold(101f, label = stringResource(R.string.aqi_extremely_poor), color = WeatherColors.aqi(AqiBand.EXTREMELY_POOR)),
+  )
+  Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    FluidGauge(
+      value = air.europeanAqi.toFloat(),
+      range = 0f..120f,
+      style = FluidGaugeStyle.Arc,
+      label = aqiBandLabel,
+      valueText = { "${it.roundToInt()}" },
+      minLabel = "0",
+      maxLabel = "120",
+      thresholds = aqiThresholds,
+      color = WeatherColors.aqi(AqiBand.GOOD),
+    )
   }
 
   PageSection(stringResource(R.string.aq_pollutants_now))
@@ -89,12 +100,28 @@ internal fun AirQualityPage(state: HomeUiState) {
   PageSection(stringResource(R.string.aq_forecast))
   val forecast = air.forecast
   if (forecast.size >= 2) {
-    CurveWithLabels(
-      values = forecast.map { it.europeanAqi.toDouble() },
-      labels = timeLabels(forecast.map { it.timestampMillis }),
-      color = PageAmber,
-      height = 80.dp,
-    )
+    val aqiSeries = remember(forecast) {
+      buildRegularChartSeries(
+        samples = forecast.map { it.timestampMillis to it.europeanAqi.toDouble() },
+        maxGapMillis = 3 * 3_600_000L,
+        maxSlots = 48,
+      )
+    }
+    if (aqiSeries != null) {
+      FluidLineChart(
+        series = listOf(FluidChartSeries(label = stringResource(R.string.aq_index_title), color = WeatherColors.Warning)),
+        points = listOf(aqiSeries.values),
+        xLabels = aqiSeries.labels,
+        fill = false,
+        startAtZero = true,
+        showLegend = false,
+        height = 124.dp,
+        valueText = { "${it.roundToInt()}" },
+        deltaText = { from, to -> formatSignedNumber(to - from, 0, "") },
+        rangeHighlight = FluidChartRangeHighlight.Band,
+        contentDescription = stringResource(R.string.aq_forecast),
+      )
+    }
     val worst = forecast.maxByOrNull { it.europeanAqi }
     if (worst != null) {
       StatRow(stringResource(R.string.aq_worst_ahead), "${worst.europeanAqi} · ${stringResource(AqiBand.of(worst.europeanAqi).labelRes())}", fmtDay(worst.timestampMillis) + " " + fmtTime(worst.timestampMillis))

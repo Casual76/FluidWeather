@@ -59,6 +59,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.util.Locale
 import dev.pampa.fluidweather.core.model.GeoPoint
+import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.WeatherBrief
 import dev.pampa.fluidweather.core.data.RoutineWindowStore
 import kotlinx.coroutines.flow.combine
@@ -112,6 +113,8 @@ class HomeDependencies(
   val routineWindowStore: RoutineWindowStore,
   /** Optional name lookup, isolated from the weather/local-data load. */
   val resolveLocationName: suspend (Context, Double, Double) -> String? = ::reverseGeocode,
+  /** Optional official CAP/MeteoAlarm/NWS alert lookup (`null` = transient failure, preserve existing). */
+  val fetchOfficialAlerts: suspend (latitude: Double, longitude: Double, nowMillis: Long) -> List<OfficialAlert>? = { _, _, _ -> emptyList() },
 )
 
 data class HomeUiState(
@@ -171,6 +174,8 @@ data class HomeUiState(
   val dayLengthYesterdayMillis: Long? = null,
   val weatherBrief: WeatherBrief? = null,
   val routineReadError: Boolean = false,
+  /** Allerte ufficiali attive (MeteoAlarm / NWS) per la localita' in scena. */
+  val officialAlerts: List<OfficialAlert> = emptyList(),
 )
 
 /** Quanto si aspetta al massimo un fix per un giro silenzioso: la ripresa non deve inchiodarsi. */
@@ -389,7 +394,18 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
         value = value.copy(loading = false, refreshing = false)
 
         val air = homeCatching { deps.airQualityClient.now(latitude, longitude) }.getOrNull()
-        if (air != null) value = value.copy(airQuality = air)
+        if (air != null && homeReadIsCurrent(deps.dataGeneration, loadGeneration)) {
+          value = value.copy(airQuality = air)
+        }
+
+        val official = homeCatching { deps.fetchOfficialAlerts(latitude, longitude, now) }.getOrNull()
+        if (homeReadIsCurrent(deps.dataGeneration, loadGeneration)) {
+          if (official != null) {
+            value = value.copy(officialAlerts = official.filter { it.isActive(now) })
+          } else if (value.officialAlerts.any { !it.isActive(now) }) {
+            value = value.copy(officialAlerts = value.officialAlerts.filter { it.isActive(now) })
+          }
+        }
 
         if (presetName == null) {
           val name = homeCatching { deps.resolveLocationName(context, latitude, longitude) }.getOrNull()

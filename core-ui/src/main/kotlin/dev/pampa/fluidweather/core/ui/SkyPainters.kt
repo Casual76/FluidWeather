@@ -125,7 +125,14 @@ object SkyFrame {
     /** La fotografia della luna, se chi chiama ce l'ha. */
     moon: ImageBitmap? = null,
     ) {
-    val rendered = state.forRendering()
+    val withSun = if (state.sunAltitudeDegrees != null || state.latitude == null || state.longitude == null) {
+      state
+    } else {
+      val alt = dev.pampa.fluidweather.core.model.SolarEphemeris.elevationDegrees(nowMillis, state.latitude, state.longitude)
+      val rising = dev.pampa.fluidweather.core.model.SolarEphemeris.elevationDegrees(nowMillis + 600_000L, state.latitude, state.longitude) > alt
+      state.copy(sunAltitudeDegrees = alt, solarMorning = rising)
+    }
+    val rendered = withSun.forRendering()
     val sky = SkyPalette.sky(rendered)
     val body = Celestial.at(nowMillis, state.latitude, state.longitude, zone)
     SkyScenePainter(state, quality, SkyVariation.seedFor(nowMillis, zone)).draw(scope, sky, body, t, moon)

@@ -281,6 +281,18 @@ private fun FluidWeatherRoutes(
           geocodingClient = graph.geocodingClient,
           onWeatherAccent = { graph.weatherAccent.value = it },
           barometerAvailable = graph.barometer.isAvailable,
+          fetchOfficialAlerts = { lat, lon, _ ->
+            if (!graph.notificationSettingsStore.current().officialAlerts) {
+              emptyList()
+            } else {
+              val ctx = graph.placeContextResolver.resolve(lat, lon)
+              if (ctx == null) {
+                null
+              } else {
+                graph.officialAlertsClient.forPoint(lat, lon, ctx.countryCode, ctx.areaCandidates)
+              }
+            }
+          },
         )
       }
       var benchmarkOpen by remember { mutableStateOf(false) }
@@ -447,6 +459,7 @@ private fun FluidWeatherRoutes(
           selectedPlaceStore = graph.selectedPlaceStore,
           locationProvider = graph.locationProvider,
           providerKeys = graph.providerKeysStore,
+          radarSampler = graph.radarSampler,
         )
       }
       RadarScreen(deps = deps, onBack = { navController.popBackStack() })

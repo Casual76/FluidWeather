@@ -20,6 +20,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -27,6 +28,7 @@ import dev.antigravity.fluidengine.foundation.AccentMode
 import dev.antigravity.fluidengine.foundation.EngineAppearanceItem
 import dev.antigravity.fluidengine.foundation.EngineHapticsStrength
 import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.storage.EngineSettingsStore
 import dev.antigravity.fluidengine.ui.fluid.FluidAppearance
@@ -40,6 +42,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.FluidSliderRow
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
 import dev.antigravity.fluidengine.ui.fluid.GlassDefaults
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
 import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
@@ -49,7 +52,11 @@ import dev.pampa.fluidweather.core.data.AppearanceSettingsStore
 import dev.pampa.fluidweather.core.model.AppearanceSettings
 import dev.pampa.fluidweather.core.model.GlassLevel
 import dev.pampa.fluidweather.core.ui.LocalTutorialController
+import dev.pampa.fluidweather.core.ui.SceneBudgetPolicy
+import dev.pampa.fluidweather.core.ui.SceneThrottleReason
 import dev.pampa.fluidweather.core.ui.WeatherAccent
+import dev.pampa.fluidweather.core.ui.deviceGlassTier
+import dev.pampa.fluidweather.core.ui.isPowerSaveActive
 import dev.pampa.fluidweather.strings.R
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -270,6 +277,32 @@ fun AppearanceScreen(deps: AppearanceDependencies, onBack: () -> Unit) {
           checked = appearance.reduceOnPowerSave,
           onCheckedChange = { scope.launch { deps.appearanceStore.setReduceOnPowerSave(it) } },
         )
+      }
+    }
+    item {
+      val context = LocalContext.current
+      val conditions by FluidDeviceConditions.state.collectAsState()
+      val decorativeMotion = LocalFluidMotionPolicy.current.allowDecorativeMotion
+      val deviceTier = remember(context) { deviceGlassTier(context) }
+      val budget = remember(appearance, deviceTier, conditions, decorativeMotion) {
+        SceneBudgetPolicy.resolve(
+          appearance = appearance,
+          deviceTier = deviceTier,
+          conditions = conditions,
+          decorativeMotionAllowed = decorativeMotion,
+          fallbackPowerSave = isPowerSaveActive(context),
+        )
+      }
+      val reasonRes = when (budget.reason) {
+        SceneThrottleReason.POWER_SAVE -> R.string.appear_scene_budget_power_save
+        SceneThrottleReason.THERMAL_FAIR -> R.string.appear_scene_budget_thermal_fair
+        SceneThrottleReason.THERMAL_SERIOUS -> R.string.appear_scene_budget_thermal_serious
+        SceneThrottleReason.THERMAL_CRITICAL -> R.string.appear_scene_budget_thermal_critical
+        SceneThrottleReason.REDUCED_MOTION -> R.string.appear_scene_budget_reduced_motion
+        SceneThrottleReason.NONE, SceneThrottleReason.GLASS_OFF -> null
+      }
+      if (reasonRes != null) {
+        FluidSectionFootnote(text = stringResource(reasonRes))
       }
     }
 

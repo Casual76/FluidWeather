@@ -75,4 +75,14 @@ class RadarMapCatalogTest {
       listOf(RadarMapCatalog.OWM_SOURCE, RadarMapCatalog.OWM_LAYER)
     assertEquals(ids.size, ids.toSet().size)
   }
+
+  @Test
+  fun `sosta e fusione usa 340 ms fermo piu' 110 ms di dissolvenza in play e 0 ms in scrub`() {
+    assertEquals(340L, RadarMapCatalog.HOLD_MILLIS)
+    assertEquals(110L, RadarMapCatalog.BLEND_MILLIS)
+    assertEquals(450L, RadarTimeline.frameDelayMillis(0, 10))
+    assertEquals(1_500L, RadarTimeline.frameDelayMillis(9, 10))
+    assertEquals(110L, RadarMapCatalog.transitionDurationMillis(smoothTransition = true))
+    assertEquals(0L, RadarMapCatalog.transitionDurationMillis(smoothTransition = false))
+  }
 }

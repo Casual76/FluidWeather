@@ -81,6 +81,18 @@ internal object RadarMapCatalog {
   const val PRECIPITATION_OPACITY = 0.85f
   const val OWM_OPACITY = 0.9f
 
+  /**
+   * Ritmo «sosta e fusione» del loop radar 4.0: 340 ms nitido fermo + 110 ms di dissolvenza rapida
+   * (= 450 ms per passo), cosi' la pioggia scorre fluida senza mai creare i bordi doppi dei vecchi
+   * 300 ms di transizione MapLibre. Durante lo scrub col dito o con movimento ridotto torna a 0 ms.
+   */
+  const val HOLD_MILLIS: Long = 340L
+  const val BLEND_MILLIS: Long = 110L
+  const val NOW_HOLD_MILLIS: Long = 1_500L
+
+  fun transitionDurationMillis(smoothTransition: Boolean): Long =
+    if (smoothTransition) BLEND_MILLIS else 0L
+
   fun frameSourceId(index: Int): String = "radar-frame-$index"
   fun frameLayerId(index: Int): String = "radar-frame-layer-$index"
   const val OWM_SOURCE = "radar-owm"

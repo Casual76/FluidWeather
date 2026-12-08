@@ -22,6 +22,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidMotion
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassAmbient
+import dev.pampa.fluidweather.core.model.SolarEphemeris
 import kotlin.math.roundToInt
 import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.Dispatchers
@@ -58,12 +59,31 @@ fun WeatherScene(
   modifier: Modifier = Modifier,
   /** Falso mentre la scena e' coperta o l'app non e' davanti: il tempo si ferma dov'e'. */
   running: Boolean = true,
+  /** Passo minimo fra fotogrammi in ms (dal [SceneBudget] reattivo: 33 / 50 / 67 ms, 0 = fermo). */
+  frameIntervalMillis: Long = SceneFrameMillis,
 ) {
-  val rendered = remember(state) { state.forRendering() }
+  // L'astro e l'altezza solare si ricalcolano a ogni minuto di orologio, non a ogni fotogramma.
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   val lifecycleState by lifecycle.currentStateAsState()
+  val minute by produceState(System.currentTimeMillis() / 60_000L, running, lifecycle) {
+    if (!running) return@produceState
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      while (isActive) { value = System.currentTimeMillis() / 60_000L; delay(60_000L) }
+    }
+  }
+  val stateWithSun = remember(state, minute) {
+    if (state.sunAltitudeDegrees != null || state.latitude == null || state.longitude == null) {
+      state
+    } else {
+      val now = System.currentTimeMillis()
+      val alt = SolarEphemeris.elevationDegrees(now, state.latitude, state.longitude)
+      val rising = SolarEphemeris.elevationDegrees(now + 600_000L, state.latitude, state.longitude) > alt
+      state.copy(sunAltitudeDegrees = alt, solarMorning = rising)
+    }
+  }
+  val rendered = remember(stateWithSun) { stateWithSun.forRendering() }
   val animated = sceneMotionAllowed(quality, LocalFluidMotionPolicy.current.allowDecorativeMotion,
-    running, lifecycleState.isAtLeast(Lifecycle.State.RESUMED))
+    running, lifecycleState.isAtLeast(Lifecycle.State.RESUMED)) && frameIntervalMillis > 0L
   val sky = remember(rendered) { SkyPalette.sky(rendered) }
 
   // Il cielo cambia colore con calma: un fronte che arriva e' una dissolvenza, non uno scatto.
@@ -76,7 +96,8 @@ fun WeatherScene(
 
   val ambient = rememberFluidGlassAmbient()
   var frameSeconds by remember { mutableFloatStateOf(0f) }
-  LaunchedEffect(animated, running, lifecycle, ambient) {
+  val frameNanos = (frameIntervalMillis.coerceAtLeast(16L)) * 1_000_000L
+  LaunchedEffect(animated, running, lifecycle, ambient, frameNanos) {
     if (!animated || !running) return@LaunchedEffect
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
       // Il tempo riparte da dove si era fermato: riprendendo l'app le nuvole non saltano.
@@ -84,9 +105,9 @@ fun WeatherScene(
       var lastWrite = 0L
       while (true) {
         val now = awaitFrame()
-        if (now - lastWrite < SceneFrameNanos) continue
+        if (now - lastWrite < frameNanos) continue
         lastWrite = now
-        // F7.38b / C8b: segna il fotogramma 30 Hz come animazione d'ambiente cosi' WindowFrames
+        // F7.38b / C8b: segna il fotogramma come animazione d'ambiente cosi' WindowFrames
         // non lo scambia per uno scorrimento degradando l'ottica del vetro a pagina ferma.
         ambient.markFrame(now)
         frameSeconds = (now - startNanos) / 1_000_000_000f
@@ -98,8 +119,10 @@ fun WeatherScene(
   // resta finche' non cambia il tempo. La copertura si arrotonda al 10%: un 43% che diventa 44%
   // non deve rifare le nuvole da capo.
   val coverBucket = ((rendered.cloudCoverPercent ?: SkyPalette.defaultCover(rendered.kind)) / 10.0).roundToInt() * 10.0
-  val request = PainterRequest(rendered.copy(cloudCoverPercent = coverBucket), quality,
-    SkyVariation.seedFor(System.currentTimeMillis()))
+  // Esclude `sunAltitudeDegrees`/`solarMorning` dalla chiave del painter: la geometria di nuvole e
+  // stelle non dipende dal grado solare (i colori si' e si interpolano gia' a costo zero sopra).
+  val painterState = rendered.copy(cloudCoverPercent = coverBucket, sunAltitudeDegrees = null, solarMorning = null)
+  val request = PainterRequest(painterState, quality, SkyVariation.seedFor(System.currentTimeMillis()))
   // Integrating a fresh optical texture must not stall Compose/the glass render thread.
   // A stale painter is never reused across a hard rain/uncertainty/context transition.
   val prepared by produceState<Pair<PainterRequest, SkyScenePainter>?>(null, request) {
@@ -108,14 +131,6 @@ fun WeatherScene(
     }
   }
   val painter = prepared?.takeIf { it.first == request }?.second
-  // L'astro si ricalcola a ogni minuto di orologio, non a ogni fotogramma: si sposta di un
-  // quattrocentesimo di schermo al minuto, e le effemeridi non sono gratis.
-  val minute by produceState(System.currentTimeMillis() / 60_000L, running, lifecycle) {
-    if (!running) return@produceState
-    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-      while (isActive) { value = System.currentTimeMillis() / 60_000L; delay(60_000L) }
-    }
-  }
   val body = remember(state.latitude, state.longitude, minute) {
     Celestial.at(System.currentTimeMillis(), state.latitude, state.longitude)
   }
@@ -148,5 +163,4 @@ private fun animatedSkyColor(target: Color, label: String, animated: Boolean): S
  * campionata al ritmo con cui si muove davvero — e su un telefono a 120 Hz sono tre invalidazioni
  * del vetro risparmiate su quattro.
  */
-private const val SceneFrameMillis = 33L
-private const val SceneFrameNanos = SceneFrameMillis * 1_000_000L
+private const val SceneFrameMillis = SceneBudgetPolicy.FPS_30_MILLIS

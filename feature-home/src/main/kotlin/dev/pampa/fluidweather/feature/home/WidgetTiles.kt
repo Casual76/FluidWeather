@@ -47,8 +47,13 @@ import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.model.nearestHour
 import dev.pampa.fluidweather.core.ui.Charts
+import dev.pampa.fluidweather.core.ui.WeatherColors
+import dev.antigravity.fluidengine.ui.fluid.FluidGauge
+import dev.antigravity.fluidengine.ui.fluid.FluidGaugeStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidGaugeThreshold
 import dev.antigravity.fluidengine.ui.fluid.FluidProgressBar
 import dev.pampa.fluidweather.core.ui.HomeWidget
+import kotlin.math.roundToInt
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import java.time.Instant
 import java.time.ZoneId
@@ -188,26 +193,29 @@ private val HourTempTextHeight = 22.dp
  */
 @Composable
 private fun HourlyTile(state: HomeUiState) {
-  val now = System.currentTimeMillis()
-  val hours = state.fusedHours
-    .filter {
-      it.timestampMillis >= now - 30 * 60_000L && it.values[FusionVariables.TEMPERATURE] != null
-    }
-    .take(24)
+  val hourStamp = remember(state.fusedHours) { System.currentTimeMillis() / 1_800_000L }
+  val hours = remember(state.fusedHours, hourStamp) {
+    val now = hourStamp * 1_800_000L
+    state.fusedHours
+      .filter {
+        it.timestampMillis >= now - 30 * 60_000L && it.values[FusionVariables.TEMPERATURE] != null
+      }
+      .take(24)
+  }
   if (hours.isEmpty()) {
     EmptyTileBody(stringResource(R.string.common_waiting_providers))
     return
   }
   val zone = ZoneId.systemDefault()
   val units = rememberUnitFormatter()
-  val temps = hours.map { it.values.getValue(FusionVariables.TEMPERATURE).value }
+  val temps = remember(hours) { hours.map { it.values.getValue(FusionVariables.TEMPERATURE).value } }
   val min = temps.min()
   val max = temps.max()
   val span = (max - min).takeIf { it > 1e-9 } ?: 1.0
   val sunrise = state.sunTimesToday?.sunriseMillis
   val sunset = state.sunTimesToday?.sunsetMillis
   val onSurface = MaterialTheme.colorScheme.onSurface
-  val textShadow = Shadow(color = Color.Black.copy(alpha = 0.55f), blurRadius = 6f)
+  val textShadow = remember { Shadow(color = Color.Black.copy(alpha = 0.55f), blurRadius = 6f) }
   // Con la scala del testo di sistema i gradi crescono: la riga e le colonne crescono con loro.
   val density = LocalDensity.current
   val tempTextHeight = with(density) { MaterialTheme.typography.titleSmall.lineHeight.toDp() }.coerceAtLeast(HourTempTextHeight)
@@ -231,7 +239,7 @@ private fun HourlyTile(state: HomeUiState) {
             Icon(
               imageVector = FluidIcons.WbTwilight,
               contentDescription = null,
-              tint = Color(0xFFF0A860),
+              tint = WeatherColors.Twilight,
               modifier = Modifier.size(20.dp),
             )
           } else {
@@ -242,8 +250,7 @@ private fun HourlyTile(state: HomeUiState) {
     }
     Spacer(Modifier.height(4.dp))
 
-    // Riga 2: la curva, con i gradi sopra. Il margine della curva e' meta' altezza del testo,
-    // cosi' il punto di ogni ora coincide col centro del suo numero.
+    // Riga 2: la curva monotona Fritsch-Carlson in `drawWithCache`, con i gradi sopra.
     Box(
       Modifier
         .width(hourColumnWidth * hours.size)
@@ -252,6 +259,7 @@ private fun HourlyTile(state: HomeUiState) {
       Charts.SmoothLine(
         values = temps,
         color = MaterialTheme.colorScheme.primary,
+        strokeWidth = 2.dp,
         insetPx = insetPx,
         modifier = Modifier
           .matchParentSize()
@@ -285,7 +293,7 @@ private fun HourlyTile(state: HomeUiState) {
           Text(
             text = if (pop != null && pop >= 5) "${pop.toInt()}%" else " ",
             style = MaterialTheme.typography.labelSmall,
-            color = Color(0xFF8FC7F0),
+            color = WeatherColors.RainLight,
           )
         }
       }
@@ -402,14 +410,7 @@ private fun PressureTile(state: HomeUiState) {
 
 // ------------------------------------------------------------------- qualita' aria (compatto)
 
-internal fun aqiColor(band: AqiBand): Color = when (band) {
-  AqiBand.GOOD -> Color(0xFF6FD58C)
-  AqiBand.FAIR -> Color(0xFFB6D96A)
-  AqiBand.MODERATE -> Color(0xFFF0C060)
-  AqiBand.POOR -> Color(0xFFF09060)
-  AqiBand.VERY_POOR -> Color(0xFFE06060)
-  AqiBand.EXTREMELY_POOR -> Color(0xFFB05070)
-}
+internal fun aqiColor(band: AqiBand): Color = WeatherColors.aqi(band)
 
 @Composable
 private fun AirQualityTile(state: HomeUiState) {
@@ -420,12 +421,23 @@ private fun AirQualityTile(state: HomeUiState) {
   }
   Spacer(Modifier.height(6.dp))
   Row(verticalAlignment = Alignment.CenterVertically) {
-    Text(
-      text = "${air.europeanAqi}",
-      style = MaterialTheme.typography.displayLarge.copy(fontWeight = FontWeight.Light),
-      color = aqiColor(air.band),
+    FluidGauge(
+      value = air.europeanAqi.toFloat(),
+      range = 0f..120f,
+      style = FluidGaugeStyle.Ring,
+      label = stringResource(air.band.labelRes()),
+      valueText = { "${it.roundToInt()}" },
+      thresholds = listOf(
+        FluidGaugeThreshold(21f, color = WeatherColors.aqi(AqiBand.FAIR)),
+        FluidGaugeThreshold(41f, color = WeatherColors.aqi(AqiBand.MODERATE)),
+        FluidGaugeThreshold(61f, color = WeatherColors.aqi(AqiBand.POOR)),
+        FluidGaugeThreshold(81f, color = WeatherColors.aqi(AqiBand.VERY_POOR)),
+        FluidGaugeThreshold(101f, color = WeatherColors.aqi(AqiBand.EXTREMELY_POOR)),
+      ),
+      color = WeatherColors.aqi(AqiBand.GOOD),
+      size = 46.dp,
     )
-    Spacer(Modifier.width(8.dp))
+    Spacer(Modifier.width(10.dp))
     Column {
       Text(
         text = stringResource(air.band.labelRes()),
@@ -433,9 +445,9 @@ private fun AirQualityTile(state: HomeUiState) {
         color = MaterialTheme.colorScheme.onSurface,
       )
       Text(
-        text = "EAQI",
+        text = "EAQI ${air.europeanAqi}",
         style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
       )
     }
   }
@@ -474,7 +486,7 @@ private fun SunTile(state: HomeUiState) {
   Charts.SunArc(
     dayProgress = progress,
     arcColor = MaterialTheme.colorScheme.onSurface,
-    sunColor = Color(0xFFF6C750),
+    sunColor = WeatherColors.Sun,
     modifier = Modifier
       .fillMaxWidth()
       .height(88.dp)
@@ -679,19 +691,19 @@ internal fun WeatherKindIcon(kind: WeatherKind?, size: androidx.compose.ui.unit.
 }
 
 private fun kindIconAndTint(kind: WeatherKind?, night: Boolean = false): Pair<ImageVector, Color> = when (kind) {
-  WeatherKind.CLEAR -> if (night) FluidIcons.Bedtime to Color(0xFFDCE3F2) else FluidIcons.WbSunny to Color(0xFFF6C750)
-  WeatherKind.MOSTLY_CLEAR -> if (night) FluidIcons.Bedtime to Color(0xFFD0D8EA) else FluidIcons.WbSunny to Color(0xFFE8C878)
-  WeatherKind.PARTLY_CLOUDY -> if (night) FluidIcons.NightsStay to Color(0xFFCBD3E0) else FluidIcons.PartlyCloudyDay to Color(0xFFD8DEE8)
-  WeatherKind.CLOUDY -> FluidIcons.Cloud to Color(0xFFB8C2CE)
-  WeatherKind.FOG -> FluidIcons.Dehaze to Color(0xFFAEB6C2)
-  WeatherKind.DRIZZLE -> FluidIcons.Grain to Color(0xFF8FC7F0)
-  WeatherKind.RAIN -> FluidIcons.WaterDrop to Color(0xFF6FAAE8)
-  WeatherKind.HEAVY_RAIN -> FluidIcons.WaterDrop to Color(0xFF4A88CC)
-  WeatherKind.SLEET -> FluidIcons.Grain to Color(0xFF9FBADD)
-  WeatherKind.SNOW -> FluidIcons.AcUnit to Color(0xFFDCE8F4)
-  WeatherKind.HEAVY_SNOW -> FluidIcons.AcUnit to Color(0xFFC8DCF0)
-  WeatherKind.THUNDERSTORM -> FluidIcons.Thunderstorm to Color(0xFFB99AE8)
-  else -> FluidIcons.Help to Color(0xFF9AA4B0)
+  WeatherKind.CLEAR -> if (night) FluidIcons.Bedtime to WeatherColors.Moon else FluidIcons.WbSunny to WeatherColors.Sun
+  WeatherKind.MOSTLY_CLEAR -> if (night) FluidIcons.Bedtime to WeatherColors.Moon else FluidIcons.WbSunny to WeatherColors.SunSoft
+  WeatherKind.PARTLY_CLOUDY -> if (night) FluidIcons.NightsStay to WeatherColors.CloudLight else FluidIcons.PartlyCloudyDay to WeatherColors.CloudLight
+  WeatherKind.CLOUDY -> FluidIcons.Cloud to WeatherColors.Cloud
+  WeatherKind.FOG -> FluidIcons.Dehaze to WeatherColors.Fog
+  WeatherKind.DRIZZLE -> FluidIcons.Grain to WeatherColors.RainLight
+  WeatherKind.RAIN -> FluidIcons.WaterDrop to WeatherColors.Rain
+  WeatherKind.HEAVY_RAIN -> FluidIcons.WaterDrop to WeatherColors.RainHeavy
+  WeatherKind.SLEET -> FluidIcons.Grain to WeatherColors.Sleet
+  WeatherKind.SNOW -> FluidIcons.AcUnit to WeatherColors.Snow
+  WeatherKind.HEAVY_SNOW -> FluidIcons.AcUnit to WeatherColors.SnowHeavy
+  WeatherKind.THUNDERSTORM -> FluidIcons.Thunderstorm to WeatherColors.Storm
+  else -> FluidIcons.Help to WeatherColors.Unknown
 }
 
 /** La pressione di una localita' lontana: quella fusa dei provider, col nome della fonte. */

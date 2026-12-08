@@ -43,6 +43,7 @@ import dev.pampa.fluidweather.core.weather.RadarFrame
 import dev.pampa.fluidweather.core.weather.RadarFrames
 import dev.pampa.fluidweather.core.weather.RainViewerClient
 import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.strings.labelRes
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -94,6 +95,7 @@ class RadarScreenUiTest {
     var lastLoadColor: Color? = null
     var frameCallback: (() -> Unit)? = null
     var failCallback: (() -> Unit)? = null
+    var longPressCallback: ((Double, Double) -> Unit)? = null
 
     @Composable
     override fun rememberController(): RadarMapSurfaceController = remember { controller }
@@ -106,12 +108,14 @@ class RadarScreenUiTest {
       onFrameRendered: () -> Unit,
       onFailed: () -> Unit,
       modifier: Modifier,
+      onLongPress: (Double, Double) -> Unit,
     ) {
       SideEffect {
         lastScene = scene
         lastLoadColor = loadColor
         frameCallback = onFrameRendered
         failCallback = onFailed
+        longPressCallback = onLongPress
       }
       Box(modifier)
     }
@@ -136,6 +140,9 @@ class RadarScreenUiTest {
     locationSnapshot: LocationSnapshot? = null,
     frames: RadarFrames? = sampleFrames(),
     pointWeather: List<PointNow> = emptyList(),
+    probeSample: dev.pampa.fluidweather.core.weather.radar.RadarSample =
+      dev.pampa.fluidweather.core.weather.radar.RadarSample.Unavailable(""),
+    timelineProfile: List<Float?> = emptyList(),
   ): RadarDataSource = RadarDataSource(
     places = places,
     selectedId = selectedId,
@@ -144,6 +151,8 @@ class RadarScreenUiTest {
     locationSnapshot = { locationSnapshot },
     loadFrames = { frames },
     loadPointWeather = { pointWeather },
+    probePoint = { _, _ -> probeSample },
+    loadTimelineProfile = { _, _, _ -> timelineProfile },
   )
 
   private fun settle(ms: Long = 300L) {
@@ -428,5 +437,119 @@ class RadarScreenUiTest {
     compose.onNodeWithTag(RadarTags.LayersButton).performClick()
     settle()
     compose.onNodeWithTag(RadarTags.LayersPopover).assertIsDisplayed()
+  }
+
+  @Test
+  fun longPressProbePinRainBadgeIntensityChartAndSmoothTransitionWork() {
+    val renderer = FakeRadarMapRenderer()
+    val firenze = Place(id = 10L, name = "Firenze", region = "Toscana", latitude = 43.77, longitude = 11.25)
+    val milano = Place(id = 20L, name = "Milano", region = "Lombardia", latitude = 45.46, longitude = 9.19)
+    val places = MutableStateFlow(listOf(Place.gps(), firenze, milano))
+    val selectedId = MutableStateFlow(firenze.id)
+    val at = 1_788_330_000_000L
+    val sampleReading = dev.pampa.fluidweather.core.weather.radar.RadarReading(
+      frameTimeMillis = at,
+      frameAgeMin = 2,
+      boxKm = 40,
+      atPointDbz = 35,
+      nearest = null,
+      searchedKm = 40.0,
+      areaRainingPct = 45,
+      maxDbz = 40,
+      trend = dev.pampa.fluidweather.core.weather.radar.RadarTrend.STEADY,
+      trendDbzPer10Min = 0.0,
+      motion = dev.pampa.fluidweather.core.weather.radar.Motion(
+        speedKmh = 28.0,
+        fromDeg = 270.0,
+        towardDeg = 90.0,
+        pairsUsed = 3,
+        meanPsr = 6.0,
+        agreement = true,
+        atSearchEdge = false,
+        dxPxPer10Min = 4.0,
+        dyPxPer10Min = 0.0,
+      ),
+      eta = dev.pampa.fluidweather.core.weather.radar.Eta(
+        arrivesInMin = null,
+        expectedDbz = 35,
+        endsInMin = 25,
+        horizonMin = 60,
+      ),
+      nowcastAtPoint = emptyList(),
+      coverage = 1.0,
+      confidence = 0.85,
+      notes = emptyList(),
+      geographicCoverage = dev.pampa.fluidweather.core.weather.radar.GeographicCoverage.SUPPORTED,
+      sampledAtMillis = at + 2 * 60_000L,
+      complete = true,
+    )
+
+    mountRadar(
+      renderer = renderer,
+      dataSource = makeDataSource(
+        places = places,
+        selectedId = selectedId,
+        pointWeather = listOf(
+          PointNow(43.77, 11.25, temperatureC = 19.0, kind = dev.pampa.fluidweather.core.model.WeatherKind.RAIN),
+          PointNow(45.46, 9.19, temperatureC = 22.0, kind = dev.pampa.fluidweather.core.model.WeatherKind.CLEAR),
+        ),
+        probeSample = dev.pampa.fluidweather.core.weather.radar.RadarSample.Ok(sampleReading),
+        timelineProfile = listOf(0.1f, null, 0.8f, 0.5f),
+      ),
+    )
+
+    // Riproduzione attiva -> dissolvenza «sosta e fusione» attiva.
+    assertTrue(renderer.lastScene!!.smoothTransition)
+    // Mini-grafico intensita' sotto lo scrubber visibile (anche con fotogramma mancante null).
+    compose.onNodeWithTag(RadarTags.IntensityChart).assertIsDisplayed()
+    // Badge pioggia solo sul pin dove piove (Firenze), assente su Milano serena, con descrizione TalkBack.
+    compose.onNodeWithTag(RadarTags.pinRainBadge("Firenze"), useUnmergedTree = true).assertIsDisplayed()
+    compose.onNodeWithTag(RadarTags.pinRainBadge("Milano"), useUnmergedTree = true).assertDoesNotExist()
+    val rainWord = RuntimeEnvironment.getApplication().getString(dev.pampa.fluidweather.core.model.WeatherKind.RAIN.labelRes()!!)
+    compose.onNodeWithTag(RadarTags.pin("Firenze")).assert(
+      SemanticsMatcher("merged pin includes precipitation label") { node ->
+        val cd = node.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }
+        cd.any { it.contains(rainWord, ignoreCase = true) }
+      },
+    )
+
+    // Pausa -> taglio 0 ms (niente blur).
+    compose.onNodeWithTag(RadarTags.PlayPause).performClick()
+    settle()
+    assertFalse(renderer.lastScene!!.smoothTransition)
+
+    // Pressione lunga sulla mappa -> apre la scheda sonda con dBZ e confidenza localizzata, si chiude con X.
+    compose.runOnIdle { renderer.longPressCallback?.invoke(43.77, 11.25) }
+    settle()
+    compose.onNodeWithTag(RadarTags.ProbeCard).assertIsDisplayed()
+    val expectedConfidence = RuntimeEnvironment.getApplication().getString(
+      R.string.radar_probe_confidence,
+      RuntimeEnvironment.getApplication().getString(R.string.radar_confidence_high),
+    )
+    compose.onNodeWithText(expectedConfidence).assertIsDisplayed()
+    compose.onNodeWithTag(RadarTags.ProbeClose).assertIsDisplayed().performClick()
+    settle()
+    compose.onNodeWithTag(RadarTags.ProbeCard).assertDoesNotExist()
+  }
+
+  @Test
+  fun probeUnavailableUsesLocalizedCopyAndNeverLeaksInternalReason() {
+    val renderer = FakeRadarMapRenderer()
+    val leakedInternal = "fuori copertura geografica radar debug interno"
+    mountRadar(
+      renderer = renderer,
+      dataSource = makeDataSource(
+        probeSample = dev.pampa.fluidweather.core.weather.radar.RadarSample.Unavailable(
+          reason = leakedInternal,
+          geographicCoverage = dev.pampa.fluidweather.core.weather.radar.GeographicCoverage.OUTSIDE,
+        ),
+      ),
+    )
+    compose.runOnIdle { renderer.longPressCallback?.invoke(75.0, 20.0) }
+    settle()
+    compose.onNodeWithTag(RadarTags.ProbeCard).assertIsDisplayed()
+    val outsideLabel = RuntimeEnvironment.getApplication().getString(R.string.radar_probe_outside_coverage)
+    compose.onNodeWithText(outsideLabel).assertIsDisplayed()
+    compose.onNodeWithText(leakedInternal).assertDoesNotExist()
   }
 }

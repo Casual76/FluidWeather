@@ -24,8 +24,12 @@ object RadarTimeline {
   fun offset(frameMillis: Long, nowFrameMillis: Long): Offset =
     Offset(((frameMillis - nowFrameMillis) / 60_000L).toInt())
 
-  /** L'ultimo fotogramma resta piu' a lungo: e' il presente, e l'occhio vuole leggerlo. */
-  fun frameDelayMillis(index: Int, count: Int): Long = if (index >= count - 1) 1_500L else 450L
+  /**
+   * L'ultimo fotogramma resta piu' a lungo (1.500 ms) perche' e' il presente; ogni passo passato
+   * segue il ritmo «sosta e fusione» (340 ms nitido + 110 ms blend = 450 ms).
+   */
+  fun frameDelayMillis(index: Int, count: Int): Long =
+    if (index >= count - 1) RadarMapCatalog.NOW_HOLD_MILLIS else RadarMapCatalog.HOLD_MILLIS + RadarMapCatalog.BLEND_MILLIS
 
   /** Il fotogramma sotto una frazione [0,1] della barra. */
   fun indexForFraction(fraction: Float, count: Int): Int {

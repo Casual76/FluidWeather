@@ -195,10 +195,54 @@ class RadarSampler(
     )
   }
 
+  /**
+   * Profilo compatto d'intensita' precipitazione (0..1 per fotogramma, `null` se il fotogramma
+   * manca o ha copertura < 50%) attorno al punto per il mini-grafico sotto lo scrubber del radar:
+   * finestra leggera da 32 px a zoom 7, al piu' due richieste parallele, zero lanci su tile mancanti.
+   */
+  suspend fun timelineProfile(
+    latitude: Double,
+    longitude: Double,
+    all: RadarFrames,
+  ): List<Float?> {
+    if (!latitude.isFinite() || !longitude.isFinite() || longitude !in -180.0..180.0 || abs(latitude) > TileMath.MAX_LATITUDE) {
+      return emptyList()
+    }
+    if (all.all.isEmpty()) return emptyList()
+    val center = TileMath.toGlobalPixel(latitude, longitude, zoom)
+    val builder = WindowBuilder(tiles, zoom, PROFILE_WINDOW)
+    val urlOf: (RadarFrame, Int, Int) -> String = { frame, x, y ->
+      all.tileUrl(frame, zoom, x, y, colorScheme = RainViewerPalette.UNIVERSAL_BLUE, smooth = false, snow = false)
+    }
+    val semaphore = Semaphore(2)
+    return coroutineScope {
+      all.all.map { frame ->
+        async {
+          semaphore.withPermit {
+            val win = try {
+              builder.build(all, frame, center, urlOf)
+            } catch (cancelled: CancellationException) {
+              throw cancelled
+            } catch (_: Exception) {
+              null
+            }
+            if (win == null || win.coverage < 0.5) {
+              null
+            } else {
+              val dbz = win.maxAround(win.center, win.center, 2)
+              if (dbz < EtaEstimator.RAIN_DBZ) 0f else (dbz / 60f).coerceIn(0f, 1f)
+            }
+          }
+        }
+      }.awaitAll()
+    }
+  }
+
   companion object {
     /** L'ultimo zoom che il servizio disegna: ~880 m/px a 44 gradi, una tile = 224 km, la finestra di 128 px ~113 km. */
     const val ZOOM = RadarFrames.MAX_ZOOM
     const val WINDOW = 128
+    private const val PROFILE_WINDOW = 32
 
     /** Il riquadro di campionamento: trenta chilometri, quanti ne coprono le celle di un'ora. */
     const val BOX_METERS = 30_000.0

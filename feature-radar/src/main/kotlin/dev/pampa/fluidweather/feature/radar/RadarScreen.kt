@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.feature.radar
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,7 +47,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInRoot
@@ -54,6 +58,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -79,6 +84,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.fluidengine.foundation.AccentMode
+import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
+import dev.antigravity.fluidengine.foundation.FluidWork
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.map.FluidMapGlassHost
 import dev.antigravity.fluidengine.map.FluidMapStyles
@@ -100,8 +107,10 @@ import dev.antigravity.fluidengine.ui.fluid.FluidIcon
 import dev.antigravity.fluidengine.ui.fluid.FluidRadius
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidScrubber
+import dev.antigravity.fluidengine.ui.fluid.FluidSpinner
 import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
 import dev.antigravity.fluidengine.ui.fluid.GlassDefaults
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.fluidGlass
 import dev.antigravity.fluidengine.ui.fluid.glassBackdropSource
 import dev.antigravity.fluidengine.ui.fluid.icons.Check
@@ -113,6 +122,8 @@ import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
 import dev.antigravity.fluidengine.ui.fluid.icons.Pause
 import dev.antigravity.fluidengine.ui.fluid.icons.PlayArrow
 import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
+import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
+import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
 import dev.antigravity.fluidengine.ui.theme.FluidEmptyState
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.antigravity.fluidengine.ui.tutorial.fluidTutorialAnchor
@@ -121,15 +132,19 @@ import dev.pampa.fluidweather.core.data.SavedLocationsRepository
 import dev.pampa.fluidweather.core.data.SelectedPlaceStore
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.Place
+import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.sensor.LocationSnapshot
 import dev.pampa.fluidweather.core.ui.LocalWeatherEngineSettings
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
 import dev.pampa.fluidweather.core.ui.WeatherAccent
+import dev.pampa.fluidweather.core.ui.WeatherColors
+import dev.pampa.fluidweather.core.ui.icons.AcUnit
 import dev.pampa.fluidweather.core.ui.icons.Air
 import dev.pampa.fluidweather.core.ui.icons.BlurOn
 import dev.pampa.fluidweather.core.ui.icons.Thermostat
+import dev.pampa.fluidweather.core.ui.icons.Thunderstorm
 import dev.pampa.fluidweather.core.ui.icons.WaterDrop
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.core.weather.PointNow
@@ -138,8 +153,15 @@ import dev.pampa.fluidweather.core.weather.ProviderRegistry
 import dev.pampa.fluidweather.core.weather.RadarFrames
 import dev.pampa.fluidweather.core.weather.RainViewerClient
 import dev.pampa.fluidweather.core.weather.RainViewerPalette
+import dev.pampa.fluidweather.core.weather.radar.GeographicCoverage
+import dev.pampa.fluidweather.core.weather.radar.RadarObservations
+import dev.pampa.fluidweather.core.weather.radar.RadarSample
+import dev.pampa.fluidweather.core.weather.radar.RadarSampler
 import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.strings.compassPoint
+import dev.pampa.fluidweather.strings.labelRes
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -157,6 +179,8 @@ class RadarDependencies(
   val selectedPlaceStore: SelectedPlaceStore,
   val locationProvider: LocationProvider,
   val providerKeys: ProviderKeysStore,
+  /** Campionatore radar locale per sonda a pressione lunga e profilo d'intensita' sullo scrubber. */
+  val radarSampler: RadarSampler? = null,
 )
 
 /** Adattatore interno fra [RadarDependencies] e la UI, per prove Compose/Robolectric deterministiche. */
@@ -168,6 +192,8 @@ internal class RadarDataSource(
   val locationSnapshot: suspend () -> LocationSnapshot?,
   val loadFrames: suspend () -> RadarFrames?,
   val loadPointWeather: suspend (List<Pair<Double, Double>>) -> List<PointNow>,
+  val probePoint: suspend (Double, Double) -> RadarSample = { _, _ -> RadarSample.Unavailable("") },
+  val loadTimelineProfile: suspend (Double, Double, RadarFrames) -> List<Float?> = { _, _, _ -> emptyList() },
 ) {
   companion object {
     fun from(deps: RadarDependencies): RadarDataSource = RadarDataSource(
@@ -178,6 +204,8 @@ internal class RadarDataSource(
       locationSnapshot = deps.locationProvider::snapshot,
       loadFrames = deps.rainViewer::frames,
       loadPointWeather = deps.pointWeather::current,
+      probePoint = { lat, lon -> deps.radarSampler?.sample(lat, lon) ?: RadarSample.Unavailable("") },
+      loadTimelineProfile = { lat, lon, all -> deps.radarSampler?.timelineProfile(lat, lon, all).orEmpty() },
     )
   }
 }
@@ -192,18 +220,50 @@ internal object RadarTags {
   const val Legend = "radar:legend"
   const val ActiveLayerBadge = "radar:active_layer_badge"
   const val TimelineBar = "radar:timeline"
+  const val IntensityChart = "radar:intensity"
   const val PlayPause = "radar:play_pause"
   const val TimeLabel = "radar:time_label"
   const val AttributionChip = "radar:attribution"
   const val CreditsPopover = "radar:credits:popover"
+  const val ProbeCard = "radar:probe"
+  const val ProbeClose = "radar:probe:close"
   const val Unavailable = "radar:unavailable"
 
   fun layerOption(layer: RadarLayer): String = "radar:layer:${layer.name.lowercase()}"
   fun pin(name: String): String = "radar:pin:$name"
+  fun pinRainBadge(name: String): String = "radar:pin:rain:$name"
 }
 
-/** Un pin sulla mappa: una localita' salvata (o il telefono) con la sua temperatura. */
-private data class RadarPin(val name: String, val latitude: Double, val longitude: Double, val temperatureC: Double?)
+/** Un pin sulla mappa: una localita' salvata (o il telefono) con temperatura e stato pioggia. */
+private data class RadarPin(
+  val name: String,
+  val latitude: Double,
+  val longitude: Double,
+  val temperatureC: Double?,
+  val kind: WeatherKind? = null,
+) {
+  val isPrecipitating: Boolean
+    get() = kind in PRECIPITATION_KINDS
+
+  private companion object {
+    val PRECIPITATION_KINDS = setOf(
+      WeatherKind.DRIZZLE,
+      WeatherKind.RAIN,
+      WeatherKind.HEAVY_RAIN,
+      WeatherKind.SLEET,
+      WeatherKind.SNOW,
+      WeatherKind.HEAVY_SNOW,
+      WeatherKind.THUNDERSTORM,
+    )
+  }
+}
+
+private data class RadarProbeState(
+  val latitude: Double,
+  val longitude: Double,
+  val loading: Boolean,
+  val sample: RadarSample? = null,
+)
 
 /**
  * Ruoli colore del radar derivati dal [ColorScheme] di FluidTheme e dagli swatch dello stile
@@ -377,6 +437,7 @@ private fun RadarShell(
 
   // La camera si ricentra quando cambia la localita' scelta nella home, lasciando liberi i gesti manuali.
   var centeredOn by remember { mutableStateOf<Long?>(null) }
+  var focusPoint by remember { mutableStateOf<Pair<Double, Double>?>(null) }
   LaunchedEffect(places, selectedId) {
     if (places.isEmpty() || centeredOn == selectedId) return@LaunchedEffect
     val place = places.firstOrNull { it.id == selectedId && !it.isGps }
@@ -384,7 +445,62 @@ private fun RadarShell(
       ?: dataSource.locationSnapshot()?.let { it.latitude to it.longitude }
     if (target != null) {
       centeredOn = selectedId
+      focusPoint = target
       map.flyTo(target.first, target.second, googleZoom = 7.0)
+    }
+  }
+
+  val conditions by FluidDeviceConditions.state.collectAsState()
+  val allowPrefetch = conditions.allows(FluidWork.Prefetch).allowed
+  val frameIntensities by produceState<List<Float?>>(
+    initialValue = emptyList(),
+    frames,
+    focusPoint,
+    layer,
+    allowPrefetch,
+    dataSource,
+  ) {
+    val all = frames
+    val target = focusPoint
+    if (all == null || target == null || layer != RadarLayer.PRECIPITATION || !allowPrefetch) {
+      value = emptyList()
+      return@produceState
+    }
+    value = try {
+      dataSource.loadTimelineProfile(target.first, target.second, all)
+    } catch (ce: CancellationException) {
+      throw ce
+    } catch (_: Throwable) {
+      emptyList()
+    }
+  }
+
+  val haptics = rememberFluidHaptics()
+  var probeState by remember { mutableStateOf<RadarProbeState?>(null) }
+  var probeJob by remember { mutableStateOf<Job?>(null) }
+  LaunchedEffect(layer) {
+    if (layer != RadarLayer.PRECIPITATION) {
+      probeJob?.cancel()
+      probeJob = null
+      probeState = null
+    }
+  }
+  val onMapLongPress: (Double, Double) -> Unit = { lat, lon ->
+    if (layer == RadarLayer.PRECIPITATION) {
+      probeJob?.cancel()
+      haptics.play(FluidHapticEvent.Tick)
+      probeState = RadarProbeState(lat, lon, loading = true)
+      probeJob = scope.launch {
+        val sample = try {
+          dataSource.probePoint(lat, lon)
+        } catch (ce: CancellationException) {
+          throw ce
+        } catch (_: Throwable) {
+          RadarSample.Unavailable("")
+        }
+        probeState = RadarProbeState(lat, lon, loading = false, sample = sample)
+        if (sample is RadarSample.Ok) haptics.play(FluidHapticEvent.Confirm)
+      }
     }
   }
 
@@ -409,9 +525,13 @@ private fun RadarShell(
       emptyList()
     }
     value = saved.mapIndexed { index, place ->
-      RadarPin(place.name, place.latitude, place.longitude, now.getOrNull(index)?.temperatureC)
+      val sample = now.getOrNull(index)
+      RadarPin(place.name, place.latitude, place.longitude, sample?.temperatureC, sample?.kind)
     } + listOfNotNull(
-      here?.let { RadarPin(hereLabel, it.latitude, it.longitude, now.getOrNull(saved.size)?.temperatureC) },
+      here?.let {
+        val sample = now.getOrNull(saved.size)
+        RadarPin(hereLabel, it.latitude, it.longitude, sample?.temperatureC, sample?.kind)
+      },
     )
   }
 
@@ -427,6 +547,7 @@ private fun RadarShell(
   var timelineSectionHeightPx by remember { mutableIntStateOf(defaultBottomPaddingPx) }
 
   val language = LocalConfiguration.current.locales[0]?.language ?: "en"
+  val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
   val owmLayer = layer.owmLayer
   val scene = RadarMapScene(
     dark = palette.dark,
@@ -438,6 +559,7 @@ private fun RadarShell(
     topPaddingPx = defaultTopPaddingPx,
     bottomPaddingPx = navigationBottomPx + timelineSectionHeightPx,
     language = language,
+    smoothTransition = playing && !reducedMotion,
   )
 
   FluidMapGlassHost(
@@ -459,6 +581,7 @@ private fun RadarShell(
         onFrameRendered = { chromeBackdrop.notifyChanged() },
         onFailed = onMapFailed,
         modifier = Modifier.fillMaxSize(),
+        onLongPress = onMapLongPress,
       )
     }
 
@@ -521,7 +644,7 @@ private fun RadarShell(
       }
     }
 
-    // Colonna inferiore unica: legenda precipitazioni + barra del tempo + attribuzione compatta.
+    // Colonna inferiore unica: eventuale sonda radar + legenda precipitazioni + barra del tempo + attribuzione compatta.
     // Un solo contenitore impedisce ogni sovrapposizione anche a fontScale 200%.
     Column(
       verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -531,6 +654,21 @@ private fun RadarShell(
         .navigationBarsPadding()
         .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
+      val currentProbe = probeState
+      if (currentProbe != null) {
+        RadarProbeCard(
+          probe = currentProbe,
+          backdrop = chromeBackdrop,
+          onDismiss = {
+            probeJob?.cancel()
+            probeJob = null
+            probeState = null
+          },
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag(RadarTags.ProbeCard),
+        )
+      }
       if (layer == RadarLayer.PRECIPITATION) {
         RadarLegend(
           backdrop = chromeBackdrop,
@@ -562,6 +700,7 @@ private fun RadarShell(
           frames = frames,
           index = frameIndex,
           playing = playing,
+          frameIntensities = frameIntensities,
           backdrop = chromeBackdrop,
           onTogglePlay = { playing = !playing },
           onScrubStart = { playing = false },
@@ -852,6 +991,21 @@ private fun PinLabel(pin: RadarPin, palette: RadarPalette) {
       .padding(horizontal = 10.dp, vertical = 6.dp),
   ) {
     Text(pin.name, style = MaterialTheme.typography.labelMedium, color = palette.onPanel)
+    if (pin.isPrecipitating) {
+      val icon = when (pin.kind) {
+        WeatherKind.THUNDERSTORM -> FluidIcons.Thunderstorm
+        WeatherKind.SNOW, WeatherKind.HEAVY_SNOW -> FluidIcons.AcUnit
+        else -> FluidIcons.WaterDrop
+      }
+      Spacer(Modifier.width(5.dp))
+      FluidIcon(
+        imageVector = icon,
+        contentDescription = pin.kind?.labelRes()?.let { stringResource(it) },
+        tint = WeatherColors.precipitationFor(pin.kind),
+        size = 13.dp,
+        modifier = Modifier.testTag(RadarTags.pinRainBadge(pin.name)),
+      )
+    }
     val temperature = pin.temperatureC
     if (temperature != null) {
       val units = rememberUnitFormatter()
@@ -865,19 +1019,156 @@ private fun PinLabel(pin: RadarPin, palette: RadarPalette) {
   }
 }
 
-/** La legenda: i colori VERI dello schema dei tile (tabella ufficiale RainViewer), dal debole al forte. */
+/** Scheda vetro della sonda radar a pressione lunga: intensita' Marshall-Palmer, ETA e moto. */
+@Composable
+private fun RadarProbeCard(
+  probe: RadarProbeState,
+  backdrop: GlassBackdropState,
+  onDismiss: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val units = rememberUnitFormatter()
+  val resources = LocalContext.current.resources
+  val subtle = MaterialTheme.colorScheme.onSurfaceVariant
+  val shape = ContinuousCornerShape(FluidRadius.Group)
+  Column(
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+    modifier = modifier
+      .fluidGlass(FluidGlass.Regular, shape, backdrop)
+      .padding(horizontal = 14.dp, vertical = 10.dp),
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Text(
+        text = stringResource(R.string.radar_probe_title),
+        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.weight(1f),
+      )
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+          .size(44.dp)
+          .clip(FluidCapsuleShape)
+          .clickable(role = Role.Button, onClick = onDismiss)
+          .testTag(RadarTags.ProbeClose),
+      ) {
+        FluidIcon(
+          FluidIcons.Close,
+          contentDescription = stringResource(R.string.common_close),
+          tint = subtle,
+          size = 18.dp,
+        )
+      }
+    }
+    if (probe.loading) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        FluidSpinner(size = 16.dp)
+        Text(
+          text = stringResource(R.string.radar_probe_loading),
+          style = MaterialTheme.typography.bodySmall,
+          color = subtle,
+        )
+      }
+    } else {
+      when (val sample = probe.sample) {
+        is RadarSample.Ok -> {
+          val reading = sample.reading
+          val primaryText = if (reading.rainingNow) {
+            val rate = "${units.precipitation(RadarObservations.millimetresPerHour(reading.atPointDbz), 1)}/h"
+            stringResource(R.string.radar_probe_rain_rate, rate, reading.atPointDbz)
+          } else {
+            stringResource(R.string.radar_probe_dry)
+          }
+          Text(
+            text = primaryText,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          val details = buildList {
+            if (!reading.rainingNow) {
+              reading.nearest?.let { echo ->
+                add(
+                  stringResource(
+                    R.string.radar_probe_nearest,
+                    units.distance(echo.km),
+                    compassPoint(resources, echo.bearingDeg.toDouble()),
+                  ),
+                )
+              }
+            }
+            val now = reading.sampledAtMillis ?: System.currentTimeMillis()
+            val eta = reading.absoluteEta(now)
+            eta?.arrivalAtMillis?.let { arr ->
+              val mins = ((arr - now) / 60_000L).coerceAtLeast(1L).toInt()
+              add(stringResource(R.string.radar_probe_arrives, mins))
+            }
+            eta?.endAtMillis?.let { end ->
+              val mins = ((end - now) / 60_000L).coerceAtLeast(1L).toInt()
+              add(stringResource(R.string.radar_probe_ends, mins))
+            }
+            reading.motion?.takeIf { it.isReliable }?.let { motion ->
+              add(stringResource(R.string.radar_probe_motion, units.wind(motion.speedKmh)))
+            }
+          }
+          if (details.isNotEmpty()) {
+            Text(
+              text = details.joinToString(" · "),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+          }
+          val confidenceRes = when {
+            reading.confidence >= 0.7 -> R.string.radar_confidence_high
+            reading.confidence >= 0.4 -> R.string.radar_confidence_medium
+            else -> R.string.radar_confidence_low
+          }
+          Text(
+            text = stringResource(R.string.radar_probe_confidence, stringResource(confidenceRes)),
+            style = MaterialTheme.typography.labelSmall,
+            color = subtle,
+          )
+        }
+        is RadarSample.Unavailable -> {
+          val unavailableRes = if (sample.geographicCoverage == GeographicCoverage.OUTSIDE) {
+            R.string.radar_probe_outside_coverage
+          } else {
+            R.string.radar_probe_unavailable
+          }
+          Text(
+            text = stringResource(unavailableRes),
+            style = MaterialTheme.typography.bodySmall,
+            color = subtle,
+          )
+        }
+        null -> Unit
+      }
+    }
+  }
+}
+
+/** La legenda: i colori VERI dello schema dei tile (tabella ufficiale RainViewer) con scala Marshall-Palmer in mm/h. */
 @Composable
 private fun RadarLegend(backdrop: GlassBackdropState, modifier: Modifier = Modifier) {
   val stops = remember { RainViewerPalette.universalBlue.filter { it.dbz >= 10 } }
+  val units = rememberUnitFormatter()
+  val lightRate = remember(units) { units.precipitationValue(RadarObservations.millimetresPerHour(15), 1) }
+  val heavyRate = remember(units) { units.precipitationValue(RadarObservations.millimetresPerHour(35), 1) }
+  val hailRate = remember(units) { "${units.precipitationValue(RadarObservations.millimetresPerHour(50), 0)}+" }
   val subtle = MaterialTheme.colorScheme.onSurfaceVariant
   Column(
     modifier = modifier
-      .widthIn(min = 168.dp, max = 248.dp)
+      .widthIn(min = 184.dp, max = 264.dp)
       .fluidGlass(FluidGlass.Regular, ContinuousCornerShape(FluidRadius.Group), backdrop)
       .padding(horizontal = 12.dp, vertical = 10.dp),
   ) {
     Text(
-      text = stringResource(R.string.radar_precipitation),
+      text = "${stringResource(R.string.radar_precipitation)} (${units.precipitationSymbol()}/h)",
       style = MaterialTheme.typography.labelSmall,
       color = subtle,
       maxLines = 1,
@@ -897,7 +1188,7 @@ private fun RadarLegend(backdrop: GlassBackdropState, modifier: Modifier = Modif
     Spacer(Modifier.height(4.dp))
     Row(
       Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       Text(
         text = stringResource(R.string.radar_legend_light),
@@ -926,6 +1217,34 @@ private fun RadarLegend(backdrop: GlassBackdropState, modifier: Modifier = Modif
         modifier = Modifier.weight(1f),
       )
     }
+    Row(
+      Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Text(
+        text = lightRate,
+        style = MaterialTheme.typography.labelSmall,
+        color = subtle.copy(alpha = 0.8f),
+        maxLines = 1,
+        modifier = Modifier.weight(1f),
+      )
+      Text(
+        text = heavyRate,
+        style = MaterialTheme.typography.labelSmall,
+        color = subtle.copy(alpha = 0.8f),
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        modifier = Modifier.weight(1f),
+      )
+      Text(
+        text = hailRate,
+        style = MaterialTheme.typography.labelSmall,
+        color = subtle.copy(alpha = 0.8f),
+        textAlign = TextAlign.End,
+        maxLines = 1,
+        modifier = Modifier.weight(1f),
+      )
+    }
   }
 }
 
@@ -934,6 +1253,7 @@ private fun RadarTimelineBar(
   frames: RadarFrames?,
   index: Int,
   playing: Boolean,
+  frameIntensities: List<Float?>,
   onTogglePlay: () -> Unit,
   onScrubStart: () -> Unit,
   onScrub: (Int) -> Unit,
@@ -952,6 +1272,7 @@ private fun RadarTimelineBar(
     labels.getOrElse(index.coerceIn(0, count - 1)) { loadingLabel }
   }
   val largeFont = LocalDensity.current.fontScale >= RadarLargeFontScaleThreshold
+  val showIntensityBars = count > 1 && frameIntensities.size == count && frameIntensities.any { (it ?: 0f) > 0f }
 
   val playButton: @Composable () -> Unit = {
     FluidCapsuleAction(
@@ -963,22 +1284,35 @@ private fun RadarTimelineBar(
     )
   }
 
-  val scrubber: @Composable (Modifier) -> Unit = { scrubberModifier ->
-    FluidScrubber(
-      position = { index.toFloat() },
-      onSeek = { value -> onScrub(value.roundToInt()) },
-      modifier = scrubberModifier,
-      valueRange = 0f..(count - 1).coerceAtLeast(0).toFloat(),
-      enabled = count > 1,
-      step = 1f,
-      marks = if (count > 1) listOf(nowIndex.toFloat()) else emptyList(),
-      onScrubStart = onScrubStart,
-      onScrub = { value -> onScrub(value.roundToInt()) },
-      contentDescription = stringResource(R.string.radar_timeline_a11y),
-      valueDescription = { value, _ -> labels.getOrNull(value.roundToInt()) ?: loadingLabel },
-      keyStep = 1f,
-      backdrop = backdrop,
-    )
+  val scrubberWithIntensity: @Composable (Modifier) -> Unit = { scrubberModifier ->
+    Column(modifier = scrubberModifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      FluidScrubber(
+        position = { index.toFloat() },
+        onSeek = { value -> onScrub(value.roundToInt()) },
+        modifier = Modifier.fillMaxWidth(),
+        valueRange = 0f..(count - 1).coerceAtLeast(0).toFloat(),
+        enabled = count > 1,
+        step = 1f,
+        marks = if (count > 1) listOf(nowIndex.toFloat()) else emptyList(),
+        onScrubStart = onScrubStart,
+        onScrub = { value -> onScrub(value.roundToInt()) },
+        contentDescription = stringResource(R.string.radar_timeline_a11y),
+        valueDescription = { value, _ -> labels.getOrNull(value.roundToInt()) ?: loadingLabel },
+        keyStep = 1f,
+        backdrop = backdrop,
+      )
+      if (showIntensityBars) {
+        RadarIntensityMiniChart(
+          intensities = frameIntensities,
+          activeIndex = index,
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .height(10.dp)
+            .testTag(RadarTags.IntensityChart),
+        )
+      }
+    }
   }
 
   val shape = ContinuousCornerShape(FluidRadius.Group)
@@ -1009,7 +1343,7 @@ private fun RadarTimelineBar(
               .testTag(RadarTags.TimeLabel),
           )
         }
-        scrubber(Modifier.fillMaxWidth())
+        scrubberWithIntensity(Modifier.fillMaxWidth())
       }
     } else {
       Row(
@@ -1020,7 +1354,7 @@ private fun RadarTimelineBar(
           .padding(horizontal = 8.dp, vertical = 6.dp),
       ) {
         playButton()
-        scrubber(Modifier.weight(1f))
+        scrubberWithIntensity(Modifier.weight(1f))
         Text(
           text = label,
           style = MaterialTheme.typography.labelMedium,
@@ -1034,6 +1368,52 @@ private fun RadarTimelineBar(
             .testTag(RadarTags.TimeLabel),
         )
       }
+    }
+  }
+}
+
+@Composable
+private fun RadarIntensityMiniChart(
+  intensities: List<Float?>,
+  activeIndex: Int,
+  modifier: Modifier = Modifier,
+) {
+  val description = stringResource(R.string.radar_intensity_a11y)
+  val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
+  val unknownTick = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+  Canvas(modifier.semantics { contentDescription = description }) {
+    if (intensities.isEmpty() || size.width <= 0f || size.height <= 0f) return@Canvas
+    val gap = 2.dp.toPx()
+    val barWidth = ((size.width - gap * (intensities.size - 1)) / intensities.size).coerceAtLeast(2.dp.toPx())
+    val radius = CornerRadius(barWidth / 2f, barWidth / 2f)
+    intensities.forEachIndexed { idx, raw ->
+      val x = idx * (barWidth + gap)
+      if (raw == null) {
+        // Fotogramma mancante o copertura < 50%: tratto centrale sottile, mai confuso con 0 (asciutto).
+        val dotHeight = 1.dp.toPx()
+        drawRoundRect(
+          color = if (idx == activeIndex) unknownTick.copy(alpha = 0.18f) else unknownTick,
+          topLeft = Offset(x + barWidth * 0.25f, (size.height - dotHeight) / 2f),
+          size = Size(barWidth * 0.5f, dotHeight),
+          cornerRadius = CornerRadius(dotHeight / 2f, dotHeight / 2f),
+        )
+        return@forEachIndexed
+      }
+      val level = raw.coerceIn(0f, 1f)
+      val barHeight = if (level > 0f) (size.height * level).coerceAtLeast(3.dp.toPx()) else 2.dp.toPx()
+      val baseColor = when {
+        level <= 0f -> muted
+        level >= 0.72f -> WeatherColors.Danger
+        level >= 0.45f -> WeatherColors.Warning
+        else -> WeatherColors.Rain
+      }
+      val alpha = if (idx == activeIndex) 1f else if (level > 0f) 0.55f else 0.7f
+      drawRoundRect(
+        color = baseColor.copy(alpha = alpha),
+        topLeft = Offset(x, size.height - barHeight),
+        size = Size(barWidth, barHeight),
+        cornerRadius = radius,
+      )
     }
   }
 }

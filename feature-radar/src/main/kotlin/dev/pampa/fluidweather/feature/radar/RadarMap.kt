@@ -63,6 +63,11 @@ internal data class RadarMapScene(
   val bottomPaddingPx: Int = 0,
   /** La lingua dei nomi dei posti (`it`, `en`). */
   val language: String = "en",
+  /**
+   * Vero durante la riproduzione (fuori da movimento ridotto): attiva la dissolvenza rapida
+   * «sosta e fusione» da 110 ms; falso nello scrub manuale o con movimento ridotto (taglio 0 ms).
+   */
+  val smoothTransition: Boolean = false,
 )
 
 /**
@@ -100,6 +105,7 @@ internal interface RadarMapRenderer {
     onFrameRendered: () -> Unit,
     onFailed: () -> Unit,
     modifier: Modifier,
+    onLongPress: (Double, Double) -> Unit = { _, _ -> },
   )
 }
 
@@ -119,6 +125,8 @@ internal class RadarMapController(private val context: Context) : RadarMapSurfac
   private var map: MapLibreMap? = null
   private var cameraMoveListener: MapLibreMap.OnCameraMoveListener? = null
   private var cameraIdleListener: MapLibreMap.OnCameraIdleListener? = null
+  private var mapLongClickListener: MapLibreMap.OnMapLongClickListener? = null
+  var onMapLongPress: (Double, Double) -> Unit = { _, _ -> }
   private var desired = RadarMapScene()
   private var pendingCamera: CameraUpdate? = null
 
@@ -129,6 +137,7 @@ internal class RadarMapController(private val context: Context) : RadarMapSurfac
   private var installedFrameCount = 0
   private var shownFrame = -1
   private var shownPrecipitation: Boolean? = null
+  private var appliedSmoothTransition: Boolean? = null
   private var installedOwm: String? = null
   private var appliedPadding: Pair<Int, Int>? = null
 
@@ -139,10 +148,16 @@ internal class RadarMapController(private val context: Context) : RadarMapSurfac
     this.map = map
     val onMove = MapLibreMap.OnCameraMoveListener { cameraTick.intValue++ }
     val onIdle = MapLibreMap.OnCameraIdleListener { cameraTick.intValue++ }
+    val onLongClick = MapLibreMap.OnMapLongClickListener { point ->
+      onMapLongPress(point.latitude, point.longitude)
+      true
+    }
     cameraMoveListener = onMove
     cameraIdleListener = onIdle
+    mapLongClickListener = onLongClick
     map.addOnCameraMoveListener(onMove)
     map.addOnCameraIdleListener(onIdle)
+    map.addOnMapLongClickListener(onLongClick)
     pendingCamera?.let { map.moveCamera(it) }
     pendingCamera = null
     render(desired)
@@ -154,8 +169,10 @@ internal class RadarMapController(private val context: Context) : RadarMapSurfac
     val previous = map
     cameraMoveListener?.let { previous?.removeOnCameraMoveListener(it) }
     cameraIdleListener?.let { previous?.removeOnCameraIdleListener(it) }
+    mapLongClickListener?.let { previous?.removeOnMapLongClickListener(it) }
     cameraMoveListener = null
     cameraIdleListener = null
+    mapLongClickListener = null
     map = null
     styleDark = null
     styleLanguage = null
@@ -163,6 +180,7 @@ internal class RadarMapController(private val context: Context) : RadarMapSurfac
     installedFrameCount = 0
     shownFrame = -1
     shownPrecipitation = null
+    appliedSmoothTransition = null
     installedOwm = null
     appliedPadding = null
   }
@@ -182,6 +200,7 @@ internal class RadarMapController(private val context: Context) : RadarMapSurfac
       installedOwm = null
       shownFrame = -1
       shownPrecipitation = null
+      appliedSmoothTransition = null
       m.setStyle(Style.Builder().fromUri(RadarMapCatalog.styleUrl(requestedDark))) { style ->
         // Ignora callback ritardate dopo unbind o cambio tema/lingua successivo.
         if (this.map !== m || styleDark != requestedDark || styleLanguage != requestedLanguage) return@setStyle
@@ -234,26 +253,33 @@ internal class RadarMapController(private val context: Context) : RadarMapSurfac
       installedFrameCount = 0
       shownFrame = -1
       shownPrecipitation = null
+      appliedSmoothTransition = null
       installedFrames = frames
       if (frames != null) {
+        val transition = TransitionOptions(RadarMapCatalog.transitionDurationMillis(scene.smoothTransition), 0)
         frames.all.forEachIndexed { index, frame ->
           val tiles = TileSet("2.2.0", frames.tileTemplate(frame))
           tiles.setMaxZoom(RadarMapCatalog.RAINVIEWER_MAX_ZOOM)
           style.addSource(RasterSource(RadarMapCatalog.frameSourceId(index), tiles, RadarMapCatalog.TILE_SIZE))
           val layer = RasterLayer(RadarMapCatalog.frameLayerId(index), RadarMapCatalog.frameSourceId(index)).withProperties(
             PropertyFactory.rasterOpacity(0f),
-            // Il fotogramma cambia di colpo, come con `fadeIn = false`: una dissolvenza su un
-            // loop da 450 ms impasterebbe due istanti diversi.
             PropertyFactory.rasterFadeDuration(0f),
           )
-          // E anche l'opacita': MapLibre anima ogni cambio di proprieta' in 300 ms, e sul loop due
-          // fotogrammi restavano sovrapposti per meta' del tempo (visto sull'emulatore: i bordi
-          // dei temporali doppi). Il cambio di fotogramma e' un taglio, non una dissolvenza.
-          layer.setRasterOpacityTransition(TransitionOptions(0, 0))
+          // «Sosta e fusione»: 110 ms rapidi in riproduzione, 0 ms nello scrub manuale o con moto ridotto.
+          layer.setRasterOpacityTransition(transition)
           addBelowLabels(style, layer)
         }
         installedFrameCount = frames.all.size
+        appliedSmoothTransition = scene.smoothTransition
       }
+    }
+    if (appliedSmoothTransition != scene.smoothTransition && installedFrameCount > 0) {
+      val transition = TransitionOptions(RadarMapCatalog.transitionDurationMillis(scene.smoothTransition), 0)
+      for (index in 0 until installedFrameCount) {
+        (style.getLayer(RadarMapCatalog.frameLayerId(index)) as? RasterLayer)
+          ?.setRasterOpacityTransition(transition)
+      }
+      appliedSmoothTransition = scene.smoothTransition
     }
     if (shownFrame == scene.frameIndex && shownPrecipitation == scene.precipitation) return
     for (index in 0 until installedFrameCount) {
@@ -368,6 +394,7 @@ internal object MapLibreRadarMapRenderer : RadarMapRenderer {
     onFrameRendered: () -> Unit,
     onFailed: () -> Unit,
     modifier: Modifier,
+    onLongPress: (Double, Double) -> Unit,
   ) {
     val mapController = controller as? RadarMapController
       ?: error("MapLibreRadarMapRenderer requires a controller created by rememberController()")
@@ -375,6 +402,7 @@ internal object MapLibreRadarMapRenderer : RadarMapRenderer {
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnFrameRendered by rememberUpdatedState(onFrameRendered)
     val currentOnFailed by rememberUpdatedState(onFailed)
+    val currentOnLongPress by rememberUpdatedState(onLongPress)
 
     val view = remember(context, lifecycleOwner) {
       FluidMapLibreEngine.ensureStarted(context.applicationContext)
@@ -494,7 +522,10 @@ internal object MapLibreRadarMapRenderer : RadarMapRenderer {
       }
     }
 
-    SideEffect { mapController.render(scene) }
+    SideEffect {
+      mapController.onMapLongPress = { lat, lon -> currentOnLongPress(lat, lon) }
+      mapController.render(scene)
+    }
 
     AndroidView(
       factory = { view },

@@ -10,12 +10,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.antigravity.fluidengine.ui.fluid.FluidGauge
+import dev.antigravity.fluidengine.ui.fluid.FluidGaugeStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidGaugeThreshold
 import dev.pampa.fluidweather.core.model.ApparentTemperature
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.nearestHour
 import dev.pampa.fluidweather.core.ui.PageCharts
+import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.feature.home.HomeUiState
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.uvLabelRes
 import dev.pampa.fluidweather.strings.visibilityLabelRes
@@ -123,7 +128,28 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
   // ------------------------------------------------------------------------------- UV
   PageSection(stringResource(R.string.details_uv))
   val uv = value(FusionVariables.UV_INDEX)?.takeIf { it >= 0.0 }
-  StatRow(stringResource(R.string.quality_hourly_value), uv?.let { fmt0(it) } ?: "—", uv?.let { uvLabel(it) })
+  if (uv != null) {
+    val uvStatus = uvLabel(uv)
+    FluidGauge(
+      value = uv.toFloat(),
+      range = 0f..11f,
+      style = FluidGaugeStyle.Capacity,
+      label = "${stringResource(R.string.details_uv)} · $uvStatus",
+      valueText = { "${it.roundToInt()}" },
+      minLabel = "0",
+      maxLabel = "11+",
+      thresholds = listOf(
+        FluidGaugeThreshold(3f, label = stringResource(R.string.uv_threshold_moderate), color = WeatherColors.uv(3.0)),
+        FluidGaugeThreshold(6f, label = stringResource(R.string.uv_threshold_high), color = WeatherColors.uv(6.0)),
+        FluidGaugeThreshold(8f, label = stringResource(R.string.uv_threshold_very_high), color = WeatherColors.uv(8.0)),
+        FluidGaugeThreshold(11f, label = stringResource(R.string.uv_threshold_extreme), color = WeatherColors.uv(11.0)),
+      ),
+      color = WeatherColors.uv(0.0),
+    )
+    Spacer(Modifier.height(6.dp))
+  } else {
+    StatRow(stringResource(R.string.quality_hourly_value), "—", null)
+  }
   val uvPeak = remainingUvPeak(next24, now, zone)
   if (uvPeak != null) {
     StatRow(stringResource(R.string.quality_uv_available_peak), fmt0(uvPeak.second), stringResource(R.string.quality_uv_from_now, fmtTime(uvPeak.first), uvLabel(uvPeak.second)))

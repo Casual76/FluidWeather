@@ -1,8 +1,10 @@
 package dev.pampa.fluidweather.core.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -11,9 +13,12 @@ import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
@@ -54,14 +59,56 @@ object Charts {
     }
   }
 
-  /** La curva morbida con riempimento sfumato sotto: temperatura, pressione, quello che serve. */
+  /**
+   * Tangenti cubiche monotone di Fritsch-Carlson (1980): la curva passa esattamente per ogni punto
+   * senza mai creare gobbe o rimbalzi oltre gli estremi locali (a differenza di Catmull-Rom su
+   * pianerottoli o gradini termici).
+   */
+  internal fun monotoneCubicTangents(xs: FloatArray, ys: FloatArray): FloatArray {
+    val n = xs.size
+    if (n < 2) return FloatArray(n)
+    val deltas = FloatArray(n - 1) { i ->
+      val dx = xs[i + 1] - xs[i]
+      if (abs(dx) < 1e-6f) 0f else (ys[i + 1] - ys[i]) / dx
+    }
+    val tangents = FloatArray(n)
+    tangents[0] = deltas[0]
+    tangents[n - 1] = deltas[n - 2]
+    for (i in 1 until n - 1) {
+      val d0 = deltas[i - 1]
+      val d1 = deltas[i]
+      tangents[i] = if (d0 == 0f || d1 == 0f || (d0 > 0f) != (d1 > 0f)) 0f else (d0 + d1) * 0.5f
+    }
+    for (i in 0 until n - 1) {
+      val d = deltas[i]
+      if (abs(d) < 1e-6f) {
+        tangents[i] = 0f
+        tangents[i + 1] = 0f
+      } else {
+        val alpha = tangents[i] / d
+        val beta = tangents[i + 1] / d
+        val norm = hypot(alpha, beta)
+        if (norm > 3f) {
+          val tau = 3f / norm
+          tangents[i] = tau * alpha * d
+          tangents[i + 1] = tau * beta * d
+        }
+      }
+    }
+    return tangents
+  }
+
+  /**
+   * La curva morbida monotona (Fritsch-Carlson) con riempimento sfumato sotto, spessore in `dp`
+   * e geometria memorizzata in `drawWithCache` cosi' lo scorrimento non rialloca mai i tracciati.
+   */
   @Composable
   fun SmoothLine(
     values: List<Double>,
     modifier: Modifier = Modifier,
     color: Color,
     fill: Boolean = true,
-    strokeWidth: Float = 5f,
+    strokeWidth: Dp = 2.dp,
     /**
      * Margine verticale esatto, in px, sopra e sotto la curva. Null = respiro proporzionale
      * (8% per lato). Il valore esatto serve a chi allinea altro alla curva — i gradi che la
@@ -71,54 +118,67 @@ object Charts {
     /** Un punto evidenziato sulla curva (oggi nell'anno, adesso nel giorno). */
     markerIndex: Int? = null,
   ) {
-    Canvas(modifier) {
-      if (values.size < 2) return@Canvas
-      val min = values.min()
-      val max = values.max()
-      val span = (max - min).takeIf { it > 1e-9 } ?: 1.0
-      val stepX = size.width / (values.size - 1)
-      // Margine verticale: la curva respira invece di toccare i bordi.
-      val topPad = insetPx ?: size.height * 0.08f
-      val chartHeight = if (insetPx != null) size.height - 2f * insetPx else size.height * 0.84f
-      fun pointAt(index: Int): Offset {
-        val normalized = ((values[index] - min) / span).toFloat()
-        return Offset(index * stepX, topPad + (1f - normalized) * chartHeight)
-      }
-
-      val path = Path()
-      path.moveTo(pointAt(0).x, pointAt(0).y)
-      for (i in 0 until values.size - 1) {
-        // Catmull-Rom -> Bezier: i punti di controllo vengono dai vicini, la curva passa dai dati.
-        val p0 = pointAt((i - 1).coerceAtLeast(0))
-        val p1 = pointAt(i)
-        val p2 = pointAt(i + 1)
-        val p3 = pointAt((i + 2).coerceAtMost(values.size - 1))
-        val c1 = Offset(p1.x + (p2.x - p0.x) / 6f, p1.y + (p2.y - p0.y) / 6f)
-        val c2 = Offset(p2.x - (p3.x - p1.x) / 6f, p2.y - (p3.y - p1.y) / 6f)
-        path.cubicTo(c1.x, c1.y, c2.x, c2.y, p2.x, p2.y)
-      }
-
-      if (fill) {
-        val fillPath = Path().apply {
-          addPath(path)
-          lineTo(size.width, size.height)
-          lineTo(0f, size.height)
-          close()
+    Spacer(
+      modifier.drawWithCache {
+        if (values.size < 2 || values.any { !it.isFinite() } || size.width <= 0f || size.height <= 0f) {
+          return@drawWithCache onDrawBehind {}
         }
-        drawPath(
-          fillPath,
-          brush = Brush.verticalGradient(
-            colors = listOf(color.copy(alpha = 0.30f), color.copy(alpha = 0f)),
-          ),
-        )
-      }
-      drawPath(path, color = color, style = Stroke(width = strokeWidth, cap = StrokeCap.Round))
-      if (markerIndex != null && markerIndex in values.indices) {
-        val point = pointAt(markerIndex)
-        drawCircle(color = color, radius = 8f, center = point)
-        drawCircle(color = Color.White, radius = 4f, center = point)
-      }
-    }
+        val min = values.min()
+        val max = values.max()
+        val span = (max - min).takeIf { it > 1e-9 } ?: 1.0
+        val stepX = size.width / (values.size - 1)
+        val topPad = insetPx ?: size.height * 0.08f
+        val chartHeight = (if (insetPx != null) size.height - 2f * insetPx else size.height * 0.84f).coerceAtLeast(1f)
+        val xs = FloatArray(values.size) { it * stepX }
+        val ys = FloatArray(values.size) { index ->
+          val normalized = ((values[index] - min) / span).toFloat()
+          topPad + (1f - normalized) * chartHeight
+        }
+        val tangents = monotoneCubicTangents(xs, ys)
+
+        val path = Path().apply {
+          moveTo(xs[0], ys[0])
+          for (i in 0 until values.size - 1) {
+            val dx = xs[i + 1] - xs[i]
+            val c1x = xs[i] + dx / 3f
+            val c1y = ys[i] + tangents[i] * dx / 3f
+            val c2x = xs[i + 1] - dx / 3f
+            val c2y = ys[i + 1] - tangents[i + 1] * dx / 3f
+            cubicTo(c1x, c1y, c2x, c2y, xs[i + 1], ys[i + 1])
+          }
+        }
+        val fillPath = if (fill) {
+          Path().apply {
+            addPath(path)
+            lineTo(size.width, size.height)
+            lineTo(0f, size.height)
+            close()
+          }
+        } else {
+          null
+        }
+        val fillBrush = if (fill) {
+          Brush.verticalGradient(colors = listOf(color.copy(alpha = 0.30f), color.copy(alpha = 0f)))
+        } else {
+          null
+        }
+        val stroke = Stroke(width = strokeWidth.toPx(), cap = StrokeCap.Round)
+        val markerCenter = markerIndex?.takeIf { it in values.indices }?.let { Offset(xs[it], ys[it]) }
+        val outerRadius = 4.dp.toPx()
+        val innerRadius = 2.dp.toPx()
+
+        onDrawBehind {
+          if (fillPath != null && fillBrush != null) {
+            drawPath(fillPath, brush = fillBrush)
+          }
+          drawPath(path, color = color, style = stroke)
+          if (markerCenter != null) {
+            drawCircle(color = color, radius = outerRadius, center = markerCenter)
+            drawCircle(color = Color.White, radius = innerRadius, center = markerCenter)
+          }
+        }
+      },
+    )
   }
 
   /** Barre di probabilita' [0..100]: piene quanto serve, mai invisibili quando non e' zero. */

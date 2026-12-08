@@ -29,6 +29,13 @@ data class SkyState(
   val precipitation: PrecipitationState? = null,
   val assessmentKnown: Boolean = false,
   val atmosphere: SkyAtmosphere? = null,
+  /**
+   * Altezza solare vera sull'orizzonte (in gradi) per i crepuscoli continui ([SkyPalette.atAltitude]):
+   * ora d'oro, cintura di Venere, ora blu senza salti netti. Null = usa [phase] discreta.
+   */
+  val sunAltitudeDegrees: Double? = null,
+  /** Vero mentre il sole sta salendo (alba/mattino), falso mentre scende (tramonto/sera). */
+  val solarMorning: Boolean? = null,
 )
 
 /** Unknown/conflicting input keeps atmosphere but cannot animate a certain rain shower. */

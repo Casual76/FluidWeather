@@ -59,25 +59,26 @@ object SkyPalette {
   /** Atmospheric depth follows present shared evidence, using the existing paint pass. */
   fun sky(state: SkyState): Sky {
     val rendered = state.forRendering()
-    val base = sky(rendered.phase, rendered.kind, rendered.cloudCoverPercent)
+    val sunAlt = rendered.sunAltitudeDegrees?.takeIf { it.isFinite() }
+    val morning = rendered.solarMorning ?: (rendered.phase == DayPhase.DAWN)
+    val base = if (sunAlt != null) {
+      atAltitude(sunAlt, rendered.kind, rendered.cloudCoverPercent, morning = morning)
+    } else {
+      sky(rendered.phase, rendered.kind, rendered.cloudCoverPercent)
+    }
     rendered.atmosphere?.boundedForPainting()?.let { a ->
       // Coverage is area; depth is optical thickness. Thin stratus can cover the sky without
       // turning it into a thunderhead. Snow/fog retain the existing whitening semantics.
       val density = a.cloudCoverage * a.cloudDepth
       val shade = (density * a.cloudDarkness * 0.85f).coerceIn(0f, 1f)
-      val neutral = when (rendered.phase) {
-        DayPhase.DAY -> Color(0xFFBAC5D0)
-        DayPhase.DAWN, DayPhase.DUSK -> Color(0xFF9C929B)
-        DayPhase.NIGHT -> Color(0xFF202A3B)
+      val frame = if (sunAlt != null) sampleSolarFrame(sunAlt, morning) else discreteFrame(rendered.phase)
+      val clear = if (sunAlt != null) {
+        atAltitude(sunAlt, WeatherKind.CLEAR, 0.0, morning = morning)
+      } else {
+        sky(rendered.phase, WeatherKind.CLEAR, 0.0)
       }
-      val underside = when (rendered.phase) {
-        DayPhase.DAY -> Color(0xFF414D5D)
-        DayPhase.DAWN, DayPhase.DUSK -> Color(0xFF494556)
-        DayPhase.NIGHT -> Color(0xFF0C1220)
-      }
-      val clear = sky(rendered.phase, WeatherKind.CLEAR, 0.0)
       val stops = clear.stops.map { (at, color) ->
-        val overcast = lerp(neutral, underside, shade * (1f - at * 0.45f))
+        val overcast = lerp(frame.neutral, frame.underside, shade * (1f - at * 0.45f))
         // A closed ceiling removes blue skylight even when its clouds are optically thin.
         // Geometry stays high; this broad light field makes overcast read as overcast.
         val closure = ((a.cloudCoverage - 0.55f) / 0.4f).coerceIn(0f, 1f)
@@ -88,8 +89,8 @@ object SkyPalette {
       return base.copy(
         stops = stops,
         gradient = listOf(stops[0].second, stops[2].second, stops[4].second),
-        cloudColor = lerp(litCloud(rendered.phase), neutral, a.diffuseLight * 0.55f + shade * 0.25f),
-        cloudShadow = lerp(shadowCloud(rendered.phase), underside, a.cloudDarkness * a.cloudDepth),
+        cloudColor = lerp(frame.litCloud, frame.neutral, a.diffuseLight * 0.55f + shade * 0.25f),
+        cloudShadow = lerp(frame.shadowCloud, frame.underside, a.cloudDarkness * a.cloudDepth),
         starAlpha = clear.starAlpha * (1f - a.cloudCoverage) * (1f - a.haze),
         gloom = (density * 0.45f + shade * 0.55f).coerceIn(0f, 1f),
         atmosphere = a,
@@ -110,43 +111,178 @@ object SkyPalette {
     }
   }
 
-  fun sky(phase: DayPhase, kind: WeatherKind?, cloudCoverPercent: Double?): Sky {
-    val base = baseStops(phase)
+  /**
+   * Rampa crepuscolare continua in funzione dell'altezza solare vera ([altitudeDegrees]):
+   * - <= -12°: notte astronomica piena;
+   * - -6°: ora blu (blu cobalto allo zenit, riflesso violaceo all'orizzonte, prime stelle);
+   * - -1°: cintura di Venere / apice crepuscolo (rosa-corallo all'alba, ambra-indaco al tramonto);
+   * - +5°: ora d'oro (azzurro profondo allo zenit, foschia dorata calda all'orizzonte);
+   * - >= +16°: cielo diurno pieno.
+   */
+  fun atAltitude(
+    altitudeDegrees: Double,
+    kind: WeatherKind? = null,
+    cloudCoverPercent: Double? = null,
+    morning: Boolean = false,
+  ): Sky {
+    val safeAlt = if (altitudeDegrees.isFinite()) altitudeDegrees else 16.0
+    val frame = sampleSolarFrame(safeAlt, morning)
+    val phase = when {
+      safeAlt < -6.0 -> DayPhase.NIGHT
+      safeAlt < 4.0 -> if (morning) DayPhase.DAWN else DayPhase.DUSK
+      else -> DayPhase.DAY
+    }
+    return buildSky(frame, phase, kind, cloudCoverPercent)
+  }
+
+  fun sky(phase: DayPhase, kind: WeatherKind?, cloudCoverPercent: Double?): Sky =
+    buildSky(discreteFrame(phase), phase, kind, cloudCoverPercent)
+
+  private fun buildSky(
+    frame: SkyFrameColors,
+    phase: DayPhase,
+    kind: WeatherKind?,
+    cloudCoverPercent: Double?,
+  ): Sky {
     val gloom = gloomOf(kind, cloudCoverPercent)
     val whiteout = whiteoutOf(kind)
 
-    val gloomTone = when (phase) {
-      DayPhase.DAY -> Color(0xFF4B5563)
-      DayPhase.DAWN, DayPhase.DUSK -> Color(0xFF3B3F4C)
-      DayPhase.NIGHT -> Color(0xFF0E1119)
-    }
-    val whiteTone = when (phase) {
-      DayPhase.DAY -> Color(0xFFC3CBD4)
-      DayPhase.DAWN, DayPhase.DUSK -> Color(0xFF9A9AA6)
-      DayPhase.NIGHT -> Color(0xFF2A2F3D)
-    }
-
     // Un cielo coperto e' piu' chiaro verso l'orizzonte che allo zenit: la coltre e' illuminata
     // di taglio. La rampa base va gia' in quella direzione, e la cupezza la conserva.
-    val stops = base.map { (at, color) ->
-      val darkened = lerp(color, gloomTone, gloom * 0.9f)
-      at to lerp(darkened, whiteTone, whiteout)
+    val stops = frame.stops.map { (at, color) ->
+      val darkened = lerp(color, frame.gloomTone, gloom * 0.9f)
+      at to lerp(darkened, frame.whiteTone, whiteout)
     }
 
     val clearness = 1f - gloom
+    val maxStarAlpha = ((clearness - 0.45f) * 1.6f).coerceIn(0f, 0.7f)
     return Sky(
       stops = stops,
       gradient = listOf(stops[0].second, stops[2].second, stops[4].second),
-      // Sopra ~55% di cupezza le stelle spariscono del tutto: dietro una coltre non si vede
-      // "un po'" di cielo stellato, non si vede e basta.
-      starAlpha = if (phase == DayPhase.NIGHT) ((clearness - 0.45f) * 1.6f).coerceIn(0f, 0.7f) else 0f,
-      cloudColor = lerp(litCloud(phase), litCloudGloomy(phase), gloom),
-      cloudShadow = lerp(shadowCloud(phase), shadowCloudGloomy(phase), gloom),
-      hazeColor = lerp(haze(phase), whiteTone, whiteout * 0.5f),
+      // Sopra ~55% di cupezza le stelle spariscono del tutto; sul crepuscolo compaiono con continuita'.
+      starAlpha = maxStarAlpha * frame.starFactor,
+      cloudColor = lerp(frame.litCloud, frame.litCloudGloomy, gloom),
+      cloudShadow = lerp(frame.shadowCloud, frame.shadowCloudGloomy, gloom),
+      hazeColor = lerp(frame.haze, frame.whiteTone, whiteout * 0.5f),
       gloom = gloom,
       whiteout = whiteout,
       phase = phase,
     )
+  }
+
+  private data class SkyFrameColors(
+    val stops: List<Pair<Float, Color>>,
+    val gloomTone: Color,
+    val whiteTone: Color,
+    val neutral: Color,
+    val underside: Color,
+    val litCloud: Color,
+    val litCloudGloomy: Color,
+    val shadowCloud: Color,
+    val shadowCloudGloomy: Color,
+    val haze: Color,
+    val starFactor: Float,
+  )
+
+  private fun lerpFrame(a: SkyFrameColors, b: SkyFrameColors, t: Float): SkyFrameColors {
+    val f = t.coerceIn(0f, 1f)
+    return SkyFrameColors(
+      stops = a.stops.indices.map { i -> a.stops[i].first to lerp(a.stops[i].second, b.stops[i].second, f) },
+      gloomTone = lerp(a.gloomTone, b.gloomTone, f),
+      whiteTone = lerp(a.whiteTone, b.whiteTone, f),
+      neutral = lerp(a.neutral, b.neutral, f),
+      underside = lerp(a.underside, b.underside, f),
+      litCloud = lerp(a.litCloud, b.litCloud, f),
+      litCloudGloomy = lerp(a.litCloudGloomy, b.litCloudGloomy, f),
+      shadowCloud = lerp(a.shadowCloud, b.shadowCloud, f),
+      shadowCloudGloomy = lerp(a.shadowCloudGloomy, b.shadowCloudGloomy, f),
+      haze = lerp(a.haze, b.haze, f),
+      starFactor = a.starFactor + (b.starFactor - a.starFactor) * f,
+    )
+  }
+
+  private fun discreteFrame(phase: DayPhase): SkyFrameColors = SkyFrameColors(
+    stops = baseStops(phase),
+    gloomTone = when (phase) {
+      DayPhase.DAY -> Color(0xFF4B5563)
+      DayPhase.DAWN, DayPhase.DUSK -> Color(0xFF3B3F4C)
+      DayPhase.NIGHT -> Color(0xFF0E1119)
+    },
+    whiteTone = when (phase) {
+      DayPhase.DAY -> Color(0xFFC3CBD4)
+      DayPhase.DAWN, DayPhase.DUSK -> Color(0xFF9A9AA6)
+      DayPhase.NIGHT -> Color(0xFF2A2F3D)
+    },
+    neutral = when (phase) {
+      DayPhase.DAY -> Color(0xFFBAC5D0)
+      DayPhase.DAWN, DayPhase.DUSK -> Color(0xFF9C929B)
+      DayPhase.NIGHT -> Color(0xFF202A3B)
+    },
+    underside = when (phase) {
+      DayPhase.DAY -> Color(0xFF414D5D)
+      DayPhase.DAWN, DayPhase.DUSK -> Color(0xFF494556)
+      DayPhase.NIGHT -> Color(0xFF0C1220)
+    },
+    litCloud = litCloud(phase),
+    litCloudGloomy = litCloudGloomy(phase),
+    shadowCloud = shadowCloud(phase),
+    shadowCloudGloomy = shadowCloudGloomy(phase),
+    haze = haze(phase),
+    starFactor = if (phase == DayPhase.NIGHT) 1f else 0f,
+  )
+
+  private val blueHourFrame = SkyFrameColors(
+    stops = listOf(
+      0f to Color(0xFF0A1230),
+      0.3f to Color(0xFF1A2B5E),
+      0.6f to Color(0xFF334C82),
+      0.85f to Color(0xFF5A6894),
+      1f to Color(0xFF8B7A90),
+    ),
+    gloomTone = Color(0xFF1E2434),
+    whiteTone = Color(0xFF555E73),
+    neutral = Color(0xFF4B566E),
+    underside = Color(0xFF1C2334),
+    litCloud = Color(0xFF7D8CAE),
+    litCloudGloomy = Color(0xFF424B60),
+    shadowCloud = Color(0xFF343F5B),
+    shadowCloudGloomy = Color(0xFF1C2333),
+    haze = Color(0xFF7A7A93),
+    starFactor = 0.42f,
+  )
+
+  private val goldenHourFrame = SkyFrameColors(
+    stops = listOf(
+      0f to Color(0xFF1C4E9E),
+      0.3f to Color(0xFF3B71BC),
+      0.6f to Color(0xFF7FA0CC),
+      0.85f to Color(0xFFDFB88E),
+      1f to Color(0xFFF3D19E),
+    ),
+    gloomTone = Color(0xFF464B58),
+    whiteTone = Color(0xFFB5B8C0),
+    neutral = Color(0xFFB0B3BC),
+    underside = Color(0xFF454958),
+    litCloud = Color(0xFFFFEFE0),
+    litCloudGloomy = Color(0xFF9698A4),
+    shadowCloud = Color(0xFF8C869E),
+    shadowCloudGloomy = Color(0xFF4C5060),
+    haze = Color(0xFFE0CBB8),
+    starFactor = 0f,
+  )
+
+  private fun sampleSolarFrame(altitudeDegrees: Double, morning: Boolean): SkyFrameColors {
+    val night = discreteFrame(DayPhase.NIGHT)
+    val twilight = discreteFrame(if (morning) DayPhase.DAWN else DayPhase.DUSK)
+    val day = discreteFrame(DayPhase.DAY)
+    return when {
+      altitudeDegrees <= -12.0 -> night
+      altitudeDegrees <= -6.0 -> lerpFrame(night, blueHourFrame, ((altitudeDegrees + 12.0) / 6.0).toFloat())
+      altitudeDegrees <= -1.0 -> lerpFrame(blueHourFrame, twilight, ((altitudeDegrees + 6.0) / 5.0).toFloat())
+      altitudeDegrees <= 5.0 -> lerpFrame(twilight, goldenHourFrame, ((altitudeDegrees + 1.0) / 6.0).toFloat())
+      altitudeDegrees < 16.0 -> lerpFrame(goldenHourFrame, day, ((altitudeDegrees - 5.0) / 11.0).toFloat())
+      else -> day
+    }
   }
 
   /**

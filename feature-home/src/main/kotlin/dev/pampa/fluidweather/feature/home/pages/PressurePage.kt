@@ -8,22 +8,29 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.antigravity.fluidengine.ui.fluid.FluidChartRangeHighlight
+import dev.antigravity.fluidengine.ui.fluid.FluidChartSeries
+import dev.antigravity.fluidengine.ui.fluid.FluidLineChart
 import dev.antigravity.fluidengine.ui.tutorial.fluidTutorialAnchor
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.PressureTrend
+import dev.pampa.fluidweather.core.model.UnitMath
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
+import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.feature.home.HomeDependencies
 import dev.pampa.fluidweather.feature.home.HomeUiState
 import dev.pampa.fluidweather.feature.home.providerPressureNoteRes
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
 import dev.pampa.fluidweather.nowcast.cleaning.RejectionReason
 import dev.pampa.fluidweather.nowcast.tide.TideSource
+import java.util.Locale
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -122,13 +129,13 @@ internal fun PressurePage(state: HomeUiState, deps: HomeDependencies) {
   } else {
     if (shown.filtered.size >= 2) {
       PageSection(stringResource(R.string.pressure_clean_msl))
-      CurveWithLabels(
-        values = units.pressureSeries(shown.filtered.map { it.levelHpa }),
-        labels = timeLabels(shown.filtered.map { it.timestampMillis }),
-        timestamps = shown.filtered.map { it.timestampMillis },
-        color = PageBlue,
-        unit = " " + units.pressureSymbol(),
+      PressureFluidChart(
+        samples = shown.filtered.map { it.timestampMillis to UnitMath.pressure(it.levelHpa, units.units.pressure) },
+        maxGapMillis = 30 * 60_000L,
+        seriesLabel = stringResource(R.string.pressure_clean_msl),
+        unitSymbol = units.pressureSymbol(),
         decimals = units.pressureChartDecimals() + 1,
+        color = WeatherColors.RainLight,
       )
     }
     PageDisclosure(title = stringResource(R.string.quality_pressure_signal)) {
@@ -243,18 +250,75 @@ fun ProviderPressurePage(state: HomeUiState) {
   }
 
   PageSection(stringResource(R.string.pressure_provider_series))
-  CurveWithLabels(
-    values = units.pressureSeries(series.map { it.second }),
-    labels = timeLabels(series.map { it.first }),
-    timestamps = series.map { it.first }, maxGapMillis = 90 * 60_000L,
-    color = PageBlue,
-    unit = " " + units.pressureSymbol(),
+  PressureFluidChart(
+    samples = series.map { it.first to UnitMath.pressure(it.second, units.units.pressure) },
+    maxGapMillis = 90 * 60_000L,
+    seriesLabel = stringResource(R.string.pressure_provider_series),
+    unitSymbol = units.pressureSymbol(),
     decimals = units.pressureChartDecimals() + 1,
+    color = WeatherColors.RainLight,
   )
 
   PageDisclosure {
     PageSection(stringResource(R.string.pressure_provider_title))
     PageNote(stringResource(if (state.sensorAvailable) R.string.pressure_provider_note else R.string.tile_no_barometer_device))
+  }
+}
+
+@Composable
+private fun PressureFluidChart(
+  samples: List<Pair<Long, Double>>,
+  maxGapMillis: Long,
+  seriesLabel: String,
+  unitSymbol: String,
+  decimals: Int,
+  color: androidx.compose.ui.graphics.Color,
+) {
+  val regular = remember(samples, maxGapMillis) {
+    buildRegularChartSeries(samples = samples, maxGapMillis = maxGapMillis, maxSlots = 72)
+  }
+  if (regular == null) {
+    PageNote(stringResource(R.string.page_no_curve))
+    return
+  }
+  var scrubRange by remember(regular) { mutableStateOf<IntRange?>(null) }
+  val unitSuffix = " $unitSymbol"
+  val pattern = if (decimals <= 0) "%.0f" else "%.${decimals}f"
+  FluidLineChart(
+    series = listOf(FluidChartSeries(label = seriesLabel, color = color)),
+    points = listOf(regular.values),
+    xLabels = regular.labels,
+    fill = false,
+    startAtZero = false,
+    showLegend = false,
+    height = 148.dp,
+    valueText = { v -> String.format(Locale.getDefault(), pattern, v) + unitSuffix },
+    deltaText = { from, to -> formatSignedNumber(to - from, decimals, unitSuffix) },
+    rangeHighlight = FluidChartRangeHighlight.Signed,
+    onScrub = { scrubRange = it },
+    contentDescription = seriesLabel,
+  )
+  // Sotto al grafico cosi' la comparsa durante lo scrub a due dita non sposta mai il grafico sotto le dita.
+  val activeRange = scrubRange
+  if (activeRange != null && activeRange.first != activeRange.last) {
+    val startVal = regular.values.getOrNull(activeRange.first)
+    val endVal = regular.values.getOrNull(activeRange.last)
+    val startTs = regular.timestamps.getOrNull(activeRange.first)
+    val endTs = regular.timestamps.getOrNull(activeRange.last)
+    if (startVal != null && endVal != null && startTs != null && endTs != null) {
+      val delta = endVal - startVal
+      val deltaStr = formatSignedNumber(delta, decimals, " $unitSymbol")
+      val spanStr = formatChartSpan(endTs - startTs)
+      Spacer(Modifier.height(4.dp))
+      Text(
+        text = stringResource(R.string.pressure_compare_interval, deltaStr, spanStr),
+        style = MaterialTheme.typography.titleSmall,
+        color = if (delta >= 0f) WeatherColors.Positive else WeatherColors.Danger,
+      )
+    }
+  }
+  if (regular.hasGaps) {
+    PageNote(stringResource(R.string.quality_curve_gaps, (maxGapMillis / 60_000).toInt()))
   }
 }
 

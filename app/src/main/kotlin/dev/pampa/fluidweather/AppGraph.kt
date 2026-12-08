@@ -429,6 +429,7 @@ class AppGraph(context: Context) {
   )
 
   val officialAlertsClient = OfficialAlertsClient(providerHttp)
+  val placeContextResolver = PlaceContextResolver(context)
   val notificationSettingsStore = NotificationSettingsStore(context, provisionalGate = storageProvisional)
   val notificationLedgerStore = NotificationLedgerStore(context)
   val systemNotifier = SystemNotifier(context)
@@ -459,7 +460,7 @@ class AppGraph(context: Context) {
     latestActivityStore = latestActivityStore,
     rainEventStore = rainEventStore,
     officialAlerts = officialAlertsClient,
-    placeContext = PlaceContextResolver(context),
+    placeContext = placeContextResolver,
     notifier = systemNotifier,
     inAppAlerts = inAppAlerts,
     appVisibility = appVisibility,

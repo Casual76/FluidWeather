@@ -38,6 +38,7 @@ import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.ui.BlackSheetNote
 import dev.pampa.fluidweather.core.ui.BlackSheetSectionTitle
 import dev.pampa.fluidweather.core.ui.Charts
+import dev.pampa.fluidweather.core.ui.WeatherColors
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -54,10 +55,10 @@ import androidx.compose.ui.semantics.stateDescription
  * le etichette, le pillole di periodo. Tutto in bianco su nero, come il foglio che le ospita.
  */
 
-internal val PageBlue = Color(0xFF8FC7F0)
-internal val PageAmber = Color(0xFFF0C060)
-internal val PageGreen = Color(0xFF6FD58C)
-internal val PageRed = Color(0xFFE06060)
+internal val PageBlue = WeatherColors.RainLight
+internal val PageAmber = WeatherColors.Warning
+internal val PageGreen = WeatherColors.Positive
+internal val PageRed = WeatherColors.Danger
 
 internal val White = Color.White
 internal val Dim = Color.White.copy(alpha = 0.7f)
@@ -298,4 +299,104 @@ internal fun timeLabels(timestamps: List<Long>): List<String> {
   val spanHours = (timestamps.last() - timestamps.first()) / 3_600_000.0
   val format: (Long) -> String = if (spanHours > 36) { { fmtDay(it) } } else { { fmtTime(it) } }
   return listOf(format(timestamps.first()), format(timestamps[timestamps.size / 2]), format(timestamps.last()))
+}
+
+/** Serie ricampionata su griglia temporale regolare per `FluidLineChart`, con `null` sui buchi reali. */
+internal data class RegularChartSeries(
+  val values: List<Float?>,
+  val timestamps: List<Long>,
+  val labels: List<String>,
+  val hasGaps: Boolean,
+)
+
+internal fun buildRegularChartSeries(
+  samples: List<Pair<Long, Double>>,
+  maxGapMillis: Long,
+  maxSlots: Int = 72,
+  minStepMillis: Long = 15 * 60_000L,
+  labelOf: (Long, Boolean) -> String = { ts, multiDay ->
+    if (multiDay) TimeFormats.shortDate(ts, zone()) + " " + fmtTime(ts) else fmtTime(ts)
+  },
+): RegularChartSeries? {
+  val clean = samples.filter { it.second.isFinite() }.sortedBy { it.first }
+  if (clean.size < 2) return null
+  val first = clean.first().first
+  val last = clean.last().first
+  val span = last - first
+  if (span <= 0L) return null
+  val multiDay = span > 36 * 3_600_000L
+  val hasGaps = clean.zipWithNext().any { (a, b) -> b.first - a.first > maxGapMillis }
+
+  val targetSlots = maxSlots.coerceAtLeast(2)
+  val inGapSpacings = clean
+    .zipWithNext { a, b -> b.first - a.first }
+    .filter { it > 0L && it <= maxGapMillis }
+    .sorted()
+  val cadence = inGapSpacings.takeIf { it.isNotEmpty() }?.let { it[(it.size - 1) / 2] } ?: 0L
+  val naturalStep = maxOf((span.toDouble() / (targetSlots - 1)).toLong(), minStepMillis, cadence)
+  val slotCount = ((span / naturalStep).toInt() + 1).coerceIn(2, targetSlots)
+  val exactStep = span.toDouble() / (slotCount - 1)
+  val gapSnapTolerance = minOf(exactStep * 0.45, maxGapMillis.toDouble() * 0.45)
+
+  val timestamps = ArrayList<Long>(slotCount)
+  val values = ArrayList<Float?>(slotCount)
+  val labels = ArrayList<String>(slotCount)
+  var leftIdx = 0
+  for (i in 0 until slotCount) {
+    val t = if (i == slotCount - 1) last else first + (i * exactStep).toLong()
+    while (leftIdx + 1 < clean.size && clean[leftIdx + 1].first <= t) {
+      leftIdx++
+    }
+    val value = when (i) {
+      0 -> clean.first().second.toFloat()
+      slotCount - 1 -> clean.last().second.toFloat()
+      else -> {
+        val left = clean[leftIdx]
+        val right = if (left.first == t || leftIdx + 1 >= clean.size) left else clean[leftIdx + 1]
+        val distLeft = (t - left.first).toDouble()
+        val distRight = (right.first - t).toDouble()
+        if (right.first - left.first > maxGapMillis) {
+          when {
+            distLeft <= gapSnapTolerance && distLeft <= distRight -> left.second.toFloat()
+            distRight <= gapSnapTolerance -> right.second.toFloat()
+            else -> null
+          }
+        } else {
+          if (distLeft <= distRight) left.second.toFloat() else right.second.toFloat()
+        }
+      }
+    }
+    timestamps += t
+    values += value
+    labels += labelOf(t, multiDay)
+  }
+  if (values.count { it != null } < 2) return null
+  return RegularChartSeries(values = values, timestamps = timestamps, labels = labels, hasGaps = hasGaps)
+}
+
+/** Scompone una durata tra due punti del grafico in `(ore, minuti)` con minimo 1 minuto. */
+internal fun chartSpanHoursAndMinutes(millis: Long): Pair<Long, Long> {
+  val totalMin = (kotlin.math.abs(millis) / 60_000L).coerceAtLeast(1L)
+  return (totalMin / 60L) to (totalMin % 60L)
+}
+
+/** Formatta una durata tra due punti di un grafico usando le risorse localizzate. */
+@Composable
+internal fun formatChartSpan(millis: Long): String {
+  val (hours, mins) = chartSpanHoursAndMinutes(millis)
+  return when {
+    hours == 0L -> stringResource(R.string.chart_span_minutes, mins)
+    mins == 0L -> stringResource(R.string.chart_span_hours, hours)
+    else -> stringResource(R.string.duration_hm, hours, mins)
+  }
+}
+
+internal fun formatSignedNumber(delta: Float, decimals: Int, suffix: String): String {
+  val sign = when {
+    delta > 0f -> "+"
+    delta < 0f -> "−"
+    else -> ""
+  }
+  val pattern = if (decimals <= 0) "%.0f" else "%.${decimals}f"
+  return sign + String.format(Locale.getDefault(), pattern, kotlin.math.abs(delta)) + suffix
 }
