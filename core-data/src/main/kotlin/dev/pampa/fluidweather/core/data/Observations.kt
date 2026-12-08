@@ -183,14 +183,21 @@ class ObservationRepository(
     longitude: Double?,
     placeName: String?,
     expectedWipeGeneration: Long?,
+    validateInsideGuard: () -> Boolean = { true },
   ): Observation? {
-    val guard = wipeGuard ?: return insertRow(condition, timestampMillis, latitude, longitude, placeName)
+    val guard = wipeGuard ?: return if (validateInsideGuard()) {
+      insertRow(condition, timestampMillis, latitude, longitude, placeName)
+    } else {
+      null
+    }
     return if (expectedWipeGeneration != null) {
       guard.writeIfUnchanged(expectedWipeGeneration) {
+        if (!validateInsideGuard()) return@writeIfUnchanged null
         insertRow(condition, timestampMillis, latitude, longitude, placeName)
       }
     } else {
       guard.withWipeState {
+        if (!validateInsideGuard()) return@withWipeState null
         insertRow(condition, timestampMillis, latitude, longitude, placeName)
       }
     }
@@ -216,11 +223,35 @@ class ObservationRepository(
   }
 
   suspend fun delete(id: Long) {
-    val guard = wipeGuard
-    if (guard == null) {
+    deleteIfValid(id)
+  }
+
+  /**
+   * Elimina l'osservazione [id] verificando [expectedWipeGeneration] e [validateInsideGuard] DENTRO
+   * l'unico acquisto di `wipeGuard` (zero annidamento di mutex non rientrante!).
+   */
+  suspend fun deleteIfValid(
+    id: Long,
+    expectedWipeGeneration: Long? = null,
+    validateInsideGuard: () -> Boolean = { true },
+  ): Boolean {
+    val guard = wipeGuard ?: run {
+      if (!validateInsideGuard()) return false
       dao.delete(id)
+      return true
+    }
+    return if (expectedWipeGeneration != null) {
+      guard.writeIfUnchanged(expectedWipeGeneration) {
+        if (!validateInsideGuard()) return@writeIfUnchanged false
+        dao.delete(id)
+        true
+      } == true
     } else {
-      guard.withWipeState { dao.delete(id) }
+      guard.withWipeState {
+        if (!validateInsideGuard()) return@withWipeState false
+        dao.delete(id)
+        true
+      }
     }
   }
 

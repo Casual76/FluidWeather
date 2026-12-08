@@ -158,11 +158,18 @@ class PampaBackupServiceTest {
     override suspend fun afterRestore() = Unit
   }
 
-  private class FakeAccountPort(
+  private fun testJwtFor(sub: String, jti: String = "j1"): String {
+    val enc = java.util.Base64.getUrlEncoder().withoutPadding()
+    val hdr = enc.encodeToString("""{"alg":"EdDSA","typ":"at+jwt"}""".toByteArray(Charsets.UTF_8))
+    val pay = enc.encodeToString("""{"sub":"$sub","jti":"$jti"}""".toByteArray(Charsets.UTF_8))
+    return "$hdr.$pay.c2ln"
+  }
+
+  private inner class FakeAccountPort(
     var accountState: AccountState = AccountState.SignedIn(AccountProfile("acct-1", "Alessio", "A", recovery = true)),
     var cachedStateOverride: AccountState? = null,
     var keys: AppKeyResult = AppKeyResult.Ok(1, mapOf(1 to ByteArray(32) { (0x10 + it).toByte() })),
-    var token: TokenResult = TokenResult.Ok("tok-backup", 999_999L),
+    var token: TokenResult? = null,
     var onStateRefresh: (suspend () -> Unit)? = null,
     var onCachedRead: (() -> Unit)? = null,
     var onBackupKeys: (suspend () -> AppKeyResult)? = null,
@@ -178,7 +185,12 @@ class PampaBackupServiceTest {
       return cachedStateOverride ?: accountState
     }
     override suspend fun backupKeys(): AppKeyResult = onBackupKeys?.invoke() ?: keys
-    override suspend fun backupToken(): TokenResult = onBackupToken?.invoke() ?: token
+    override suspend fun backupToken(): TokenResult {
+      onBackupToken?.invoke()?.let { return it }
+      token?.let { return it }
+      val sub = (accountState as? AccountState.SignedIn)?.profile?.id ?: "acct-1"
+      return TokenResult.Ok(testJwtFor(sub), 999_999L)
+    }
     override suspend fun syncPendingRemoteWipe(): Boolean =
       onSyncPendingRemoteWipe?.invoke() ?: super.syncPendingRemoteWipe()
   }
@@ -2732,10 +2744,12 @@ class PampaBackupServiceTest {
     account.onStateRefresh = null
     account.keys = AppKeyResult.Ok(2, mapOf(1 to keyEpoch1, 2 to keyEpoch2))
     var tokenCalls = 0
+    val earlyListJwt = testJwtFor("acct-A", jti = "list-token-early")
+    val freshPutJwt = testJwtFor("acct-A", jti = "put-token-fresh")
     account.onBackupToken = {
       tokenCalls++
-      if (tokenCalls == 1) TokenResult.Ok("list-token-early", 999_999L)
-      else TokenResult.Ok("put-token-fresh", 999_999L)
+      if (tokenCalls == 1) TokenResult.Ok(earlyListJwt, 999_999L)
+      else TokenResult.Ok(freshPutJwt, 999_999L)
     }
     val uploadSvc = PampaBackupService(
       FluidWeatherBackupSource(gw, appVersion = "2.2.0", appId = "dev.pampa.fluidweather"),
@@ -2744,7 +2758,7 @@ class PampaBackupServiceTest {
       File(tempDir, "fresh-put-token"),
     )
     assertEquals(BackupActionResult.Uploaded(2L), uploadSvc.backupNow("acct-A"))
-    assertEquals("PUT must use fresh token acquired after pre-PUT confirmation", "put-token-fresh", http.lastPutToken)
+    assertEquals("PUT must use fresh token acquired after pre-PUT confirmation", freshPutJwt, http.lastPutToken)
   }
 
   @Test
@@ -3053,5 +3067,185 @@ class PampaBackupServiceTest {
     assertTrue(svc5.startupRecoveryReady.value)
     assertTrue((svc5.provisionalSequence() and 1L) == 0L)
     assertFalse(gate5.value)
+  }
+
+  @Test
+  fun `backupNow aborts upload if storageStateVersion advances mid-backup simulating A to B to A switch`() = runTest {
+    val accountA = AccountState.SignedIn(AccountProfile("acct-A", "Alice", "A", recovery = true))
+    val gw = FakeBackupGateway(
+      places = listOf(Place.gps(), Place(11L, "Firenze", "Toscana", 43.77, 11.25)),
+    )
+    val http = FakeBackupHttp()
+    val syncVersion = java.util.concurrent.atomic.AtomicLong(10L)
+    var refreshCalls = 0
+    val account = FakeAccountPort(accountState = accountA)
+    account.onStateRefresh = {
+      refreshCalls++
+      // Simula una transizione A -> B -> A avvenuta fra `buildPackage()` e `PUT`:
+      // l'account corrente e' di nuovo A (quindi `isSharedPersonalStoreCleanForAccount("acct-A")`
+      // e' tornato `true`!), ma `storageStateVersion` e' avanzata -> backup DEVE annullarsi!
+      if (refreshCalls == 2) {
+        syncVersion.incrementAndGet()
+      }
+    }
+    val service = PampaBackupService(
+      source = FluidWeatherBackupSource(gw, appVersion = "2.2.0", appId = "dev.pampa.fluidweather"),
+      account = account,
+      http = http,
+      stateDir = File(tempDir, "sync-ver-abort"),
+      storageStateVersion = { syncVersion.get() },
+    )
+    assertTrue(service.recoverOnStartup())
+    assertEquals(BackupActionResult.Failed, service.backupNow(expectedAccountId = "acct-A"))
+    assertEquals("Nessun PUT deve partire dopo cambio storageStateVersion A->B->A", 0, http.putCount)
+  }
+
+  @Test
+  fun `restore establishes durable sync ownership on missing sidecar before writing rows and aborts if owned by another account`() = runTest {
+    val accountA = AccountState.SignedIn(AccountProfile("acct-A", "Alice", "A", recovery = true))
+    val originGw = FakeBackupGateway(
+      places = listOf(Place.gps(), Place(42L, "SegretaDiA", "Lazio", 41.9, 12.5)),
+      observations = mutableListOf(
+        Observation(1L, 1_760_000_000_000L, ObservedCondition.RAIN, 41.9, 12.5, "SegretaDiA"),
+      ),
+    )
+    val http = FakeBackupHttp()
+    val originSvc = PampaBackupService(
+      FluidWeatherBackupSource(originGw, appVersion = "2.2.0", appId = "dev.pampa.fluidweather"),
+      FakeAccountPort(accountState = accountA),
+      http,
+      File(tempDir, "origin-r5-owner"),
+    )
+    assertEquals(BackupActionResult.Uploaded(1L), originSvc.backupNow("acct-A"))
+    val backupInfo = BackupInfo(1L, 1_760_000_001_000L, 1024L, 1)
+
+    // 1. Dispositivo fresco (sidecar sync ASSENTE!): restore(acct-A) deve legare durabilmente l'ownership
+    //    su WipeSafeSyncStore PRIMA di scrivere una sola riga, cosi' un successivo account B attiva lo switch clear!
+    val syncDir = File(tempDir, "sync-owner-r5")
+    val syncStore = WipeSafeSyncStore(
+      stateDir = syncDir,
+      storeFactory = { error("Non serve aprire SQLite durante bind backup") },
+    )
+    assertFalse("Prima del restore il sidecar sync e' assente", syncStore.metaFile.exists())
+
+    val targetGw = FakeBackupGateway()
+    var ownerAlreadyBoundBeforeWrite = false
+    val hookedGw = object : FluidWeatherBackupGateway by targetGw {
+      override suspend fun replacePlacesReturningSelectionVersion(
+        places: List<Place>,
+        preCommitSelectionVersion: Long,
+      ): Long {
+        ownerAlreadyBoundBeforeWrite = syncStore.isAlreadyBoundTo("acct-A")
+        return targetGw.replacePlacesReturningSelectionVersion(places, preCommitSelectionVersion)
+      }
+    }
+    val restoreSvc = PampaBackupService(
+      source = FluidWeatherBackupSource(hookedGw, appVersion = "2.2.0", appId = "dev.pampa.fluidweather"),
+      account = FakeAccountPort(accountState = accountA),
+      http = http,
+      stateDir = File(tempDir, "backup-owner-r5"),
+      ensureSharedStoreOwnerForRestore = { id -> syncStore.bindOwnerForBackupRestoreStrict(id) },
+      isSharedPersonalStoreOwnedBy = { id -> syncStore.isAlreadyBoundTo(id) },
+      storageStateVersion = { syncStore.currentGeneration() },
+    )
+    assertEquals(BackupActionResult.Restored(1L), restoreSvc.restore("acct-A", backupInfo))
+    assertTrue("L'ownership sync di acct-A deve esistere su disco PRIMA di scrivere righe", ownerAlreadyBoundBeforeWrite)
+    assertTrue("Il sidecar deve essere durabilmente legato a acct-A", syncStore.isAlreadyBoundTo("acct-A"))
+    assertTrue("Account B deve vedere wouldRequireSwitchResetFor(acct-B) == true e MAI adottare i dati di A!", syncStore.wouldRequireSwitchResetFor("acct-B"))
+
+    // 2. Se il sidecar appartiene gia' ad acct-A e acct-B tenta un restore senza prima aver completato
+    //    lo switch clear, restore(acct-B) DEVE fallire chiuso senza scrivere una sola riga!
+    val accountB = AccountState.SignedIn(AccountProfile("acct-B", "Bob", "B", recovery = true))
+    val originGwB = FakeBackupGateway(places = listOf(Place.gps(), Place(88L, "CittaDiB", "Veneto", 45.4, 12.3)))
+    val httpB = FakeBackupHttp()
+    val originSvcB = PampaBackupService(
+      FluidWeatherBackupSource(originGwB, appVersion = "2.2.0", appId = "dev.pampa.fluidweather"),
+      FakeAccountPort(accountState = accountB),
+      httpB,
+      File(tempDir, "origin-r5-b"),
+    )
+    assertEquals(BackupActionResult.Uploaded(1L), originSvcB.backupNow("acct-B"))
+    val backupInfoB = BackupInfo(1L, 1_760_000_002_000L, 1024L, 1)
+
+    val restoreSvcB = PampaBackupService(
+      source = FluidWeatherBackupSource(targetGw, appVersion = "2.2.0", appId = "dev.pampa.fluidweather"),
+      account = FakeAccountPort(accountState = accountB),
+      http = httpB,
+      stateDir = File(tempDir, "backup-owner-r5-b"),
+      ensureSharedStoreOwnerForRestore = { id -> syncStore.bindOwnerForBackupRestoreStrict(id) },
+      isSharedPersonalStoreOwnedBy = { id -> syncStore.isAlreadyBoundTo(id) },
+      storageStateVersion = { syncStore.currentGeneration() },
+    )
+    assertEquals(BackupActionResult.Failed, restoreSvcB.restore("acct-B", backupInfoB))
+    assertFalse("Le righe di B non devono essere scritte quando il sidecar appartiene ad A", targetGw.places.any { it.name == "CittaDiB" })
+  }
+
+  @Test
+  fun `backup loadStatus, backupNow and restore reject wrong-subject JWT and opaque bearer tokens fail-closed`() = runTest {
+    val accountA = AccountState.SignedIn(AccountProfile("acct-A", "Alice", "A", recovery = true))
+    val gw = FakeBackupGateway(places = listOf(Place.gps(), Place(5L, "Milano", "Lombardia", 45.46, 9.19)))
+    val http = FakeBackupHttp()
+
+    // Pre-carica un backup valido di A per testare anche restore()
+    val seedSvc = PampaBackupService(
+      FluidWeatherBackupSource(gw, appVersion = "2.2.0", appId = "dev.pampa.fluidweather"),
+      FakeAccountPort(accountState = accountA),
+      http,
+      File(tempDir, "seed-jwt-r5"),
+    )
+    assertEquals(BackupActionResult.Uploaded(1L), seedSvc.backupNow("acct-A"))
+    val backupInfo = BackupInfo(1L, 1_760_000_001_000L, 1024L, 1)
+    val putsAfterSeed = http.putCount
+
+    // 1. Token JWT con `sub == acct-B` mentre l'account attivo e' `acct-A` -> rifiutato su loadStatus, backupNow e restore!
+    val wrongSubAccount = FakeAccountPort(
+      accountState = accountA,
+      token = TokenResult.Ok(testJwtFor("acct-B"), 999_999L),
+    )
+    val wrongSubSvc = PampaBackupService(
+      FluidWeatherBackupSource(gw, appVersion = "2.2.0", appId = "dev.pampa.fluidweather"),
+      wrongSubAccount,
+      http,
+      File(tempDir, "wrong-sub-r5"),
+    )
+    assertEquals("loadStatus con JWT di acct-B deve fallire chiuso", BackupUiStatus.Unavailable, wrongSubSvc.loadStatus())
+    assertEquals(BackupActionResult.Failed, wrongSubSvc.backupNow("acct-A"))
+    assertEquals("Nessun PUT con JWT di acct-B", putsAfterSeed, http.putCount)
+    assertEquals(BackupActionResult.Failed, wrongSubSvc.restore("acct-A", backupInfo))
+
+    // 2. Token opaco non-JWT -> rifiutato fail-closed su tutti i path!
+    val opaqueAccount = FakeAccountPort(
+      accountState = accountA,
+      token = TokenResult.Ok("opaque-bearer-without-jwt-claims", 999_999L),
+    )
+    val opaqueSvc = PampaBackupService(
+      FluidWeatherBackupSource(gw, appVersion = "2.2.0", appId = "dev.pampa.fluidweather"),
+      opaqueAccount,
+      http,
+      File(tempDir, "opaque-r5"),
+    )
+    assertEquals("loadStatus con token opaco deve fallire chiuso", BackupUiStatus.Unavailable, opaqueSvc.loadStatus())
+    assertEquals(BackupActionResult.Failed, opaqueSvc.backupNow("acct-A"))
+    assertEquals("Nessun PUT con token opaco", putsAfterSeed, http.putCount)
+    assertEquals(BackupActionResult.Failed, opaqueSvc.restore("acct-A", backupInfo))
+
+    // 3. Anche quando il primo token (GET list) e' di acct-A ma il putToken (dopo A -> B -> A) e' di acct-B -> PUT rifiutato!
+    var calls = 0
+    val switchedPutTokAccount = FakeAccountPort(
+      accountState = accountA,
+      onBackupToken = {
+        calls++
+        if (calls == 1) TokenResult.Ok(testJwtFor("acct-A", jti = "list-ok"), 999_999L)
+        else TokenResult.Ok(testJwtFor("acct-B", jti = "put-wrong-sub"), 999_999L)
+      },
+    )
+    val switchedPutSvc = PampaBackupService(
+      FluidWeatherBackupSource(gw, appVersion = "2.2.0", appId = "dev.pampa.fluidweather"),
+      switchedPutTokAccount,
+      http,
+      File(tempDir, "switched-put-tok-r5"),
+    )
+    assertEquals(BackupActionResult.Failed, switchedPutSvc.backupNow("acct-A"))
+    assertEquals("PUT deve essere bloccato quando putToken appartiene ad acct-B", putsAfterSeed, http.putCount)
   }
 }

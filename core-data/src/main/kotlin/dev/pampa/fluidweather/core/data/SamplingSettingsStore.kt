@@ -14,6 +14,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.core.model.SamplingMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -37,11 +38,16 @@ data class SamplingSettings(
   val continuousWhileOpen: Boolean = false,
 )
 
-class SamplingSettingsStore(private val context: Context) {
+class SamplingSettingsStore(
+  private val context: Context,
+  provisionalGate: StateFlow<Boolean>? = null,
+) {
 
-  val settings: Flow<SamplingSettings> = context.fluidWeatherStore.data.map(::decodeSettings)
+  private val rawSettings: Flow<SamplingSettings> = context.fluidWeatherStore.data.map(::decodeSettings)
 
-  suspend fun current(): SamplingSettings = settings.first()
+  val settings: Flow<SamplingSettings> = rawSettings.gatedByProvisional(provisionalGate)
+
+  suspend fun current(): SamplingSettings = rawSettings.first()
 
   suspend fun setMode(mode: SamplingMode) {
     context.fluidWeatherStore.edit { it[Keys.Mode] = mode.name }
@@ -70,6 +76,50 @@ class SamplingSettingsStore(private val context: Context) {
     }
   }
 
+  /** Merge CAS atomico per-campo in una sola transazione `DataStore.edit` per la sincronizzazione. */
+  suspend fun mergeSynced(
+    captured: SamplingSettings,
+    remote: SamplingSettings,
+    baseline: SamplingSettings?,
+    replaceForeignLocal: Boolean = false,
+    beforeCommit: (SamplingSettings, SamplingSettings) -> Unit = { _, _ -> },
+  ): SyncMergeOutcome<SamplingSettings> {
+    var outcome: SyncMergeOutcome<SamplingSettings>? = null
+    context.fluidWeatherStore.edit { prefs ->
+      val live = decodeSettings(prefs)
+      var hadConcurrent = false
+      fun <T> pick(liveVal: T, capVal: T, remVal: T, baseVal: T?): T {
+        if (liveVal != capVal) {
+          hadConcurrent = true
+          return liveVal
+        }
+        return if (replaceForeignLocal || baseVal == null || remVal != baseVal) remVal else liveVal
+      }
+      val merged = SamplingSettings(
+        mode = pick(live.mode, captured.mode, remote.mode, baseline?.mode),
+        continuousWhileOpen = pick(
+          live.continuousWhileOpen,
+          captured.continuousWhileOpen,
+          remote.continuousWhileOpen,
+          baseline?.continuousWhileOpen,
+        ),
+      )
+      val changed = merged != live
+      if (changed) {
+        beforeCommit(live, merged)
+        prefs[Keys.Mode] = merged.mode.name
+        prefs[Keys.ContinuousWhileOpen] = merged.continuousWhileOpen
+      }
+      outcome = SyncMergeOutcome(
+        applied = changed,
+        hadConcurrentEdit = hadConcurrent,
+        preApply = live,
+        written = merged,
+      )
+    }
+    return outcome!!
+  }
+
   private fun decodeSettings(preferences: Preferences): SamplingSettings = SamplingSettings(
     mode = preferences[Keys.Mode]?.let { name ->
       runCatching { SamplingMode.valueOf(name) }.getOrNull()
@@ -87,16 +137,25 @@ class SamplingSettingsStore(private val context: Context) {
  * L'override della fusione: "usa solo questo dove e' supportato". Null = cascata normale.
  * Vive accanto alle altre impostazioni dell'app; la UI arriva con Benchmark e Impostazioni.
  */
-class FusionSettingsStore(private val context: Context) {
+class FusionSettingsStore internal constructor(
+  private val dataStore: DataStore<Preferences>,
+  provisionalGate: StateFlow<Boolean>? = null,
+) {
+  constructor(
+    context: Context,
+    provisionalGate: StateFlow<Boolean>? = null,
+  ) : this(context.fluidWeatherStore, provisionalGate)
 
-  val onlyProviderId: Flow<String?> = context.fluidWeatherStore.data.map { preferences ->
+  private val rawOnlyProviderId: Flow<String?> = dataStore.data.map { preferences ->
     preferences[OnlyProvider]?.takeIf { it.isNotBlank() }
   }
 
-  suspend fun currentOnlyProviderId(): String? = onlyProviderId.first()
+  val onlyProviderId: Flow<String?> = rawOnlyProviderId.gatedByProvisional(provisionalGate)
+
+  suspend fun currentOnlyProviderId(): String? = rawOnlyProviderId.first()
 
   suspend fun setOnlyProvider(providerId: String?) {
-    context.fluidWeatherStore.edit { preferences ->
+    dataStore.edit { preferences ->
       if (providerId.isNullOrBlank()) preferences -= OnlyProvider else preferences[OnlyProvider] = providerId
     }
   }
@@ -104,12 +163,48 @@ class FusionSettingsStore(private val context: Context) {
   /** Rollback CAS atomico dell'override fusione in una sola transazione `DataStore.edit`. */
   suspend fun rollbackOnlyProvider(expected: String?, previous: String?) {
     val normalizedExpected = expected?.takeIf { it.isNotBlank() }
-    context.fluidWeatherStore.edit { preferences ->
+    dataStore.edit { preferences ->
       val current = preferences[OnlyProvider]?.takeIf { it.isNotBlank() }
       if (current == normalizedExpected) {
         if (previous.isNullOrBlank()) preferences -= OnlyProvider else preferences[OnlyProvider] = previous
       }
     }
+  }
+
+  /** Merge CAS atomico dell'override fusione in una sola transazione `DataStore.edit`. */
+  suspend fun mergeSynced(
+    captured: String?,
+    remote: String?,
+    hasBaseline: Boolean,
+    baseline: String?,
+    replaceForeignLocal: Boolean = false,
+    beforeCommit: (String?, String?) -> Unit = { _, _ -> },
+  ): SyncMergeOutcome<String?> {
+    val normCap = captured?.takeIf { it.isNotBlank() }
+    val normRem = remote?.takeIf { it.isNotBlank() }
+    val normBase = baseline?.takeIf { it.isNotBlank() }
+    var outcome: SyncMergeOutcome<String?>? = null
+    dataStore.edit { preferences ->
+      val live = preferences[OnlyProvider]?.takeIf { it.isNotBlank() }
+      val hadConcurrent = live != normCap
+      val merged = when {
+        hadConcurrent -> live
+        replaceForeignLocal || !hasBaseline || normRem != normBase -> normRem
+        else -> live
+      }
+      val changed = merged != live
+      if (changed) {
+        beforeCommit(live, merged)
+        if (merged == null) preferences -= OnlyProvider else preferences[OnlyProvider] = merged
+      }
+      outcome = SyncMergeOutcome(
+        applied = changed,
+        hadConcurrentEdit = hadConcurrent,
+        preApply = live,
+        written = merged,
+      )
+    }
+    return outcome!!
   }
 
   private companion object {

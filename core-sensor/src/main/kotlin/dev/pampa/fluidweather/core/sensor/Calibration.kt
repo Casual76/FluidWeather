@@ -29,6 +29,7 @@ import dev.pampa.fluidweather.nowcast.cleaning.CalibrationSegment
 import dev.pampa.fluidweather.nowcast.cleaning.CalibrationSegments
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -94,29 +95,90 @@ class CalibrationController(
   val lastOutcome: StateFlow<CalibrationOutcome?> =
     store.lastOutcome.stateIn(scope, SharingStarted.Eagerly, null)
 
+  private data class PendingStartAuth(
+    val token: String,
+    val expectedWipeGeneration: Long?,
+    val validate: () -> Boolean,
+  )
+
+  private val pendingStartAuth = AtomicReference<PendingStartAuth?>(null)
+
   /** Avvia il servizio; se una raffica e' gia' in corso, non fa niente. */
-  fun start() {
-    if (_progress.value != null) return
-    if (!engine.barometerAvailable) {
-      scope.launch { runCatching { store.setOutcome(CalibrationOutcome.NO_BAROMETER) } }
-      return
+  fun start(
+    expectedWipeGeneration: Long? = null,
+    validateBeforeStart: () -> Boolean = { true },
+  ): Boolean {
+    if (_progress.value != null) return true
+    if (!validateBeforeStart()) return false
+    val guard = wipeGuard
+    if (guard != null && expectedWipeGeneration != null && guard.generation() != expectedWipeGeneration) {
+      return false
     }
-    runCatching {
-      ContextCompat.startForegroundService(context, Intent(context, CalibrationService::class.java))
-    }.onFailure {
-      scope.launch { runCatching { store.setOutcome(CalibrationOutcome.START_FAILED) } }
+    if (!engine.barometerAvailable) {
+      scope.launch {
+        if (!validateBeforeStart()) return@launch
+        if (guard != null && expectedWipeGeneration != null) {
+          runCatching { guard.writeIfUnchanged(expectedWipeGeneration) { store.setOutcome(CalibrationOutcome.NO_BAROMETER) } }
+        } else {
+          runCatching { store.setOutcome(CalibrationOutcome.NO_BAROMETER) }
+        }
+      }
+      return true
+    }
+    val token = UUID.randomUUID().toString()
+    val auth = PendingStartAuth(token, expectedWipeGeneration, validateBeforeStart)
+    pendingStartAuth.set(auth)
+    val intent = Intent(context, CalibrationService::class.java).apply {
+      putExtra(CalibrationService.EXTRA_AUTH_TOKEN, token)
+      if (expectedWipeGeneration != null) {
+        putExtra(CalibrationService.EXTRA_EXPECTED_WIPE_GEN, expectedWipeGeneration)
+      }
+    }
+    return runCatching {
+      ContextCompat.startForegroundService(context, intent)
+      true
+    }.getOrElse {
+      pendingStartAuth.compareAndSet(auth, null)
+      scope.launch {
+        if (!validateBeforeStart()) return@launch
+        if (guard != null && expectedWipeGeneration != null) {
+          runCatching { guard.writeIfUnchanged(expectedWipeGeneration) { store.setOutcome(CalibrationOutcome.START_FAILED) } }
+        } else {
+          runCatching { store.setOutcome(CalibrationOutcome.START_FAILED) }
+        }
+      }
+      false
     }
   }
 
   fun cancel() {
+    pendingStartAuth.set(null)
     context.stopService(Intent(context, CalibrationService::class.java))
   }
 
   /** Il lavoro vero, eseguito dal servizio: la raffica intera, poi la stima. */
-  suspend fun run(): CalibrationOutcome? {
+  suspend fun run(
+    expectedWipeGeneration: Long? = null,
+    authToken: String? = null,
+  ): CalibrationOutcome? {
     if (_progress.value != null) return null
     val guard = wipeGuard
-    val observed = guard?.snapshotGeneration()
+    val pendingAuth = if (authToken != null) {
+      pendingStartAuth.getAndSet(null)?.takeIf { it.token == authToken }
+    } else {
+      null
+    }
+    if (authToken != null && expectedWipeGeneration != null && pendingAuth == null) {
+      // Autorizzazione gia' consumata o annullata da un wipe/switch concorrente: non avviare mai sotto un altro account.
+      return null
+    }
+    if (pendingAuth != null && !pendingAuth.validate()) {
+      return null
+    }
+    val observed = expectedWipeGeneration ?: pendingAuth?.expectedWipeGeneration ?: guard?.snapshotGeneration()
+    if (guard != null && observed != null && guard.generation() != observed) {
+      return null
+    }
     val burstId = UUID.randomUUID().toString()
     val startedAt = System.currentTimeMillis()
     _progress.value = Progress(0, CalibrationBurst.DURATION_SECONDS)
@@ -383,13 +445,21 @@ class CalibrationService : Service() {
         }
       }
     }
+    val authToken = intent?.getStringExtra(EXTRA_AUTH_TOKEN)
+    val expectedWipeGen = if (intent?.hasExtra(EXTRA_EXPECTED_WIPE_GEN) == true) {
+      intent.getLongExtra(EXTRA_EXPECTED_WIPE_GEN, -1L)
+    } else {
+      null
+    }
     runJob = scope.launch {
       var outcome: CalibrationOutcome? = null
       try {
         if (!withContext(Dispatchers.Default) { runtime.ensureStorageRecovered() }) {
           return@launch
         }
-        outcome = withContext(Dispatchers.Default) { controller.run() }
+        outcome = withContext(Dispatchers.Default) {
+          controller.run(expectedWipeGeneration = expectedWipeGen, authToken = authToken)
+        }
       } finally {
         collector.cancel()
         val live = FluidNotify.get(this@CalibrationService).liveUpdates
@@ -459,8 +529,10 @@ class CalibrationService : Service() {
     CalibrationOutcome.START_FAILED -> FluidLiveOutcome.failed(getString(R.string.calib_start_failed_short))
   }
 
-  private companion object {
-    const val NOTIFICATION_ID = 42
-    const val PROGRESS_UPDATE_STEP_SECONDS = 15
+  internal companion object {
+    const val EXTRA_AUTH_TOKEN = "dev.pampa.fluidweather.calib.AUTH_TOKEN"
+    const val EXTRA_EXPECTED_WIPE_GEN = "dev.pampa.fluidweather.calib.EXPECTED_WIPE_GEN"
+    private const val NOTIFICATION_ID = 42
+    private const val PROGRESS_UPDATE_STEP_SECONDS = 15
   }
 }

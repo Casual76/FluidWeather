@@ -1,13 +1,21 @@
 package dev.pampa.fluidweather.feature.settings
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import dev.antigravity.fluidengine.account.AccountState
+import dev.antigravity.fluidengine.account.PampaAccount
 import dev.antigravity.fluidengine.account.ui.PampaAccountRow
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
+import dev.antigravity.fluidengine.ui.theme.FluidSyncIndicator
 import dev.pampa.fluidweather.strings.R
-import androidx.compose.ui.res.stringResource
 
 /**
  * L'indice delle impostazioni (fase 15): ogni categoria e' una schermata separata, come vuole
@@ -28,7 +36,15 @@ fun SettingsScreen(
   onOpenData: () -> Unit,
   onOpenAbout: () -> Unit,
   onOpenRoutines: () -> Unit,
+  sync: SyncUiController? = null,
 ) {
+  val context = LocalContext.current
+  val accountState by remember(context) { PampaAccount.state(context) }.collectAsState()
+  val currentAccountId = (accountState as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
+  val syncState by (sync?.state?.collectAsState() ?: remember { mutableStateOf(SyncUiState()) })
+  val showSyncBadge = currentAccountId != null &&
+    syncState.mode == SyncUiMode.Active &&
+    syncState.accountId == currentAccountId
   FluidScreen(title = stringResource(R.string.settings_title), onBack = onBack) {
     item {
       FluidListGroup {
@@ -97,6 +113,11 @@ fun SettingsScreen(
         FluidListRow(
           title = stringResource(R.string.data_title),
           subtitle = stringResource(R.string.settings_data_desc),
+          badge = if (showSyncBadge) {
+            { FluidSyncIndicator(status = syncState.status) }
+          } else {
+            null
+          },
           onClick = onOpenData,
         )
         FluidListDivider()

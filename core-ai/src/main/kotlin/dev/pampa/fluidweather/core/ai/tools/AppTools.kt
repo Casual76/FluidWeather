@@ -189,9 +189,25 @@ class SavePlaceTool internal constructor(
     }
   }
 
+  private fun targetKey(target: SaveTarget): String = when (target) {
+    is SaveTarget.Resolved -> "save:${target.place.id}:${target.alreadySaved}"
+    SaveTarget.MissingName -> "save:missing"
+    SaveTarget.NotFound -> "save:not_found"
+  }
+
+  override suspend fun confirmationTargetKey(args: JsonObject, ctx: ToolContext): String =
+    targetKey(resolveTarget(args, ctx))
+
   override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
     if (!ctx.actionsEnabled) return actionOutput(ActionOutcome.UNAVAILABLE, "", execution)
-    return when (val target = resolveTarget(args, ctx)) {
+    val target = resolveTarget(args, ctx)
+    if (ctx.expectedTargetKey != null && targetKey(target) != ctx.expectedTargetKey) {
+      return ToolOutput.error(
+        if (ctx.isItalian) "L'elemento da confermare e' cambiato: ripeti la richiesta"
+        else "The target to confirm has changed: please repeat the request",
+      )
+    }
+    return when (target) {
       SaveTarget.MissingName -> ToolOutput.error(ToolFailure.MISSING_NAME.text(ctx))
       SaveTarget.NotFound -> ToolOutput.error(ToolFailure.SEARCH_EMPTY.text(ctx))
       is SaveTarget.Resolved -> {

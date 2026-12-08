@@ -39,9 +39,13 @@ import dev.antigravity.fluidengine.ui.fluid.fluidSweepOrigin
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidSweepController
 import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
 import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
+import dev.antigravity.fluidengine.foundation.SyncState
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
+import dev.antigravity.fluidengine.ui.theme.FluidSyncAction
+import dev.antigravity.fluidengine.ui.theme.FluidSyncNotice
+import dev.antigravity.fluidengine.ui.theme.noticeMessage
 import dev.pampa.fluidweather.core.data.LearningRepository
 import dev.pampa.fluidweather.core.data.ObservationRepository
 import dev.pampa.fluidweather.core.data.PressureRepository
@@ -74,6 +78,8 @@ class DataPrivacyDependencies(
   val wipeAll: suspend () -> Unit,
   /** Backup cifrato E2E su Account Pampa (`sync.backup`); null solo nei test senza backup. */
   val backup: BackupUiController? = null,
+  /** Sincronizzazione live multi-dispositivo (`engine-sync`); null solo nei test senza sync. */
+  val sync: SyncUiController? = null,
 )
 
 /**
@@ -146,6 +152,7 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
     }
   }
   var backupBusyAccountKey by remember { mutableStateOf<String?>(null) }
+  var syncBusyAccountKey by remember { mutableStateOf<String?>(null) }
   // Ogni feedback e' legato all'accountKey che lo ha prodotto: sparisce istantaneamente nella stessa
   // ricomposizione di un cambio account (senza aspettare LaunchedEffect).
   var backupFeedback by remember { mutableStateOf<Pair<String?, String>?>(null) }
@@ -153,10 +160,25 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
   var confirmWipe by remember { mutableStateOf(false) }
   val sweep = rememberFluidSweepController()
   val backupBusy = backupBusyAccountKey != null && backupBusyAccountKey == currentAccountKey
+  val syncBusy = syncBusyAccountKey != null && syncBusyAccountKey == currentAccountKey
+  val syncStateFlow = deps.sync?.state
+  val rawSyncState by (syncStateFlow?.collectAsState() ?: remember { mutableStateOf(SyncUiState()) })
+  val effectiveSyncState = remember(rawSyncState, accountState, currentAccountKey) {
+    when (accountState) {
+      AccountState.NoStore -> SyncUiState(mode = SyncUiMode.NoStore)
+      is AccountState.StoreTooOld -> SyncUiState(mode = SyncUiMode.StoreTooOld)
+      AccountState.SignedOut -> SyncUiState(mode = SyncUiMode.SignedOut)
+      is AccountState.SignedIn -> {
+        if (rawSyncState.accountId == currentAccountKey) rawSyncState
+        else SyncUiState(mode = SyncUiMode.Active, accountId = currentAccountKey)
+      }
+    }
+  }
   val visibleBackupFeedback = backupFeedback?.takeIf { it.first == currentAccountKey }?.second
 
   LaunchedEffect(accountState) {
     backupBusyAccountKey = null
+    syncBusyAccountKey = null
     backupFeedback = null
     pendingRestore = null
   }
@@ -190,6 +212,100 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
       }
       item {
         FluidSectionFootnote(text = stringResource(R.string.data_ai_note))
+      }
+      if (deps.sync != null) {
+        val syncController = deps.sync
+        val renderedAccountKey = currentAccountKey
+        val isSyncingNow = syncBusy || effectiveSyncState.status.state == SyncState.SYNCING
+        val triggerSync: () -> Unit = {
+          val liveKey = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
+          // Lega il tap all'account effettivamente renderizzato: un tap su A non puo' mai avviare un sync su B.
+          if (renderedAccountKey != null && liveKey == renderedAccountKey && !isSyncingNow) {
+            syncBusyAccountKey = renderedAccountKey
+            scope.launch {
+              try {
+                syncController.syncNow(expectedAccountId = renderedAccountKey)
+              } catch (cancelled: CancellationException) {
+                throw cancelled
+              } catch (_: Exception) {
+                // Lo stato resta riflesso in `syncController.state`.
+              } finally {
+                if (syncBusyAccountKey == renderedAccountKey) {
+                  syncBusyAccountKey = null
+                }
+              }
+            }
+          }
+        }
+        item { FluidSectionHeader(title = stringResource(R.string.data_sync_section)) }
+        item {
+          val syncMode = effectiveSyncState.mode
+          val syncSubtitle = when (syncMode) {
+            SyncUiMode.NoStore -> stringResource(R.string.data_sync_no_store)
+            SyncUiMode.StoreTooOld -> stringResource(R.string.data_sync_store_too_old)
+            SyncUiMode.SignedOut -> stringResource(R.string.data_sync_signed_out)
+            SyncUiMode.NoE2e -> stringResource(R.string.data_sync_no_e2e)
+            SyncUiMode.Locked -> stringResource(R.string.data_sync_locked)
+            SyncUiMode.PendingStoreGrant -> stringResource(R.string.data_sync_pending_store)
+            SyncUiMode.Active -> when {
+              effectiveSyncState.pendingChanges > 0 ->
+                stringResource(R.string.data_sync_active_pending, effectiveSyncState.pendingChanges)
+              effectiveSyncState.lastSyncedMillis != null ->
+                stringResource(R.string.data_sync_active_synced, formatBackupDate(effectiveSyncState.lastSyncedMillis))
+              else -> stringResource(R.string.data_sync_active_never)
+            }
+          }
+          val syncStoreAction = when (syncMode) {
+            SyncUiMode.NoStore -> PampaAccountAction.DOWNLOAD_STORE
+            SyncUiMode.StoreTooOld -> PampaAccountAction.UPDATE_STORE
+            SyncUiMode.SignedOut -> PampaAccountAction.SIGN_IN
+            else -> PampaAccountAction.OPEN_ACCOUNT
+          }
+          FluidListGroup {
+            FluidListRow(
+              title = stringResource(R.string.data_sync_title),
+              subtitle = syncSubtitle,
+              badge = if (syncMode == SyncUiMode.Active) {
+                {
+                  FluidSyncAction(
+                    status = effectiveSyncState.status,
+                    onRetry = triggerSync,
+                  )
+                }
+              } else {
+                null
+              },
+              onClick = if (syncMode == SyncUiMode.Active || syncMode == SyncUiMode.PendingStoreGrant) {
+                null
+              } else {
+                { openPampaAccountAction(context, syncStoreAction) }
+              },
+            )
+            if (syncMode == SyncUiMode.Active) {
+              FluidListDivider()
+              FluidListRow(
+                title = stringResource(R.string.data_sync_now),
+                subtitle = stringResource(R.string.data_sync_now_desc),
+                badge = {
+                  FluidButton(
+                    text = if (isSyncingNow) "…" else stringResource(R.string.data_sync_now),
+                    style = FluidButtonStyle.Tinted,
+                    enabled = !isSyncingNow,
+                    onClick = triggerSync,
+                  )
+                },
+              )
+            }
+          }
+        }
+        if (effectiveSyncState.mode == SyncUiMode.Active && effectiveSyncState.status.noticeMessage() != null) {
+          item {
+            FluidSyncNotice(
+              status = effectiveSyncState.status,
+              onRetry = triggerSync,
+            )
+          }
+        }
       }
       item { FluidSectionHeader(title = stringResource(R.string.data_backup_section)) }
       item {

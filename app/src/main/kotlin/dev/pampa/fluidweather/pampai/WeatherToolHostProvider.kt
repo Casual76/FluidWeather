@@ -22,6 +22,7 @@ import dev.pampa.fluidweather.core.ai.tools.ActionSink
 import dev.pampa.fluidweather.core.ai.tools.AssistantAction
 import dev.pampa.fluidweather.core.ai.tools.OpenTarget
 import dev.pampa.fluidweather.core.ai.tools.ToolContext
+import dev.pampa.fluidweather.core.ai.tools.WeatherTool
 import dev.pampa.fluidweather.core.ui.AppDeepLink
 import dev.pampa.fluidweather.core.ui.AppDestination
 import dev.pampa.fluidweather.core.ui.AppScreen
@@ -32,7 +33,10 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * I gruppi di Fluid Weather nel vocabolario dell'engine: stessi id, stessi suggerimenti. Sono i
@@ -71,21 +75,224 @@ internal enum class BridgeGroup(
  *   `ToolOperationRef` e `ToolFreshness`), convertendo in `ToolOutput.error` solo i vecchi testi
  *   `errore:...` privi di esito tipizzato.
  */
+/**
+ * Token immutabile che lega una chiamata PampAI dalla creazione di `context()` fino a `describe()`,
+ * `run()`, consegna del risultato e confine di mutazione di `BridgeActionSink`: se uno switch
+ * account `A -> B`, un wipe o un apply sync si completa fra `context()` e `run()`, il token non
+ * combacia piu' e `ctx.selected` (di A) non puo' mai uscire ne' essere mutato sotto B.
+ */
+internal data class StorageGuardToken(
+  val accountId: String?,
+  val wipeGen: Long,
+  val syncStateVersion: Long,
+  val combinedProvisionalSeq: Long,
+)
+
+/**
+ * Registro lato host delle conferme descritte (`describe()` -> `run(confirmed = true)`):
+ * lega ogni conferma utente a `(toolName, canonicalArgs, StorageGuardToken, ConfirmationText)`.
+ * Se dopo `describe()` avviene uno switch account `A -> B`, un wipe, un apply sync o cambia il
+ * target risolto (es. un'altra localita'/osservazione con lo stesso nome), `run()` fallisce chiuso!
+ */
+internal class ConfirmationBindingRegistry(
+  private val clock: () -> Long = System::currentTimeMillis,
+  private val ttlMillis: Long = DEFAULT_TTL_MILLIS,
+  private val maxEntries: Int = MAX_ENTRIES,
+  private val maxTaintedKeys: Int = MAX_TAINTED_KEYS,
+) {
+  internal data class SessionIdentity(
+    val accountId: String?,
+    val wipeGen: Long,
+  )
+
+  internal data class PendingConfirmation(
+    val toolName: String,
+    val canonicalArgs: String,
+    val token: StorageGuardToken,
+    val describedText: ConfirmationText?,
+    val targetKey: String?,
+    val expiresAtMillis: Long,
+  )
+
+  private val lock = Any()
+  private val pending = ArrayDeque<PendingConfirmation>()
+  /**
+   * Dialoghi `describe()` non consumati (scaduti o ancora aperti lato PampAI): poiche' Engine R35
+   * non ecoa un `describeId` fra `METHOD_DESCRIBE` e `METHOD_RUN`, un dialogo lasciato aperto sotto
+   * un `(accountId, wipeGen)` precedente resta distinguibile solo marcando la chiave `(tool, args)`
+   * finche' vive il processo. Se supera [maxTaintedKeys], fallisce chiuso per tutte le sessioni diverse.
+   */
+  private val unconsumedSessionsByKey = LinkedHashMap<Pair<String, String>, MutableSet<SessionIdentity>>()
+  private var crossSessionOverflowTainted = false
+
+  private fun sessionOf(token: StorageGuardToken): SessionIdentity =
+    SessionIdentity(token.accountId, token.wipeGen)
+
+  private fun hasForeignUnconsumedLocked(key: Pair<String, String>, currentSession: SessionIdentity): Boolean {
+    if (crossSessionOverflowTainted) return true
+    if (pending.any { (it.toolName to it.canonicalArgs) == key && sessionOf(it.token) != currentSession }) {
+      return true
+    }
+    val archived = unconsumedSessionsByKey[key]
+    if (archived != null && archived.any { it != currentSession }) {
+      return true
+    }
+    return false
+  }
+
+  private fun archiveUnconsumedLocked(entry: PendingConfirmation) {
+    val key = entry.toolName to entry.canonicalArgs
+    val existing = unconsumedSessionsByKey[key]
+    if (existing != null) {
+      existing += sessionOf(entry.token)
+      return
+    }
+    if (unconsumedSessionsByKey.size >= maxTaintedKeys) {
+      crossSessionOverflowTainted = true
+      return
+    }
+    unconsumedSessionsByKey[key] = linkedSetOf(sessionOf(entry.token))
+  }
+
+  /**
+   * Registra un `describe()` legato a [token], [describedText] e [targetKey].
+   * Restituisce `false` (fail-closed) se per lo stesso `(toolName, args)` esiste gia' un dialogo
+   * non consumato appartenente a un diverso `(accountId, wipeGen)`, impedendo che l'approvazione
+   * tardiva del dialogo dell'account A possa mai consumare il binding dell'account B.
+   */
+  fun record(
+    toolName: String,
+    args: JsonObject,
+    token: StorageGuardToken,
+    describedText: ConfirmationText?,
+    targetKey: String? = null,
+  ): Boolean = synchronized(lock) {
+    val now = clock()
+    pruneLocked(now)
+    val canonical = canonicalJson(args)
+    val key = toolName to canonical
+    val session = sessionOf(token)
+    if (hasForeignUnconsumedLocked(key, session)) {
+      return@synchronized false
+    }
+    pending.removeAll { it.toolName == toolName && it.canonicalArgs == canonical && sessionOf(it.token) == session }
+    while (pending.size >= maxEntries) {
+      archiveUnconsumedLocked(pending.removeFirst())
+    }
+    pending.addLast(
+      PendingConfirmation(
+        toolName = toolName,
+        canonicalArgs = canonical,
+        token = token,
+        describedText = describedText,
+        targetKey = targetKey,
+        expiresAtMillis = now + ttlMillis,
+      ),
+    )
+    true
+  }
+
+  fun consumeMatching(
+    toolName: String,
+    args: JsonObject,
+    token: StorageGuardToken,
+  ): PendingConfirmation? = synchronized(lock) {
+    val now = clock()
+    pruneLocked(now)
+    val canonical = canonicalJson(args)
+    val key = toolName to canonical
+    val session = sessionOf(token)
+    if (hasForeignUnconsumedLocked(key, session)) {
+      return@synchronized null
+    }
+    val idx = pending.indexOfLast {
+      it.toolName == toolName && it.canonicalArgs == canonical && it.token == token
+    }
+    if (idx < 0) null else pending.removeAt(idx)
+  }
+
+  private fun pruneLocked(now: Long) {
+    val iterator = pending.iterator()
+    while (iterator.hasNext()) {
+      val entry = iterator.next()
+      if (entry.expiresAtMillis <= now) {
+        archiveUnconsumedLocked(entry)
+        iterator.remove()
+      }
+    }
+  }
+
+  companion object {
+    const val DEFAULT_TTL_MILLIS = 5 * 60_000L
+    const val MAX_ENTRIES = 32
+    const val MAX_TAINTED_KEYS = 128
+
+    internal fun canonicalJson(element: JsonElement): String = when (element) {
+      is JsonObject -> element.entries.sortedBy { it.key }
+        .joinToString(prefix = "{", postfix = "}", separator = ",") { (k, v) ->
+          "${JsonPrimitive(k)}:${canonicalJson(v)}"
+        }
+      is JsonArray -> element.joinToString(prefix = "[", postfix = "]", separator = ",") { canonicalJson(it) }
+      is JsonPrimitive -> element.toString()
+    }
+  }
+}
+
 internal class BridgedTool(
   private val inner: EngineTool<ToolContext>,
-  private val guardProvisional: suspend (block: suspend () -> ToolOutput) -> ToolOutput = { it() },
-  private val guardDescribe: suspend (block: suspend () -> ConfirmationText?) -> ConfirmationText? = { it() },
+  private val guardProvisional: suspend (ctx: ToolContext, block: suspend () -> ToolOutput) -> ToolOutput = { _, block -> block() },
+  private val guardDescribe: suspend (ctx: ToolContext, block: suspend () -> ConfirmationText?) -> ConfirmationText? = { _, block -> block() },
+  private val confirmationRegistry: ConfirmationBindingRegistry? = null,
 ) : DelegatingAiTool<ToolContext>(inner) {
   override val group: AiToolGroup = BridgeGroup.of(inner.group)
 
+  private suspend fun resolveTargetKey(args: JsonObject, ctx: ToolContext): String? =
+    (inner as? WeatherTool)?.confirmationTargetKey(args, ctx)
+
   override suspend fun describe(args: JsonObject, ctx: ToolContext): ConfirmationText? =
-    guardDescribe { inner.describe(args, ctx) }
+    guardDescribe(ctx) {
+      val text = inner.describe(args, ctx)
+      if (inner.needsConfirmation && confirmationRegistry != null) {
+        val token = ctx.sessionStamp as? StorageGuardToken
+          ?: throw IllegalStateException("Archivio meteo in ripristino")
+        val targetKey = resolveTargetKey(args, ctx)
+        val recorded = confirmationRegistry.record(inner.name, args, token, text, targetKey)
+        if (!recorded) {
+          throw IllegalStateException("Conferma dell'account precedente ancora pendente: completa l'operazione in FluidWeather")
+        }
+      }
+      text
+    }
 
   override suspend fun run(args: JsonObject, ctx: ToolContext): ToolOutput =
-    guardProvisional { adaptOutput(inner.run(args, ctx)) }
+    guardProvisional(ctx) { runWithConfirmationBinding(args, ctx) { runCtx -> inner.run(args, runCtx) } }
 
   override suspend fun run(args: JsonObject, ctx: ToolContext, execution: ToolExecution): ToolOutput =
-    guardProvisional { adaptOutput(inner.run(args, ctx, execution)) }
+    guardProvisional(ctx) { runWithConfirmationBinding(args, ctx) { runCtx -> inner.run(args, runCtx, execution) } }
+
+  private suspend fun runWithConfirmationBinding(
+    args: JsonObject,
+    ctx: ToolContext,
+    execute: suspend (ToolContext) -> ToolOutput,
+  ): ToolOutput {
+    val reg = confirmationRegistry
+    var runCtx = ctx
+    if (inner.needsConfirmation && reg != null) {
+      val token = ctx.sessionStamp as? StorageGuardToken
+        ?: return ToolOutput.error("Archivio meteo in ripristino")
+      val binding = reg.consumeMatching(inner.name, args, token)
+        ?: return ToolOutput.error("Conferma scaduta o non piu' valida per questo account: ripeti la richiesta")
+      val currentDescribed = inner.describe(args, ctx)
+      val currentTargetKey = resolveTargetKey(args, ctx)
+      if (currentDescribed != binding.describedText || currentTargetKey != binding.targetKey) {
+        return ToolOutput.error("L'elemento da confermare e' cambiato: ripeti la richiesta")
+      }
+      if (binding.targetKey != null) {
+        runCtx = ctx.withExpectedTargetKey(binding.targetKey)
+      }
+    }
+    return adaptOutput(execute(runCtx))
+  }
 
   private fun adaptOutput(output: ToolOutput): ToolOutput =
     if (output.result == null && output.text.startsWith("errore")) {
@@ -102,36 +309,49 @@ internal class BridgedTool(
 class WeatherToolHostProvider : AiToolHostProvider<ToolContext>() {
 
   private val app: FluidWeatherApp get() = context!!.applicationContext as FluidWeatherApp
+  private val confirmationRegistry = ConfirmationBindingRegistry()
 
   private val bridged: ToolRegistry<ToolContext> by lazy {
     val tools = app.graph.aiAssistant.registry.tools.map { tool ->
       BridgedTool(
         inner = tool,
-        guardProvisional = { block -> runGuardedAgainstProvisionalRestore(block) },
-        guardDescribe = { block -> runGuardedDescribeAgainstProvisionalRestore(block) },
+        guardProvisional = { ctx, block -> runGuardedAgainstProvisionalRestore(ctx, block) },
+        guardDescribe = { ctx, block -> runGuardedDescribeAgainstProvisionalRestore(ctx, block) },
+        confirmationRegistry = confirmationRegistry,
       )
     }
     ToolRegistry(tools, BridgeGroup.entries.toList(), actionGroup = null)
   }
 
-  private suspend fun runGuardedAgainstProvisionalRestore(block: suspend () -> ToolOutput): ToolOutput {
-    val backup = app.graph.backupService
+  private fun isContextTokenValid(ctx: ToolContext): Boolean {
+    val token = ctx.sessionStamp as? StorageGuardToken ?: return false
+    return app.graph.isStorageGuardTokenValid(token)
+  }
+
+  private suspend fun runGuardedAgainstProvisionalRestore(
+    ctx: ToolContext,
+    block: suspend () -> ToolOutput,
+  ): ToolOutput {
+    val g = app.graph
     return runGuardedToolCall(
-      ensureRecovered = { backup.recoverOnStartup() },
-      isRecoveryReady = { backup.startupRecoveryReady.value },
-      provisionalSequence = { backup.provisionalSequence() },
+      ensureRecovered = { g.recoverStorageOnStartup() },
+      isRecoveryReady = { g.isAllStorageReady() },
+      provisionalSequence = { g.combinedProvisionalSequence() },
+      verifySessionToken = { isContextTokenValid(ctx) },
       block = block,
     )
   }
 
   private suspend fun runGuardedDescribeAgainstProvisionalRestore(
+    ctx: ToolContext,
     block: suspend () -> ConfirmationText?,
   ): ConfirmationText? {
-    val backup = app.graph.backupService
+    val g = app.graph
     return runGuardedDescribeCall(
-      ensureRecovered = { backup.recoverOnStartup() },
-      isRecoveryReady = { backup.startupRecoveryReady.value },
-      provisionalSequence = { backup.provisionalSequence() },
+      ensureRecovered = { g.recoverStorageOnStartup() },
+      isRecoveryReady = { g.isAllStorageReady() },
+      provisionalSequence = { g.combinedProvisionalSequence() },
+      verifySessionToken = { isContextTokenValid(ctx) },
       block = block,
     )
   }
@@ -139,11 +359,10 @@ class WeatherToolHostProvider : AiToolHostProvider<ToolContext>() {
   override fun registry(): ToolRegistry<ToolContext> = bridged
 
   override suspend fun context(call: RemoteCall): ToolContext {
-    val backup = app.graph.backupService
-    check(backup.recoverOnStartup()) { "Archivio meteo in ripristino" }
-    val seqBefore = backup.provisionalSequence()
-    check((seqBefore and 1L) == 0L && backup.startupRecoveryReady.value) { "Archivio meteo in ripristino" }
-    val assistant = app.graph.aiAssistant
+    val g = app.graph
+    check(g.recoverStorageOnStartup()) { "Archivio meteo in ripristino" }
+    val token = checkNotNull(g.captureStorageGuardToken()) { "Archivio meteo in ripristino" }
+    val assistant = g.aiAssistant
     val sources = assistant.dataSources
     val locale = when {
       call.language.startsWith("en", ignoreCase = true) -> Locale.ENGLISH
@@ -159,8 +378,7 @@ class WeatherToolHostProvider : AiToolHostProvider<ToolContext>() {
     } catch (_: Exception) {
       null
     }
-    val seqAfter = backup.provisionalSequence()
-    check(seqAfter == seqBefore && backup.startupRecoveryReady.value) {
+    check(g.isStorageGuardTokenValid(token)) {
       "Archivio meteo in ripristino"
     }
     return ToolContext(
@@ -172,8 +390,9 @@ class WeatherToolHostProvider : AiToolHostProvider<ToolContext>() {
       nowMillis = System.currentTimeMillis(),
       selected = selected,
       actionsEnabled = true,
-      actions = BridgeActionSink(app, context!!),
+      actions = BridgeActionSink(app, context!!, token),
       clock = System::currentTimeMillis,
+      sessionStamp = token,
     )
   }
 
@@ -192,13 +411,11 @@ class WeatherToolHostProvider : AiToolHostProvider<ToolContext>() {
   /** Le localita' salvate: sono i nomi che l'utente dice a voce. */
   override fun vocabulary(): List<String> = runCatching {
     runBlocking {
-      val backup = app.graph.backupService
-      if (!backup.recoverOnStartup()) return@runBlocking emptyList()
-      val seqBefore = backup.provisionalSequence()
-      if ((seqBefore and 1L) != 0L || !backup.startupRecoveryReady.value) return@runBlocking emptyList()
-      val names = app.graph.aiAssistant.dataSources.savedLocations.places.first().map { it.name }
-      val seqAfter = backup.provisionalSequence()
-      if (seqAfter != seqBefore || !backup.startupRecoveryReady.value) {
+      val g = app.graph
+      if (!g.recoverStorageOnStartup()) return@runBlocking emptyList()
+      val token = g.captureStorageGuardToken() ?: return@runBlocking emptyList()
+      val names = g.aiAssistant.dataSources.savedLocations.places.first().map { it.name }
+      if (!g.isStorageGuardTokenValid(token)) {
         return@runBlocking emptyList()
       }
       names
@@ -206,7 +423,9 @@ class WeatherToolHostProvider : AiToolHostProvider<ToolContext>() {
   }.getOrDefault(emptyList())
 
   override fun ready(): ReadyState = ReadyState(
-    runCatching { runBlocking { app.graph.backupService.recoverOnStartup() } }.getOrDefault(false),
+    runCatching {
+      runBlocking { app.graph.recoverStorageOnStartup() && app.graph.isAllStorageReady() }
+    }.getOrDefault(false),
   )
 
   override fun partsAuthority(): String? = null
@@ -216,18 +435,19 @@ internal suspend fun runGuardedToolCall(
   ensureRecovered: suspend () -> Boolean,
   isRecoveryReady: () -> Boolean,
   provisionalSequence: () -> Long,
+  verifySessionToken: () -> Boolean = { true },
   block: suspend () -> ToolOutput,
 ): ToolOutput {
-  if (!ensureRecovered()) {
+  if (!ensureRecovered() || !verifySessionToken()) {
     return ToolOutput.error("Archivio meteo in ripristino")
   }
   val seqBefore = provisionalSequence()
-  if ((seqBefore and 1L) != 0L || !isRecoveryReady()) {
+  if ((seqBefore and 1L) != 0L || !isRecoveryReady() || !verifySessionToken()) {
     return ToolOutput.error("Archivio meteo in ripristino")
   }
   val output = block()
   val seqAfter = provisionalSequence()
-  if (seqAfter != seqBefore || !isRecoveryReady()) {
+  if (seqAfter != seqBefore || !isRecoveryReady() || !verifySessionToken()) {
     return ToolOutput.error("Archivio meteo in ripristino")
   }
   return output
@@ -237,14 +457,15 @@ internal suspend fun runGuardedDescribeCall(
   ensureRecovered: suspend () -> Boolean,
   isRecoveryReady: () -> Boolean,
   provisionalSequence: () -> Long,
+  verifySessionToken: () -> Boolean = { true },
   block: suspend () -> ConfirmationText?,
 ): ConfirmationText? {
-  check(ensureRecovered()) { "Archivio meteo in ripristino" }
+  check(ensureRecovered() && verifySessionToken()) { "Archivio meteo in ripristino" }
   val seqBefore = provisionalSequence()
-  check((seqBefore and 1L) == 0L && isRecoveryReady()) { "Archivio meteo in ripristino" }
+  check((seqBefore and 1L) == 0L && isRecoveryReady() && verifySessionToken()) { "Archivio meteo in ripristino" }
   val text = block()
   val seqAfter = provisionalSequence()
-  check(seqAfter == seqBefore && isRecoveryReady()) { "Archivio meteo in ripristino" }
+  check(seqAfter == seqBefore && isRecoveryReady() && verifySessionToken()) { "Archivio meteo in ripristino" }
   return text
 }
 
@@ -265,17 +486,61 @@ private fun OpenTarget.destination(): AppDestination = when (this) {
   OpenTarget.DETAILS -> AppDestination.Widget(HomeWidget.DETAILS)
 }
 
-/** Le azioni chieste da fuori: gia' confermate lato PampAI. "Apri" porta anche l'app davanti. */
-private class BridgeActionSink(private val app: FluidWeatherApp, private val context: Context) : ActionSink {
-  override suspend fun perform(action: AssistantAction): ActionOutcome {
-    val outcome = app.graph.aiAssistant.actionExecutor.performPreConfirmed(action)
-    if (action is AssistantAction.Open) {
-      val intent = Intent(Intent.ACTION_VIEW)
-        .setComponent(ComponentName(context, MainActivity::class.java))
-        .setData(AppDeepLink.uri(action.target.destination()))
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-      runCatching { context.startActivity(intent) }
-    }
-    return outcome
+/**
+ * Le azioni chieste da fuori: gia' confermate lato PampAI. Valida [token] al confine di mutazione
+ * DENTRO l'unico acquisto di `DataWipeGuard` del repository/executor (mai doppio lock su `wipeGuard`!).
+ */
+private class BridgeActionSink(
+  private val app: FluidWeatherApp,
+  private val context: Context,
+  private val token: StorageGuardToken,
+) : ActionSink {
+  override suspend fun perform(action: AssistantAction): ActionOutcome = runGuardedAction(
+    isTokenValid = { app.graph.isStorageGuardTokenValid(token) },
+    performUnderGuard = {
+      app.graph.aiAssistant.actionExecutor.performPreConfirmed(
+        action = action,
+        expectedWipeGeneration = token.wipeGen,
+        validateInsideGuard = { app.graph.isStorageGuardTokenValid(token) },
+      )
+    },
+    onOpen = if (action is AssistantAction.Open) {
+      {
+        val intent = Intent(Intent.ACTION_VIEW)
+          .setComponent(ComponentName(context, MainActivity::class.java))
+          .setData(AppDeepLink.uri(action.target.destination()))
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        runCatching { context.startActivity(intent) }
+      }
+    } else {
+      null
+    },
+    onInvalidatedAfterPerform = when (action) {
+      AssistantAction.StartBurst -> {
+        { runCatching { app.graph.manualBurstController.cancel() } }
+      }
+      AssistantAction.StartCalibration -> {
+        { runCatching { app.graph.calibrationController.cancel() } }
+      }
+      else -> null
+    },
+  )
+}
+
+internal suspend fun runGuardedAction(
+  isTokenValid: () -> Boolean,
+  performUnderGuard: suspend () -> ActionOutcome,
+  onOpen: (() -> Unit)? = null,
+  onInvalidatedAfterPerform: (() -> Unit)? = null,
+): ActionOutcome {
+  if (!isTokenValid()) return ActionOutcome.UNAVAILABLE
+  val outcome = performUnderGuard()
+  if (outcome == ActionOutcome.DONE && !isTokenValid()) {
+    onInvalidatedAfterPerform?.invoke()
+    return ActionOutcome.UNAVAILABLE
   }
+  if (outcome == ActionOutcome.DONE && onOpen != null) {
+    onOpen()
+  }
+  return outcome
 }

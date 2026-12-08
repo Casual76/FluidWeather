@@ -13,6 +13,7 @@ import dev.pampa.fluidweather.core.model.AppearanceSettings
 import dev.pampa.fluidweather.core.model.GlassLevel
 import dev.pampa.fluidweather.core.model.WidgetStyle
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -25,11 +26,16 @@ private val Context.appearanceStore: DataStore<Preferences> by preferencesDataSt
 )
 
 /** La persistenza delle scelte d'aspetto; il modello e la politica vivono in core-model. */
-class AppearanceSettingsStore(private val context: Context) {
+class AppearanceSettingsStore(
+  private val context: Context,
+  provisionalGate: StateFlow<Boolean>? = null,
+) {
 
-  val settings: Flow<AppearanceSettings> = context.appearanceStore.data.map(::decodeSettings)
+  private val rawSettings: Flow<AppearanceSettings> = context.appearanceStore.data.map(::decodeSettings)
 
-  suspend fun current(): AppearanceSettings = settings.first()
+  val settings: Flow<AppearanceSettings> = rawSettings.gatedByProvisional(provisionalGate)
+
+  suspend fun current(): AppearanceSettings = rawSettings.first()
 
   suspend fun setAutoGlass(enabled: Boolean) {
     context.appearanceStore.edit { it[Keys.AutoGlass] = enabled }
@@ -78,6 +84,51 @@ class AppearanceSettingsStore(private val context: Context) {
     }
   }
 
+  /** Merge CAS atomico per-campo in una sola transazione `DataStore.edit` per la sincronizzazione. */
+  suspend fun mergeSynced(
+    captured: AppearanceSettings,
+    remote: AppearanceSettings,
+    baseline: AppearanceSettings?,
+    replaceForeignLocal: Boolean = false,
+    beforeCommit: (AppearanceSettings, AppearanceSettings) -> Unit = { _, _ -> },
+  ): SyncMergeOutcome<AppearanceSettings> {
+    var outcome: SyncMergeOutcome<AppearanceSettings>? = null
+    context.appearanceStore.edit { prefs ->
+      val live = decodeSettings(prefs)
+      var hadConcurrent = false
+      fun <T> pick(liveVal: T, capVal: T, remVal: T, baseVal: T?): T {
+        if (liveVal != capVal) {
+          hadConcurrent = true
+          return liveVal
+        }
+        return if (replaceForeignLocal || baseVal == null || remVal != baseVal) remVal else liveVal
+      }
+      val merged = AppearanceSettings(
+        autoGlass = pick(live.autoGlass, captured.autoGlass, remote.autoGlass, baseline?.autoGlass),
+        manualLevel = pick(live.manualLevel, captured.manualLevel, remote.manualLevel, baseline?.manualLevel),
+        reduceOnPowerSave = pick(live.reduceOnPowerSave, captured.reduceOnPowerSave, remote.reduceOnPowerSave, baseline?.reduceOnPowerSave),
+        glassMotionLight = pick(live.glassMotionLight, captured.glassMotionLight, remote.glassMotionLight, baseline?.glassMotionLight),
+        widgetStyle = pick(live.widgetStyle, captured.widgetStyle, remote.widgetStyle, baseline?.widgetStyle),
+      )
+      val changed = merged != live
+      if (changed) {
+        beforeCommit(live, merged)
+        prefs[Keys.AutoGlass] = merged.autoGlass
+        prefs[Keys.ManualLevel] = merged.manualLevel.name
+        prefs[Keys.ReduceOnPowerSave] = merged.reduceOnPowerSave
+        prefs[Keys.GlassMotionLight] = merged.glassMotionLight
+        prefs[Keys.WidgetStyle] = merged.widgetStyle.name
+      }
+      outcome = SyncMergeOutcome(
+        applied = changed,
+        hadConcurrentEdit = hadConcurrent,
+        preApply = live,
+        written = merged,
+      )
+    }
+    return outcome!!
+  }
+
   private fun decodeSettings(preferences: Preferences): AppearanceSettings = AppearanceSettings(
     autoGlass = preferences[Keys.AutoGlass] ?: true,
     manualLevel = preferences[Keys.ManualLevel]?.let { name ->
@@ -104,13 +155,18 @@ class AppearanceSettingsStore(private val context: Context) {
  * e' UNA preferenza, non un dataset — e un id sconosciuto (widget rimosso in un refactor)
  * si scarta in lettura senza migrazioni.
  */
-class HomeLayoutStore(private val context: Context) {
+class HomeLayoutStore(
+  private val context: Context,
+  provisionalGate: StateFlow<Boolean>? = null,
+) {
 
-  val order: Flow<List<String>> = context.appearanceStore.data.map { preferences ->
+  private val rawOrder: Flow<List<String>> = context.appearanceStore.data.map { preferences ->
     preferences[Keys.Order]?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
   }
 
-  suspend fun current(): List<String> = order.first()
+  val order: Flow<List<String>> = rawOrder.gatedByProvisional(provisionalGate)
+
+  suspend fun current(): List<String> = rawOrder.first()
 
   suspend fun setOrder(ids: List<String>) {
     context.appearanceStore.edit { it[Keys.Order] = ids.joinToString(",") }
@@ -124,6 +180,38 @@ class HomeLayoutStore(private val context: Context) {
         prefs[Keys.Order] = previous.joinToString(",")
       }
     }
+  }
+
+  /** Merge CAS atomico dell'ordine griglia in una sola transazione `DataStore.edit`. */
+  suspend fun mergeSynced(
+    captured: List<String>,
+    remote: List<String>,
+    baseline: List<String>?,
+    replaceForeignLocal: Boolean = false,
+    beforeCommit: (List<String>, List<String>) -> Unit = { _, _ -> },
+  ): SyncMergeOutcome<List<String>> {
+    var outcome: SyncMergeOutcome<List<String>>? = null
+    context.appearanceStore.edit { prefs ->
+      val live = prefs[Keys.Order]?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
+      val hadConcurrent = live != captured
+      val merged = when {
+        hadConcurrent -> live
+        replaceForeignLocal || baseline == null || remote != baseline -> remote
+        else -> live
+      }
+      val changed = merged != live
+      if (changed) {
+        beforeCommit(live, merged)
+        prefs[Keys.Order] = merged.joinToString(",")
+      }
+      outcome = SyncMergeOutcome(
+        applied = changed,
+        hadConcurrentEdit = hadConcurrent,
+        preApply = live,
+        written = merged,
+      )
+    }
+    return outcome!!
   }
 
   private object Keys {

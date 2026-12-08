@@ -465,6 +465,7 @@ private fun FluidWeatherRoutes(
         onOpenDiagnostics = { navController.navigate(Routes.Diagnostics) },
         onOpenData = { navController.navigate(Routes.Data) },
         onOpenAbout = { navController.navigate(Routes.About) },
+        sync = graph.syncService,
       )
     }
     composable(Routes.Routines) {
@@ -593,6 +594,7 @@ private fun FluidWeatherRoutes(
           learningRepository = graph.learningRepository,
           wipeAll = { graph.wipeAllData() },
           backup = graph.backupService,
+          sync = graph.syncService,
         )
       }
       DataPrivacyScreen(deps = deps, onBack = { navController.popBackStack() })

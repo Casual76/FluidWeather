@@ -375,4 +375,63 @@ class WeatherToolCardsTest {
       assertFalse(out.text.startsWith("errore"))
     }
   }
+
+  @Test
+  fun `DeleteObservationTool distinguishes two same-minute same-condition observations by exact id`() = runTest {
+    val obs1 = Observation(
+      id = 101L,
+      timestampMillis = noon + 10_000L, // 12:00:10
+      condition = ObservedCondition.RAIN,
+      latitude = 41.9,
+      longitude = 12.5,
+      placeName = "Roma",
+    )
+    val obs2 = Observation(
+      id = 102L,
+      timestampMillis = noon + 40_000L, // 12:00:40 — stessa minuta, stessa condizione!
+      condition = ObservedCondition.RAIN,
+      latitude = 41.9,
+      longitude = 12.5,
+      placeName = "Roma",
+    )
+    var currentRecent = listOf(obs1)
+    var deletedId: Long? = null
+    val ctx = ToolContext(
+      sourcesProvider = { error("unused") },
+      unitsProvider = { error("unused") },
+      resourcesProvider = { error("unused") },
+      locale = Locale.ITALIAN,
+      zone = ZoneId.of("Europe/Rome"),
+      nowMillis = noon + 50_000L,
+      selected = null,
+      actionsEnabled = true,
+      actions = object : ActionSink {
+        override suspend fun perform(action: AssistantAction): ActionOutcome {
+          if (action is AssistantAction.DeleteObservation) {
+            deletedId = action.observationId
+          }
+          return ActionOutcome.DONE
+        }
+      },
+    )
+    val tool = DeleteObservationTool { currentRecent }
+    val args = buildJsonObject { put("quale", "ultima") }
+
+    // 1. describe() vede obs1 e calcola targetKey con id=101.
+    val desc1 = tool.describe(args, ctx)
+    val key1 = tool.confirmationTargetKey(args, ctx)
+
+    // 2. Arriva obs2 nella STESSA minuta con la STESSA condizione: il testo umano e' identico,
+    //    ma confirmationTargetKey e' diverso (`obs:102:...` != `obs:101:...`)!
+    currentRecent = listOf(obs2, obs1)
+    val desc2 = tool.describe(args, ctx)
+    val key2 = tool.confirmationTargetKey(args, ctx)
+    assertEquals("Le due osservazioni nella stessa minuta producono testo di conferma identico", desc1, desc2)
+    assertNotEquals("confirmationTargetKey DEVE distinguere obs1 da obs2 per id/timestamp!", key1, key2)
+
+    // 3. execute() con expectedTargetKey=key1 DEVE rifiutare e NON cancellare obs2!
+    val out = tool.run(args, ctx.withExpectedTargetKey(key1), ToolExecution(operationId = "op-obs-drift"))
+    assertEquals(ToolOutcome.ERROR, out.result?.outcome)
+    assertEquals("obs2 non deve mai essere cancellata da una conferma per obs1", null, deletedId)
+  }
 }

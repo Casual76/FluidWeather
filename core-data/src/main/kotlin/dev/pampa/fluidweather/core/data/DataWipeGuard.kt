@@ -58,6 +58,10 @@ class WipeState internal constructor(
   /** Vero solo se TUTTI i domini di backup sono stati cancellati (wipe remoto completo riuscito). */
   fun allDomainsClearedIn(current: WipeState): Boolean =
     WipeDomain.entries.all { current.domains[it.ordinal] != domains[it.ordinal] }
+
+  /** Vero solo se ne' l'archivio ne' alcun dominio personale sono avanzati rispetto a [other]. */
+  fun sameAs(other: WipeState): Boolean =
+    archive == other.archive && domains.contentEquals(other.domains)
 }
 
 class DataWipeGuard {

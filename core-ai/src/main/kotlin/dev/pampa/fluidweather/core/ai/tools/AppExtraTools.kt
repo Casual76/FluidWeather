@@ -183,9 +183,27 @@ class RemovePlaceTool internal constructor(
     }
   }
 
+  private fun targetKey(target: RemoveTarget): String = when (target) {
+    is RemoveTarget.Resolved -> "place:${target.place.id}:${target.place.name}"
+    is RemoveTarget.Ambiguous -> "place:ambiguous:${target.matches.joinToString(",") { it.id.toString() }}"
+    RemoveTarget.Empty -> "place:empty"
+    RemoveTarget.MissingQuery -> "place:missing"
+    RemoveTarget.NotFound -> "place:not_found"
+  }
+
+  override suspend fun confirmationTargetKey(args: JsonObject, ctx: ToolContext): String =
+    targetKey(resolveTarget(args, ctx))
+
   override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
     if (!ctx.actionsEnabled) return actionOutput(ActionOutcome.UNAVAILABLE, "", execution)
-    return when (val target = resolveTarget(args, ctx)) {
+    val target = resolveTarget(args, ctx)
+    if (ctx.expectedTargetKey != null && targetKey(target) != ctx.expectedTargetKey) {
+      return ToolOutput.error(
+        if (ctx.isItalian) "L'elemento da confermare e' cambiato: ripeti la richiesta"
+        else "The target to confirm has changed: please repeat the request",
+      )
+    }
+    return when (target) {
       RemoveTarget.MissingQuery -> ToolOutput.error(if (ctx.isItalian) "dimmi quale località rimuovere" else "specify which saved place to remove")
       RemoveTarget.Empty -> ToolOutput.error(if (ctx.isItalian) "non ci sono località salvate" else "there are no saved places")
       RemoveTarget.NotFound -> ToolOutput.error(ToolFailure.NOT_SAVED.text(ctx))
@@ -281,9 +299,26 @@ class DeleteObservationTool internal constructor(
     }
   }
 
+  private fun targetKey(target: ObservationTarget): String = when (target) {
+    is ObservationTarget.Resolved -> "obs:${target.observation.id}:${target.observation.timestampMillis}:${target.observation.condition.name}"
+    is ObservationTarget.Ambiguous -> "obs:ambiguous:${target.matches.joinToString(",") { it.id.toString() }}"
+    ObservationTarget.Empty -> "obs:empty"
+    ObservationTarget.NotFound -> "obs:not_found"
+  }
+
+  override suspend fun confirmationTargetKey(args: JsonObject, ctx: ToolContext): String =
+    targetKey(resolveTarget(args, ctx))
+
   override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
     if (!ctx.actionsEnabled) return actionOutput(ActionOutcome.UNAVAILABLE, "", execution)
-    return when (val target = resolveTarget(args, ctx)) {
+    val target = resolveTarget(args, ctx)
+    if (ctx.expectedTargetKey != null && targetKey(target) != ctx.expectedTargetKey) {
+      return ToolOutput.error(
+        if (ctx.isItalian) "L'elemento da confermare e' cambiato: ripeti la richiesta"
+        else "The target to confirm has changed: please repeat the request",
+      )
+    }
+    return when (target) {
       ObservationTarget.Empty -> ToolOutput.error(if (ctx.isItalian) "non ci sono osservazioni registrate" else "there are no recorded observations")
       ObservationTarget.NotFound -> ToolOutput.error(ToolFailure.OBSERVATION_MISSING.text(ctx))
       is ObservationTarget.Ambiguous -> {

@@ -13,6 +13,7 @@ import java.time.DayOfWeek
 import java.time.LocalTime
 import java.util.Base64
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -21,12 +22,28 @@ private val Context.routinePreferences by preferencesDataStore(
   corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 
-/** Dedicated personal settings; archive-only deletion must not clear this store. */
-class RoutineWindowStore internal constructor(private val store: DataStore<Preferences>) {
-  constructor(context: Context) : this(context.applicationContext.routinePreferences)
+/** Esito del merge CAS atomico dei Momenti dentro una singola transazione `DataStore.edit`. */
+data class RoutinesSyncMergeResult(
+  val applied: Boolean,
+  val preApplySnapshot: List<RoutineWindow>,
+  val written: List<RoutineWindow>,
+  val needsFollowupSync: Boolean,
+  val concurrentlyDeletedIds: Set<String> = emptySet(),
+)
 
-  val windows: Flow<List<RoutineWindow>> = store.data.map { RoutineWindowCodec.decode(it[KEY]) ?: emptyList() }
-  suspend fun current(): List<RoutineWindow> = windows.first()
+/** Dedicated personal settings; archive-only deletion must not clear this store. */
+class RoutineWindowStore internal constructor(
+  private val store: DataStore<Preferences>,
+  provisionalGate: StateFlow<Boolean>? = null,
+) {
+  constructor(
+    context: Context,
+    provisionalGate: StateFlow<Boolean>? = null,
+  ) : this(context.applicationContext.routinePreferences, provisionalGate)
+
+  private val rawWindows: Flow<List<RoutineWindow>> = store.data.map { RoutineWindowCodec.decode(it[KEY]) ?: emptyList() }
+  val windows: Flow<List<RoutineWindow>> = rawWindows.gatedByProvisional(provisionalGate)
+  suspend fun current(): List<RoutineWindow> = rawWindows.first()
 
   suspend fun upsert(window: RoutineWindow) = update { old ->
     if (old.any { it.id == window.id }) old.map { if (it.id == window.id) window else it }
@@ -71,6 +88,44 @@ class RoutineWindowStore internal constructor(private val store: DataStore<Prefe
         preferences[KEY] = RoutineWindowCodec.encode(merged)
       }
     }
+  }
+
+  /**
+   * Merge CAS atomico a 3 vie per la sincronizzazione multi-dispositivo in una singola transazione
+   * `DataStore.edit`:
+   * - conserva aggiunte, modifiche (nome, giorni, orari), riordini e cancellazioni effettuati
+   *   dall'utente durante l'I/O di rete;
+   * - rispetta sia [maxRoutines] sia i limiti byte del codec dando sempre priorita' alle aggiunte
+   *   e modifiche concorrenti dell'utente.
+   */
+  suspend fun mergeSynced(
+    captured: List<RoutineWindow>,
+    synced: List<RoutineWindow>,
+    maxRoutines: Int,
+    replaceForeignLocal: Boolean = false,
+    beforeCommit: (List<RoutineWindow>, List<RoutineWindow>) -> Unit = { _, _ -> },
+  ): RoutinesSyncMergeResult {
+    var result: RoutinesSyncMergeResult? = null
+    store.edit { preferences ->
+      val current = RoutineWindowCodec.decode(preferences[KEY]) ?: emptyList()
+      val mergedOutcome = computeSyncedMerge(
+        current = current,
+        captured = captured,
+        synced = synced,
+        maxRoutines = maxRoutines,
+        replaceForeignLocal = replaceForeignLocal,
+      )
+      if (mergedOutcome.applied) {
+        beforeCommit(mergedOutcome.preApplySnapshot, mergedOutcome.written)
+        if (mergedOutcome.written.isEmpty()) {
+          preferences.remove(KEY)
+        } else {
+          preferences[KEY] = RoutineWindowCodec.encode(mergedOutcome.written)
+        }
+      }
+      result = mergedOutcome
+    }
+    return result!!
   }
 
   private suspend fun update(transform: (List<RoutineWindow>) -> List<RoutineWindow>) {
@@ -171,6 +226,117 @@ class RoutineWindowStore internal constructor(private val store: DataStore<Prefe
         }
       }
       return keptSnapshot + keptConcurrent
+    }
+
+    /** Calcola il merge CAS a 3 vie dei Momenti rispettando [maxRoutines] e limiti byte del codec. */
+    fun computeSyncedMerge(
+      current: List<RoutineWindow>,
+      captured: List<RoutineWindow>,
+      synced: List<RoutineWindow>,
+      maxRoutines: Int,
+      replaceForeignLocal: Boolean = false,
+    ): RoutinesSyncMergeResult {
+      val effectiveLimit = maxRoutines.coerceAtMost(RoutineWindowCodec.MAX_RULES)
+      val capturedById = captured.associateBy { it.id }
+      val currentById = current.associateBy { it.id }
+
+      val concurrentlyAdded = current.filter { it.id !in capturedById }
+      val concurrentlyAddedById = concurrentlyAdded.associateBy { it.id }
+      val concurrentlyDeletedIds = capturedById.keys - currentById.keys
+      val concurrentlyEditedById = if (replaceForeignLocal) {
+        emptyMap()
+      } else {
+        current.mapNotNull { cur ->
+          val cap = capturedById[cur.id] ?: return@mapNotNull null
+          if (cur != cap) cur.id to cur else null
+        }.toMap()
+      }
+
+      val survivingInCapturedOrder = captured.map { it.id }.filter { it in currentById }
+      val survivingInCurrentOrder = current.map { it.id }.filter { it in capturedById }
+      val concurrentlyReordered = !replaceForeignLocal && survivingInCapturedOrder != survivingInCurrentOrder
+
+      val needsFollowup = concurrentlyAdded.isNotEmpty() ||
+        (!replaceForeignLocal && concurrentlyDeletedIds.isNotEmpty()) ||
+        concurrentlyEditedById.isNotEmpty() ||
+        concurrentlyReordered
+
+      val syncedAdjusted = ArrayList<RoutineWindow>(synced.size)
+      val seenIds = HashSet<String>()
+      for (item in synced) {
+        if (!replaceForeignLocal && item.id in concurrentlyDeletedIds) continue
+        if (item.id in concurrentlyAddedById) continue
+        if (!seenIds.add(item.id)) continue
+        val editedLive = concurrentlyEditedById[item.id]
+        val cap = capturedById[item.id]
+        syncedAdjusted += if (editedLive != null && cap != null) {
+          // Merge CAS per-campo (con finestra `start..end` trattata come unita' atomica):
+          // una rinomina locale durante il pull preserva comunque il cambio orario del peer!
+          val localWindowChanged = editedLive.start != cap.start || editedLive.end != cap.end
+          RoutineWindow(
+            id = item.id,
+            name = if (editedLive.name != cap.name) editedLive.name else item.name,
+            daysOfWeek = if (editedLive.daysOfWeek != cap.daysOfWeek) editedLive.daysOfWeek else item.daysOfWeek,
+            start = if (localWindowChanged) editedLive.start else item.start,
+            end = if (localWindowChanged) editedLive.end else item.end,
+          )
+        } else {
+          item
+        }
+      }
+
+      val orderedBase = if (concurrentlyReordered) {
+        val currentRank = current.withIndex().associate { (idx, r) -> r.id to idx }
+        val inCurrent = syncedAdjusted.filter { it.id in currentRank }.sortedBy { currentRank.getValue(it.id) }
+        val onlyRemote = syncedAdjusted.filter { it.id !in currentRank }
+        inCurrent + onlyRemote
+      } else {
+        syncedAdjusted
+      }
+
+      val appended = buildList {
+        addAll(orderedBase)
+        for (added in concurrentlyAdded) {
+          if (seenIds.add(added.id)) add(added)
+        }
+      }
+
+      val capped = if (appended.size <= effectiveLimit && RoutineWindowCodec.fitsWithinLimits(appended)) {
+        appended
+      } else {
+        val priorityIds = concurrentlyAdded.mapTo(HashSet()) { it.id } + concurrentlyEditedById.keys
+        val keptIds = HashSet<String>()
+        var usedBytes = RoutineWindowCodec.HEADER_BYTES
+        var usedCount = 0
+        for (rule in appended) {
+          if (rule.id !in priorityIds) continue
+          val size = RoutineWindowCodec.ruleByteSize(rule) ?: continue
+          if (usedCount + 1 <= effectiveLimit && usedBytes + size <= RoutineWindowCodec.MAX_BYTES) {
+            keptIds += rule.id
+            usedBytes += size
+            usedCount++
+          }
+        }
+        for (rule in appended) {
+          if (rule.id in keptIds) continue
+          val size = RoutineWindowCodec.ruleByteSize(rule) ?: continue
+          if (usedCount + 1 <= effectiveLimit && usedBytes + size <= RoutineWindowCodec.MAX_BYTES) {
+            keptIds += rule.id
+            usedBytes += size
+            usedCount++
+          }
+        }
+        appended.filter { it.id in keptIds }
+      }
+
+      val changed = capped != current
+      return RoutinesSyncMergeResult(
+        applied = changed,
+        preApplySnapshot = current,
+        written = if (changed) capped else current,
+        needsFollowupSync = needsFollowup,
+        concurrentlyDeletedIds = if (replaceForeignLocal) emptySet() else concurrentlyDeletedIds,
+      )
     }
   }
 }

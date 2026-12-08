@@ -5,9 +5,13 @@ import dev.antigravity.fluidengine.account.backup.BackupPackage
 import dev.antigravity.fluidengine.account.backup.PampaBackupFormat
 import dev.antigravity.fluidengine.account.backup.PampaBackupSource
 import dev.pampa.fluidweather.Release
+import dev.pampa.fluidweather.core.ai.AriaPrefSyncMergeResult
+import dev.pampa.fluidweather.core.data.PlacesSyncMergeResult
 import dev.pampa.fluidweather.core.data.RoutineWindowStore
+import dev.pampa.fluidweather.core.data.RoutinesSyncMergeResult
 import dev.pampa.fluidweather.core.data.SamplingSettings
 import dev.pampa.fluidweather.core.data.SelectedPlaceStore
+import dev.pampa.fluidweather.core.data.SyncMergeOutcome
 import dev.pampa.fluidweather.core.data.WipeDomain
 import dev.pampa.fluidweather.core.model.AppearanceSettings
 import dev.pampa.fluidweather.core.model.DistanceUnit
@@ -272,6 +276,343 @@ interface FluidWeatherBackupGateway {
     if (readAriaIncludePageByDefault() == expected) {
       replaceAriaIncludePageByDefault(previous)
     }
+  }
+
+  /**
+   * Metodi di merge CAS atomico per la sincronizzazione multi-dispositivo (`engine-sync`): in
+   * produzione `AppGraph` li delega a una singola transazione Room `@Transaction` / `DataStore.edit`;
+   * i default in-memory servono ai fake dei test JVM.
+   */
+  suspend fun mergeSyncedPlacesReturningSelectionVersion(
+    capturedPlaces: List<Place>,
+    syncedPlaces: List<Place>,
+    maxPlaces: Int,
+    replaceForeignLocal: Boolean,
+    preCommitSelectionVersion: Long,
+    beforeCommit: (List<Place>, List<Place>) -> Unit = { _, _ -> },
+  ): Pair<PlacesSyncMergeResult, Long> {
+    val current = readPlaces().filterNot { it.isGps }
+    val capturedById = capturedPlaces.associateBy { it.id }
+    val currentById = current.associateBy { it.id }
+    fun Double.canonicalBits(): Long = java.lang.Double.doubleToLongBits(if (this == 0.0) 0.0 else this)
+    fun Place.sameContent(other: Place): Boolean =
+      id == other.id &&
+        name == other.name &&
+        region == other.region &&
+        latitude.canonicalBits() == other.latitude.canonicalBits() &&
+        longitude.canonicalBits() == other.longitude.canonicalBits() &&
+        WeatherZones.validId(zoneId) == WeatherZones.validId(other.zoneId)
+
+    val concurrentlyAdded = current.filter { it.id !in capturedById }
+    val concurrentlyAddedById = concurrentlyAdded.associateBy { it.id }
+    val concurrentlyDeletedIds = capturedById.keys - currentById.keys
+    val concurrentlyEditedById = if (replaceForeignLocal) {
+      emptyMap()
+    } else {
+      current.mapNotNull { cur ->
+        val cap = capturedById[cur.id] ?: return@mapNotNull null
+        if (!cur.sameContent(cap)) cur.id to cur else null
+      }.toMap()
+    }
+    val survivingInCapturedOrder = capturedPlaces.map { it.id }.filter { it in currentById }
+    val survivingInCurrentOrder = current.map { it.id }.filter { it in capturedById }
+    val concurrentlyReordered = !replaceForeignLocal && survivingInCapturedOrder != survivingInCurrentOrder
+    val needsFollowup = concurrentlyAdded.isNotEmpty() ||
+      (!replaceForeignLocal && concurrentlyDeletedIds.isNotEmpty()) ||
+      concurrentlyEditedById.isNotEmpty() ||
+      concurrentlyReordered
+
+    val syncedAdjusted = ArrayList<Place>(syncedPlaces.size)
+    val seenIds = HashSet<Long>()
+    for (item in syncedPlaces) {
+      if (!replaceForeignLocal && item.id in concurrentlyDeletedIds) continue
+      if (item.id in concurrentlyAddedById) continue
+      if (!seenIds.add(item.id)) continue
+      val editedLive = concurrentlyEditedById[item.id]
+      val cap = capturedById[item.id]
+      syncedAdjusted += if (editedLive != null && cap != null) {
+        Place(
+          id = item.id,
+          name = if (editedLive.name != cap.name) editedLive.name else item.name,
+          region = if (editedLive.region != cap.region) editedLive.region else item.region,
+          latitude = if (editedLive.latitude.canonicalBits() != cap.latitude.canonicalBits()) editedLive.latitude else item.latitude,
+          longitude = if (editedLive.longitude.canonicalBits() != cap.longitude.canonicalBits()) editedLive.longitude else item.longitude,
+          zoneId = if (WeatherZones.validId(editedLive.zoneId) != WeatherZones.validId(cap.zoneId)) editedLive.zoneId else item.zoneId,
+        )
+      } else {
+        item
+      }
+    }
+    val orderedBase = if (concurrentlyReordered) {
+      val currentRank = current.withIndex().associate { (idx, p) -> p.id to idx }
+      val inCurrent = syncedAdjusted.filter { it.id in currentRank }.sortedBy { currentRank.getValue(it.id) }
+      val onlyRemote = syncedAdjusted.filter { it.id !in currentRank }
+      inCurrent + onlyRemote
+    } else {
+      syncedAdjusted
+    }
+    val appended = buildList {
+      addAll(orderedBase)
+      for (added in concurrentlyAdded) {
+        if (seenIds.add(added.id)) add(added)
+      }
+    }
+    val capped = if (appended.size <= maxPlaces) {
+      appended
+    } else {
+      val priorityIds = concurrentlyAdded.mapTo(HashSet()) { it.id } + concurrentlyEditedById.keys
+      val priorityItems = appended.filter { it.id in priorityIds }.take(maxPlaces)
+      val priorityChosen = priorityItems.mapTo(HashSet()) { it.id }
+      val restItems = appended.filter { it.id !in priorityChosen }.take((maxPlaces - priorityItems.size).coerceAtLeast(0))
+      val keepSet = priorityChosen + restItems.map { it.id }
+      appended.filter { it.id in keepSet }
+    }
+    val unchanged = capped.size == current.size && capped.zip(current).all { (a, b) -> a.sameContent(b) }
+    val nextSelectionVersion = if (!unchanged) {
+      beforeCommit(current, capped)
+      replacePlacesReturningSelectionVersion(capped, preCommitSelectionVersion)
+    } else {
+      readSelectionVersion()
+    }
+    val finalList = if (unchanged) current else capped
+    return PlacesSyncMergeResult(
+      applied = !unchanged,
+      preApplySnapshot = current,
+      written = finalList,
+      needsFollowupSync = needsFollowup,
+      survivingIds = finalList.mapTo(HashSet()) { it.id },
+      concurrentlyDeletedIds = if (replaceForeignLocal) emptySet() else concurrentlyDeletedIds,
+    ) to nextSelectionVersion
+  }
+
+  suspend fun mergeSyncedRoutines(
+    capturedRoutines: List<RoutineWindow>,
+    syncedRoutines: List<RoutineWindow>,
+    maxRoutines: Int,
+    replaceForeignLocal: Boolean,
+    beforeCommit: (List<RoutineWindow>, List<RoutineWindow>) -> Unit = { _, _ -> },
+  ): RoutinesSyncMergeResult {
+    val current = readRoutines()
+    val outcome = RoutineWindowStore.computeSyncedMerge(
+      current = current,
+      captured = capturedRoutines,
+      synced = syncedRoutines,
+      maxRoutines = maxRoutines,
+      replaceForeignLocal = replaceForeignLocal,
+    )
+    if (outcome.applied) {
+      beforeCommit(outcome.preApplySnapshot, outcome.written)
+      replaceRoutines(outcome.written)
+    }
+    return outcome
+  }
+
+  suspend fun mergeSyncedUnitOverrides(
+    captured: UnitOverrides,
+    remote: UnitOverrides,
+    baseline: UnitOverrides?,
+    replaceForeignLocal: Boolean,
+    beforeCommit: (UnitOverrides, UnitOverrides) -> Unit = { _, _ -> },
+  ): SyncMergeOutcome<UnitOverrides> {
+    val live = readUnitOverrides()
+    val hasBaseline = baseline != null
+    var hadConcurrent = false
+    fun <T> pick(liveVal: T, capVal: T, remVal: T, baseVal: T): T {
+      if (liveVal != capVal) {
+        hadConcurrent = true
+        return liveVal
+      }
+      return if (replaceForeignLocal || !hasBaseline || remVal != baseVal) remVal else liveVal
+    }
+    val merged = UnitOverrides(
+      temperature = pick(live.temperature, captured.temperature, remote.temperature, baseline?.temperature),
+      wind = pick(live.wind, captured.wind, remote.wind, baseline?.wind),
+      pressure = pick(live.pressure, captured.pressure, remote.pressure, baseline?.pressure),
+      precipitation = pick(live.precipitation, captured.precipitation, remote.precipitation, baseline?.precipitation),
+      distance = pick(live.distance, captured.distance, remote.distance, baseline?.distance),
+    )
+    val changed = merged != live
+    if (changed) {
+      beforeCommit(live, merged)
+      replaceUnitOverrides(merged)
+    }
+    return SyncMergeOutcome(changed, hadConcurrent, live, merged)
+  }
+
+  suspend fun mergeSyncedNotificationSettings(
+    captured: NotificationSettings,
+    remote: NotificationSettings,
+    baseline: NotificationSettings?,
+    replaceForeignLocal: Boolean,
+    beforeCommit: (NotificationSettings, NotificationSettings) -> Unit = { _, _ -> },
+  ): SyncMergeOutcome<NotificationSettings> {
+    val live = readNotificationSettings()
+    var hadConcurrent = false
+    fun <T> pick(liveVal: T, capVal: T, remVal: T, baseVal: T?): T {
+      if (liveVal != capVal) {
+        hadConcurrent = true
+        return liveVal
+      }
+      return if (replaceForeignLocal || baseVal == null || remVal != baseVal) remVal else liveVal
+    }
+    val merged = NotificationSettings(
+      nowcastAlert = pick(live.nowcastAlert, captured.nowcastAlert, remote.nowcastAlert, baseline?.nowcastAlert),
+      precipitation = pick(live.precipitation, captured.precipitation, remote.precipitation, baseline?.precipitation),
+      officialAlerts = pick(live.officialAlerts, captured.officialAlerts, remote.officialAlerts, baseline?.officialAlerts),
+      dailySummary = pick(live.dailySummary, captured.dailySummary, remote.dailySummary, baseline?.dailySummary),
+      summaryHour = pick(
+        live.summaryHour.coerceIn(0, 23),
+        captured.summaryHour.coerceIn(0, 23),
+        remote.summaryHour.coerceIn(0, 23),
+        baseline?.summaryHour?.coerceIn(0, 23),
+      ),
+      summaryMinute = pick(
+        live.summaryMinute.coerceIn(0, 59),
+        captured.summaryMinute.coerceIn(0, 59),
+        remote.summaryMinute.coerceIn(0, 59),
+        baseline?.summaryMinute?.coerceIn(0, 59),
+      ),
+    )
+    val changed = merged != live
+    if (changed) {
+      beforeCommit(live, merged)
+      replaceNotificationSettings(merged)
+    }
+    return SyncMergeOutcome(changed, hadConcurrent, live, merged)
+  }
+
+  suspend fun mergeSyncedHomeLayoutOrder(
+    captured: List<String>,
+    remote: List<String>,
+    baseline: List<String>?,
+    replaceForeignLocal: Boolean,
+    beforeCommit: (List<String>, List<String>) -> Unit = { _, _ -> },
+  ): SyncMergeOutcome<List<String>> {
+    val live = readHomeLayoutOrder()
+    val hadConcurrent = live != captured
+    val merged = when {
+      hadConcurrent -> live
+      replaceForeignLocal || baseline == null || remote != baseline -> remote
+      else -> live
+    }
+    val changed = merged != live
+    if (changed) {
+      beforeCommit(live, merged)
+      replaceHomeLayoutOrder(merged)
+    }
+    return SyncMergeOutcome(changed, hadConcurrent, live, merged)
+  }
+
+  suspend fun mergeSyncedAppearanceSettings(
+    captured: AppearanceSettings,
+    remote: AppearanceSettings,
+    baseline: AppearanceSettings?,
+    replaceForeignLocal: Boolean,
+    beforeCommit: (AppearanceSettings, AppearanceSettings) -> Unit = { _, _ -> },
+  ): SyncMergeOutcome<AppearanceSettings> {
+    val live = readAppearanceSettings()
+    var hadConcurrent = false
+    fun <T> pick(liveVal: T, capVal: T, remVal: T, baseVal: T?): T {
+      if (liveVal != capVal) {
+        hadConcurrent = true
+        return liveVal
+      }
+      return if (replaceForeignLocal || baseVal == null || remVal != baseVal) remVal else liveVal
+    }
+    val merged = AppearanceSettings(
+      autoGlass = pick(live.autoGlass, captured.autoGlass, remote.autoGlass, baseline?.autoGlass),
+      manualLevel = pick(live.manualLevel, captured.manualLevel, remote.manualLevel, baseline?.manualLevel),
+      reduceOnPowerSave = pick(live.reduceOnPowerSave, captured.reduceOnPowerSave, remote.reduceOnPowerSave, baseline?.reduceOnPowerSave),
+      glassMotionLight = pick(live.glassMotionLight, captured.glassMotionLight, remote.glassMotionLight, baseline?.glassMotionLight),
+      widgetStyle = pick(live.widgetStyle, captured.widgetStyle, remote.widgetStyle, baseline?.widgetStyle),
+    )
+    val changed = merged != live
+    if (changed) {
+      beforeCommit(live, merged)
+      replaceAppearanceSettings(merged)
+    }
+    return SyncMergeOutcome(changed, hadConcurrent, live, merged)
+  }
+
+  suspend fun mergeSyncedSamplingSettings(
+    captured: SamplingSettings,
+    remote: SamplingSettings,
+    baseline: SamplingSettings?,
+    replaceForeignLocal: Boolean,
+    beforeCommit: (SamplingSettings, SamplingSettings) -> Unit = { _, _ -> },
+  ): SyncMergeOutcome<SamplingSettings> {
+    val live = readSamplingSettings()
+    var hadConcurrent = false
+    fun <T> pick(liveVal: T, capVal: T, remVal: T, baseVal: T?): T {
+      if (liveVal != capVal) {
+        hadConcurrent = true
+        return liveVal
+      }
+      return if (replaceForeignLocal || baseVal == null || remVal != baseVal) remVal else liveVal
+    }
+    val merged = SamplingSettings(
+      mode = pick(live.mode, captured.mode, remote.mode, baseline?.mode),
+      continuousWhileOpen = pick(
+        live.continuousWhileOpen,
+        captured.continuousWhileOpen,
+        remote.continuousWhileOpen,
+        baseline?.continuousWhileOpen,
+      ),
+    )
+    val changed = merged != live
+    if (changed) {
+      beforeCommit(live, merged)
+      replaceSamplingSettings(merged)
+    }
+    return SyncMergeOutcome(changed, hadConcurrent, live, merged)
+  }
+
+  suspend fun mergeSyncedFusionOnlyProviderId(
+    captured: String?,
+    remote: String?,
+    hasBaseline: Boolean,
+    baseline: String?,
+    replaceForeignLocal: Boolean,
+    beforeCommit: (String?, String?) -> Unit = { _, _ -> },
+  ): SyncMergeOutcome<String?> {
+    val live = readFusionOnlyProviderId()?.takeIf { it.isNotBlank() }
+    val normCap = captured?.takeIf { it.isNotBlank() }
+    val normRem = remote?.takeIf { it.isNotBlank() }
+    val normBase = baseline?.takeIf { it.isNotBlank() }
+    val hadConcurrent = live != normCap
+    val merged = when {
+      hadConcurrent -> live
+      replaceForeignLocal || !hasBaseline || normRem != normBase -> normRem
+      else -> live
+    }
+    val changed = merged != live
+    if (changed) {
+      beforeCommit(live, merged)
+      replaceFusionOnlyProviderId(merged)
+    }
+    return SyncMergeOutcome(changed, hadConcurrent, live, merged)
+  }
+
+  suspend fun mergeSyncedAriaIncludePageByDefault(
+    captured: Boolean,
+    remote: Boolean,
+    baseline: Boolean?,
+    replaceForeignLocal: Boolean,
+    beforeCommit: (Boolean, Boolean) -> Unit = { _, _ -> },
+  ): AriaPrefSyncMergeResult {
+    val live = readAriaIncludePageByDefault()
+    val hadConcurrent = live != captured
+    val merged = when {
+      hadConcurrent -> live
+      replaceForeignLocal || baseline == null || remote != baseline -> remote
+      else -> live
+    }
+    val changed = merged != live
+    if (changed) {
+      beforeCommit(live, merged)
+      replaceAriaIncludePageByDefault(merged)
+    }
+    return AriaPrefSyncMergeResult(changed, hadConcurrent, live, merged)
   }
 }
 

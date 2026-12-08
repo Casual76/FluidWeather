@@ -8,10 +8,12 @@ import dev.pampa.fluidweather.core.ai.data.AiDataSources
 import dev.pampa.fluidweather.core.ai.data.PlaceResolver
 import dev.pampa.fluidweather.core.ai.tools.AllTools
 import dev.pampa.fluidweather.core.ai.tools.WeatherActionExecutor
+import dev.pampa.fluidweather.core.data.DataWipeGuard
 import dev.pampa.fluidweather.core.weather.radar.RadarSampler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /** Il flag remoto dell'assistente: spento dal manifest, la goccia di Aria sparisce dalla barra. */
@@ -35,16 +37,22 @@ class AiAssistant(
   sources: (RadarSampler) -> AiDataSources,
   remoteConfig: EngineRemoteConfig,
   val reportError: (Throwable, String) -> Unit = { _, _ -> },
+  provisionalGate: StateFlow<Boolean>? = null,
+  wipeGuard: DataWipeGuard? = null,
 ) {
   private val appContext = context.applicationContext
 
   val assistClient: AiAssistClient = AiAssistClient(appContext)
-  val preferences: AriaPreferencesStore = AriaPreferencesStore(appContext)
+  val preferences: AriaPreferencesStore = AriaPreferencesStore(appContext, provisionalGate)
 
   val dataSources: AiDataSources = sources(radarSampler)
   val resolver: PlaceResolver = PlaceResolver(dataSources)
   val registry = AllTools.registry(resolver)
-  val actionExecutor: WeatherActionExecutor = WeatherActionExecutor(dataSources, resolver)
+  val actionExecutor: WeatherActionExecutor = WeatherActionExecutor(
+    sources = dataSources,
+    resolver = resolver,
+    wipeGuard = wipeGuard,
+  )
 
   val session: AriaAssistSession = AriaAssistSession(
     scope = scope,

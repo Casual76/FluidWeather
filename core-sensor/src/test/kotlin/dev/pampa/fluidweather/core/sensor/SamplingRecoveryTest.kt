@@ -101,4 +101,39 @@ class SamplingRecoveryTest {
     owner.cancelAndJoin()
     assertEquals(1, cleanups)
   }
+
+  @Test fun `manual burst aborts deferred launch if account switch or wipe occurs before coroutine executes`() = runTest {
+    var currentWipeGen = 10L
+    var sessionValid = true
+    var collectCalls = 0
+    var seenExpectedGen: Long? = null
+    val controller = ManualBurstController(
+      isWipeGenCurrent = { it == currentWipeGen },
+      collectBurst = { expectedGen, _ ->
+        collectCalls++
+        seenExpectedGen = expectedGen
+      },
+      scope = this,
+    )
+
+    // 1. Autorizzato sotto account A (gen=10): `start()` accoda la coroutine ma NON gira ancora!
+    assertTrue(controller.start(expectedWipeGeneration = 10L, validateBeforeStart = { sessionValid }))
+    // 2. Switch A -> B prima che la coroutine lanciata parta!
+    currentWipeGen = 11L
+    sessionValid = false
+    runCurrent()
+    assertEquals("La raffica autorizzata sotto A non deve mai partire dopo switch a B", 0, collectCalls)
+    assertNull(controller.progress.value)
+
+    // 3. Nuova chiamata con generazione stantia rifiutata gia' in modo sincrono.
+    assertFalse(controller.start(expectedWipeGeneration = 10L, validateBeforeStart = { true }))
+    assertEquals(0, collectCalls)
+
+    // 4. Nuova chiamata valida sotto B (gen=11) propaga esattamente expectedWipeGeneration=11!
+    sessionValid = true
+    assertTrue(controller.start(expectedWipeGeneration = 11L, validateBeforeStart = { sessionValid }))
+    runCurrent()
+    assertEquals(1, collectCalls)
+    assertEquals(11L, seenExpectedGen)
+  }
 }

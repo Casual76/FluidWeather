@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.core.ai.tools
 
 import dev.pampa.fluidweather.core.ai.data.AiDataSources
 import dev.pampa.fluidweather.core.ai.data.PlaceResolver
+import dev.pampa.fluidweather.core.data.DataWipeGuard
 import dev.pampa.fluidweather.core.model.DistanceUnit
 import dev.pampa.fluidweather.core.model.PrecipitationUnit
 import dev.pampa.fluidweather.core.model.PressureUnit
@@ -14,87 +15,150 @@ import kotlinx.coroutines.CancellationException
  *
  * Non dipende dallo stack BYOK rimosso (D-01): la conferma viene chiesta lato PampAI/Aria prima
  * della chiamata `run(..., confirmed = true)` sul ponte.
+ *
+ * Ogni mutazione acquisisce [wipeGuard] AL PIU' UNA VOLTA (direttamente nei repository gia'
+ * protetti da `DataWipeGuard` oppure qui per gli store DataStore/selezione privi di guard),
+ * evitando qualsiasi deadlock su mutex non rientrante e verificando [validateInsideGuard] al
+ * confine atomico di mutazione.
  */
 class WeatherActionExecutor(
   private val sources: AiDataSources,
   private val resolver: PlaceResolver,
   private val clock: () -> Long = System::currentTimeMillis,
   private val onOpen: (OpenTarget) -> Unit = {},
+  private val wipeGuard: DataWipeGuard? = null,
 ) {
 
-  suspend fun performPreConfirmed(action: AssistantAction): ActionOutcome = try {
-    execute(action)
+  suspend fun performPreConfirmed(
+    action: AssistantAction,
+    expectedWipeGeneration: Long? = null,
+    validateInsideGuard: () -> Boolean = { true },
+  ): ActionOutcome = try {
+    execute(action, expectedWipeGeneration, validateInsideGuard)
   } catch (cancelled: CancellationException) {
     throw cancelled
   } catch (_: Exception) {
     ActionOutcome.UNAVAILABLE
   }
 
-  private suspend fun execute(action: AssistantAction): ActionOutcome = when (action) {
-    is AssistantAction.Open -> {
-      onOpen(action.target)
-      ActionOutcome.DONE
+  private suspend fun runUnderSingleWipeGuard(
+    expectedWipeGeneration: Long?,
+    validateInsideGuard: () -> Boolean,
+    mutate: suspend () -> Boolean,
+  ): ActionOutcome {
+    val guard = wipeGuard
+    if (guard == null) {
+      if (!validateInsideGuard()) return ActionOutcome.UNAVAILABLE
+      return if (mutate()) ActionOutcome.DONE else ActionOutcome.UNAVAILABLE
     }
-    is AssistantAction.SelectPlace -> {
-      sources.selectedPlaceStore.select(action.place.id)
-      ActionOutcome.DONE
-    }
-    AssistantAction.StartBurst -> {
-      sources.manualBurst.start()
-      ActionOutcome.DONE
-    }
-    is AssistantAction.RecordObservation -> {
-      val observedGen = sources.observations.snapshotWipeGeneration()
-      val here = try {
-        sources.locationProvider.snapshot(timeoutMillis = 5_000, observedWipeGeneration = observedGen)
-      } catch (cancelled: CancellationException) {
-        throw cancelled
-      } catch (_: Exception) {
-        null
+    val ok = if (expectedWipeGeneration != null) {
+      guard.writeIfUnchanged(expectedWipeGeneration) {
+        if (!validateInsideGuard()) return@writeIfUnchanged false
+        mutate()
+      } == true
+    } else {
+      guard.withWipeState {
+        if (!validateInsideGuard()) return@withWipeState false
+        mutate()
       }
-      val placeName = try {
-        resolver.selected()?.name
-      } catch (cancelled: CancellationException) {
-        throw cancelled
-      } catch (_: Exception) {
-        null
+    }
+    return if (ok) ActionOutcome.DONE else ActionOutcome.UNAVAILABLE
+  }
+
+  private suspend fun execute(
+    action: AssistantAction,
+    expectedWipeGeneration: Long?,
+    validateInsideGuard: () -> Boolean,
+  ): ActionOutcome {
+    return when (action) {
+      is AssistantAction.Open -> {
+        if (!validateInsideGuard()) return ActionOutcome.UNAVAILABLE
+        onOpen(action.target)
+        ActionOutcome.DONE
       }
-      val recorded = sources.observations.recordIfUnchanged(
-        condition = action.condition,
-        timestampMillis = clock(),
-        latitude = here?.latitude,
-        longitude = here?.longitude,
-        placeName = placeName,
-        expectedWipeGeneration = observedGen,
-      )
-      if (recorded != null) ActionOutcome.DONE else ActionOutcome.UNAVAILABLE
-    }
-    is AssistantAction.SavePlace -> {
-      sources.savedLocations.save(action.place)
-      ActionOutcome.DONE
-    }
-    is AssistantAction.SetUnit -> {
-      val store = sources.unitsStore
-      when (action.kind) {
-        "temperatura" -> store.setTemperature(action.unitName?.let { name -> TemperatureUnit.entries.first { it.name == name } })
-        "vento" -> store.setWind(action.unitName?.let { name -> WindUnit.entries.first { it.name == name } })
-        "pressione" -> store.setPressure(action.unitName?.let { name -> PressureUnit.entries.first { it.name == name } })
-        "pioggia" -> store.setPrecipitation(action.unitName?.let { name -> PrecipitationUnit.entries.first { it.name == name } })
-        "distanza" -> store.setDistance(action.unitName?.let { name -> DistanceUnit.entries.first { it.name == name } })
+      is AssistantAction.SelectPlace -> runUnderSingleWipeGuard(expectedWipeGeneration, validateInsideGuard) {
+        sources.selectedPlaceStore.select(action.place.id)
+        true
       }
-      ActionOutcome.DONE
-    }
-    is AssistantAction.RemovePlace -> {
-      sources.savedLocations.remove(action.placeId)
-      ActionOutcome.DONE
-    }
-    is AssistantAction.DeleteObservation -> {
-      sources.observations.delete(action.observationId)
-      ActionOutcome.DONE
-    }
-    AssistantAction.StartCalibration -> {
-      sources.calibrationController.start()
-      ActionOutcome.DONE
+      AssistantAction.StartBurst -> runUnderSingleWipeGuard(expectedWipeGeneration, validateInsideGuard) {
+        sources.manualBurst.start(
+          expectedWipeGeneration = expectedWipeGeneration,
+          validateBeforeStart = validateInsideGuard,
+        )
+      }
+      is AssistantAction.RecordObservation -> {
+        // Prepara GPS e nome luogo FUORI da `wipeGuard` (nessun deadlock ne' hold su I/O sensore);
+        // l'unica acquisizione del mutex avviene dentro `observations.recordIfUnchanged(...)`.
+        val observedGen = expectedWipeGeneration ?: sources.observations.snapshotWipeGeneration()
+        if (!validateInsideGuard()) return ActionOutcome.UNAVAILABLE
+        val here = try {
+          sources.locationProvider.snapshot(timeoutMillis = 5_000, observedWipeGeneration = observedGen)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          null
+        }
+        if (!validateInsideGuard()) return ActionOutcome.UNAVAILABLE
+        val placeName = try {
+          resolver.selected()?.name
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          null
+        }
+        if (!validateInsideGuard()) return ActionOutcome.UNAVAILABLE
+        val recorded = sources.observations.recordIfUnchanged(
+          condition = action.condition,
+          timestampMillis = clock(),
+          latitude = here?.latitude,
+          longitude = here?.longitude,
+          placeName = placeName,
+          expectedWipeGeneration = observedGen,
+          validateInsideGuard = validateInsideGuard,
+        )
+        if (recorded != null) ActionOutcome.DONE else ActionOutcome.UNAVAILABLE
+      }
+      is AssistantAction.SavePlace -> {
+        val saved = sources.savedLocations.save(
+          place = action.place,
+          expectedWipeGeneration = expectedWipeGeneration,
+          validateInsideGuard = validateInsideGuard,
+        )
+        if (saved) ActionOutcome.DONE else ActionOutcome.UNAVAILABLE
+      }
+      is AssistantAction.SetUnit -> runUnderSingleWipeGuard(expectedWipeGeneration, validateInsideGuard) {
+        val store = sources.unitsStore
+        when (action.kind) {
+          "temperatura" -> store.setTemperature(action.unitName?.let { name -> TemperatureUnit.entries.first { it.name == name } })
+          "vento" -> store.setWind(action.unitName?.let { name -> WindUnit.entries.first { it.name == name } })
+          "pressione" -> store.setPressure(action.unitName?.let { name -> PressureUnit.entries.first { it.name == name } })
+          "pioggia" -> store.setPrecipitation(action.unitName?.let { name -> PrecipitationUnit.entries.first { it.name == name } })
+          "distanza" -> store.setDistance(action.unitName?.let { name -> DistanceUnit.entries.first { it.name == name } })
+        }
+        true
+      }
+      is AssistantAction.RemovePlace -> {
+        val removed = sources.savedLocations.removeIfValid(
+          placeId = action.placeId,
+          expectedWipeGeneration = expectedWipeGeneration,
+          validateInsideGuard = validateInsideGuard,
+        )
+        if (removed) ActionOutcome.DONE else ActionOutcome.UNAVAILABLE
+      }
+      is AssistantAction.DeleteObservation -> {
+        val deleted = sources.observations.deleteIfValid(
+          id = action.observationId,
+          expectedWipeGeneration = expectedWipeGeneration,
+          validateInsideGuard = validateInsideGuard,
+        )
+        if (deleted) ActionOutcome.DONE else ActionOutcome.UNAVAILABLE
+      }
+      AssistantAction.StartCalibration -> runUnderSingleWipeGuard(expectedWipeGeneration, validateInsideGuard) {
+        sources.calibrationController.start(
+          expectedWipeGeneration = expectedWipeGeneration,
+          validateBeforeStart = validateInsideGuard,
+        )
+      }
     }
   }
 }

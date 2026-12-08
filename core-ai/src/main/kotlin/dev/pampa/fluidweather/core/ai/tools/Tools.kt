@@ -67,11 +67,30 @@ class ToolContext(
   val actions: ActionSink,
   /** Orologio del turno: in produzione `System::currentTimeMillis`, nei test JVM deterministico. */
   val clock: () -> Long = { nowMillis },
+  /** Token opaco di sessione/generazione catturato dal bridge PampAI in `context()` e riverificato in `describe`/`run`/azioni. */
+  val sessionStamp: Any? = null,
+  /** Chiave stabile del target risolto al momento di `describe()` (es. `obs:<id>` / `place:<id>`), verificata dentro `execute()`. */
+  val expectedTargetKey: String? = null,
 ) {
   /** Pigri, cosi' un test JVM costruisce un contesto senza Android sotto. */
   val sources: AiDataSources by lazy { sourcesProvider() }
   val units: UnitFormatter by lazy { unitsProvider() }
   val resources: Resources by lazy { resourcesProvider() }
+
+  fun withExpectedTargetKey(targetKey: String?): ToolContext = ToolContext(
+    sourcesProvider = sourcesProvider,
+    unitsProvider = unitsProvider,
+    resourcesProvider = resourcesProvider,
+    locale = locale,
+    zone = zone,
+    nowMillis = nowMillis,
+    selected = selected,
+    actionsEnabled = actionsEnabled,
+    actions = actions,
+    clock = clock,
+    sessionStamp = sessionStamp,
+    expectedTargetKey = targetKey,
+  )
 
   fun string(res: Int): String = resources.getString(res)
   fun string(res: Int, vararg args: Any): String = resources.getString(res, *args)
@@ -113,6 +132,13 @@ abstract class WeatherTool : AiTool<ToolContext> {
 
   override val isAction: Boolean get() = group == ToolGroup.APP
   override val needsConfirmation: Boolean get() = name in WRITES
+
+  /**
+   * Identita' univoca e stabile del target risolto per `describe()` / `run()` (es. `obs:<id>` o `place:<id>`),
+   * distinta dal solo testo di conferma: impedisce che due record diversi con la stessa etichetta
+   * (es. due osservazioni nella stessa minuta con la stessa condizione) vengano confusi fra `describe` e `run`.
+   */
+  open suspend fun confirmationTargetKey(args: JsonObject, ctx: ToolContext): String? = null
 
   protected fun actionOutput(
     outcome: ActionOutcome,
@@ -203,5 +229,7 @@ internal fun ToolContext.atPlace(place: ResolvedPlace, snapshot: WeatherSnapshot
     actionsEnabled = actionsEnabled,
     actions = actions,
     clock = clock,
+    sessionStamp = sessionStamp,
+    expectedTargetKey = expectedTargetKey,
   )
 }

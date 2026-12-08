@@ -21,6 +21,16 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 
+/** Esito di un merge atomico di localita' sincronizzate dentro una singola transazione Room. */
+data class PlacesSyncMergeResult(
+  val applied: Boolean,
+  val preApplySnapshot: List<Place>,
+  val written: List<Place>,
+  val needsFollowupSync: Boolean,
+  val survivingIds: Set<Long>,
+  val concurrentlyDeletedIds: Set<Long> = emptySet(),
+)
+
 /** Una localita' salvata: l'id e' quello del geocoder, cosi' i doppioni non esistono. */
 @Entity(tableName = "saved_locations")
 data class SavedLocationEntity(
@@ -107,6 +117,136 @@ interface SavedLocationsDao {
   }
 
   /**
+   * Merge CAS atomico a 3 vie per la sincronizzazione multi-dispositivo in una singola transazione
+   * SQLite:
+   * - conserva aggiunte, modifiche (nome, regione, coordinate, fuso), riordini e cancellazioni
+   *   effettuati dall'utente durante l'I/O di rete;
+   * - con [replaceForeignLocal] = true (cambio account A -> B), sostituisce le righe rimaste dal
+   *   vecchio account con [synced], preservando solo eventuali aggiunte fatte durante il pull;
+   * - rispetta [maxPlaces] dando sempre priorita' alle aggiunte e modifiche concorrenti dell'utente.
+   */
+  @Transaction
+  suspend fun mergeSynced(
+    captured: List<SavedLocationEntity>,
+    synced: List<SavedLocationEntity>,
+    maxPlaces: Int,
+    replaceForeignLocal: Boolean,
+    beforeCommit: (List<Place>, List<Place>) -> Unit = { _, _ -> },
+  ): PlacesSyncMergeResult {
+    val current = listAll()
+    val capturedById = captured.associateBy { it.id }
+    val currentById = current.associateBy { it.id }
+
+    val concurrentlyAdded = current.filter { it.id !in capturedById }
+    val concurrentlyAddedById = concurrentlyAdded.associateBy { it.id }
+    val concurrentlyDeletedIds = capturedById.keys - currentById.keys
+    val concurrentlyEditedById = if (replaceForeignLocal) {
+      emptyMap()
+    } else {
+      current.mapNotNull { cur ->
+        val cap = capturedById[cur.id] ?: return@mapNotNull null
+        if (!cur.sameSyncContentAs(cap)) cur.id to cur else null
+      }.toMap()
+    }
+
+    val survivingInCapturedOrder = captured.map { it.id }.filter { it in currentById }
+    val survivingInCurrentOrder = current.map { it.id }.filter { it in capturedById }
+    val concurrentlyReordered = !replaceForeignLocal && survivingInCapturedOrder != survivingInCurrentOrder
+
+    val needsFollowup = concurrentlyAdded.isNotEmpty() ||
+      (!replaceForeignLocal && concurrentlyDeletedIds.isNotEmpty()) ||
+      concurrentlyEditedById.isNotEmpty() ||
+      concurrentlyReordered
+
+    val syncedAdjusted = ArrayList<SavedLocationEntity>(synced.size)
+    val seenIds = HashSet<Long>()
+    for (item in synced) {
+      if (!replaceForeignLocal && item.id in concurrentlyDeletedIds) continue
+      if (item.id in concurrentlyAddedById) continue
+      if (!seenIds.add(item.id)) continue
+      val editedLive = concurrentlyEditedById[item.id]
+      val cap = capturedById[item.id]
+      syncedAdjusted += if (editedLive != null && cap != null) {
+        // Merge CAS per-campo: una modifica concorrente su un campo (es. rinomina) preserva
+        // comunque gli aggiornamenti del peer sugli altri campi (es. regione o fuso).
+        SavedLocationEntity(
+          id = item.id,
+          name = if (editedLive.name != cap.name) editedLive.name else item.name,
+          region = if (editedLive.region != cap.region) editedLive.region else item.region,
+          latitude = if (editedLive.latitude.canonicalBits() != cap.latitude.canonicalBits()) editedLive.latitude else item.latitude,
+          longitude = if (editedLive.longitude.canonicalBits() != cap.longitude.canonicalBits()) editedLive.longitude else item.longitude,
+          sortOrder = item.sortOrder,
+          zoneId = if (WeatherZones.validId(editedLive.zoneId) != WeatherZones.validId(cap.zoneId)) editedLive.zoneId else item.zoneId,
+        )
+      } else {
+        item
+      }
+    }
+
+    val orderedBase = if (concurrentlyReordered) {
+      val currentRank = current.withIndex().associate { (idx, e) -> e.id to idx }
+      val inCurrent = syncedAdjusted.filter { it.id in currentRank }.sortedBy { currentRank.getValue(it.id) }
+      val onlyRemote = syncedAdjusted.filter { it.id !in currentRank }
+      inCurrent + onlyRemote
+    } else {
+      syncedAdjusted
+    }
+
+    val appended = buildList {
+      addAll(orderedBase)
+      for (added in concurrentlyAdded) {
+        if (seenIds.add(added.id)) add(added)
+      }
+    }
+
+    val capped = if (appended.size <= maxPlaces) {
+      appended
+    } else {
+      val priorityIds = concurrentlyAdded.mapTo(HashSet()) { it.id } + concurrentlyEditedById.keys
+      val priorityItems = appended.filter { it.id in priorityIds }.take(maxPlaces)
+      val priorityChosen = priorityItems.mapTo(HashSet()) { it.id }
+      val remainingBudget = (maxPlaces - priorityItems.size).coerceAtLeast(0)
+      val restItems = appended.filter { it.id !in priorityChosen }.take(remainingBudget)
+      val keepSet = priorityChosen + restItems.map { it.id }
+      appended.filter { it.id in keepSet }
+    }
+
+    val unchanged = capped.size == current.size && capped.zip(current).all { (a, b) ->
+      a.id == b.id && a.sameSyncContentAs(b)
+    }
+    val preDomain = current.map { it.toDomainPlace() }
+    val finalEntities = if (unchanged) {
+      current
+    } else {
+      val renumbered = capped.mapIndexed { index, entity -> entity.copy(sortOrder = index) }
+      beforeCommit(preDomain, renumbered.map { it.toDomainPlace() })
+      deleteAll()
+      renumbered.forEach { upsert(it) }
+      renumbered
+    }
+    return PlacesSyncMergeResult(
+      applied = !unchanged,
+      preApplySnapshot = preDomain,
+      written = finalEntities.map { it.toDomainPlace() },
+      needsFollowupSync = needsFollowup,
+      survivingIds = finalEntities.mapTo(HashSet()) { it.id },
+      concurrentlyDeletedIds = if (replaceForeignLocal) emptySet() else concurrentlyDeletedIds,
+    )
+  }
+
+  private fun SavedLocationEntity.toDomainPlace(): Place = Place(
+    id = id,
+    name = name,
+    region = region,
+    latitude = latitude,
+    longitude = longitude,
+    zoneId = WeatherZones.validId(zoneId),
+  )
+
+  private fun SavedLocationEntity.sameSyncContentAs(other: SavedLocationEntity): Boolean =
+    sameContentAs(other) && WeatherZones.validId(zoneId) == WeatherZones.validId(other.zoneId)
+
+  /**
    * Confronta il solo contenuto definito dall'utente ignorando `sortOrder`, `zoneId` e il segno
    * dello zero (`-0.0` vs `+0.0`, normalizzato da SQLite `REAL`): il backfill automatico di `zoneId`
    * e la normalizzazione di `-0.0` non devono mai far sopravvivere un luogo di A nel rollback.
@@ -186,7 +326,11 @@ class SavedLocationsRepository(
    * generazione [expectedWipeGeneration] catturata prima del check consenso) e' passato un wipe,
    * non inserisce nulla e restituisce `false`.
    */
-  suspend fun save(place: Place, expectedWipeGeneration: Long? = null): Boolean {
+  suspend fun save(
+    place: Place,
+    expectedWipeGeneration: Long? = null,
+    validateInsideGuard: () -> Boolean = { true },
+  ): Boolean {
     if (place.isGps) return false
     val validZone = WeatherZones.validId(place.zoneId)
     suspend fun commit() {
@@ -200,14 +344,16 @@ class SavedLocationsRepository(
       )
     }
     val guard = wipeGuard ?: run {
+      if (!validateInsideGuard()) return false
       commit()
       return true
     }
     val observed = expectedWipeGeneration ?: guard.snapshotGeneration()
     return guard.writeIfUnchanged(observed) {
+      if (!validateInsideGuard()) return@writeIfUnchanged false
       commit()
       true
-    } != null
+    } == true
   }
 
   /** Optional metadata must not block a forecast; cancellation still stops an obsolete load. */
@@ -224,8 +370,37 @@ class SavedLocationsRepository(
   }
 
   suspend fun remove(placeId: Long) {
-    if (placeId == Place.GPS_ID) return
-    dao.remove(placeId)
+    removeIfValid(placeId)
+  }
+
+  /**
+   * Rimuove [placeId] verificando [expectedWipeGeneration] e [validateInsideGuard] DENTRO l'unico
+   * acquisto di `wipeGuard` (zero annidamento di mutex non rientrante!).
+   */
+  suspend fun removeIfValid(
+    placeId: Long,
+    expectedWipeGeneration: Long? = null,
+    validateInsideGuard: () -> Boolean = { true },
+  ): Boolean {
+    if (placeId == Place.GPS_ID) return false
+    val guard = wipeGuard ?: run {
+      if (!validateInsideGuard()) return false
+      dao.remove(placeId)
+      return true
+    }
+    return if (expectedWipeGeneration != null) {
+      guard.writeIfUnchanged(expectedWipeGeneration) {
+        if (!validateInsideGuard()) return@writeIfUnchanged false
+        dao.remove(placeId)
+        true
+      } == true
+    } else {
+      guard.withWipeState {
+        if (!validateInsideGuard()) return@withWipeState false
+        dao.remove(placeId)
+        true
+      }
+    }
   }
 
   /** Rimuove tutte le localita' salvate (usato su uscita da remoto / wipe account). */
@@ -246,6 +421,21 @@ class SavedLocationsRepository(
    */
   suspend fun rollbackRestored(snapshot: List<Place>, written: List<Place>): Set<Long> =
     dao.rollbackRestored(snapshot.toEntities(), written.toEntities())
+
+  /** Merge CAS atomico a 3 vie per la sincronizzazione multi-dispositivo in una sola transazione Room. */
+  suspend fun mergeSynced(
+    captured: List<Place>,
+    synced: List<Place>,
+    maxPlaces: Int,
+    replaceForeignLocal: Boolean = false,
+    beforeCommit: (List<Place>, List<Place>) -> Unit = { _, _ -> },
+  ): PlacesSyncMergeResult = dao.mergeSynced(
+    captured = captured.toEntities(),
+    synced = synced.toEntities(),
+    maxPlaces = maxPlaces,
+    replaceForeignLocal = replaceForeignLocal,
+    beforeCommit = beforeCommit,
+  )
 
   private fun List<Place>.toEntities(): List<SavedLocationEntity> =
     filterNot { it.isGps }

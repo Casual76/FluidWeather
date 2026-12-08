@@ -366,6 +366,11 @@ internal class PampaBackupService(
    */
   private val provisionalRestoreGate: MutableStateFlow<Boolean>? = null,
   /**
+   * Callback coordinato da `AppGraph` per combinare in OR la finestra provvisoria backup con quella
+   * sync senza che una chiusura del backup possa spegnere un blocco provvisorio attivo del sync.
+   */
+  private val onProvisionalChanged: ((Boolean) -> Unit)? = null,
+  /**
    * Completa un wipe interrotto rivalutando il marker su disco DENTRO `DataWipeGuard.mutex`
    * (tramite `wipeWithDomainMarkersIf`). [allowRetireProfileMarker] e' `true` SOLO se
    * `syncPendingRemoteWipe()` ha appena confermato lo Store per un marker `"profile"`, legato alla
@@ -374,6 +379,27 @@ internal class PampaBackupService(
    * mutex, il completer NON ritira mai il marker `"profile"`.
    */
   private val onCompleteInterruptedWipe: (suspend (allowRetireProfileMarker: Boolean, expectedWipeGenForProfileRetire: Long?) -> Boolean)? = null,
+  /**
+   * Barriera lock-free/foglia verso lo stato di `FluidWeatherSyncService`: restituisce `false`
+   * mentre e' pendente uno svuotamento di cambio account (`pendingLocalClearForSwitch`), un WAL di
+   * rollback apply sync o uno switch account non ancora completato (A -> B), impedendo al backup di
+   * impacchettare o caricare dati condivisi residui di A sotto l'account B.
+   */
+  private val isSharedPersonalStoreCleanForAccount: (String) -> Boolean = { true },
+  /**
+   * Versione monotona lock-free dello stato sync (`syncStore.generation` + `_syncProvisionalSequence`):
+   * fotografata prima di `buildPackage()` e verificata prima di `seal()` e dentro `canSend` per
+   * intercettare qualunque transizione `A -> B -> A` o apply provvisorio concorrente durante il backup.
+   */
+  private val storageStateVersion: () -> Long = { 0L },
+  /**
+   * Lega durabilmente l'ownership condivisa a `expectedAccountId` (solo su lock foglia di `WipeSafeSyncStore`,
+   * senza mai acquisire `syncOpMutex`) PRIMA che un restore renda visibile qualsiasi dato: impedisce che
+   * dati ripristinati per A su sidecar assente vengano poi adottati da B come dati locali pre-login!
+   */
+  private val ensureSharedStoreOwnerForRestore: (suspend (String) -> Boolean)? = null,
+  /** Verifica lock-free/foglia che lo store condiviso sia pulitamente legato all'account atteso. */
+  private val isSharedPersonalStoreOwnedBy: (String) -> Boolean = { true },
 ) : BackupUiController {
 
   private val fingerprintFile: File get() = File(stateDir, FINGERPRINT_FILE)
@@ -420,6 +446,7 @@ internal class PampaBackupService(
       _provisionalSequence.set(current + 1L)
     }
     provisionalRestoreGate?.value = true
+    onProvisionalChanged?.invoke(true)
   }
 
   /** Esce dalla finestra provvisoria SOLO se attiva (DISPARI -> PARI): chiamare solo sotto `backupOpMutex`. */
@@ -429,6 +456,7 @@ internal class PampaBackupService(
       _provisionalSequence.set(current + 1L)
     }
     provisionalRestoreGate?.value = false
+    onProvisionalChanged?.invoke(false)
   }
 
   /**
@@ -899,6 +927,9 @@ internal class PampaBackupService(
       TokenResult.SignedOut -> return BackupUiStatus.SignedOut
       TokenResult.NotAllowed, TokenResult.Disconnected, is TokenResult.Unavailable -> return BackupUiStatus.Unavailable
     }
+    if (PampaAccountSyncRelay.jwtSubjectOrNull(token) != accountId) {
+      return BackupUiStatus.Unavailable
+    }
     val list = try {
       fetchBackupList(token)
     } catch (cancelled: CancellationException) {
@@ -924,6 +955,8 @@ internal class PampaBackupService(
       AccountState.NoStore, is AccountState.StoreTooOld -> return BackupActionResult.Failed
     }
     if (expectedAccountId != null && accountId != expectedAccountId) return BackupActionResult.Failed
+    val observedSyncVersion = storageStateVersion()
+    if (!isSharedPersonalStoreCleanForAccount(accountId)) return BackupActionResult.Failed
     val keys = when (val k = safeBackupKeys()) {
       is AppKeyResult.Ok -> k
       AppKeyResult.NoE2e -> return BackupActionResult.NoE2e
@@ -939,6 +972,9 @@ internal class PampaBackupService(
     } catch (_: Exception) {
       return BackupActionResult.Failed
     }
+    if (storageStateVersion() != observedSyncVersion || !isSharedPersonalStoreCleanForAccount(accountId)) {
+      return BackupActionResult.Failed
+    }
     val contentHash = PampaBase64.encode(PampaBackupFormat.fingerprint(pkg))
 
     val token = when (val t = account.backupToken()) {
@@ -946,6 +982,11 @@ internal class PampaBackupService(
       TokenResult.Offline -> return BackupActionResult.Offline
       TokenResult.SignedOut -> return BackupActionResult.SignedOut
       TokenResult.NotAllowed, TokenResult.Disconnected, is TokenResult.Unavailable -> return BackupActionResult.Failed
+    }
+    // Verifica stretta e fail-closed del claim JWT `sub == accountId` PRIMA del GET (protegge anche
+    // contro transizioni volontarie A -> B -> A che non incrementano `wipeGeneration`!).
+    if (PampaAccountSyncRelay.jwtSubjectOrNull(token) != accountId) {
+      return BackupActionResult.Failed
     }
 
     return try {
@@ -976,7 +1017,7 @@ internal class PampaBackupService(
           maxBytes = PampaBackupFormat.MAX_BYTES,
         )
         if (remoteBlob.status in 200..299 && sha256Base64(remoteBlob.body) == last.blobSha256) {
-          if (wipeGuard.snapshotGeneration() != observedWipeGen) {
+          if (wipeGuard.snapshotGeneration() != observedWipeGen || storageStateVersion() != observedSyncVersion) {
             return if (account.currentCachedState() == AccountState.SignedOut) {
               BackupActionResult.SignedOut
             } else {
@@ -1009,6 +1050,10 @@ internal class PampaBackupService(
         TokenResult.SignedOut -> return BackupActionResult.SignedOut
         TokenResult.NotAllowed, TokenResult.Disconnected, is TokenResult.Unavailable -> return BackupActionResult.Failed
       }
+      // Impedisce di usare mai un bearer token di B (o un token opaco non legato) con ciphertext di A!
+      if (PampaAccountSyncRelay.jwtSubjectOrNull(putToken) != accountId) {
+        return BackupActionResult.Failed
+      }
       val stillSameAfterToken = when (val current = safeAccountState()) {
         is AccountState.SignedIn -> current.profile.id == accountId
         AccountState.SignedOut -> return BackupActionResult.SignedOut
@@ -1033,9 +1078,12 @@ internal class PampaBackupService(
       }
 
       val nextN = (existing.maxOfOrNull { it.n } ?: 0L) + 1L
+      if (!isSharedPersonalStoreCleanForAccount(accountId) || storageStateVersion() != observedSyncVersion) {
+        return BackupActionResult.Failed
+      }
       val blob = PampaBackupFormat.seal(pkg, keys.currentKey, keys.current, accountId, nextN)
       val blobSha256 = sha256Base64(blob)
-      if (wipeGuard.snapshotGeneration() != observedWipeGen) {
+      if (wipeGuard.snapshotGeneration() != observedWipeGen || storageStateVersion() != observedSyncVersion) {
         return if (account.currentCachedState() == AccountState.SignedOut) {
           BackupActionResult.SignedOut
         } else {
@@ -1057,7 +1105,9 @@ internal class PampaBackupService(
               bytes = blob,
               canSend = {
                 wipeGuard.snapshotGeneration() == observedWipeGen &&
+                  storageStateVersion() == observedSyncVersion &&
                   !wipeInProgressFile.exists() &&
+                  isSharedPersonalStoreCleanForAccount(accountId) &&
                   (account.currentCachedState() as? AccountState.SignedIn)?.profile?.id == accountId
               },
             )
@@ -1102,10 +1152,17 @@ internal class PampaBackupService(
           val stored = StoredFingerprint(accountId, keys.current, nextN, contentHash, blobSha256)
           val recorded = wipeGuard.writeIfUnchanged(observedWipeGen) {
             val cached = account.currentCachedState()
-            if (sameFreshAccount && cached is AccountState.SignedIn && cached.profile.id == accountId) {
+            if (sameFreshAccount &&
+              storageStateVersion() == observedSyncVersion &&
+              cached is AccountState.SignedIn &&
+              cached.profile.id == accountId
+            ) {
               writeFingerprintBestEffort(stored)
               val cachedAfter = account.currentCachedState()
-              if (cachedAfter !is AccountState.SignedIn || cachedAfter.profile.id != accountId) {
+              if (cachedAfter !is AccountState.SignedIn ||
+                cachedAfter.profile.id != accountId ||
+                storageStateVersion() != observedSyncVersion
+              ) {
                 withContext(Dispatchers.IO) { runCatching { fingerprintFile.delete() } }
               }
             }
@@ -1161,6 +1218,9 @@ internal class PampaBackupService(
       TokenResult.SignedOut -> return BackupActionResult.SignedOut
       TokenResult.NotAllowed, TokenResult.Disconnected, is TokenResult.Unavailable -> return BackupActionResult.Failed
     }
+    if (PampaAccountSyncRelay.jwtSubjectOrNull(token) != accountId) {
+      return BackupActionResult.Failed
+    }
 
     return try {
       val resp = try {
@@ -1197,6 +1257,20 @@ internal class PampaBackupService(
         AccountState.SignedOut -> return BackupActionResult.SignedOut
         AccountState.NoStore, is AccountState.StoreTooOld -> return BackupActionResult.Failed
       }
+      // Lega durabilmente l'ownership dello store condiviso a `expectedAccountId` PRIMA che qualsiasi
+      // riga ripristinata possa essere scritta o resa visibile (impedisce che B adotti dati di A!).
+      if (ensureSharedStoreOwnerForRestore != null) {
+        val boundOk = try {
+          ensureSharedStoreOwnerForRestore.invoke(expectedAccountId)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Throwable) {
+          false
+        }
+        if (!boundOk) return BackupActionResult.Failed
+      }
+      val observedSyncVersion = storageStateVersion()
+      if (!isSharedPersonalStoreOwnedBy(expectedAccountId)) return BackupActionResult.Failed
       val serverHash = PampaBase64.encode(PampaBackupFormat.fingerprint(pkg))
       val blobSha256 = sha256Base64(resp.body)
       fun assertCachedSessionStill(expected: String) {
@@ -1206,6 +1280,9 @@ internal class PampaBackupService(
           }
           AccountState.SignedOut -> throw RestoreSessionChangedException(signedOut = true)
           AccountState.NoStore, is AccountState.StoreTooOld -> throw RestoreSessionChangedException(signedOut = false)
+        }
+        if (!isSharedPersonalStoreOwnedBy(expected) || storageStateVersion() != observedSyncVersion) {
+          throw RestoreSessionChangedException(signedOut = false)
         }
       }
       // Attiva la finestra provvisoria PRIMA della prima mutazione Room: seqlock atomico ODD +
@@ -1324,7 +1401,9 @@ internal class PampaBackupService(
           val finalLiveKeyResult = if (finalStillSame) safeBackupKeys() else null
           val finalKeysConfirmed = finalLiveKeyResult is AppKeyResult.Ok &&
             finalLiveKeyResult.keys[blobEpoch]?.let { MessageDigest.isEqual(it, decryptionKey) } == true
-          if (!finalStillSame || !finalKeysConfirmed) {
+          val finalOwnerConfirmed = isSharedPersonalStoreOwnedBy(expectedAccountId) &&
+            storageStateVersion() == observedSyncVersion
+          if (!finalStillSame || !finalKeysConfirmed || !finalOwnerConfirmed) {
             wipeGuard.withWipeState { currentState ->
               rollbackInsideLock(currentState)
             }

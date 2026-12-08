@@ -17,6 +17,7 @@ import dev.pampa.fluidweather.core.model.NotificationChannelKind
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.NotificationSettings
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -29,11 +30,16 @@ private val Context.notificationStore: DataStore<Preferences> by preferencesData
 )
 
 /** Le scelte sui canali; i default sono quelli di [NotificationChannelKind]. */
-class NotificationSettingsStore(private val context: Context) {
+class NotificationSettingsStore(
+  private val context: Context,
+  provisionalGate: StateFlow<Boolean>? = null,
+) {
 
-  val settings: Flow<NotificationSettings> = context.notificationStore.data.map(::decodeSettings)
+  private val rawSettings: Flow<NotificationSettings> = context.notificationStore.data.map(::decodeSettings)
 
-  suspend fun current(): NotificationSettings = settings.first()
+  val settings: Flow<NotificationSettings> = rawSettings.gatedByProvisional(provisionalGate)
+
+  suspend fun current(): NotificationSettings = rawSettings.first()
 
   suspend fun setEnabled(kind: NotificationChannelKind, enabled: Boolean) {
     context.notificationStore.edit { it[Keys.of(kind)] = enabled }
@@ -73,6 +79,63 @@ class NotificationSettingsStore(private val context: Context) {
         prefs[Keys.SummaryMinute] = previous.summaryMinute.coerceIn(0, 59)
       }
     }
+  }
+
+  /** Merge CAS atomico per-campo in una sola transazione `DataStore.edit` per la sincronizzazione. */
+  suspend fun mergeSynced(
+    captured: NotificationSettings,
+    remote: NotificationSettings,
+    baseline: NotificationSettings?,
+    replaceForeignLocal: Boolean = false,
+    beforeCommit: (NotificationSettings, NotificationSettings) -> Unit = { _, _ -> },
+  ): SyncMergeOutcome<NotificationSettings> {
+    var outcome: SyncMergeOutcome<NotificationSettings>? = null
+    context.notificationStore.edit { prefs ->
+      val live = decodeSettings(prefs)
+      var hadConcurrent = false
+      fun <T> pick(liveVal: T, capVal: T, remVal: T, baseVal: T?): T {
+        if (liveVal != capVal) {
+          hadConcurrent = true
+          return liveVal
+        }
+        return if (replaceForeignLocal || baseVal == null || remVal != baseVal) remVal else liveVal
+      }
+      val merged = NotificationSettings(
+        nowcastAlert = pick(live.nowcastAlert, captured.nowcastAlert, remote.nowcastAlert, baseline?.nowcastAlert),
+        precipitation = pick(live.precipitation, captured.precipitation, remote.precipitation, baseline?.precipitation),
+        officialAlerts = pick(live.officialAlerts, captured.officialAlerts, remote.officialAlerts, baseline?.officialAlerts),
+        dailySummary = pick(live.dailySummary, captured.dailySummary, remote.dailySummary, baseline?.dailySummary),
+        summaryHour = pick(
+          live.summaryHour.coerceIn(0, 23),
+          captured.summaryHour.coerceIn(0, 23),
+          remote.summaryHour.coerceIn(0, 23),
+          baseline?.summaryHour?.coerceIn(0, 23),
+        ),
+        summaryMinute = pick(
+          live.summaryMinute.coerceIn(0, 59),
+          captured.summaryMinute.coerceIn(0, 59),
+          remote.summaryMinute.coerceIn(0, 59),
+          baseline?.summaryMinute?.coerceIn(0, 59),
+        ),
+      )
+      val changed = merged != live
+      if (changed) {
+        beforeCommit(live, merged)
+        prefs[Keys.NowcastAlert] = merged.nowcastAlert
+        prefs[Keys.Precipitation] = merged.precipitation
+        prefs[Keys.OfficialAlerts] = merged.officialAlerts
+        prefs[Keys.DailySummary] = merged.dailySummary
+        prefs[Keys.SummaryHour] = merged.summaryHour
+        prefs[Keys.SummaryMinute] = merged.summaryMinute
+      }
+      outcome = SyncMergeOutcome(
+        applied = changed,
+        hadConcurrentEdit = hadConcurrent,
+        preApply = live,
+        written = merged,
+      )
+    }
+    return outcome!!
   }
 
   private fun decodeSettings(preferences: Preferences): NotificationSettings = NotificationSettings(

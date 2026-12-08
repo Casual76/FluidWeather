@@ -28,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.PampaAccount
 import dev.antigravity.fluidengine.feedback.FluidFeedbackConfig
 import dev.antigravity.fluidengine.feedback.FluidFeedbackGitHub
@@ -171,9 +172,15 @@ class MainActivity : ComponentActivity() {
       val appearance by graph.appearanceSettingsStore.settings.collectAsState(initial = AppearanceSettings())
       val onboardingDone by graph.onboardingStore.done.collectAsState(initial = null)
       val startupReady by graph.backupService.startupRecoveryReady.collectAsState()
+      val syncGate by graph.syncService.storageGateState.collectAsState()
+      val accountState by PampaAccount.state(applicationContext).collectAsState()
+      val pendingSwitchAccountId = (accountState as? AccountState.SignedIn)
+        ?.profile?.id
+        ?.takeIf { it.isNotBlank() && syncGate.boundAccountId != null && syncGate.boundAccountId != it }
+      val allStorageReady = startupReady && syncGate.ready && syncGate.accountConfirmed && pendingSwitchAccountId == null
       val lifecycleOwner = LocalLifecycleOwner.current
-      LaunchedEffect(graph, lifecycleOwner, startupReady) {
-        if (!startupReady) {
+      LaunchedEffect(graph, lifecycleOwner, allStorageReady, pendingSwitchAccountId) {
+        if (!allStorageReady) {
           lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val wakeups = Channel<Unit>(Channel.CONFLATED)
             // Osserva SOLO callback `PampaAccount.onWiped` esterni a `recoverOnStartup()` (mai
@@ -186,8 +193,35 @@ class MainActivity : ComponentActivity() {
             }
             try {
               var retryDelayMs = 500L
-              while (!graph.backupService.startupRecoveryReady.value) {
-                if (graph.backupService.recoverOnStartup()) break
+              while (true) {
+                val backupOk = graph.backupService.startupRecoveryReady.value || graph.backupService.recoverOnStartup()
+                val syncOk = if (backupOk) {
+                  graph.syncService.storageGateState.value.ready || graph.syncService.recoverPendingSyncStorage()
+                } else {
+                  false
+                }
+                val confirmedOk = if (backupOk && syncOk) {
+                  graph.syncService.storageGateState.value.accountConfirmed ||
+                    graph.syncService.confirmStartupAccountIfBound()
+                } else {
+                  false
+                }
+                val liveAcc = (PampaAccount.state(applicationContext).value as? AccountState.SignedIn)
+                  ?.profile?.id
+                  ?.takeIf { it.isNotBlank() }
+                val boundAcc = graph.syncService.storageGateState.value.boundAccountId
+                val switchNeeded = liveAcc != null && boundAcc != null && boundAcc != liveAcc
+                if (backupOk && syncOk && confirmedOk && !switchNeeded) break
+                if (backupOk && syncOk && switchNeeded) {
+                  // Svuotamento solo locale (IPC Store + Room/DataStore, ZERO rete relay).
+                  graph.syncService.completeAccountSwitchLocallyIfNeeded(liveAcc)
+                  val afterGate = graph.syncService.storageGateState.value
+                  if (afterGate.ready && afterGate.accountConfirmed &&
+                    (afterGate.boundAccountId == null || afterGate.boundAccountId == liveAcc)
+                  ) {
+                    break
+                  }
+                }
                 withTimeoutOrNull(retryDelayMs) { wakeups.receive() }
                 retryDelayMs = (retryDelayMs * 2L).coerceAtMost(5_000L)
               }
@@ -202,10 +236,10 @@ class MainActivity : ComponentActivity() {
       val settings: EngineSettings? = engineSettings
       val done: Boolean? = onboardingDone
       val gate = remember(remote) { ReleaseGate.of(remote) }
-      if (settings == null || done == null || !startupReady) {
+      if (settings == null || done == null || !allStorageReady) {
         // Il primo fotogramma lascia visibile il fondo gia' dipinto sulla finestra da
-        // `fluidFirstFrame()` e trattiene la Home finche' `recoverOnStartup()` non ha risolto
-        // eventuali WAL di ripristino provvisorio o wipe interrotti.
+        // `fluidFirstFrame()` e trattiene la Home finche' `recoverOnStartup()`, eventuali rollback
+        // sync o svuotamenti per cambio account A -> B non sono completati.
         Box(Modifier.fillMaxSize())
       } else if (gate != null) {
         // Il manifest ha detto di fermarsi (fase 18): niente home, solo la frase e l'aggiornamento.
@@ -324,10 +358,10 @@ class MainActivity : ComponentActivity() {
   override fun onStart() {
     super.onStart()
     graph.appVisibility.set(true)
-    // Ogni volta che l'app torna davanti: prima risolve eventuali WAL provvisori o wipe interrotti,
-    // poi verifica campionamento e giudice pioggia cosi' nessuno legge mai dati non confermati.
+    // Ogni volta che l'app torna davanti: prima risolve eventuali WAL provvisori, wipe interrotti
+    // o cambi account sync pendenti, poi verifica campionamento e giudice pioggia cosi' nessuno legge mai dati non confermati.
     graph.applicationScope.launch {
-      if (!graph.backupService.recoverOnStartup()) return@launch
+      if (!graph.recoverStorageOnStartup()) return@launch
       runCatching { graph.samplingHealth.check(foreground = true) }
       runCatching { graph.rainTruthMaintenance.runIfDue() }
     }

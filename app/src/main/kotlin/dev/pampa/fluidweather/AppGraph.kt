@@ -24,6 +24,7 @@ import dev.pampa.fluidweather.core.cycle.PlaceContextResolver
 import dev.pampa.fluidweather.core.cycle.SystemNotifier
 import dev.pampa.fluidweather.account.FluidWeatherBackupGateway
 import dev.pampa.fluidweather.account.FluidWeatherBackupSource
+import dev.pampa.fluidweather.account.FluidWeatherSyncService
 import dev.pampa.fluidweather.account.PampaBackupService
 import dev.pampa.fluidweather.account.SystemBackupAccountPort
 import dev.pampa.fluidweather.account.UrlConnectionBackupHttp
@@ -144,8 +145,25 @@ class AppGraph(context: Context) {
    */
   val wipeGuard = DataWipeGuard()
 
-  /** Gate attivo durante un ripristino backup provvisorio o un rollback fallito (sospende emissioni UI di `places`). */
+  /** Gate attivo durante un ripristino backup provvisorio, apply/switch sync o rollback fallito (sospende emissioni UI). */
   private val storageProvisional = MutableStateFlow(false)
+  private val provisionalLock = Any()
+  private var backupProvisionalActive: Boolean = false
+  private var syncProvisionalActive: Boolean = false
+
+  private fun updateBackupProvisional(active: Boolean) {
+    synchronized(provisionalLock) {
+      backupProvisionalActive = active
+      storageProvisional.value = backupProvisionalActive || syncProvisionalActive
+    }
+  }
+
+  private fun updateSyncProvisional(active: Boolean) {
+    synchronized(provisionalLock) {
+      syncProvisionalActive = active
+      storageProvisional.value = backupProvisionalActive || syncProvisionalActive
+    }
+  }
 
   /** Contatore monotono dei callback `PampaAccount.onWiped` completati senza errori in questo processo. */
   private val remoteWipeCallbacksCounter = AtomicLong(0L)
@@ -168,7 +186,7 @@ class AppGraph(context: Context) {
   val learningRepository = LearningRepository(database.learningDao())
   val learningStore = LearningStore(context)
 
-  val samplingSettingsStore = SamplingSettingsStore(context)
+  val samplingSettingsStore = SamplingSettingsStore(context, provisionalGate = storageProvisional)
   val engineSettingsStore = EngineSettingsStore(context)
   val calibrationStore = CalibrationStore(context)
   val onboardingStore = OnboardingStore(context)
@@ -261,7 +279,7 @@ class AppGraph(context: Context) {
 
   // Fusione e punteggi (fase 7): verifiche in Room, pesi in cascata, override dell'utente.
   val verificationStore = RoomVerificationStore(database.verificationDao())
-  val fusionSettingsStore = FusionSettingsStore(context)
+  val fusionSettingsStore = FusionSettingsStore(context, provisionalGate = storageProvisional)
   val fusionCoordinator = FusionCoordinator(
     repository = weatherRepository,
     // La pioggia non passa piu' di qui: la iscrive il registratore dei giri e la giudica il pannello.
@@ -376,11 +394,11 @@ class AppGraph(context: Context) {
   val continuousMonitor = ContinuousMonitor(samplingEngine, samplingSettingsStore)
 
   // Fondamenta UI (fase 8): aspetto, layout della griglia, accento derivato dal meteo.
-  val appearanceSettingsStore = AppearanceSettingsStore(context)
-  val homeLayoutStore = HomeLayoutStore(context)
+  val appearanceSettingsStore = AppearanceSettingsStore(context, provisionalGate = storageProvisional)
+  val homeLayoutStore = HomeLayoutStore(context, provisionalGate = storageProvisional)
   // Le unita' scelte (fase 17): le legge la UI, e le notifiche quando devono scrivere un numero.
-  val unitsStore = UnitsStore(context)
-  val routineWindowStore = RoutineWindowStore(context)
+  val unitsStore = UnitsStore(context, provisionalGate = storageProvisional)
+  val routineWindowStore = RoutineWindowStore(context, provisionalGate = storageProvisional)
   val weatherAccent = MutableStateFlow<AccentPreset?>(null)
 
   // Localita' (fase 10): salvate su Room, selezione persistita, ricerca keyless.
@@ -411,7 +429,7 @@ class AppGraph(context: Context) {
   )
 
   val officialAlertsClient = OfficialAlertsClient(providerHttp)
-  val notificationSettingsStore = NotificationSettingsStore(context)
+  val notificationSettingsStore = NotificationSettingsStore(context, provisionalGate = storageProvisional)
   val notificationLedgerStore = NotificationLedgerStore(context)
   val systemNotifier = SystemNotifier(context)
   // Le unita' dei testi delle notifiche, tenute pronte da un collettore: la lambda viene
@@ -528,6 +546,8 @@ class AppGraph(context: Context) {
     radarSampler = radarSampler,
     remoteConfig = remoteConfig,
     reportError = { error, label -> crashLog.record(error, label) },
+    provisionalGate = storageProvisional,
+    wipeGuard = wipeGuard,
     sources = { radarSampler ->
       AiDataSources(
         snapshotRefresher = snapshotRefresher,
@@ -599,13 +619,8 @@ class AppGraph(context: Context) {
     return next
   }
 
-  /**
-   * Sorgente di backup cifrato E2E per Account Pampa (`PampaBackupSource` / `PampaBackupFormat`):
-   * serializza e ripristina localita', Momenti, segnalazioni utente e preferenze senza mai toccare
-   * chiavi API del vault, archivi grezzi del barometro o cache.
-   */
-  val backupSource: FluidWeatherBackupSource = FluidWeatherBackupSource(
-    gateway = object : FluidWeatherBackupGateway {
+  /** Porta condivisa fra backup E2E (`sync.backup`) e sincronizzazione live (`engine-sync`). */
+  internal val backupGateway: FluidWeatherBackupGateway = object : FluidWeatherBackupGateway {
       override suspend fun readPlaces() = savedLocationsRepository.listAll()
       override suspend fun readSelectedPlaceId() = selectedPlaceStore.current()
       override suspend fun readSelectionVersion() = selectedPlaceStore.version()
@@ -641,7 +656,7 @@ class AppGraph(context: Context) {
       override suspend fun replaceObservations(observations: List<dev.pampa.fluidweather.core.model.Observation>) =
         observationRepository.replaceAll(observations)
 
-      override suspend fun readUnitOverrides() = unitsStore.overrides.first()
+      override suspend fun readUnitOverrides() = unitsStore.currentOverrides()
       override suspend fun replaceUnitOverrides(overrides: dev.pampa.fluidweather.core.model.UnitOverrides) =
         unitsStore.replaceOverrides(overrides)
 
@@ -664,7 +679,7 @@ class AppGraph(context: Context) {
       override suspend fun replaceFusionOnlyProviderId(providerId: String?) =
         fusionSettingsStore.setOnlyProvider(providerId)
 
-      override suspend fun readAriaIncludePageByDefault() = aiAssistant.preferences.preferences.first().includePageByDefault
+      override suspend fun readAriaIncludePageByDefault() = aiAssistant.preferences.current().includePageByDefault
       override suspend fun replaceAriaIncludePageByDefault(include: Boolean) =
         aiAssistant.preferences.setIncludePageByDefault(include)
 
@@ -728,7 +743,112 @@ class AppGraph(context: Context) {
 
       override suspend fun rollbackAriaIncludePageByDefault(expected: Boolean, previous: Boolean) =
         aiAssistant.preferences.rollbackIncludePageByDefault(expected, previous)
-    },
+
+      override suspend fun mergeSyncedPlacesReturningSelectionVersion(
+        capturedPlaces: List<dev.pampa.fluidweather.core.model.Place>,
+        syncedPlaces: List<dev.pampa.fluidweather.core.model.Place>,
+        maxPlaces: Int,
+        replaceForeignLocal: Boolean,
+        preCommitSelectionVersion: Long,
+        beforeCommit: (List<dev.pampa.fluidweather.core.model.Place>, List<dev.pampa.fluidweather.core.model.Place>) -> Unit,
+      ): Pair<dev.pampa.fluidweather.core.data.PlacesSyncMergeResult, Long> {
+        val result = savedLocationsRepository.mergeSynced(
+          captured = capturedPlaces,
+          synced = syncedPlaces,
+          maxPlaces = maxPlaces,
+          replaceForeignLocal = replaceForeignLocal,
+          beforeCommit = beforeCommit,
+        )
+        val selectionVersion = if (result.applied) {
+          selectedPlaceStore.resetToGpsIfMissing(
+            validPlaceIds = result.survivingIds,
+            preCommitVersion = preCommitSelectionVersion,
+          )
+        } else {
+          selectedPlaceStore.version()
+        }
+        return result to selectionVersion
+      }
+
+      override suspend fun mergeSyncedRoutines(
+        capturedRoutines: List<dev.pampa.fluidweather.core.model.RoutineWindow>,
+        syncedRoutines: List<dev.pampa.fluidweather.core.model.RoutineWindow>,
+        maxRoutines: Int,
+        replaceForeignLocal: Boolean,
+        beforeCommit: (List<dev.pampa.fluidweather.core.model.RoutineWindow>, List<dev.pampa.fluidweather.core.model.RoutineWindow>) -> Unit,
+      ) = routineWindowStore.mergeSynced(
+        captured = capturedRoutines,
+        synced = syncedRoutines,
+        maxRoutines = maxRoutines,
+        replaceForeignLocal = replaceForeignLocal,
+        beforeCommit = beforeCommit,
+      )
+
+      override suspend fun mergeSyncedUnitOverrides(
+        captured: dev.pampa.fluidweather.core.model.UnitOverrides,
+        remote: dev.pampa.fluidweather.core.model.UnitOverrides,
+        baseline: dev.pampa.fluidweather.core.model.UnitOverrides?,
+        replaceForeignLocal: Boolean,
+        beforeCommit: (dev.pampa.fluidweather.core.model.UnitOverrides, dev.pampa.fluidweather.core.model.UnitOverrides) -> Unit,
+      ) = unitsStore.mergeSynced(captured, remote, baseline, replaceForeignLocal, beforeCommit)
+
+      override suspend fun mergeSyncedNotificationSettings(
+        captured: dev.pampa.fluidweather.core.model.NotificationSettings,
+        remote: dev.pampa.fluidweather.core.model.NotificationSettings,
+        baseline: dev.pampa.fluidweather.core.model.NotificationSettings?,
+        replaceForeignLocal: Boolean,
+        beforeCommit: (dev.pampa.fluidweather.core.model.NotificationSettings, dev.pampa.fluidweather.core.model.NotificationSettings) -> Unit,
+      ) = notificationSettingsStore.mergeSynced(captured, remote, baseline, replaceForeignLocal, beforeCommit)
+
+      override suspend fun mergeSyncedHomeLayoutOrder(
+        captured: List<String>,
+        remote: List<String>,
+        baseline: List<String>?,
+        replaceForeignLocal: Boolean,
+        beforeCommit: (List<String>, List<String>) -> Unit,
+      ) = homeLayoutStore.mergeSynced(captured, remote, baseline, replaceForeignLocal, beforeCommit)
+
+      override suspend fun mergeSyncedAppearanceSettings(
+        captured: dev.pampa.fluidweather.core.model.AppearanceSettings,
+        remote: dev.pampa.fluidweather.core.model.AppearanceSettings,
+        baseline: dev.pampa.fluidweather.core.model.AppearanceSettings?,
+        replaceForeignLocal: Boolean,
+        beforeCommit: (dev.pampa.fluidweather.core.model.AppearanceSettings, dev.pampa.fluidweather.core.model.AppearanceSettings) -> Unit,
+      ) = appearanceSettingsStore.mergeSynced(captured, remote, baseline, replaceForeignLocal, beforeCommit)
+
+      override suspend fun mergeSyncedSamplingSettings(
+        captured: dev.pampa.fluidweather.core.data.SamplingSettings,
+        remote: dev.pampa.fluidweather.core.data.SamplingSettings,
+        baseline: dev.pampa.fluidweather.core.data.SamplingSettings?,
+        replaceForeignLocal: Boolean,
+        beforeCommit: (dev.pampa.fluidweather.core.data.SamplingSettings, dev.pampa.fluidweather.core.data.SamplingSettings) -> Unit,
+      ) = samplingSettingsStore.mergeSynced(captured, remote, baseline, replaceForeignLocal, beforeCommit)
+
+      override suspend fun mergeSyncedFusionOnlyProviderId(
+        captured: String?,
+        remote: String?,
+        hasBaseline: Boolean,
+        baseline: String?,
+        replaceForeignLocal: Boolean,
+        beforeCommit: (String?, String?) -> Unit,
+      ) = fusionSettingsStore.mergeSynced(captured, remote, hasBaseline, baseline, replaceForeignLocal, beforeCommit)
+
+      override suspend fun mergeSyncedAriaIncludePageByDefault(
+        captured: Boolean,
+        remote: Boolean,
+        baseline: Boolean?,
+        replaceForeignLocal: Boolean,
+        beforeCommit: (Boolean, Boolean) -> Unit,
+      ) = aiAssistant.preferences.mergeSyncedIncludePageByDefault(captured, remote, baseline, replaceForeignLocal, beforeCommit)
+  }
+
+  /**
+   * Sorgente di backup cifrato E2E per Account Pampa (`PampaBackupSource` / `PampaBackupFormat`):
+   * serializza e ripristina localita', Momenti, segnalazioni utente e preferenze senza mai toccare
+   * chiavi API del vault, archivi grezzi del barometro o cache.
+   */
+  val backupSource: FluidWeatherBackupSource = FluidWeatherBackupSource(
+    gateway = backupGateway,
     appVersion = BuildConfig.VERSION_NAME,
     appId = appContext.packageName,
   )
@@ -743,14 +863,135 @@ class AppGraph(context: Context) {
     http = UrlConnectionBackupHttp(),
     stateDir = appContext.noBackupFilesDir,
     wipeGuard = wipeGuard,
-    provisionalRestoreGate = storageProvisional,
+    provisionalRestoreGate = null,
+    onProvisionalChanged = ::updateBackupProvisional,
     onCompleteInterruptedWipe = { allowRetireProfileMarker, expectedWipeGen ->
       completeInterruptedWipeIfPending(
         allowRetireProfileMarker = allowRetireProfileMarker,
         expectedWipeGenForProfileRetire = expectedWipeGen,
       )
     },
+    isSharedPersonalStoreCleanForAccount = { accountId ->
+      !syncService.needsSwitchResetFor(accountId)
+    },
+    ensureSharedStoreOwnerForRestore = { accountId ->
+      syncService.ensureOwnerBoundForBackupRestore(accountId)
+    },
+    isSharedPersonalStoreOwnedBy = { accountId ->
+      syncService.isOwnedByAccountCleanly(accountId)
+    },
+    storageStateVersion = { syncService.storageStateVersion() },
   )
+
+  /** Client live multi-dispositivo `engine-sync` (`KeyPurpose.APP` + `/v1/sync/{collection}`). */
+  internal val syncService: FluidWeatherSyncService = FluidWeatherSyncService.forApp(
+    context = appContext,
+    gateway = backupGateway,
+    wipeGuard = wipeGuard,
+    isStorageReady = { backupService.startupRecoveryReady.value },
+    provisionalSequence = { backupService.provisionalSequence() },
+    onSyncProvisionalChanged = ::updateSyncProvisional,
+    onAccountSwitchClear = {
+      runCatching { manualBurstController.cancel() }
+      runCatching { calibrationController.cancel() }
+    },
+    manualSyncScope = applicationScope,
+  )
+
+  /**
+   * Seqlock combinato lock-free di backup + sync:
+   * - bit 0 = `1` (dispari) se ALMENO UNO tra backup o sync e' in finestra provvisoria;
+   * - bit superiori = somma monotona delle finestre completate di entrambi.
+   */
+  internal fun combinedProvisionalSequence(): Long {
+    val b = backupService.provisionalSequence()
+    val s = syncService.syncProvisionalSequence()
+    val odd = ((b and 1L) != 0L) || ((s and 1L) != 0L)
+    return (((b ushr 1) + (s ushr 1)) shl 1) or (if (odd) 1L else 0L)
+  }
+
+  /** Vero solo quando backup, sync, conferma account a freddo ed eventuale cambio account `A -> B` sono tutti puliti. */
+  internal fun isAllStorageReady(): Boolean {
+    if (!backupService.startupRecoveryReady.value) return false
+    if (syncService.isSyncProvisional() || syncService.hasPendingStorageRecovery()) return false
+    val gate = syncService.storageGateState.value
+    if (!gate.ready || !gate.accountConfirmed) return false
+    val cached = dev.antigravity.fluidengine.account.PampaAccount.state(appContext).value
+    val liveId = (cached as? dev.antigravity.fluidengine.account.AccountState.SignedIn)
+      ?.profile?.id?.takeIf { it.isNotBlank() }
+    if (liveId != null && gate.boundAccountId != null && gate.boundAccountId != liveId) return false
+    return true
+  }
+
+  /**
+   * Fotografa un [dev.pampa.fluidweather.pampai.StorageGuardToken] legato all'account attivo e alle
+   * generazioni correnti (wipe, sync, seqlock) per proteggere una chiamata PampAI dalla creazione di
+   * `context()` fino a `describe()`, `run()` e `BridgeActionSink.perform()`.
+   */
+  internal fun captureStorageGuardToken(): dev.pampa.fluidweather.pampai.StorageGuardToken? {
+    if (!isAllStorageReady()) return null
+    val seqBefore = combinedProvisionalSequence()
+    if ((seqBefore and 1L) != 0L) return null
+    val wipeGen = wipeGuard.generation()
+    val syncVer = syncService.storageStateVersion()
+    val cached = dev.antigravity.fluidengine.account.PampaAccount.state(appContext).value
+    val accountId = (cached as? dev.antigravity.fluidengine.account.AccountState.SignedIn)
+      ?.profile?.id?.takeIf { it.isNotBlank() }
+    if (accountId != null && syncService.needsSwitchResetFor(accountId)) return null
+    val seqAfter = combinedProvisionalSequence()
+    if (seqAfter != seqBefore ||
+      wipeGuard.generation() != wipeGen ||
+      syncService.storageStateVersion() != syncVer ||
+      !isAllStorageReady()
+    ) {
+      return null
+    }
+    return dev.pampa.fluidweather.pampai.StorageGuardToken(
+      accountId = accountId,
+      wipeGen = wipeGen,
+      syncStateVersion = syncVer,
+      combinedProvisionalSeq = seqBefore,
+    )
+  }
+
+  /** Verifica che account, wipe, sync e seqlock siano ancora identici al token fotografato in `context()`. */
+  internal fun isStorageGuardTokenValid(token: dev.pampa.fluidweather.pampai.StorageGuardToken): Boolean {
+    if (!isAllStorageReady()) return false
+    if (wipeGuard.generation() != token.wipeGen) return false
+    if (syncService.storageStateVersion() != token.syncStateVersion) return false
+    val curSeq = combinedProvisionalSequence()
+    if ((curSeq and 1L) != 0L || curSeq != token.combinedProvisionalSeq) return false
+    val cached = dev.antigravity.fluidengine.account.PampaAccount.state(appContext).value
+    val liveId = (cached as? dev.antigravity.fluidengine.account.AccountState.SignedIn)
+      ?.profile?.id?.takeIf { it.isNotBlank() }
+    if (liveId != token.accountId) return false
+    if (liveId != null && syncService.needsSwitchResetFor(liveId)) return false
+    return true
+  }
+
+  /**
+   * Recovery unificato di avvio (backup + sync, rigorosamente sequenziale senza annidamento di
+   * mutex e SENZA rete relay): completa eventuali wipe interrotti, WAL di ripristino backup, WAL
+   * di rollback apply sync e svuotamenti locali per cambio account (`A -> B`) prima di esporre gli
+   * store personali a Home, widget, `DailySummaryReceiver` o `WeatherToolHostProvider`.
+   */
+  internal suspend fun recoverStorageOnStartup(): Boolean {
+    if (!backupService.recoverOnStartup()) return false
+    if (!syncService.recoverPendingSyncStorage()) return false
+    // A processo freddo, se lo store locale e' legato a un account A, esige conferma LIVE dallo
+    // Store (IPC locale, zero rete relay!) PRIMA di aprire la UI o i reader esterni (impedisce di
+    // esporre i dati di A mentre lo Store e' gia' passato a B e l'IPC e' ancora in ritardo!).
+    if (!syncService.confirmStartupAccountIfBound()) return false
+    val cached = dev.antigravity.fluidengine.account.PampaAccount.state(appContext).value
+    if (cached is dev.antigravity.fluidengine.account.AccountState.SignedIn) {
+      val id = cached.profile.id.takeIf { it.isNotBlank() }
+      if (id != null && syncService.needsSwitchResetFor(id)) {
+        if (!syncService.completeAccountSwitchLocallyIfNeeded(id)) return false
+        if (syncService.needsSwitchResetFor(id)) return false
+      }
+    }
+    return isAllStorageReady()
+  }
 
   /** Dati e privacy: via tutto l'archivio locale; le impostazioni restano. */
   suspend fun wipeAllData() = wipeInternal(includePersonalProfile = false, keepProfileMarker = true)
@@ -894,6 +1135,8 @@ class AppGraph(context: Context) {
     }
 
     runStep { surveillanceController.stop(clearSnooze = effectiveProfile) }
+    runStep { manualBurstController.cancel() }
+    runStep { calibrationController.cancel() }
     runStep { weatherBriefService.clear() }
     runStep { pressureRepository.clear() }
     runStep { verificationStore.clear() }
@@ -942,6 +1185,7 @@ class AppGraph(context: Context) {
         recordDomainCleared(WipeDomain.ARIA_PREFS)
       }
       runStep { crashLog.clearStrict() }
+      runStep { syncService.wipeLocalSyncStateStrict() }
       // Persiste in modo stretto l'epoca del wipe (propaga IOException se fallisce cosi' R2 ripete
       // il wipe) e chiude/smonta l'eventuale UI di feedback PRIMA di sigillare cache/share.
       runStep { bumpRemoteWipeEpochStrict() }

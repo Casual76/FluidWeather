@@ -34,16 +34,29 @@ private val Context.unitsStore: DataStore<Preferences> by preferencesDataStore(
   corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 
+/** Esito di un merge CAS atomico per-campo dentro una singola transazione `DataStore.edit`. */
+data class SyncMergeOutcome<T>(
+  val applied: Boolean,
+  val hadConcurrentEdit: Boolean,
+  val preApply: T,
+  val written: T,
+)
+
 /**
  * Le unita' scelte dall'utente, una famiglia per volta; assente = dal paese del telefono.
  * Si salva il nome dell'enum: un valore sconosciuto (rinominato in un refactor) torna a null,
  * cioe' al default, senza migrazioni.
  */
-class UnitsStore(private val context: Context) {
+class UnitsStore(
+  private val context: Context,
+  provisionalGate: StateFlow<Boolean>? = null,
+) {
 
   private val country = MutableStateFlow(Locale.getDefault().country)
 
-  val overrides: Flow<UnitOverrides> = context.unitsStore.data.map(::decodeOverrides)
+  private val rawOverrides: Flow<UnitOverrides> = context.unitsStore.data.map(::decodeOverrides)
+
+  val overrides: Flow<UnitOverrides> = rawOverrides.gatedByProvisional(provisionalGate)
 
   /** Le unita' effettive: le scelte sopra il paese del locale corrente (aggiornato anche al cambio configurazione). */
   val preferences: Flow<UnitPreferences> = combine(overrides, country) { chosen, code ->
@@ -55,7 +68,10 @@ class UnitsStore(private val context: Context) {
     country.value = code
   }
 
-  suspend fun current(): UnitPreferences = preferences.first()
+  /** Lettura diretta dello stato DataStore senza gate UI (usata da backup/sync dentro `DataWipeGuard`). */
+  suspend fun currentOverrides(): UnitOverrides = rawOverrides.first()
+
+  suspend fun current(): UnitPreferences = currentOverrides().resolve(country.value)
 
   /**
    * Le unita' come stato sempre pronto, per chi non puo' sospendere.
@@ -119,6 +135,59 @@ class UnitsStore(private val context: Context) {
       rollbackField(Keys.Precipitation, current.precipitation, expected.precipitation, previous.precipitation)
       rollbackField(Keys.Distance, current.distance, expected.distance, previous.distance)
     }
+  }
+
+  /**
+   * Merge CAS atomico per-campo per la sincronizzazione multi-dispositivo in una singola
+   * transazione `DataStore.edit`: ogni famiglia modificata dall'utente durante l'I/O di rete
+   * (`live != captured`) resta intatta e non viene mai sovrascritta.
+   */
+  suspend fun mergeSynced(
+    captured: UnitOverrides,
+    remote: UnitOverrides,
+    baseline: UnitOverrides?,
+    replaceForeignLocal: Boolean = false,
+    beforeCommit: (UnitOverrides, UnitOverrides) -> Unit = { _, _ -> },
+  ): SyncMergeOutcome<UnitOverrides> {
+    var outcome: SyncMergeOutcome<UnitOverrides>? = null
+    context.unitsStore.edit { prefs ->
+      val live = decodeOverrides(prefs)
+      val hasBaseline = baseline != null
+      var hadConcurrent = false
+      fun <T> pick(liveVal: T, capVal: T, remVal: T, baseVal: T): T {
+        if (liveVal != capVal) {
+          hadConcurrent = true
+          return liveVal
+        }
+        return if (replaceForeignLocal || !hasBaseline || remVal != baseVal) remVal else liveVal
+      }
+      val merged = UnitOverrides(
+        temperature = pick(live.temperature, captured.temperature, remote.temperature, baseline?.temperature),
+        wind = pick(live.wind, captured.wind, remote.wind, baseline?.wind),
+        pressure = pick(live.pressure, captured.pressure, remote.pressure, baseline?.pressure),
+        precipitation = pick(live.precipitation, captured.precipitation, remote.precipitation, baseline?.precipitation),
+        distance = pick(live.distance, captured.distance, remote.distance, baseline?.distance),
+      )
+      val changed = merged != live
+      if (changed) {
+        beforeCommit(live, merged)
+        fun write(key: Preferences.Key<String>, value: String?) {
+          if (value == null) prefs -= key else prefs[key] = value
+        }
+        write(Keys.Temperature, merged.temperature?.name)
+        write(Keys.Wind, merged.wind?.name)
+        write(Keys.Pressure, merged.pressure?.name)
+        write(Keys.Precipitation, merged.precipitation?.name)
+        write(Keys.Distance, merged.distance?.name)
+      }
+      outcome = SyncMergeOutcome(
+        applied = changed,
+        hadConcurrentEdit = hadConcurrent,
+        preApply = live,
+        written = merged,
+      )
+    }
+    return outcome!!
   }
 
   private fun decodeOverrides(preferences: Preferences): UnitOverrides = UnitOverrides(

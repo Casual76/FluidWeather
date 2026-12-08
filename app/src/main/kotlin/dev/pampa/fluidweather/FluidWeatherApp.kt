@@ -2,8 +2,10 @@ package dev.pampa.fluidweather
 
 import android.app.Application
 import android.content.ComponentName
+import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.PampaAccount
 import dev.antigravity.fluidengine.net.EngineConditions
+import dev.pampa.fluidweather.account.SyncStorageGateState
 import dev.pampa.fluidweather.core.cycle.BackgroundCycle
 import dev.pampa.fluidweather.core.cycle.CycleRuntime
 import dev.pampa.fluidweather.core.cycle.WeatherNotifyChannels
@@ -18,9 +20,12 @@ import dev.pampa.fluidweather.feature.appwidget.AppWidgetRuntime
 import dev.pampa.fluidweather.feature.appwidget.installAppWidgetUpdates
 import dev.pampa.fluidweather.feature.appwidget.notifyAppWidgetConfigurationChanged
 import dev.pampa.fluidweather.feedback.WeatherReportSection
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Il punto in cui il campionamento parte e resta in piedi: il grafo si costruisce qui, la
@@ -75,7 +80,7 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
   override val appearanceSettings get() = graph.appearanceSettingsStore.settings
   override val weatherAccent get() = graph.weatherAccent
   override val mainActivity get() = ComponentName(this, MainActivity::class.java)
-  override suspend fun ensureStorageRecovered(): Boolean = graph.backupService.recoverOnStartup()
+  override suspend fun ensureStorageRecovered(): Boolean = graph.recoverStorageOnStartup()
 
   override fun onCreate() {
     super.onCreate()
@@ -101,11 +106,17 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
     lastWidgetConfigSignature = widgetConfigSignature(resources.configuration)
     WeatherNotifyChannels.install(this, MainActivity::class.java)
     graph.applicationScope.launch {
-      // Prima di qualunque lettura/scheduler/widget: risolve eventuali wipe interrotti o WAL di
-      // ripristino provvisorio lasciati da un crash fra commit e conferma finale dell'account.
-      if (!graph.backupService.recoverOnStartup()) {
-        graph.backupService.startupRecoveryReady.first { it }
-      }
+      // Prima di qualunque lettura/scheduler/widget: risolve eventuali wipe interrotti, WAL di
+      // ripristino provvisorio backup, WAL di rollback sync, svuotamenti cambio account o conferma
+      // a freddo dallo Store. In un avvio headless senza UI, riprova sia su qualunque cambio stato
+      // di `PampaAccount` sia con backoff esponenziale limitato (1s -> 30s) se lo Store IPC fallisce
+      // temporaneamente, cosi' scheduler e `startMonitoring()` non restano mai bloccati per sempre.
+      awaitStartupStorageRecovery(
+        recover = { graph.recoverStorageOnStartup() },
+        backupReady = graph.backupService.startupRecoveryReady,
+        syncGate = graph.syncService.storageGateState,
+        accountState = PampaAccount.state(this@FluidWeatherApp),
+      )
       // Ognuno nel suo `runCatching`: senza, bastava che `applyCurrentMode` lanciasse (un file di
       // preferenze corrotto, e prima non c'era un gestore della corruzione) perche' il
       // campionamento non venisse mai schedulato, in silenzio, per sempre.
@@ -134,6 +145,23 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
         widgetStyles = graph.appearanceSettingsStore.settings.map { it.widgetStyle },
         weatherAccent = graph.weatherAccent,
       )
+      // Sincronizzazione multi-dispositivo `engine-sync` (Fase 7b): avviata solo dopo
+      // `recoverOnStartup()`, con osservazione reattiva di account e store personali.
+      graph.syncService.startMonitoring(
+        scope = graph.applicationScope,
+        accountStates = PampaAccount.state(this@FluidWeatherApp),
+        localChangeSignals = listOf(
+          graph.savedLocationsRepository.places,
+          graph.routineWindowStore.windows,
+          graph.unitsStore.overrides,
+          graph.notificationSettingsStore.settings,
+          graph.homeLayoutStore.order,
+          graph.appearanceSettingsStore.settings,
+          graph.samplingSettingsStore.settings,
+          graph.fusionSettingsStore.onlyProviderId,
+          graph.aiAssistant.preferences.preferences,
+        ),
+      )
     }
     // La config remota (fase 18): si rinfresca solo se la copia in cache ha piu' di sei ore,
     // mai davanti al primo fotogramma; un download fallito lascia l'ultima risposta valida.
@@ -160,5 +188,37 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
       store.markSeen(TutorialCatalog.introducedBefore(TutorialCatalog.WITH_ASSISTANT).map { it.id })
     }
     store.setBaselineVersionCode(BuildConfig.VERSION_CODE)
+  }
+}
+
+/**
+ * Ciclo di avvio a freddo (anche headless/background senza `MainActivity`):
+ * riprova `recover()` sia immediatamente a ogni variazione di backup/sync/account sia dopo un
+ * backoff esponenziale limitato ([initialRetryDelayMs] -> [maxRetryDelayMs]) se Pampa Store IPC
+ * ha fallito temporaneamente al primo tentativo.
+ */
+internal suspend fun awaitStartupStorageRecovery(
+  recover: suspend () -> Boolean,
+  backupReady: StateFlow<Boolean>,
+  syncGate: StateFlow<SyncStorageGateState>,
+  accountState: StateFlow<AccountState>,
+  initialRetryDelayMs: Long = 1_000L,
+  maxRetryDelayMs: Long = 30_000L,
+) {
+  var retryDelayMs = initialRetryDelayMs
+  while (!recover()) {
+    val prevBackup = backupReady.value
+    val prevSync = syncGate.value
+    val prevAcc = accountState.value
+    withTimeoutOrNull(retryDelayMs) {
+      combine(backupReady, syncGate, accountState) { backupOk, gate, acc ->
+        val liveId = (acc as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
+        val switchPending = liveId != null && gate.boundAccountId != null && gate.boundAccountId != liveId
+        val readyNow = backupOk && gate.ready && gate.accountConfirmed && !switchPending
+        val changed = backupOk != prevBackup || gate != prevSync || acc != prevAcc
+        readyNow || changed
+      }.first { it }
+    }
+    retryDelayMs = (retryDelayMs * 2L).coerceAtMost(maxRetryDelayMs)
   }
 }
