@@ -44,6 +44,8 @@ dependencies {
   implementation project(':engine-account')
   implementation project(':engine-account-ui')
   implementation project(':engine-feedback')
+  // Licenze della mappa (`FluidMapLicenses`) nella pagina Informazioni (Fase 3a).
+  implementation project(':engine-map')
   implementation "androidx.datastore:datastore-preferences:${engine.datastore}"
 
   // rememberLauncherForActivityResult per i permessi dalla diagnostica.

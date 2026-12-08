@@ -12,6 +12,7 @@ import dev.antigravity.fluidengine.feedback.LocalFluidFeedback
 import dev.antigravity.fluidengine.foundation.EngineBuild
 import dev.antigravity.fluidengine.foundation.EngineCompatibility
 import dev.antigravity.fluidengine.foundation.EngineConfig
+import dev.antigravity.fluidengine.map.FluidMapLicenses
 import dev.antigravity.fluidengine.ui.fluid.FluidEngineLicenses
 import dev.antigravity.fluidengine.ui.fluid.FluidLicense
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
@@ -36,19 +37,10 @@ class AboutDependencies(
 )
 
 /**
- * Le opere di terze parti che l'APK porta oltre a quelle dell'engine: la mappa del radar. Il testo
- * delle licenze e' quello che chiedono i loro autori (BSD-2-Clause: l'avviso del copyright resta
- * visibile a chi riceve il programma); i dati della mappa hanno le loro attribuzioni nella riga
- * "OpenFreeMap" delle fonti.
+ * Dipendenze transitive della mappa MapLibre oltre alle voci canoniche esposte da
+ * [FluidMapLicenses] (`MapLibre Native`, `OpenStreetMap`, `OpenFreeMap`, `OpenMapTiles`).
  */
-private val MapLicenses = listOf(
-  FluidLicense(
-    name = "MapLibre Native Android",
-    author = "MapLibre contributors",
-    licence = "BSD-2-Clause",
-    url = "https://github.com/maplibre/maplibre-native",
-    role = "The radar base map.",
-  ),
+private val MapTransitiveLicenses = listOf(
   FluidLicense(
     name = "MapLibre Android Gestures",
     author = "MapLibre contributors",
@@ -77,14 +69,10 @@ private val MapLicenses = listOf(
     url = "https://github.com/maplibre/maplibre-java",
     role = "Geometry of the map.",
   ),
-  FluidLicense(
-    name = "OpenFreeMap",
-    author = "Zsolt Ero",
-    licence = "MIT",
-    url = "https://openfreemap.org",
-    role = "The free map tiles (data © OpenMapTiles, © OpenStreetMap contributors, ODbL).",
-  ),
 )
+
+internal val AboutAllLicenses: List<FluidLicense> =
+  FluidEngineLicenses + FluidMapLicenses + MapTransitiveLicenses
 
 /**
  * Informazioni e aggiornamento (fasi 15 e 18): la versione dell'app e dell'engine, il canale e
@@ -205,7 +193,7 @@ fun AboutScreen(deps: AboutDependencies, onBack: () -> Unit) {
     fluidLicensesSection(
       title = licensesTitle,
       footnote = licensesFootnote,
-      licences = FluidEngineLicenses + MapLicenses,
+      licences = AboutAllLicenses,
     )
   }
 }

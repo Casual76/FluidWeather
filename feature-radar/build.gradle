@@ -15,6 +15,12 @@ android {
     minSdk engine.minSdk
   }
 
+  testOptions {
+    unitTests {
+      includeAndroidResources = true
+    }
+  }
+
   buildFeatures {
     compose true
   }
@@ -31,15 +37,23 @@ android {
 
 dependencies {
   implementation project(':engine-ui')
+  // Motore mappa 4.0: limite FPS schermo (`screenMaximumFps`), host modali sopra mappa
+  // (`FluidMapGlassHost`), licenze e base pronta per il raccordo `FluidMap` (R36 FW-02).
+  implementation project(':engine-map')
   // Il tema (chiaro/scuro) vive nelle impostazioni del motore: la mappa e i controlli lo seguono.
   implementation project(':engine-storage')
   implementation project(':core-ui')
   api project(':core-sensor')
   api project(':core-weather')
 
-  // La mappa: MapLibre, libero (BSD-2-Clause), senza chiave e senza Play Services.
-  implementation "org.maplibre.gl:android-sdk-opengl:${appVersions.maplibre}"
+  // La mappa: MapLibre, libero (BSD-2-Clause), stessa versione dell'engine (`engine.maplibre`).
+  implementation "org.maplibre.gl:android-sdk-opengl:${engine.maplibre}"
   implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:${engine.coroutines}"
 
   testImplementation "junit:junit:${engine.junit}"
+  testImplementation "org.robolectric:robolectric:${engine.robolectric}"
+  testImplementation platform("androidx.compose:compose-bom:${engine.composeBom}")
+  testImplementation "androidx.compose.ui:ui-test-junit4"
+  debugImplementation platform("androidx.compose:compose-bom:${engine.composeBom}")
+  debugImplementation "androidx.compose.ui:ui-test-manifest"
 }

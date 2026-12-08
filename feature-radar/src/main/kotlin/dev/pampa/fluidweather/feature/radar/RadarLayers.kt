@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.feature.radar
 
 import androidx.annotation.StringRes
+import dev.antigravity.fluidengine.map.FluidMapStyles
 import dev.pampa.fluidweather.strings.R
 
 /**
@@ -28,6 +29,14 @@ enum class RadarLayer(@param:StringRes val labelRes: Int, val owmLayer: String?)
     TEMPERATURE, WIND -> R.string.radar_layer_owm_key
     AIR_QUALITY -> R.string.radar_layer_no_service
   }
+
+  /** Badge corto di stato quando il livello non e' attivo: null se sempre disponibile. */
+  @StringRes
+  fun statusBadgeRes(): Int? = when (this) {
+    PRECIPITATION -> null
+    TEMPERATURE, WIND -> R.string.radar_layer_badge_api_key
+    AIR_QUALITY -> R.string.radar_layer_badge_unavailable
+  }
 }
 
 /**
@@ -44,15 +53,14 @@ enum class RadarLayer(@param:StringRes val labelRes: Int, val owmLayer: String?)
 internal object RadarMapCatalog {
 
   /**
-   * Gli stili per tema. Il radar chiede una mappa che stia zitta sotto i colori della pioggia:
-   * `positron` (chiaro, grigio) e `dark` (scuro, quasi nero), non `liberty`, che e' una stradale
-   * a colori pieni. Lo stesso principio della mappa Google in tema chiaro o scuro di prima, con
-   * meno rumore.
+   * Gli stili per tema: delegati direttamente a `FluidMapStyles.Essential` (`positron` chiaro,
+   * `dark` scuro) di `engine-map`, così il radar resta silenzioso sotto i colori della pioggia e
+   * non duplica gli URL OpenFreeMap dell'engine.
    */
-  const val STYLE_LIGHT = "https://tiles.openfreemap.org/styles/positron"
-  const val STYLE_DARK = "https://tiles.openfreemap.org/styles/dark"
+  val STYLE_LIGHT: String = FluidMapStyles.Essential.uriFor(dark = false)
+  val STYLE_DARK: String = FluidMapStyles.Essential.uriFor(dark = true)
 
-  fun styleUrl(dark: Boolean): String = if (dark) STYLE_DARK else STYLE_LIGHT
+  fun styleUrl(dark: Boolean): String = FluidMapStyles.Essential.uriFor(dark = dark)
 
   /** I tile dei servizi del radar sono da 256 px, come quelli che Google chiedeva. */
   const val TILE_SIZE = 256
