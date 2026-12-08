@@ -143,6 +143,7 @@ dependencies {
   implementation project(':engine-account-ui') // riga Account Pampa nelle Impostazioni
   implementation project(':engine-feedback')  // «Segnala un problema» leggero (F8.69)
   implementation project(':engine-sync')      // sincronizzazione multi-dispositivo E2E (Fase 7b)
+  implementation project(':engine-diagnostics') // diagnostica locale (crash/exit/frame, zero rete)
 
   implementation "androidx.activity:activity-compose:${engine.activityCompose}"
   implementation "androidx.navigation:navigation-compose:${engine.navigation}"

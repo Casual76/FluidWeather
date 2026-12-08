@@ -65,10 +65,10 @@ class NowTool internal constructor(
   override val name = "adesso"
   override val group = ToolGroup.HOURLY
   override val description = "Le condizioni di adesso: temperatura, percepita, umidita', vento, pressione, nuvole, UV, visibilita', pioggia prevista in quest'ora."
-  override val parameters = Schema.obj(mapOf("luogo" to Schema.place))
+  override val parameters = Schema.obj(Schema.placeParams())
 
   override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
-    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
+    val place = resolver.resolveFromArgs(args, ctx.selected) ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
     val snapshot = resolver.snapshot(place) ?: return ToolOutput(ToolPhrases.NO_DATA)
     val ctx = ctx.atPlace(place, snapshot)
     val shared = sharedFacts(place, ctx)
@@ -147,8 +147,7 @@ class HourlyForecastTool(private val resolver: WeatherPlaceResolver) : WeatherTo
   override val group = ToolGroup.HOURLY
   override val description = "Previsione ora per ora da 'da_ore' a 'a_ore' ore da adesso (max 48): condizione, temperatura, pioggia, vento; altre variabili su richiesta."
   override val parameters = Schema.obj(
-    mapOf(
-      "luogo" to Schema.place,
+    Schema.placeParams(
       "da_ore" to Schema.int("prima ora (0 = adesso)", 0, 240),
       "a_ore" to Schema.int("ultima ora inclusa", 1, 240),
       "variabili" to Schema.strArray("variabili extra", VARIABLES.keys.toList()),
@@ -156,7 +155,7 @@ class HourlyForecastTool(private val resolver: WeatherPlaceResolver) : WeatherTo
   )
 
   override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
-    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
+    val place = resolver.resolveFromArgs(args, ctx.selected) ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
     val snapshot = resolver.snapshot(place) ?: return ToolOutput(ToolPhrases.NO_DATA)
     val ctx = ctx.atPlace(place, snapshot)
     val from = (args.int("da_ore") ?: 0).coerceIn(0, 240)

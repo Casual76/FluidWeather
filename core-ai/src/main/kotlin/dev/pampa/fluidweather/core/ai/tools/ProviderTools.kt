@@ -29,10 +29,10 @@ class ProvidersAvailableTool(private val resolver: PlaceResolver) : WeatherTool(
   override val name = "provider_disponibili"
   override val group = ToolGroup.PROVIDERS
   override val description = "I servizi meteo che coprono il posto: nome, copertura, se serve una chiave, orizzonte in ore, esito dell'ultimo giro (ore ricevute o errore), override 'usa solo questo'."
-  override val parameters = Schema.obj(mapOf("luogo" to Schema.place))
+  override val parameters = Schema.obj(Schema.placeParams())
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
+    val place = resolver.resolveFromArgs(args, ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
     val keys = ctx.sources.providerKeys.current()
     val snapshot = resolver.snapshot(place)
     val only = ctx.sources.fusionSettings.currentOnlyProviderId()
@@ -63,8 +63,7 @@ class ProviderComparisonTool(private val resolver: PlaceResolver) : WeatherTool(
   override val group = ToolGroup.PROVIDERS
   override val description = "Confronta i servizi su una variabile (temperatura, pioggia, probabilita_pioggia, vento, nuvole, pressione) nelle prossime N ore: valore per servizio, peso nella fusione, accordo o disaccordo."
   override val parameters = Schema.obj(
-    mapOf(
-      "luogo" to Schema.place,
+    Schema.placeParams(
       "variabile" to Schema.str("cosa confrontare", VARIABLES.keys.toList()),
       "ore" to Schema.int("quante ore avanti (1-24)", 1, 24),
     ),
@@ -72,7 +71,7 @@ class ProviderComparisonTool(private val resolver: PlaceResolver) : WeatherTool(
   )
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
+    val place = resolver.resolveFromArgs(args, ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
     val snapshot = resolver.snapshot(place) ?: return ToolPhrases.NO_DATA
     val variable = VARIABLES[args.str("variabile")?.lowercase()] ?: return "errore: variabile non capita (${VARIABLES.keys.joinToString(", ")})"
     val hours = (args.int("ore") ?: 6).coerceIn(1, 24)

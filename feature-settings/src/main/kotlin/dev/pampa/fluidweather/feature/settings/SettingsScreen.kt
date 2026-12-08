@@ -10,7 +10,9 @@ import androidx.compose.ui.res.stringResource
 import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.PampaAccount
 import dev.antigravity.fluidengine.account.ui.PampaAccountRow
+import dev.antigravity.fluidengine.foundation.lab.FluidLab
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
+import dev.antigravity.fluidengine.ui.fluid.lab.FluidLabRow
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
@@ -37,6 +39,8 @@ fun SettingsScreen(
   onOpenAbout: () -> Unit,
   onOpenRoutines: () -> Unit,
   sync: SyncUiController? = null,
+  lab: FluidLab? = null,
+  onOpenLab: (() -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val accountState by remember(context) { PampaAccount.state(context) }.collectAsState()
@@ -120,6 +124,10 @@ fun SettingsScreen(
           },
           onClick = onOpenData,
         )
+        if (lab != null && onOpenLab != null) {
+          FluidListDivider()
+          FluidLabRow(lab = lab, onClick = onOpenLab)
+        }
         FluidListDivider()
         FluidListRow(
           title = stringResource(R.string.settings_about),

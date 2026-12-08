@@ -26,6 +26,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Insights
 import dev.antigravity.fluidengine.ui.fluid.icons.Menu
 import dev.antigravity.fluidengine.ui.fluid.icons.Settings
+import dev.antigravity.fluidengine.ui.fluid.icons.Share
 import dev.pampa.fluidweather.core.ui.icons.Radar
 import dev.pampa.fluidweather.core.ui.icons.RateReview
 import androidx.compose.runtime.Composable
@@ -122,18 +123,42 @@ internal fun HomeFloatingBar(
   /** true = avanti nell'elenco, false = indietro: lo swipe laterale sulla pillola. */
   onLocationSwipe: (forward: Boolean) -> Unit,
   assistant: HomeAssistantSlot?,
+  /** Voce «Account Pampa» (`rememberPampaAccountMenuAction`, F8.71) in testa al menu Home. */
+  accountMenuAction: (() -> FluidContextAction)? = null,
+  /** «Invia previsione» (`FluidShareSheet` + `PampaPeople`): null se disabilitato. */
+  onShareForecast: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   // Le voci del menu' si leggono qui, nel composable: la lambda che le costruisce non lo e'.
+  val shareLabel = stringResource(R.string.share_forecast_action)
   val benchmarkLabel = stringResource(R.string.bench_title)
   val reportLabel = stringResource(R.string.report_title)
   val settingsLabel = stringResource(R.string.settings_title)
   val menuActions = {
-    listOf(
-      FluidContextAction(benchmarkLabel, FluidIcons.Insights) { onOpenBenchmark() },
-      FluidContextAction(reportLabel, FluidIcons.RateReview) { onOpenReport() },
-      FluidContextAction(settingsLabel, FluidIcons.Settings) { onOpenSettings() },
-    )
+    buildList {
+      val hasAccount = accountMenuAction != null
+      if (accountMenuAction != null) {
+        add(accountMenuAction())
+      }
+      if (onShareForecast != null) {
+        add(
+          FluidContextAction(
+            label = shareLabel,
+            icon = FluidIcons.Share,
+            startsSection = hasAccount,
+          ) { onShareForecast() },
+        )
+      }
+      add(
+        FluidContextAction(
+          label = benchmarkLabel,
+          icon = FluidIcons.Insights,
+          startsSection = hasAccount && onShareForecast == null,
+        ) { onOpenBenchmark() },
+      )
+      add(FluidContextAction(reportLabel, FluidIcons.RateReview) { onOpenReport() })
+      add(FluidContextAction(settingsLabel, FluidIcons.Settings) { onOpenSettings() })
+    }
   }
 
   val ariaActive = assistant?.active == true

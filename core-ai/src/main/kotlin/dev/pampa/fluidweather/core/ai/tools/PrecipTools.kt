@@ -35,10 +35,10 @@ class UpcomingPrecipitationTool internal constructor(
   override val name = "pioggia_prossime_ore"
   override val group = ToolGroup.PRECIP
   override val description = "Precipitazioni previste ora per ora nelle prossime N ore (max 48): probabilita', quantita', tipo (pioggia/neve/temporale), valutazione condivisa di pioggia e transizioni; dettagli del modello distinti."
-  override val parameters = Schema.obj(mapOf("luogo" to Schema.place, "ore" to Schema.int("quante ore avanti (1-48)", 1, 48)))
+  override val parameters = Schema.obj(Schema.placeParams("ore" to Schema.int("quante ore avanti (1-48)", 1, 48)))
 
   override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
-    val place = resolver.resolve(args.str("luogo"), ctx.selected)
+    val place = resolver.resolveFromArgs(args, ctx.selected)
       ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
     val facts = sharedFacts(place, ctx)
     if (facts.invalidated) {
@@ -80,20 +80,23 @@ class RadarAroundTool internal constructor(
   private val sampleRadar: suspend (Double, Double, ToolContext) -> RadarSample,
   private val clock: () -> Long,
   private val shared: (suspend (ResolvedPlace, ToolContext) -> String)? = null,
+  private val resolveArgs: (suspend (JsonObject, ResolvedPlace?) -> ResolvedPlace?)? = null,
 ) : WeatherTool() {
   constructor(resolver: PlaceResolver, clock: () -> Long = System::currentTimeMillis) : this(
     { query, selected -> resolver.resolve(query, selected) },
     { latitude, longitude, ctx -> ctx.sources.radarSampler.sample(latitude, longitude) },
     clock,
     { place, ctx -> dev.pampa.fluidweather.core.ai.grounding.sharedWeatherFacts(place, resolver, ctx) },
+    { args, selected -> resolver.resolveFromArgs(args, selected) },
   )
   override val name = "radar_intorno"
   override val group = ToolGroup.PRECIP
   override val description = "Il radar RainViewer attorno al posto: intensita' sul punto, eco piu' vicino (distanza e direzione), copertura nei 30 km, tendenza dell'ultima ora, moto delle celle; pioggia e transizioni solo dalla valutazione condivisa. E' una stima da immagini."
-  override val parameters = Schema.obj(mapOf("luogo" to Schema.place))
+  override val parameters = Schema.obj(Schema.placeParams())
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-    val place = resolvePlace(args.str("luogo"), ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
+    val place = (if (resolveArgs != null) resolveArgs.invoke(args, ctx.selected) else resolvePlace(args.str("luogo"), ctx.selected))
+      ?: return ToolPhrases.PLACE_NOT_FOUND
     val sharedFacts = shared?.invoke(place, ctx)
     val sample = sampleRadar(place.latitude, place.longitude, ctx)
     // The chat context predates orchestration and IO. Recheck at actual consumption.

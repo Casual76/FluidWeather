@@ -41,6 +41,7 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
 import dev.antigravity.fluidengine.ui.fluid.FluidNumericText
 import dev.antigravity.fluidengine.ui.fluid.FluidSheetDetent
 import dev.antigravity.fluidengine.ui.fluid.icons.CalendarMonth
@@ -199,6 +200,12 @@ fun HomeScreen(
   assistant: HomeAssistantSlot? = null,
   /** Luoghi condivisi da Pampa Store (`Places.ASK`) per il selettore localita'. */
   sharedPlaces: HomeSharedPlacesSlot = HomeSharedPlacesSlot(),
+  /** Voce «Account Pampa» (`rememberPampaAccountMenuAction`) in testa al menu Home. */
+  accountMenuAction: (() -> FluidContextAction)? = null,
+  /** «Invia previsione» (`FluidShareSheet` + `PampaPeople`) dal menu Home. */
+  onShareForecast: ((HomeUiState, Place) -> Unit)? = null,
+  /** Sezione opzionale «Condivisi con te» (`FluidSharedWithYou`), vuota quando non ci sono invii. */
+  sharedWithYou: (@Composable () -> Unit)? = null,
   /** Una pagina nera di widget chiesta da fuori (l'assistente, un chip): si apre e si consuma. */
   requestedWidget: HomeWidget? = null,
   requestedWidgetPlaceId: Long? = null,
@@ -291,6 +298,9 @@ fun HomeScreen(
       onOpenAiSettings = onOpenAiSettings,
       assistant = assistant,
       sharedPlaces = sharedPlaces,
+      accountMenuAction = accountMenuAction,
+      onShareForecast = onShareForecast,
+      sharedWithYou = sharedWithYou,
       onRefresh = home.refresh,
       requestedWidget = requestedWidget.takeIf { widgetPlaceReady },
       requestedWidgetNonce = requestedWidgetNonce,
@@ -320,6 +330,9 @@ private fun HomeShell(
   onOpenAiSettings: () -> Unit,
   assistant: HomeAssistantSlot?,
   sharedPlaces: HomeSharedPlacesSlot,
+  accountMenuAction: (() -> FluidContextAction)?,
+  onShareForecast: ((HomeUiState, Place) -> Unit)?,
+  sharedWithYou: (@Composable () -> Unit)?,
   onRefresh: () -> Unit,
   requestedWidget: HomeWidget?,
   requestedWidgetNonce: Long,
@@ -448,6 +461,7 @@ private fun HomeShell(
         onOpenRoutines = onOpenRoutines,
         onOpenSummary = { summaryOpen = true },
         onOpenOfficialAlerts = { officialAlertsOpen = true },
+        sharedWithYou = sharedWithYou,
         gridState = gridState,
         overscroll = overscroll,
         collapse = collapse,
@@ -535,6 +549,8 @@ private fun HomeShell(
         onOpenReport = onOpenReport,
         onLocationTap = { locationOpen = true },
         assistant = assistant,
+        accountMenuAction = accountMenuAction,
+        onShareForecast = onShareForecast?.let { share -> { share(state, selectedPlace) } },
         onLocationSwipe = { forward ->
           val target = if (forward) {
             PlaceCycle.next(places, selectedPlace.id)
@@ -632,6 +648,7 @@ private const val HEADER_KEY = "header"
 private const val OFFICIAL_ALERTS_KEY = "official_alerts"
 private const val ALERT_KEY = "alert"
 private const val ROUTINES_KEY = "routines"
+private const val SHARED_WITH_YOU_KEY = "shared_with_you"
 
 @Composable
 private fun HomeGrid(
@@ -639,6 +656,7 @@ private fun HomeGrid(
   onOpenRoutines: () -> Unit,
   onOpenSummary: () -> Unit,
   onOpenOfficialAlerts: () -> Unit,
+  sharedWithYou: (@Composable () -> Unit)?,
   gridState: LazyGridState,
   collapse: HeaderCollapseState,
   flingBehavior: FlingBehavior,
@@ -734,6 +752,11 @@ private fun HomeGrid(
     }
     item(key = ROUTINES_KEY, span = { GridItemSpan(maxLineSpan) }) {
       HomeRoutineWindows(state.weatherBrief?.routines.orEmpty(), state.routineReadError, onOpenRoutines)
+    }
+    if (sharedWithYou != null) {
+      item(key = SHARED_WITH_YOU_KEY, span = { GridItemSpan(maxLineSpan) }) {
+        sharedWithYou()
+      }
     }
 
     val verdict = state.verdict.takeIf { state.barometerApplies }
@@ -991,16 +1014,27 @@ private fun alertSeverityRank(severity: String?): Int = when (severity?.trim()?.
   else -> 3
 }
 
+/**
+ * Vero se [url] punta a un bollettino web leggibile in HTTPS (esclude l'endpoint JSON `api.weather.gov`
+ * emesso nel campo `@id` del feed NWS).
+ */
+internal fun isReadableOfficialBulletinLink(url: String): Boolean {
+  val trimmed = url.trim()
+  if (!trimmed.startsWith("https://", ignoreCase = true)) return false
+  val host = runCatching { java.net.URI(trimmed).host?.lowercase() }.getOrNull() ?: return false
+  return host != "api.weather.gov"
+}
+
 /** Banner delle allerte ufficiali (MeteoAlarm / NWS) in Home: un tocco apre il bollettino completo. */
 @Composable
 private fun OfficialAlertBanner(alerts: List<OfficialAlert>, onClick: () -> Unit) {
   val ordered = remember(alerts) { sortOfficialAlerts(alerts) }
   val lead = ordered.firstOrNull() ?: return
   val accent = WeatherColors.alertSeverity(lead.severity)
-  val a11y = stringResource(R.string.home_official_alert_a11y, lead.event)
+  val openLabel = stringResource(R.string.a11y_open_widget, stringResource(R.string.home_official_alerts_title))
   GlassTile(
     onClick = onClick,
-    onClickLabel = a11y,
+    onClickLabel = openLabel,
     modifier = Modifier.testTag("home_official_alert_banner"),
   ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1111,13 +1145,13 @@ private fun OfficialAlertsSheet(
       }
       BlackSheetNote(sourceLine)
       BlackSheetNote(stringResource(R.string.notif_official_verbatim).trim())
-      val link = alert.link?.takeIf { it.startsWith("https://", ignoreCase = true) }
+      val link = alert.link?.takeIf(::isReadableOfficialBulletinLink)
       if (link != null) {
         Spacer(Modifier.height(6.dp))
         Row(
           verticalAlignment = Alignment.CenterVertically,
           modifier = Modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clickable(role = Role.Button) { runCatching { uriHandler.openUri(link) } }
             .padding(vertical = 6.dp),
         ) {
@@ -1183,7 +1217,7 @@ private class GridDragController(private val gridState: LazyGridState) {
   private fun widgetCells(): List<GridReorder.CellBounds> =
     gridState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
       val key = info.key as? String ?: return@mapNotNull null
-      if (key == HEADER_KEY || key == OFFICIAL_ALERTS_KEY || key == ALERT_KEY || key == ROUTINES_KEY) return@mapNotNull null
+      if (key == HEADER_KEY || key == OFFICIAL_ALERTS_KEY || key == ALERT_KEY || key == ROUTINES_KEY || key == SHARED_WITH_YOU_KEY) return@mapNotNull null
       GridReorder.CellBounds(
         key = key,
         left = info.offset.x.toFloat(),

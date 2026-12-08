@@ -103,8 +103,8 @@ class ChatToolBoundaryTest {
   @Test fun `current summary schema routes future horizons to tools that implement them`() {
     val summary = WeatherSummaryTool(Resolver())
     val dry = DryWindowTool(Resolver())
-    assertEquals(setOf("luogo"), (summary.parameters["properties"] as JsonObject).keys)
-    assertEquals(setOf("luogo"), (dry.parameters["properties"] as JsonObject).keys)
+    assertEquals(setOf("luogo", "lat", "lon"), (summary.parameters["properties"] as JsonObject).keys)
+    assertEquals(setOf("luogo", "lat", "lon"), (dry.parameters["properties"] as JsonObject).keys)
     assertTrue(summary.description.contains("previsione_giorni"))
     assertTrue(summary.description.contains("giorno_dettaglio"))
     assertTrue(dry.description.contains("pioggia_prossime_ore"))

@@ -25,8 +25,10 @@ import dev.antigravity.fluidengine.account.PlacesAccess
 import dev.antigravity.fluidengine.account.PlacesResult
 import dev.pampa.fluidweather.core.data.DataWipeGuard
 import dev.pampa.fluidweather.core.model.Place
+import dev.pampa.fluidweather.core.weather.haversineKm
 import dev.pampa.fluidweather.feature.home.HomeSharedPlace
 import dev.pampa.fluidweather.feature.home.HomeSharedPlacesSlot
+import dev.pampa.fluidweather.feature.home.PAMPA_PLACE_DEDUP_KM
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
@@ -95,17 +97,46 @@ internal object PampaPlacesMapper {
 
   fun mapAll(shared: List<PampaSharedPlace>): List<HomeSharedPlace> =
     shared.mapNotNull(::toHomeSharedPlace).distinctBy { it.place.id }
+
+  /** Converte una localita' salvata di FluidWeather in un [PampaSharedPlace] pronto per `putPlace`. */
+  fun toPampaSharedPlace(
+    place: Place,
+    kind: String = PampaSharedPlace.OTHER,
+  ): PampaSharedPlace? {
+    if (place.isGps) return null
+    val cleanName = place.name.trim()
+    if (cleanName.isEmpty() || !isValidCoordinate(place.latitude, place.longitude)) return null
+    val normalizedKind = when (kind.trim().lowercase()) {
+      PampaSharedPlace.HOME -> PampaSharedPlace.HOME
+      PampaSharedPlace.WORK -> PampaSharedPlace.WORK
+      PampaSharedPlace.SCHOOL -> PampaSharedPlace.SCHOOL
+      else -> PampaSharedPlace.OTHER
+    }
+    return PampaSharedPlace(
+      id = "fluidweather:${place.id}",
+      name = cleanName,
+      kind = normalizedKind,
+      latitude = place.latitude,
+      longitude = place.longitude,
+      address = place.region?.trim()?.takeIf { it.isNotEmpty() },
+    )
+  }
 }
+
+internal enum class PutPlaceOutcome { Saved, AlreadyPresent, NeedsWriteConsent, InvalidPlace, Unavailable }
 
 internal data class SharedPlacesSnapshot(
   val access: PlacesAccess = PlacesAccess.NO_STORE,
   val places: List<HomeSharedPlace> = emptyList(),
   val hasRequestIntent: Boolean = false,
+  val canRequestWrite: Boolean = false,
   /** Generazione del `DataWipeGuard` al momento in cui questa lista e' stata letta dallo Store. */
   val loadedWipeGeneration: Long? = null,
   val accountKey: String? = null,
   val wipeEpoch: Long = 0L,
-)
+) {
+  val canWrite: Boolean get() = access == PlacesAccess.READ_WRITE
+}
 
 /**
  * Rilegge insieme permesso e lista dallo Store (mai riusando una cache `Ok` stantia), e prima di
@@ -117,6 +148,7 @@ internal object PampaPlacesLoader {
     readAccess: suspend () -> PlacesAccess,
     readPlaces: suspend () -> PlacesResult,
     requestIntent: () -> Intent?,
+    requestWriteIntent: () -> Intent? = requestIntent,
   ): SharedPlacesSnapshot {
     val access = try {
       readAccess()
@@ -141,7 +173,74 @@ internal object PampaPlacesLoader {
       emptyList()
     }
     val canRequest = access == PlacesAccess.NOT_ASKED && requestIntent() != null
-    return SharedPlacesSnapshot(access = access, places = mapped, hasRequestIntent = canRequest)
+    val canRequestWrite = access == PlacesAccess.READ && requestWriteIntent() != null
+    return SharedPlacesSnapshot(
+      access = access,
+      places = mapped,
+      hasRequestIntent = canRequest,
+      canRequestWrite = canRequestWrite,
+    )
+  }
+
+  /**
+   * Salva [place] nei Luoghi comuni Pampa solo se il permesso live e' ancora `READ_WRITE` e nessun
+   * luogo gia' presente si trova entro [PAMPA_PLACE_DEDUP_KM]; se il permesso e' `READ`, segnala
+   * di richiedere la scrittura.
+   */
+  suspend fun putPlaceIfWriteGranted(
+    place: Place,
+    readAccess: suspend () -> PlacesAccess,
+    putPlace: suspend (PampaSharedPlace) -> PlacesResult,
+    readPlaces: (suspend () -> PlacesResult)? = null,
+    isContextValid: () -> Boolean = { true },
+    kind: String = PampaSharedPlace.OTHER,
+  ): PutPlaceOutcome {
+    val mapped = PampaPlacesMapper.toPampaSharedPlace(place, kind) ?: return PutPlaceOutcome.InvalidPlace
+    if (!isContextValid()) return PutPlaceOutcome.Unavailable
+    val access = try {
+      readAccess()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      return PutPlaceOutcome.Unavailable
+    }
+    if (!isContextValid()) return PutPlaceOutcome.Unavailable
+    return when (access) {
+      PlacesAccess.READ_WRITE -> {
+        if (readPlaces != null) {
+          val existingResult = try {
+            readPlaces()
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Exception) {
+            return PutPlaceOutcome.Unavailable
+          }
+          val existing = (existingResult as? PlacesResult.Ok)?.places ?: return PutPlaceOutcome.Unavailable
+          val duplicate = existing.any {
+            it.id == mapped.id || (
+              PampaPlacesMapper.isValidCoordinate(it.latitude, it.longitude) &&
+                haversineKm(it.latitude, it.longitude, mapped.latitude, mapped.longitude) <= PAMPA_PLACE_DEDUP_KM
+              )
+          }
+          if (duplicate) return PutPlaceOutcome.AlreadyPresent
+        }
+        if (!isContextValid()) return PutPlaceOutcome.Unavailable
+        val result = try {
+          putPlace(mapped)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          PlacesResult.NoStore
+        }
+        when (result) {
+          is PlacesResult.Ok -> PutPlaceOutcome.Saved
+          PlacesResult.NotAllowed -> if (isContextValid()) PutPlaceOutcome.NeedsWriteConsent else PutPlaceOutcome.Unavailable
+          PlacesResult.NoStore -> PutPlaceOutcome.Unavailable
+        }
+      }
+      PlacesAccess.READ, PlacesAccess.NOT_ASKED -> if (isContextValid()) PutPlaceOutcome.NeedsWriteConsent else PutPlaceOutcome.Unavailable
+      else -> PutPlaceOutcome.Unavailable
+    }
   }
 
   /**
@@ -297,6 +396,7 @@ internal fun rememberHomeSharedPlaces(
       readAccess = { PampaAccount.placesAccess(context) },
       readPlaces = { client.places() },
       requestIntent = { PampaAccount.placesRequestIntent(context, write = false) },
+      requestWriteIntent = { PampaAccount.placesRequestIntent(context, write = true) },
     )
     value = if (wipeGuard == null || loadedGen == null || wipeGuard.generation() == loadedGen) {
       loaded.copy(
@@ -317,6 +417,8 @@ internal fun rememberHomeSharedPlaces(
 
   return HomeSharedPlacesSlot(
     canRequestAccess = visibleSnapshot.hasRequestIntent,
+    canWrite = visibleSnapshot.canWrite,
+    canRequestWriteAccess = visibleSnapshot.canRequestWrite,
     places = visibleSnapshot.places,
     onRequestAccess = if (visibleSnapshot.hasRequestIntent) {
       {
@@ -364,6 +466,51 @@ internal fun rememberHomeSharedPlaces(
           reloadNonce++
         }
       }
+    },
+    onShareToPampa = if (visibleSnapshot.canWrite || visibleSnapshot.canRequestWrite) {
+      { place ->
+        val expectedAccountKey = currentAccountKey
+        val expectedGen = visibleSnapshot.loadedWipeGeneration
+        fun isStillValid(): Boolean {
+          val liveKey = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
+          return liveKey == expectedAccountKey &&
+            (wipeGuard == null || (expectedGen != null && wipeGuard.generation() == expectedGen))
+        }
+        scope.launch {
+          if (!isStillValid()) {
+            reloadNonce++
+            return@launch
+          }
+          val outcome = PampaPlacesLoader.putPlaceIfWriteGranted(
+            place = place,
+            readAccess = { PampaAccount.placesAccess(context) },
+            readPlaces = { client.places() },
+            isContextValid = ::isStillValid,
+            putPlace = { pampaPlace ->
+              if (!isStillValid()) {
+                PlacesResult.NoStore
+              } else {
+                PampaAccount.putPlace(context, pampaPlace)
+              }
+            },
+          )
+          when (outcome) {
+            PutPlaceOutcome.Saved, PutPlaceOutcome.AlreadyPresent -> reloadNonce++
+            PutPlaceOutcome.NeedsWriteConsent -> {
+              if (!isStillValid()) {
+                reloadNonce++
+                return@launch
+              }
+              val writeIntent = PampaAccount.placesRequestIntent(context, write = true)
+              if (writeIntent != null && isStillValid()) runCatching { launcher.launch(writeIntent) }
+              else reloadNonce++
+            }
+            PutPlaceOutcome.InvalidPlace, PutPlaceOutcome.Unavailable -> reloadNonce++
+          }
+        }
+      }
+    } else {
+      null
     },
   )
 }

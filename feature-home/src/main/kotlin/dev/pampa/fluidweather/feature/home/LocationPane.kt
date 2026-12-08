@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.feature.home
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,9 +27,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPortal
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPresentation
 import dev.antigravity.fluidengine.ui.fluid.FluidHairline
@@ -38,6 +42,7 @@ import dev.antigravity.fluidengine.ui.fluid.fluidPressable
 import dev.antigravity.fluidengine.ui.fluid.icons.Add
 import dev.antigravity.fluidengine.ui.fluid.icons.Check
 import dev.antigravity.fluidengine.ui.fluid.icons.Close
+import dev.antigravity.fluidengine.ui.fluid.icons.CloudUpload
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Home
 import dev.antigravity.fluidengine.ui.fluid.icons.LocationOn
@@ -132,10 +137,18 @@ internal fun LocationPane(
         }
 
         item { PaneLabel(stringResource(R.string.loc_saved)) }
+        val canShareToPampa = (sharedPlaces.canWrite || sharedPlaces.canRequestWriteAccess) && sharedPlaces.onShareToPampa != null
         items(places, key = { it.id }) { place ->
+          val inPampa = isMatchingPampaPlace(place, sharedPlaces.places)
           PlaceRow(
             place = place,
             selected = place.id == selectedId,
+            isPampaPlace = inPampa,
+            onShareToPampa = if (!place.isGps && !inPampa && canShareToPampa) {
+              { sharedPlaces.onShareToPampa?.invoke(place) }
+            } else {
+              null
+            },
             onRemove = if (place.isGps) null else ({ onRemove(place) }),
             onClick = {
               onSelect(place)
@@ -199,8 +212,11 @@ private fun PlaceRow(
   selected: Boolean,
   onRemove: (() -> Unit)?,
   onClick: () -> Unit,
+  isPampaPlace: Boolean = false,
+  onShareToPampa: (() -> Unit)? = null,
 ) {
   val onSurface = MaterialTheme.colorScheme.onSurface
+  val hasTrailingAction = onRemove != null || onShareToPampa != null
   Column {
     Row(
       verticalAlignment = Alignment.CenterVertically,
@@ -208,7 +224,7 @@ private fun PlaceRow(
         .fillMaxWidth()
         .defaultMinSize(minHeight = 48.dp)
         .fluidPressable(onClick = onClick, role = Role.Button, grip = FluidPressGrip.YieldsToScroll)
-        .padding(start = 16.dp, end = if (onRemove != null) 4.dp else 16.dp, top = 6.dp, bottom = 6.dp),
+        .padding(start = 16.dp, end = if (hasTrailingAction) 4.dp else 16.dp, top = 6.dp, bottom = 6.dp),
     ) {
       if (place.isGps) {
         Icon(
@@ -220,7 +236,29 @@ private fun PlaceRow(
         Spacer(Modifier.width(12.dp))
       }
       Column(Modifier.weight(1f)) {
-        Text(if (place.isGps) stringResource(R.string.place_my_location) else place.name, style = MaterialTheme.typography.bodyLarge, color = onSurface)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Text(
+            text = if (place.isGps) stringResource(R.string.place_my_location) else place.name,
+            style = MaterialTheme.typography.bodyLarge,
+            color = onSurface,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+          if (isPampaPlace) {
+            Spacer(Modifier.width(6.dp))
+            Box(
+              modifier = Modifier
+                .clip(FluidCapsuleShape)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
+                .padding(horizontal = 7.dp, vertical = 2.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.loc_pampa_badge),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
+          }
+        }
         if (place.region != null) {
           Text(
             place.region!!,
@@ -236,6 +274,21 @@ private fun PlaceRow(
           tint = MaterialTheme.colorScheme.primary,
           modifier = Modifier.size(18.dp),
         )
+      }
+      if (onShareToPampa != null) {
+        Box(
+          modifier = Modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .fluidPressable(onClick = onShareToPampa, role = Role.Button, grip = FluidPressGrip.YieldsToScroll),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            FluidIcons.CloudUpload,
+            contentDescription = stringResource(R.string.loc_pampa_save_action),
+            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+            modifier = Modifier.size(18.dp),
+          )
+        }
       }
       if (onRemove != null) {
         Box(

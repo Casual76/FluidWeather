@@ -80,6 +80,8 @@ class DataPrivacyDependencies(
   val backup: BackupUiController? = null,
   /** Sincronizzazione live multi-dispositivo (`engine-sync`); null solo nei test senza sync. */
   val sync: SyncUiController? = null,
+  /** Pagina dei rapporti locali `engine-diagnostics` (zero rete); null nei test. */
+  val onOpenAppDiagnostics: (() -> Unit)? = null,
 )
 
 /**
@@ -205,6 +207,14 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
           FluidListRow(title = stringResource(R.string.data_verifications), subtitle = stringResource(R.string.data_verifications_desc), meta = if (verificationCount < 0) "…" else verificationCount.toString())
           FluidListDivider()
           FluidListRow(title = stringResource(R.string.data_observations), subtitle = stringResource(R.string.data_observations_desc), meta = if (observationCount < 0) "…" else observationCount.toString())
+          if (deps.onOpenAppDiagnostics != null) {
+            FluidListDivider()
+            FluidListRow(
+              title = stringResource(R.string.data_app_diagnostics_title),
+              subtitle = stringResource(R.string.data_app_diagnostics_desc),
+              onClick = deps.onOpenAppDiagnostics,
+            )
+          }
         }
       }
       item {

@@ -23,10 +23,10 @@ class AirQualityTool(private val resolver: PlaceResolver) : WeatherTool() {
   override val name = "qualita_aria"
   override val group = ToolGroup.AIR
   override val description = "Qualita' dell'aria (indice europeo EAQI): fascia, inquinante dominante, inquinanti con sotto-indice, pollini (Europa), andamento nelle prossime ore."
-  override val parameters = Schema.obj(mapOf("luogo" to Schema.place))
+  override val parameters = Schema.obj(Schema.placeParams())
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
+    val place = resolver.resolveFromArgs(args, ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
     val air = runCatching { ctx.sources.airQualityClient.now(place.latitude, place.longitude) }.getOrNull()
       ?: return "qualita' dell'aria non disponibile per ${place.label}"
     return ToolText.build {
@@ -71,10 +71,10 @@ class SunTool(private val resolver: PlaceResolver) : WeatherTool() {
   override val name = "sole"
   override val group = ToolGroup.SKY
   override val description = "Alba, tramonto, mezzogiorno solare, crepuscoli civile/nautico/astronomico, durata del giorno e differenza con ieri, altezza del sole adesso. Data AAAA-MM-GG, oggi o domani."
-  override val parameters = Schema.obj(mapOf("luogo" to Schema.place, "data" to Schema.str("AAAA-MM-GG, oggi, domani")))
+  override val parameters = Schema.obj(Schema.placeParams("data" to Schema.str("AAAA-MM-GG, oggi, domani")))
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
+    val place = resolver.resolveFromArgs(args, ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
     val date = ctx.parseDate(args.str("data")) ?: return "errore: data non capita"
     val dayStart = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
     val times = SunTimes.forDay(dayStart, place.latitude, place.longitude)
@@ -113,10 +113,10 @@ class MoonTool(private val resolver: PlaceResolver) : WeatherTool() {
   override val name = "luna"
   override val group = ToolGroup.SKY
   override val description = "Fase lunare, illuminazione, eta', sorgere e tramontare, distanza (perigeo/apogeo), prossima luna piena e nuova. Data AAAA-MM-GG, oggi o domani."
-  override val parameters = Schema.obj(mapOf("luogo" to Schema.place, "data" to Schema.str("AAAA-MM-GG, oggi, domani")))
+  override val parameters = Schema.obj(Schema.placeParams("data" to Schema.str("AAAA-MM-GG, oggi, domani")))
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
+    val place = resolver.resolveFromArgs(args, ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
     val date = ctx.parseDate(args.str("data")) ?: return "errore: data non capita"
     val dayStart = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
     val at = if (date == Instant.ofEpochMilli(ctx.nowMillis).atZone(ctx.zone).toLocalDate()) ctx.nowMillis else dayStart + 12 * 3_600_000L

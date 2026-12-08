@@ -83,9 +83,9 @@ class PampaEcosystemIntegrationTest {
   }
 
   @Test
-  fun `engine-feedback runs lightweight without engine-ink or engine-diagnostics and builds FluidWeather GitHub URL`() {
+  fun `engine-feedback runs without engine-ink, detects local engine-diagnostics, and builds FluidWeather GitHub URL`() {
     assertFalse(FluidFeedbackModules.hasInk)
-    assertFalse(FluidFeedbackModules.hasDiagnostics)
+    assertTrue(FluidFeedbackModules.hasDiagnostics)
 
     val github = FluidFeedbackGitHub(owner = "Casual76", repo = "FluidWeather")
     val info = FluidFeedbackInfo.collect(app, FluidFeedbackConfig("FluidWeather", github = github))

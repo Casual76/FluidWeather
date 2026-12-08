@@ -174,6 +174,8 @@ class BackgroundCycle(
   private val plattRefit: suspend (Long) -> Unit = {},
   /** Guardiano condiviso con `wipeAllData` / `wipeOnRemoteSignOut`: impedisce a un ciclo avviato prima del wipe di scrivere dopo. */
   private val wipeGuard: DataWipeGuard? = null,
+  /** Nota opzionale di Aria (`AiAssistOrigin.Background`) per arricchire il riepilogo del mattino senza bloccarlo. */
+  private val morningAriaEnricher: (suspend (AppNotification, Long) -> String?)? = null,
 ) {
 
   private val mutex = Mutex()
@@ -361,9 +363,10 @@ class BackgroundCycle(
           dataAtMillis = snapshot?.fetchedAtMillis,
         )
         if (summary != null) {
-          val posted = if (epoch != null) epoch.write { deliver(summary) } else deliver(summary)
+          val enriched = enrichDailySummaryWithAria(summary, now, morningAriaEnricher)
+          val posted = if (epoch != null) epoch.write { deliver(enriched) } else deliver(enriched)
           if (posted) {
-            delivered += summary
+            delivered += enriched
             nextLedger = nextLedger.copy(summaryEpochDay = today)
           }
         }
@@ -517,22 +520,55 @@ class BackgroundCycle(
     }
   }
 
-  private companion object {
+  companion object {
     /**
      * Oltre tre ore un giro non e' piu' un riferimento con cui correggere un barometro: e' lo
      * stesso numero che usa la taratura iniziale, e per la stessa ragione.
      */
-    const val REFINE_MAX_SNAPSHOT_AGE_MILLIS = 3 * 3_600_000L
+    private const val REFINE_MAX_SNAPSHOT_AGE_MILLIS = 3 * 3_600_000L
 
     /** Un'istantanea piu' vecchia di cosi' non si mostra nemmeno come ripiego. */
 
-    const val LOCATION_TIMEOUT_MILLIS = 15_000L
+    private const val LOCATION_TIMEOUT_MILLIS = 15_000L
 
     /**
      * Il tetto del lavoro di [afterCycle]: sono fino a otto richieste del giudice e due della
      * climatologia, con quindici secondi di connessione e trenta di lettura ciascuna. Tre minuti
      * bastano a una rete lenta e non tengono il mutex per una rete appesa.
      */
-    const val AFTER_CYCLE_TIMEOUT_MILLIS = 3 * 60_000L
+    private const val AFTER_CYCLE_TIMEOUT_MILLIS = 3 * 60_000L
+    private const val MAX_ARIA_BRIEF_CODE_POINTS = 220
+    private val CONTROL_AND_FORMAT = Regex("[\\p{Cc}\\p{Cf}]")
+    private val MULTI_SPACE = Regex("\\s+")
+
+    internal suspend fun enrichDailySummaryWithAria(
+      summary: AppNotification,
+      nowMillis: Long,
+      enricher: (suspend (AppNotification, Long) -> String?)?,
+    ): AppNotification {
+      if (enricher == null) return summary
+      val ariaNote = try {
+        enricher.invoke(summary, nowMillis)?.let { formatAriaBriefNote(it) }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        null
+      } ?: return summary
+      val existingBig = summary.bigText?.takeIf { it.isNotBlank() } ?: summary.text
+      return summary.copy(bigText = "$existingBig\n\n$ariaNote")
+    }
+
+    internal fun formatAriaBriefNote(raw: String, maxCodePoints: Int = MAX_ARIA_BRIEF_CODE_POINTS): String? {
+      val cleaned = raw
+        .replace(Regex("[\\r\\n\\t]+"), " ")
+        .replace(CONTROL_AND_FORMAT, "")
+        .replace(MULTI_SPACE, " ")
+        .trim()
+      if (cleaned.isEmpty()) return null
+      val prefixed = if (cleaned.startsWith("Aria:", ignoreCase = true)) cleaned else "Aria: $cleaned"
+      if (prefixed.codePointCount(0, prefixed.length) <= maxCodePoints) return prefixed
+      val endOffset = prefixed.offsetByCodePoints(0, maxCodePoints)
+      return prefixed.substring(0, endOffset).trimEnd()
+    }
   }
 }

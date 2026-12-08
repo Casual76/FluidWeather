@@ -11,6 +11,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -25,20 +26,44 @@ import androidx.core.util.Consumer
 import androidx.core.view.WindowCompat
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import dev.antigravity.fluidengine.account.AccountState
+import dev.antigravity.fluidengine.account.PampaAccount
+import dev.antigravity.fluidengine.account.ui.rememberPampaAccountMenuAction
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistPage
 import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaHome
 import dev.antigravity.fluidengine.aiui.aria.fluidAskAriaPage
 import dev.antigravity.fluidengine.aiui.aria.rememberFluidAskAriaState
+import dev.antigravity.fluidengine.diagnostics.FluidDiagnostics
+import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsDataPage
+import dev.antigravity.fluidengine.feedback.LocalFluidFeedback
 import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHealthPage
+import dev.antigravity.fluidengine.ui.fluid.FluidWelcomeFeature
+import dev.antigravity.fluidengine.ui.fluid.FluidWelcomeSheet
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidFirstUseMemory
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidSurfaceSide
+import dev.antigravity.fluidengine.ui.fluid.icons.AutoAwesome
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.Map
+import dev.antigravity.fluidengine.ui.fluid.icons.Share
+import dev.antigravity.fluidengine.ui.fluid.icons.WbSunny
+import dev.antigravity.fluidengine.ui.fluid.lab.FluidLabPage
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidWelcomeState
 import dev.antigravity.fluidengine.ui.navigation.FluidNavHost
 import dev.antigravity.fluidengine.ui.navigation.composable
 import dev.antigravity.fluidengine.ui.page.FluidBackSwipe
 import dev.pampa.fluidweather.AppGraph
 import dev.pampa.fluidweather.BuildConfig
 import dev.pampa.fluidweather.MainActivity
+import dev.pampa.fluidweather.account.HomeForecastShareHost
+import dev.pampa.fluidweather.account.ShareForecastRequest
+import dev.pampa.fluidweather.account.rememberHomeSharedForecastsUi
 import dev.pampa.fluidweather.account.rememberHomeSharedPlaces
+import dev.pampa.fluidweather.core.weather.haversineKm
+import dev.pampa.fluidweather.feature.home.PAMPA_PLACE_DEDUP_KM
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import dev.pampa.fluidweather.core.ai.AriaPageBuilder
 import dev.pampa.fluidweather.core.ai.AriaPageSnapshot
 import dev.pampa.fluidweather.core.cycle.CycleTrigger
@@ -124,6 +149,8 @@ private object Routes {
   const val Diagnostics = "settings/diagnostics"
   const val Haptics = "settings/diagnostics/haptics"
   const val Data = "settings/data"
+  const val AppDiagnostics = "settings/data/diagnostics"
+  const val Lab = "settings/lab"
   const val About = "settings/about"
 }
 
@@ -150,7 +177,10 @@ fun FluidWeatherNavHost(
   val units by graph.unitsStore.preferences.collectAsState(
     initial = UnitPreferences.forCountry(LocalLocale.current.platformLocale.country),
   )
-  CompositionLocalProvider(LocalUnits provides units) {
+  CompositionLocalProvider(
+    LocalUnits provides units,
+    LocalFluidFirstUseMemory provides graph.firstUseStore,
+  ) {
     FluidWeatherRoutes(graph, navController, startAtOnboarding, request, onRequestConsumed)
   }
 }
@@ -282,14 +312,16 @@ private fun FluidWeatherRoutes(
           onWeatherAccent = { graph.weatherAccent.value = it },
           barometerAvailable = graph.barometer.isAvailable,
           fetchOfficialAlerts = { lat, lon, _ ->
-            if (!graph.notificationSettingsStore.current().officialAlerts) {
-              emptyList()
-            } else {
-              val ctx = graph.placeContextResolver.resolve(lat, lon)
-              if (ctx == null) {
-                null
+            withContext(Dispatchers.Default) {
+              if (!graph.notificationSettingsStore.current().officialAlerts) {
+                emptyList()
               } else {
-                graph.officialAlertsClient.forPoint(lat, lon, ctx.countryCode, ctx.areaCandidates)
+                val ctx = graph.placeContextResolver.resolve(lat, lon)
+                if (ctx == null) {
+                  null
+                } else {
+                  graph.officialAlertsClient.forPoint(lat, lon, ctx.countryCode, ctx.areaCandidates)
+                }
               }
             }
           },
@@ -366,7 +398,54 @@ private fun FluidWeatherRoutes(
           locationProvider = graph.locationProvider,
         )
       }
+      var shareRequest by remember { mutableStateOf<ShareForecastRequest?>(null) }
+      val accountMenuAction = rememberPampaAccountMenuAction()
       val sharedPlaces = rememberHomeSharedPlaces(graph.wipeGuard, graph.remoteWipeEpoch)
+      val homeContext = LocalContext.current
+      val sharedForecastsUi = rememberHomeSharedForecastsUi(
+        store = graph.sharedForecasts,
+        wipeGuard = graph.wipeGuard,
+        remoteWipeEpoch = graph.remoteWipeEpoch,
+        onSavePlace = { saved ->
+          val expectedGen = graph.wipeGuard.snapshotGeneration()
+          val expectedAccount = (PampaAccount.state(homeContext).value as? AccountState.SignedIn)
+            ?.profile?.id?.takeIf { it.isNotBlank() }
+          try {
+            val existing = graph.savedLocationsRepository.places.first()
+            val alreadyNearby = existing.any {
+              !it.isGps && (
+                it.id == saved.id ||
+                  haversineKm(it.latitude, it.longitude, saved.latitude, saved.longitude) <= PAMPA_PLACE_DEDUP_KM
+                )
+            }
+            if (alreadyNearby) {
+              true
+            } else {
+              graph.savedLocationsRepository.save(
+                place = saved,
+                expectedWipeGeneration = expectedGen,
+                validateInsideGuard = {
+                  val liveAccount = (PampaAccount.state(homeContext).value as? AccountState.SignedIn)
+                    ?.profile?.id?.takeIf { it.isNotBlank() }
+                  liveAccount == expectedAccount
+                },
+              )
+            }
+          } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+          } catch (_: Exception) {
+            false
+          }
+        },
+      )
+      val welcomeState = rememberFluidWelcomeState(
+        versionName = BuildConfig.VERSION_NAME,
+        hasNews = true,
+        hasWelcome = false,
+        suppressed = request != null,
+        busy = coveredByPage || benchmarkOpen || reportOpen || shareRequest != null || sharedForecastsUi.hasOpenSheet,
+      )
+      val fallbackPlaceName = stringResource(R.string.place_my_location)
       HomeScreen(
         deps = homeDeps,
         onOpenRadar = { navController.navigate(Routes.Radar) },
@@ -376,6 +455,16 @@ private fun FluidWeatherRoutes(
         onOpenAiSettings = { navController.navigate(Routes.Ai) },
         onOpenReport = { reportOpen = true },
         sharedPlaces = sharedPlaces,
+        accountMenuAction = accountMenuAction,
+        onShareForecast = { state, place ->
+          val label = if (place.isGps) state.locationName ?: fallbackPlaceName else place.name
+          shareRequest = ShareForecastRequest(state = state, place = place, resolvedName = label)
+        },
+        sharedWithYou = if (sharedForecastsUi.visibleItems.isNotEmpty()) {
+          { sharedForecastsUi.gridSection() }
+        } else {
+          null
+        },
         assistant = HomeAssistantSlot(
           visible = remoteEnabled,
           active = remoteEnabled && ariaState.isOpen,
@@ -406,10 +495,12 @@ private fun FluidWeatherRoutes(
           if (request?.nonce == nonce && request.destination is AppDestination.Home) onRequestConsumed()
         },
         onWidgetConsumed = { requestedWidget = null; requestedWidgetPlaceId = null; onRequestConsumed() },
-        coveredByPage = coveredByPage,
+        coveredByPage = coveredByPage || welcomeState.isShowing,
         externalSheetKey = when {
           benchmarkOpen -> "benchmark"
           reportOpen -> "report"
+          shareRequest != null -> "share"
+          sharedForecastsUi.hasOpenSheet -> "shared-with-you"
           else -> null
         },
         sheets = { onDetentChange ->
@@ -426,6 +517,40 @@ private fun FluidWeatherRoutes(
             deps = reportDeps,
             onDetentChange = onDetentChange,
             onDismiss = { reportOpen = false },
+          )
+          HomeForecastShareHost(
+            request = shareRequest,
+            wipeGuard = graph.wipeGuard,
+            remoteWipeEpoch = graph.remoteWipeEpoch,
+            onDismiss = { shareRequest = null },
+          )
+          sharedForecastsUi.overlaySheets()
+          FluidWelcomeSheet(
+            visible = welcomeState.isShowing,
+            onFinish = { welcomeState.dismiss() },
+            title = stringResource(R.string.welcome_whats_new_title),
+            features = listOf(
+              FluidWelcomeFeature(
+                icon = FluidIcons.WbSunny,
+                title = stringResource(R.string.welcome_feat_sky_title),
+                text = stringResource(R.string.welcome_feat_sky_text),
+              ),
+              FluidWelcomeFeature(
+                icon = FluidIcons.Map,
+                title = stringResource(R.string.welcome_feat_radar_title),
+                text = stringResource(R.string.welcome_feat_radar_text),
+              ),
+              FluidWelcomeFeature(
+                icon = FluidIcons.AutoAwesome,
+                title = stringResource(R.string.welcome_feat_home_title),
+                text = stringResource(R.string.welcome_feat_home_text),
+              ),
+              FluidWelcomeFeature(
+                icon = FluidIcons.Share,
+                title = stringResource(R.string.welcome_feat_pampa_title),
+                text = stringResource(R.string.welcome_feat_pampa_text),
+              ),
+            ),
           )
         },
         overlay = { chrome, ariaContext ->
@@ -479,6 +604,8 @@ private fun FluidWeatherRoutes(
         onOpenData = { navController.navigate(Routes.Data) },
         onOpenAbout = { navController.navigate(Routes.About) },
         sync = graph.syncService,
+        lab = graph.lab,
+        onOpenLab = { navController.navigate(Routes.Lab) },
       )
     }
     composable(Routes.Routines) {
@@ -598,7 +725,8 @@ private fun FluidWeatherRoutes(
       HapticsLabScreen(deps = deps, onBack = { navController.popBackStack() })
     }
     composable(Routes.Data) {
-      val deps = remember(graph) {
+      val hasAppDiagnostics = FluidDiagnostics.get() != null
+      val deps = remember(graph, hasAppDiagnostics) {
         DataPrivacyDependencies(
           pressureRepository = graph.pressureRepository,
           verificationStore = graph.verificationStore,
@@ -608,9 +736,31 @@ private fun FluidWeatherRoutes(
           wipeAll = { graph.wipeAllData() },
           backup = graph.backupService,
           sync = graph.syncService,
+          onOpenAppDiagnostics = if (hasAppDiagnostics) {
+            { navController.navigate(Routes.AppDiagnostics) }
+          } else {
+            null
+          },
         )
       }
       DataPrivacyScreen(deps = deps, onBack = { navController.popBackStack() })
+    }
+    composable(Routes.AppDiagnostics) {
+      val diagnostics = FluidDiagnostics.get()
+      if (diagnostics != null) {
+        FluidDiagnosticsDataPage(
+          diagnostics = diagnostics,
+          onBack = { navController.popBackStack() },
+        )
+      }
+    }
+    composable(Routes.Lab) {
+      val feedback = LocalFluidFeedback.current
+      FluidLabPage(
+        lab = graph.lab,
+        onBack = { navController.popBackStack() },
+        onReportProblem = feedback?.let { fb -> { fb.open() } },
+      )
     }
     composable(Routes.About) {
       val deps = remember(graph) {

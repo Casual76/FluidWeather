@@ -526,7 +526,7 @@ class RadarScreenUiTest {
       R.string.radar_probe_confidence,
       RuntimeEnvironment.getApplication().getString(R.string.radar_confidence_high),
     )
-    compose.onNodeWithText(expectedConfidence).assertIsDisplayed()
+    compose.onNodeWithText(expectedConfidence, substring = true).assertIsDisplayed()
     compose.onNodeWithTag(RadarTags.ProbeClose).assertIsDisplayed().performClick()
     settle()
     compose.onNodeWithTag(RadarTags.ProbeCard).assertDoesNotExist()

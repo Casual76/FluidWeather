@@ -21,10 +21,10 @@ class WeatherSummaryTool(private val resolver: WeatherPlaceResolver) : WeatherTo
   override val name = "meteo_riepilogo"
   override val group = ToolGroup.HOURLY
   override val description = "Quadro corrente condiviso: pioggia, transizioni approssimative, condizioni e finestre personali configurate. Per i prossimi giorni usa previsione_giorni o giorno_dettaglio; per le ore future usa previsione_oraria o pioggia_prossime_ore."
-  override val parameters = Schema.obj(mapOf("luogo" to Schema.place))
+  override val parameters = Schema.obj(Schema.placeParams())
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
+    val place = resolver.resolveFromArgs(args, ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
     return dev.pampa.fluidweather.core.ai.grounding.sharedWeatherFacts(place, resolver, ctx)
   }
 }
@@ -36,10 +36,10 @@ class DryWindowTool(private val resolver: WeatherPlaceResolver) : WeatherTool() 
   override val name = "finestra_asciutta"
   override val group = ToolGroup.PRECIP
   override val description = "Valutazione condivisa di pioggia, transizioni approssimative e finestre personali configurate; lacune sconosciute. Per altre ore future usa pioggia_prossime_ore; per i giorni usa previsione_giorni. Non calcola la finestra asciutta piu' lunga."
-  override val parameters = Schema.obj(mapOf("luogo" to Schema.place))
+  override val parameters = Schema.obj(Schema.placeParams())
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
-    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
+    val place = resolver.resolveFromArgs(args, ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
     return dev.pampa.fluidweather.core.ai.grounding.sharedWeatherFacts(place, resolver, ctx)
   }
 }

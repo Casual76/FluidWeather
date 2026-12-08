@@ -1,6 +1,8 @@
 package dev.pampa.fluidweather.core.ai.tools
 
 import android.content.res.Resources
+import dev.antigravity.fluidengine.ai.tools.Args.double
+import dev.antigravity.fluidengine.ai.tools.Args.str
 import dev.antigravity.fluidengine.ai.tools.AiTool
 import dev.antigravity.fluidengine.ai.tools.AiToolGroup
 import dev.antigravity.fluidengine.ai.tools.Schema
@@ -15,6 +17,7 @@ import dev.antigravity.fluidengine.ai.tools.ToolRegistry
 import dev.antigravity.fluidengine.ai.tools.ToolResultDetails
 import dev.pampa.fluidweather.core.ai.data.AiDataSources
 import dev.pampa.fluidweather.core.ai.data.ResolvedPlace
+import dev.pampa.fluidweather.core.ai.data.WeatherPlaceResolver
 import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.DataFreshness
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
@@ -22,6 +25,8 @@ import dev.pampa.fluidweather.strings.UnitFormatter
 import java.time.ZoneId
 import java.util.Locale
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * I gruppi del catalogo esposto ad Aria tramite `WeatherToolHostProvider`.
@@ -206,6 +211,50 @@ internal fun snapshotFreshness(snapshot: WeatherSnapshot, nowMillis: Long): Tool
 /** Il parametro che quasi ogni tool ha: dove. */
 val Schema.place: JsonObject
   get() = Schema.str("localita': nome di un posto salvato, un posto qualsiasi, oppure vuoto per quella selezionata")
+
+/** Coordinate esplicite opzionali in alternativa o supporto a `luogo` (PampAI v2.1). */
+val Schema.latitude: JsonObject
+  get() = buildJsonObject {
+    put("type", "number")
+    put("description", "latitudine decimale opzionale (-90..90), da passare insieme a lon")
+    put("minimum", -90)
+    put("maximum", 90)
+  }
+
+val Schema.longitude: JsonObject
+  get() = buildJsonObject {
+    put("type", "number")
+    put("description", "longitudine decimale opzionale (-180..180), da passare insieme a lat")
+    put("minimum", -180)
+    put("maximum", 180)
+  }
+
+/** Mappa parametri standard con `luogo`, `lat`, `lon` piu' eventuali parametri specifici del tool. */
+fun Schema.placeParams(vararg extra: Pair<String, JsonObject>): Map<String, JsonObject> = linkedMapOf(
+  "luogo" to place,
+  "lat" to latitude,
+  "lon" to longitude,
+  *extra,
+)
+
+/**
+ * Risolve il luogo da `args`: se `lat` e `lon` sono entrambi presenti e validi li usa direttamente
+ * (evitando ambiguita' di geocoding); se uno solo dei due e' passato o sono fuori scala fallisce
+ * chiuso (`null`); altrimenti usa il parametro testuale `luogo`.
+ */
+suspend fun WeatherPlaceResolver.resolveFromArgs(
+  args: JsonObject,
+  selected: ResolvedPlace?,
+): ResolvedPlace? {
+  val lat = args.double("lat")
+  val lon = args.double("lon")
+  if (lat != null || lon != null) {
+    if (lat == null || lon == null) return null
+    if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
+    return resolveCoordinates(args.str("luogo"), lat, lon, selected)
+  }
+  return resolve(args.str("luogo"), selected)
+}
 
 /** Il catalogo dei tool del meteo, coi gruppi dell'app e il gruppo delle azioni che si spegne. */
 fun weatherRegistry(tools: List<WeatherTool>): ToolRegistry<ToolContext> =

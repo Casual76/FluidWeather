@@ -8,40 +8,81 @@
   <string name="loc_pampa_kind_work">Work</string>
   <string name="loc_pampa_kind_school">School</string>
   <string name="loc_pampa_kind_other">Shared place</string>
+  <string name="loc_pampa_badge">Pampa</string>
+  <string name="loc_pampa_save_action">Save to Pampa places</string>
+  <string name="loc_pampa_saved_notice">Saved to Pampa places</string>
 
-  <!-- Encrypted E2E backup (Data & privacy + Onboarding) -->
+  <!-- Protected backup (Data & privacy + Onboarding) -->
   <string name="data_backup_section">Pampa Account &amp; backup</string>
-  <string name="data_backup_title">Encrypted backup</string>
-  <string name="data_backup_loading">Checking Pampa Account backup…</string>
-  <string name="data_backup_no_store">Install Pampa Store to share appearance, places, and encrypted backups</string>
-  <string name="data_backup_store_too_old">Update Pampa Store to use Pampa Account and encrypted backups</string>
-  <string name="data_backup_signed_out">Sign in via Pampa Store to back up saved places, routines, and preferences</string>
-  <string name="data_backup_no_e2e">Turn on end-to-end encryption in Pampa Store to enable backups</string>
-  <string name="data_backup_locked">Unlock your account keys in Pampa Store to back up or restore</string>
+  <string name="data_backup_title">Protected backup</string>
+  <string name="data_backup_loading">Checking your Pampa backup…</string>
+  <string name="data_backup_no_store">Install Pampa Store to share look, places, and backups across devices</string>
+  <string name="data_backup_store_too_old">Update Pampa Store to use Pampa Account and backups</string>
+  <string name="data_backup_signed_out">Sign in via Pampa Store to keep your places, routines, and preferences safe</string>
+  <string name="data_backup_no_e2e">Turn on account protection in Pampa Store to use backups</string>
+  <string name="data_backup_locked">Unlock your Pampa Account in Pampa Store to back up or restore</string>
   <string name="data_backup_offline">Offline — try again when a connection is available</string>
-  <string name="data_backup_unavailable">Backup status is currently unavailable</string>
-  <string name="data_backup_none">No backup yet — includes places, routines, observations, and preferences; API keys and barometer history stay local</string>
-  <string name="data_backup_available_one">1 encrypted backup on your Pampa Account (latest: %1$s)</string>
-  <string name="data_backup_available_many">%1$d encrypted backups on your Pampa Account (latest: %2$s)</string>
+  <string name="data_backup_unavailable">Backup status is temporarily unavailable</string>
+  <string name="data_backup_none">No backup yet — saves places, routines, observations, and preferences; barometer history and provider keys stay on this phone</string>
+  <string name="data_backup_available_one">1 protected backup on your Pampa Account (latest: %1$s)</string>
+  <string name="data_backup_available_many">%1$d protected backups on your Pampa Account (latest: %2$s)</string>
   <string name="data_backup_now">Back up now</string>
-  <string name="data_backup_now_desc">Encrypts and uploads places, routines, observations, and preferences</string>
+  <string name="data_backup_now_desc">Saves places, routines, observations, and preferences privately</string>
   <string name="data_backup_restore">Restore backup</string>
   <string name="data_backup_restore_desc">Latest backup: %1$s</string>
-  <string name="data_backup_restore_confirm_title">Restore encrypted backup?</string>
-  <string name="data_backup_restore_confirm_desc">Your current saved places, routines, and preferences will be replaced with the backup from %1$s. Barometer history and API keys are untouched.</string>
+  <string name="data_backup_restore_confirm_title">Restore backup?</string>
+  <string name="data_backup_restore_confirm_desc">Your current saved places, routines, and preferences will be replaced with the backup from %1$s. Barometer history and provider keys stay untouched.</string>
   <string name="data_backup_restore_action">Restore</string>
   <string name="data_backup_manage">Pampa Account</string>
-  <string name="data_backup_manage_desc">Manage account, encryption keys, and devices in Pampa Store</string>
-  <string name="data_backup_result_uploaded">Encrypted backup saved.</string>
+  <string name="data_backup_manage_desc">Manage your account, protection, and devices in Pampa Store</string>
+  <string name="data_backup_result_uploaded">Backup saved.</string>
   <string name="data_backup_result_unchanged">Backup is already up to date.</string>
   <string name="data_backup_result_restored">Backup restored.</string>
-  <string name="data_backup_result_offline">Offline — could not reach the backup server.</string>
-  <string name="data_backup_result_locked">Unlock your Pampa Account keys in Pampa Store first.</string>
-  <string name="data_backup_result_no_e2e">Enable end-to-end encryption in Pampa Store first.</string>
+  <string name="data_backup_result_offline">Offline — check your connection and try again.</string>
+  <string name="data_backup_result_locked">Unlock your Pampa Account in Pampa Store first.</string>
+  <string name="data_backup_result_no_e2e">Turn on account protection in Pampa Store first.</string>
   <string name="data_backup_result_signed_out">Sign in to Pampa Store first.</string>
-  <string name="data_backup_result_failed">Backup operation could not be completed.</string>
+  <string name="data_backup_result_failed">Could not complete the backup.</string>
   <string name="onb_restore_backup">Restore backup (%1$s)</string>
   <string name="onb_restore_done">Backup restored from your Pampa Account.</string>
+
+  <!-- Pampa People sharing & Shared with You -->
+  <string name="share_forecast_action">Share forecast</string>
+  <string name="share_forecast_sent">Sent to %1$s</string>
+  <string name="share_forecast_sent_devices">Sent to your devices</string>
+  <string name="share_forecast_not_allowed">Could not send via Pampa</string>
+  <string name="share_forecast_signed_out">Sign in via Pampa Store to send to people</string>
+  <string name="share_forecast_failed">Could not prepare the forecast card</string>
+  <string name="share_card_range">Low %1$s · High %2$s</string>
+  <string name="share_card_rain_chance">Rain %1$d%%</string>
+  <string name="share_card_footer_time">Updated %1$s</string>
+  <string name="shared_forecast_sheet_title">Shared forecast</string>
+  <string name="shared_forecast_save_place">Add place to FluidWeather</string>
+  <string name="shared_forecast_place_saved">Place added</string>
+  <string name="shared_forecast_replies_title">Replies</string>
+  <string name="shared_forecast_reply_sent">Reply sent</string>
+  <string name="shared_forecast_reply_failed">Could not send the reply</string>
+  <string name="shared_forecast_conversation_hint">Full conversations open in Pampa Mail when available</string>
+  <string name="shared_forecast_notif_title">%1$s shared a forecast</string>
+
+  <!-- FluidLab, What's New & local diagnostics -->
+  <string name="lab_group_assistant">Assistant</string>
+  <string name="lab_group_diagnostics">Diagnostics</string>
+  <string name="lab_morning_aria_title">Morning Aria note</string>
+  <string name="lab_morning_aria_summary">Sends the morning summary facts to PampAI to add a short Aria note when ready</string>
+  <string name="lab_local_jank_title">Screen smoothness log</string>
+  <string name="lab_local_jank_summary">Records slow frames on this phone to spot stutters (never sent)</string>
+  <string name="welcome_whats_new_title">What\'s new in FluidWeather</string>
+  <string name="welcome_feat_sky_title">Living twilight sky &amp; Fluid charts</string>
+  <string name="welcome_feat_sky_text">Continuous golden and blue hour gradients, thermal-aware motion, and 2-finger pressure comparison.</string>
+  <string name="welcome_feat_radar_title">Radar probe &amp; rain profile</string>
+  <string name="welcome_feat_radar_text">Long-press anywhere on the radar for intensity and ETA, with a rainfall profile under the timeline.</string>
+  <string name="welcome_feat_home_title">Decision chips &amp; official alerts</string>
+  <string name="welcome_feat_home_text">At-a-glance umbrella, dry window, UV, and comfort chips, plus active official alerts right on Home.</string>
+  <string name="welcome_feat_pampa_title">Pampa Suite sharing &amp; Aria v2.1</string>
+  <string name="welcome_feat_pampa_text">Send forecast cards via Pampa People, sync places both ways, and ask Aria what to pack or check your agenda.</string>
+  <string name="data_app_diagnostics_title">App stability &amp; frame log</string>
+  <string name="data_app_diagnostics_desc">Crash and smoothness notes kept only on this phone</string>
 
   <!-- engine-feedback custom diagnostic section -->
   <string name="feedback_section_weather">Weather &amp; sensor status</string>

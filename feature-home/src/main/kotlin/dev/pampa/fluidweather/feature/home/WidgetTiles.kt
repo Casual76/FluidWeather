@@ -28,7 +28,13 @@ import dev.pampa.fluidweather.core.ui.icons.Thunderstorm
 import dev.pampa.fluidweather.core.ui.icons.WaterDrop
 import dev.pampa.fluidweather.core.ui.icons.WbTwilight
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
@@ -193,7 +199,21 @@ private val HourTempTextHeight = 22.dp
  */
 @Composable
 private fun HourlyTile(state: HomeUiState) {
-  val hourStamp = remember(state.fusedHours) { System.currentTimeMillis() / 1_800_000L }
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  val hourStamp by produceState(
+    initialValue = System.currentTimeMillis() / 1_800_000L,
+    state.fusedHours,
+    lifecycle,
+  ) {
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      while (true) {
+        val now = System.currentTimeMillis()
+        value = now / 1_800_000L
+        val nextHalfHourMs = 1_800_000L - (now % 1_800_000L) + 1_000L
+        delay(nextHalfHourMs.coerceAtLeast(1_000L))
+      }
+    }
+  }
   val hours = remember(state.fusedHours, hourStamp) {
     val now = hourStamp * 1_800_000L
     state.fusedHours

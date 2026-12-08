@@ -4,8 +4,15 @@ import android.app.Application
 import android.content.ComponentName
 import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.PampaAccount
+import dev.antigravity.fluidengine.account.PampaPeople
+import dev.antigravity.fluidengine.diagnostics.FluidDiagnostics
+import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsConfig
 import dev.antigravity.fluidengine.net.EngineConditions
+import dev.antigravity.fluidengine.ui.fluid.share.FluidShareFiles
+import dev.pampa.fluidweather.account.PampaSharedForecastsStore
 import dev.pampa.fluidweather.account.SyncStorageGateState
+import dev.pampa.fluidweather.core.data.DataWipeGuard
+import dev.pampa.fluidweather.lab.WeatherExperiments
 import dev.pampa.fluidweather.core.cycle.BackgroundCycle
 import dev.pampa.fluidweather.core.cycle.CycleRuntime
 import dev.pampa.fluidweather.core.cycle.WeatherNotifyChannels
@@ -20,11 +27,13 @@ import dev.pampa.fluidweather.feature.appwidget.AppWidgetRuntime
 import dev.pampa.fluidweather.feature.appwidget.installAppWidgetUpdates
 import dev.pampa.fluidweather.feature.appwidget.notifyAppWidgetConfigurationChanged
 import dev.pampa.fluidweather.feedback.WeatherReportSection
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -87,6 +96,17 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
     graph = AppGraph(this)
     // Per primo, prima di tutto quello che potrebbe cadere: se cade il resto, la traccia resta.
     graph.crashLog.install(BuildConfig.VERSION_NAME)
+    // Diagnostica locale 4.0 (zero rete: `endpoint = null`, rapporti solo sul telefono).
+    FluidDiagnostics.install(
+      this,
+      FluidDiagnosticsConfig(
+        appName = "FluidWeather",
+        endpoint = null,
+        crashes = true,
+        systemExits = true,
+        frames = graph.lab.isEnabled(WeatherExperiments.LocalJankTelemetry),
+      ),
+    )
     // Condizioni di rete, calore e risparmio energetico dell'engine 4.0 (luce vetro, aptica continua).
     EngineConditions.install(this)
     // Account Pampa (Fase 7): registra il wipe da remoto e avvia il client per aspetto condiviso e famiglie d'icone.
@@ -98,6 +118,18 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
       // `recoverOnStartup()` non e' gia' in esecuzione (impedisce loop fuori backoff su errori
       // ripetuti di `CACHE_WIPED` o di un altro handler `onWiped`).
       graph.backupService.schedulePostWipeRecoveryIfIdle(graph.applicationScope)
+    }
+    // Condivisioni Pampa People («Condivisi con te»): aggiorna lo store in memoria con guardia account/wipe.
+    PampaPeople.onReceived(this) { items ->
+      mergeReceivedForecastsIfUnchanged(
+        wipeGuard = graph.wipeGuard,
+        accountIdProvider = {
+          (PampaAccount.state(this@FluidWeatherApp).value as? AccountState.SignedIn)
+            ?.profile?.id?.takeIf { it.isNotBlank() }
+        },
+        store = graph.sharedForecasts,
+        items = items,
+      )
     }
     // Sezione diagnostica dell'app per «Segnala un problema» (engine-feedback, F8.94): solo metadati senza PII.
     WeatherReportSection.install(this, graph)
@@ -117,6 +149,8 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
         syncGate = graph.syncService.storageGateState,
         accountState = PampaAccount.state(this@FluidWeatherApp),
       )
+      // Pulizia temporanei di condivisione oltre 24 ore (contratto FluidShareFiles.clean, off-main).
+      runCatching { withContext(Dispatchers.IO) { FluidShareFiles.clean(this@FluidWeatherApp) } }
       // Ognuno nel suo `runCatching`: senza, bastava che `applyCurrentMode` lanciasse (un file di
       // preferenze corrotto, e prima non c'era un gestore della corruzione) perche' il
       // campionamento non venisse mai schedulato, in silenzio, per sempre.
@@ -221,4 +255,24 @@ internal suspend fun awaitStartupStorageRecovery(
     }
     retryDelayMs = (retryDelayMs * 2L).coerceAtMost(maxRetryDelayMs)
   }
+}
+
+/**
+ * Unisce gli item ricevuti da `PampaPeople.onReceived` solo se nessun wipe e' intervenuto prima
+ * o durante la sincronizzazione con [wipeGuard]: se la generazione cambia tra l'arrivo della
+ * callback e `snapshotGeneration()`, gli item pre-wipe vengono scartati fail-closed.
+ */
+internal suspend fun mergeReceivedForecastsIfUnchanged(
+  wipeGuard: DataWipeGuard,
+  accountIdProvider: () -> String?,
+  store: PampaSharedForecastsStore,
+  items: List<dev.antigravity.fluidengine.account.SharedItem>,
+) {
+  if (items.isEmpty()) return
+  val genBefore = wipeGuard.generation()
+  val gen = wipeGuard.snapshotGeneration()
+  if (gen != genBefore) return
+  val liveAccountId = accountIdProvider()?.takeIf { it.isNotBlank() } ?: return
+  if (wipeGuard.generation() != gen) return
+  store.mergeIncoming(liveAccountId, gen, items)
 }

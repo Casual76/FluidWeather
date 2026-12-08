@@ -24,10 +24,10 @@ class DailyForecastTool(private val resolver: WeatherPlaceResolver) : WeatherToo
   override val name = "previsione_giorni"
   override val group = ToolGroup.DAILY
   override val description = "I prossimi giorni (max 10): condizione prevalente, minima, massima, probabilita' e quantita' di pioggia, vento massimo, alba e tramonto."
-  override val parameters = Schema.obj(mapOf("luogo" to Schema.place, "giorni" to Schema.int("quanti giorni (1-10)", 1, 10)))
+  override val parameters = Schema.obj(Schema.placeParams("giorni" to Schema.int("quanti giorni (1-10)", 1, 10)))
 
   override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
-    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
+    val place = resolver.resolveFromArgs(args, ctx.selected) ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
     val snapshot = resolver.snapshot(place) ?: return ToolOutput(ToolPhrases.NO_DATA)
     val ctx = ctx.atPlace(place, snapshot)
     val days = (args.int("giorni") ?: 7).coerceIn(1, 10)
@@ -89,10 +89,10 @@ class DayDetailTool(private val resolver: WeatherPlaceResolver) : WeatherTool() 
   override val name = "giorno_dettaglio"
   override val group = ToolGroup.DAILY
   override val description = "Il dettaglio di un giorno (data AAAA-MM-GG, 'oggi' o 'domani'): notte, mattina, pomeriggio, sera, con temperature, pioggia e vento per fascia."
-  override val parameters = Schema.obj(mapOf("luogo" to Schema.place, "data" to Schema.str("AAAA-MM-GG, oppure oggi / domani")), required = listOf("data"))
+  override val parameters = Schema.obj(Schema.placeParams("data" to Schema.str("AAAA-MM-GG, oppure oggi / domani")), required = listOf("data"))
 
   override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
-    val place = resolver.resolve(args.str("luogo"), ctx.selected) ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
+    val place = resolver.resolveFromArgs(args, ctx.selected) ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
     val snapshot = resolver.snapshot(place) ?: return ToolOutput(ToolPhrases.NO_DATA)
     val ctx = ctx.atPlace(place, snapshot)
     val today = Instant.ofEpochMilli(ctx.nowMillis).atZone(ctx.zone).toLocalDate()

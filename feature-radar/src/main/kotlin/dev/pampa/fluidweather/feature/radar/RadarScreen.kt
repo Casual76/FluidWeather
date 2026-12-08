@@ -158,15 +158,19 @@ import dev.pampa.fluidweather.core.weather.radar.RadarObservations
 import dev.pampa.fluidweather.core.weather.radar.RadarSample
 import dev.pampa.fluidweather.core.weather.radar.RadarSampler
 import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.strings.TimeFormats
 import dev.pampa.fluidweather.strings.compassPoint
 import dev.pampa.fluidweather.strings.labelRes
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /** Tutto quello che il radar tocca; lo costruisce :app dal suo grafo. */
@@ -204,8 +208,16 @@ internal class RadarDataSource(
       locationSnapshot = deps.locationProvider::snapshot,
       loadFrames = deps.rainViewer::frames,
       loadPointWeather = deps.pointWeather::current,
-      probePoint = { lat, lon -> deps.radarSampler?.sample(lat, lon) ?: RadarSample.Unavailable("") },
-      loadTimelineProfile = { lat, lon, all -> deps.radarSampler?.timelineProfile(lat, lon, all).orEmpty() },
+      probePoint = { lat, lon ->
+        withContext(Dispatchers.Default) {
+          deps.radarSampler?.sample(lat, lon) ?: RadarSample.Unavailable("")
+        }
+      },
+      loadTimelineProfile = { lat, lon, all ->
+        withContext(Dispatchers.Default) {
+          deps.radarSampler?.timelineProfile(lat, lon, all).orEmpty()
+        }
+      },
     )
   }
 }
@@ -462,8 +474,9 @@ private fun RadarShell(
   ) {
     val all = frames
     val target = focusPoint
+    // Azzera subito le barre precedenti cosi' non restano disallineate sotto i nuovi fotogrammi durante il ricaricamento.
+    value = emptyList()
     if (all == null || target == null || layer != RadarLayer.PRECIPITATION || !allowPrefetch) {
-      value = emptyList()
       return@produceState
     }
     value = try {
@@ -1050,7 +1063,7 @@ private fun RadarProbeCard(
       Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-          .size(44.dp)
+          .size(48.dp)
           .clip(FluidCapsuleShape)
           .clickable(role = Role.Button, onClick = onDismiss)
           .testTag(RadarTags.ProbeClose),
@@ -1079,6 +1092,17 @@ private fun RadarProbeCard(
       when (val sample = probe.sample) {
         is RadarSample.Ok -> {
           val reading = sample.reading
+          val zone = remember { ZoneId.systemDefault() }
+          // Aggiorna l'orologio ogni 30 s mentre la scheda sonda resta aperta cosi' l'ETA scorre onestamente.
+          val liveNow by produceState(
+            initialValue = reading.sampledAtMillis ?: System.currentTimeMillis(),
+            reading.frameTimeMillis,
+          ) {
+            while (true) {
+              delay(30_000L)
+              value = System.currentTimeMillis()
+            }
+          }
           val primaryText = if (reading.rainingNow) {
             val rate = "${units.precipitation(RadarObservations.millimetresPerHour(reading.atPointDbz), 1)}/h"
             stringResource(R.string.radar_probe_rain_rate, rate, reading.atPointDbz)
@@ -1102,7 +1126,7 @@ private fun RadarProbeCard(
                 )
               }
             }
-            val now = reading.sampledAtMillis ?: System.currentTimeMillis()
+            val now = maxOf(liveNow, reading.sampledAtMillis ?: liveNow)
             val eta = reading.absoluteEta(now)
             eta?.arrivalAtMillis?.let { arr ->
               val mins = ((arr - now) / 60_000L).coerceAtLeast(1L).toInt()
@@ -1128,8 +1152,9 @@ private fun RadarProbeCard(
             reading.confidence >= 0.4 -> R.string.radar_confidence_medium
             else -> R.string.radar_confidence_low
           }
+          val frameLabel = stringResource(R.string.radar_probe_frame_time, TimeFormats.time(reading.frameTimeMillis, zone))
           Text(
-            text = stringResource(R.string.radar_probe_confidence, stringResource(confidenceRes)),
+            text = "$frameLabel · ${stringResource(R.string.radar_probe_confidence, stringResource(confidenceRes))}",
             style = MaterialTheme.typography.labelSmall,
             color = subtle,
           )

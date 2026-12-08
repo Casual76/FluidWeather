@@ -285,4 +285,36 @@ class HomeDecisionChipsTest {
       sortOfficialAlerts(input).map { it.id },
     )
   }
+
+  @Test
+  fun `isReadableOfficialBulletinLink accetta pagine HTTPS ed esclude endpoint JSON api weather gov`() {
+    assertTrue(isReadableOfficialBulletinLink("https://meteoalarm.org/en/live/region/IT"))
+    assertTrue(isReadableOfficialBulletinLink("https://alerts.weather.gov/cap/wwacapget.php?x=1"))
+    assertFalse(isReadableOfficialBulletinLink("https://api.weather.gov/alerts/urn:oid:2.49.0.1.840.0.123"))
+    assertFalse(isReadableOfficialBulletinLink("http://meteoalarm.org/en/live/region/IT"))
+    assertFalse(isReadableOfficialBulletinLink(""))
+  }
+
+  @Test
+  fun `isMatchingPampaPlace abbina per id o raggio 500 m escludendo GPS`() {
+    val shared = listOf(
+      HomeSharedPlace(
+        place = dev.pampa.fluidweather.core.model.Place(id = -5000L, name = "Casa", region = null, latitude = 43.7700, longitude = 11.2500),
+        kind = "home",
+      ),
+    )
+    assertTrue(
+      isMatchingPampaPlace(
+        dev.pampa.fluidweather.core.model.Place(id = 42L, name = "Firenze", region = "Toscana", latitude = 43.7710, longitude = 11.2510),
+        shared,
+      ),
+    )
+    assertFalse(
+      isMatchingPampaPlace(
+        dev.pampa.fluidweather.core.model.Place(id = 99L, name = "Milano", region = "Lombardia", latitude = 45.4642, longitude = 9.1900),
+        shared,
+      ),
+    )
+    assertFalse(isMatchingPampaPlace(dev.pampa.fluidweather.core.model.Place.gps(), shared))
+  }
 }

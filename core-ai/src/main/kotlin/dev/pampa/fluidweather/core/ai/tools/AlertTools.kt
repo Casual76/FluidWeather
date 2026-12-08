@@ -37,10 +37,10 @@ class OfficialAlertsTool internal constructor(
   override val name = "allerte_ufficiali"
   override val group = ToolGroup.ALERTS
   override val description = "Le allerte ufficiali attive per il posto (protezione civile / servizi nazionali): evento, severita', inizio e fine, area, fonte. Riportarle senza reinterpretarle."
-  override val parameters = Schema.obj(mapOf("luogo" to Schema.place))
+  override val parameters = Schema.obj(Schema.placeParams())
 
   override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
-    val place = resolver.resolve(args.str("luogo"), ctx.selected)
+    val place = resolver.resolveFromArgs(args, ctx.selected)
       ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
     val (countryCode, alerts) = try {
       fetchAlerts(place.latitude, place.longitude, ctx)

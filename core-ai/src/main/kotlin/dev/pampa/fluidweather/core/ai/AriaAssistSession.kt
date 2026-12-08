@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.core.ai
 
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistClient
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistError
+import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistOrigin
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistPage
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistProgress
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistRequest
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Astrazione testabile del ponte `AiAssistClient` verso PampAI/Aria. */
 interface AriaAssistTransport {
@@ -105,6 +107,60 @@ class AriaAssistSession(
     _status.value = checked
     return checked
   }
+
+  /**
+   * Domanda leggera in background (`AiAssistOrigin.Background`, F8.122) per funzioni opt-in come
+   * la nota mattutina nel riepilogo giornaliero:
+   * - non tocca lo stato interattivo `_turn` ne' `_consentPrompt`;
+   * - usa `ToolsNone` (i fatti verificati passano in [page]) e un timeout cooperativo;
+   * - restituisce `null` se PampAI non e' pronto, chiede consenso, va in errore o supera il timeout.
+   */
+  suspend fun askBackground(
+    question: String,
+    page: AiAssistPage?,
+    timeoutMillis: Long = BACKGROUND_TIMEOUT_MILLIS,
+  ): String? {
+    val clean = question.trim()
+    if (clean.isEmpty()) return null
+    val request = AiAssistRequest(
+      task = AiAssistTask.answer(clean),
+      page = page,
+      tools = AiAssistRequest.ToolsNone,
+      origin = AiAssistOrigin.Background,
+    )
+    return withTimeoutOrNull(timeoutMillis) {
+      val status = try {
+        transport.check()
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        return@withTimeoutOrNull null
+      }
+      if (!status.ready) return@withTimeoutOrNull null
+
+      var finalText: String? = null
+      try {
+        transport.ask(request).collect { progress ->
+          if (progress.error != null) {
+            finalText = null
+            throw BackgroundErrorAbort()
+          }
+          if (progress.done) {
+            finalText = progress.text.trim().takeIf { it.isNotEmpty() }
+          }
+        }
+      } catch (_: BackgroundErrorAbort) {
+        return@withTimeoutOrNull null
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        return@withTimeoutOrNull null
+      }
+      finalText
+    }
+  }
+
+  private class BackgroundErrorAbort : CancellationException("background-assist-error")
 
   /**
    * Avvia una domanda verso Aria con l'identificatore [id] fornito dalla superficie `FluidAskAria`.
@@ -309,6 +365,7 @@ class AriaAssistSession(
 
   private companion object {
     const val MAX_DIAGNOSTICS_ENTRIES = 20
+    const val BACKGROUND_TIMEOUT_MILLIS = 12_000L
     val STATUS_REFRESH_ERRORS = setOf(
       AiAssistError.NotInstalled,
       AiAssistError.NeedsUpdate,

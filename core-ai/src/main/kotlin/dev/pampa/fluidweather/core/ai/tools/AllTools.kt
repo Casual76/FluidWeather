@@ -18,6 +18,8 @@ object AllTools {
       NowTool(resolver),
       WeatherSummaryTool(resolver),
       HourlyForecastTool(resolver),
+      AgendaWeatherTool(resolver),
+      WhatToPackTool(resolver),
       DailyForecastTool(resolver),
       DayDetailTool(resolver),
       UpcomingPrecipitationTool(resolver),

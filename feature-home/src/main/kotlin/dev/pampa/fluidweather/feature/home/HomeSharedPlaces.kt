@@ -30,6 +30,10 @@ data class HomeSharedPlace(
 data class HomeSharedPlacesSlot(
   /** Vero solo quando il permesso e' `NOT_ASKED` e Pampa Store espone l'intent di richiesta. */
   val canRequestAccess: Boolean = false,
+  /** Vero quando il permesso e' `READ_WRITE` e l'app puo' salvare luoghi in Pampa Store (`putPlace`). */
+  val canWrite: Boolean = false,
+  /** Vero quando il permesso e' `READ` e lo Store permette di chiedere l'estensione in scrittura. */
+  val canRequestWriteAccess: Boolean = false,
   /** Luoghi condivisi validi letti dallo Store (quando il permesso e' `READ` o `READ_WRITE`). */
   val places: List<HomeSharedPlace> = emptyList(),
   /** Apre la richiesta permesso luoghi dello Store con `StartActivityForResult`. */
@@ -42,7 +46,31 @@ data class HomeSharedPlacesSlot(
    * portando con se' la generazione del `DataWipeGuard` fotografata prima della verifica.
    */
   val onSelectPlace: ((HomeSharedPlace, onAllowed: (Place, Long?) -> Unit) -> Unit)? = null,
+  /**
+   * Salva una localita' di FluidWeather nei Luoghi comuni Pampa (`PampaAccount.putPlace`) se
+   * `canWrite`, oppure apre `placesRequestIntent(write = true)` se `canRequestWriteAccess`.
+   */
+  val onShareToPampa: ((Place) -> Unit)? = null,
 )
+
+/** Raggio massimo di deduplica tra un luogo salvato locale e un Luogo comune Pampa (0,5 km). */
+const val PAMPA_PLACE_DEDUP_KM: Double = 0.5
+
+/** Vero se [saved] coincide con almeno un luogo condiviso Pampa (stesso id o entro [thresholdKm]). */
+internal fun isMatchingPampaPlace(
+  saved: Place,
+  shared: List<HomeSharedPlace>,
+  thresholdKm: Double = PAMPA_PLACE_DEDUP_KM,
+): Boolean {
+  if (saved.isGps || shared.isEmpty() || !saved.latitude.isFinite() || !saved.longitude.isFinite()) return false
+  return shared.any { candidate ->
+    !candidate.place.isGps && (
+      candidate.place.id == saved.id ||
+        (candidate.place.latitude.isFinite() && candidate.place.longitude.isFinite() &&
+          haversineKm(candidate.place.latitude, candidate.place.longitude, saved.latitude, saved.longitude) <= thresholdKm)
+      )
+  }
+}
 
 /**
  * Scarta dai luoghi condivisi quelli gia' presenti tra le localita' salvate dell'utente (stesso id
@@ -51,7 +79,7 @@ data class HomeSharedPlacesSlot(
 internal fun filterUnsavedSharedPlaces(
   shared: List<HomeSharedPlace>,
   saved: List<Place>,
-  thresholdKm: Double = 0.5,
+  thresholdKm: Double = PAMPA_PLACE_DEDUP_KM,
 ): List<HomeSharedPlace> {
   if (shared.isEmpty()) return emptyList()
   val savedNonGps = saved.filterNot { it.isGps }

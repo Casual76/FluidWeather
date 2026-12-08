@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.core.ai.data
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotRefresher
+import dev.pampa.fluidweather.core.weather.haversineKm
 import java.util.Locale
 import kotlinx.coroutines.flow.first
 
@@ -40,6 +41,29 @@ data class ResolvedPlace(
 /** Domain IO boundary shared by tools; test doubles return domain records, never provider prose. */
 interface WeatherPlaceResolver {
   suspend fun resolve(query: String?, selected: ResolvedPlace? = null): ResolvedPlace?
+  suspend fun resolveCoordinates(
+    labelHint: String?,
+    latitude: Double,
+    longitude: Double,
+    selected: ResolvedPlace? = null,
+  ): ResolvedPlace? {
+    if (!latitude.isFinite() || !longitude.isFinite() || latitude !in -90.0..90.0 || longitude !in -180.0..180.0) {
+      return null
+    }
+    val label = PlaceResolver.sanitizeLabelHint(labelHint)
+      ?: "%.2f, %.2f".format(Locale.ROOT, latitude, longitude)
+    return ResolvedPlace(
+      name = label,
+      region = null,
+      latitude = latitude,
+      longitude = longitude,
+      snapshotKey = PlaceResolver.adHocKey(latitude, longitude),
+      placeId = null,
+      isSelected = false,
+      isSaved = false,
+      isGps = false,
+    )
+  }
   suspend fun search(query: String, limit: Int = 5): List<Place>
   suspend fun snapshot(place: ResolvedPlace, maxAgeMillis: Long = PlaceResolver.DEFAULT_MAX_AGE_MILLIS): WeatherSnapshot?
 }
@@ -77,6 +101,46 @@ class PlaceResolver(private val sources: AiDataSources) : WeatherPlaceResolver {
       isSaved = false,
       isGps = false,
       zoneId = found.zoneId,
+    )
+  }
+
+  override suspend fun resolveCoordinates(
+    labelHint: String?,
+    latitude: Double,
+    longitude: Double,
+    selected: ResolvedPlace?,
+  ): ResolvedPlace? {
+    if (!latitude.isFinite() || !longitude.isFinite() || latitude !in -90.0..90.0 || longitude !in -180.0..180.0) {
+      return null
+    }
+    val places = sources.savedLocations.places.first()
+    val selectedId = sources.selectedPlaceStore.current()
+    places.firstOrNull {
+      !it.isGps && it.latitude.isFinite() && it.longitude.isFinite() &&
+        haversineKm(it.latitude, it.longitude, latitude, longitude) <= COORDINATE_MATCH_KM
+    }?.let { return resolvePlace(it, isSelected = it.id == selectedId) }
+
+    if (selected != null &&
+      selected.latitude.isFinite() &&
+      selected.longitude.isFinite() &&
+      haversineKm(selected.latitude, selected.longitude, latitude, longitude) <= COORDINATE_MATCH_KM
+    ) {
+      return selected
+    }
+
+    val name = sanitizeLabelHint(labelHint)
+      ?: nameFor(latitude, longitude)
+      ?: "%.2f, %.2f".format(Locale.ROOT, latitude, longitude)
+    return ResolvedPlace(
+      name = name,
+      region = null,
+      latitude = latitude,
+      longitude = longitude,
+      snapshotKey = adHocKey(latitude, longitude),
+      placeId = null,
+      isSelected = false,
+      isSaved = false,
+      isGps = false,
     )
   }
 
@@ -162,6 +226,24 @@ class PlaceResolver(private val sources: AiDataSources) : WeatherPlaceResolver {
     val HERE_WORDS = setOf("qui", "qua", "here", "posizione attuale", "la mia posizione", "current location", "selezionata", "selected")
     const val DEFAULT_MAX_AGE_MILLIS: Long = 30 * 60_000L
     const val STALE_MAX_AGE_MILLIS: Long = 12 * 3_600_000L
+    const val COORDINATE_MATCH_KM: Double = 0.5
+    private const val MAX_LABEL_CODE_POINTS: Int = 60
+    private val CONTROL_AND_FORMAT = Regex("[\\p{Cc}\\p{Cf}]")
+    private val LINE_WHITESPACE = Regex("[\\r\\n\\t]+")
+    private val MULTI_SPACE = Regex("\\s+")
+
+    internal fun sanitizeLabelHint(raw: String?): String? {
+      if (raw == null) return null
+      val cleaned = raw
+        .replace(LINE_WHITESPACE, " ")
+        .replace(CONTROL_AND_FORMAT, "")
+        .replace(MULTI_SPACE, " ")
+        .trim()
+      if (cleaned.isEmpty()) return null
+      if (cleaned.codePointCount(0, cleaned.length) <= MAX_LABEL_CODE_POINTS) return cleaned
+      val endOffset = cleaned.offsetByCodePoints(0, MAX_LABEL_CODE_POINTS)
+      return cleaned.substring(0, endOffset).trimEnd()
+    }
 
     // Canonical identity from full coordinates, established BEFORE fetching. Never relabel
     // an old ai-* snapshot, whose rounded cell may contain another consulted point.

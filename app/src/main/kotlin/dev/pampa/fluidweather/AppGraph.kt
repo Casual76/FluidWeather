@@ -1,9 +1,16 @@
 package dev.pampa.fluidweather
 
 import android.content.Context
+import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistPage
+import dev.antigravity.fluidengine.diagnostics.FluidDiagnostics
+import dev.antigravity.fluidengine.foundation.lab.FluidLab
 import dev.antigravity.fluidengine.net.EngineHttp
+import dev.antigravity.fluidengine.storage.EngineFirstUseStore
 import dev.antigravity.fluidengine.storage.EngineSettingsStore
+import dev.pampa.fluidweather.account.PampaSharedForecastsStore
 import dev.pampa.fluidweather.feedback.FeedbackStorageBarrier
+import dev.pampa.fluidweather.lab.WeatherExperiments
+import dev.pampa.fluidweather.lab.WeatherLab
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.channels.FileChannel
@@ -231,6 +238,9 @@ class AppGraph(context: Context) {
   // stesso manifest.json del Pampa Store; il canale seguito e' una scelta dell'utente.
   val updater = fluidWeatherUpdater(appContext, engineHttp)
   val remoteConfig = fluidWeatherRemoteConfig(appContext, engineHttp)
+  val firstUseStore = EngineFirstUseStore(appContext)
+  val lab: FluidLab = WeatherLab.create(appContext)
+  internal val sharedForecasts: PampaSharedForecastsStore = PampaSharedForecastsStore(wipeGuard)
   val releaseSettings = ReleaseSettingsStore(
     appContext,
     defaultChannel = ReleaseSettingsStore.channelFromName(BuildConfig.DEFAULT_UPDATE_CHANNEL),
@@ -470,6 +480,26 @@ class AppGraph(context: Context) {
     afterCycle = { rainTruthMaintenance.runIfDue() },
     plattRefit = { plattRefitter.runIfDue(it) },
     wipeGuard = wipeGuard,
+    morningAriaEnricher = { summary, _ ->
+      if (!lab.isEnabled(WeatherExperiments.MorningAriaBrief)) {
+        null
+      } else if (!aiAssistant.remoteEnabled.first()) {
+        null
+      } else if (!aiAssistant.preferences.current().includePageByDefault) {
+        null
+      } else {
+        val page = AiAssistPage(
+          title = summary.title,
+          lines = (summary.bigText ?: summary.text).lines().filter { it.isNotBlank() },
+        )
+        val prompt = if (java.util.Locale.getDefault().language.equals("it", ignoreCase = true)) {
+          "Scrivi un'unica breve frase pratica (max 140 caratteri) su come organizzare la giornata basandoti solo sui fatti del riepilogo."
+        } else {
+          "Write one short practical sentence (max 140 chars) for the day based strictly on the summary facts."
+        }
+        aiAssistant.session.askBackground(prompt, page)
+      }
+    },
   )
 
   // Taratura iniziale (fase 15): dieci minuti in un foreground service, riferimento dai provider.
@@ -1160,7 +1190,10 @@ class AppGraph(context: Context) {
     runStep { deleteDirectoryStrict(File(appContext.cacheDir, "providers")) }
     runStep { radarTiles.clear() }
     runStep { aiAssistant.clearOnWipe(strict = effectiveProfile) }
+    runStep { sharedForecasts.clear() }
+    runStep { FluidDiagnostics.get()?.clear() }
     if (effectiveProfile) {
+      runStep { lab.resetAll() }
       if (runStep {
           savedLocationsRepository.clear()
           selectedPlaceStore.select(dev.pampa.fluidweather.core.model.Place.GPS_ID)
