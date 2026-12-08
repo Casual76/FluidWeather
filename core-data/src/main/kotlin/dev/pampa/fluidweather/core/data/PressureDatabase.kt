@@ -33,6 +33,10 @@ data class PressureSampleEntity(
   /** Il name() di ActivityKind. */
   val activity: String,
   val activityConfidence: Int?,
+  val elapsedRealtimeNanos: Long? = null,
+  val bootCount: Int? = null,
+  val verticalAccuracyMeters: Double? = null,
+  val speedMetersPerSecond: Double? = null,
 )
 
 @Dao
@@ -59,7 +63,11 @@ interface PressureDao {
       "AVG(latitude) AS latitude, " +
       "CASE WHEN MAX(longitude) - MIN(longitude) > 180.0 THEN NULL ELSE AVG(longitude) END AS longitude, " +
       "'UNKNOWN' AS activity, " +
-      "NULL AS activityConfidence " +
+      "NULL AS activityConfidence, " +
+      "NULL AS elapsedRealtimeNanos, " +
+      "NULL AS bootCount, " +
+      "AVG(verticalAccuracyMeters) AS verticalAccuracyMeters, " +
+      "NULL AS speedMetersPerSecond " +
       "FROM pressure_samples " +
       "WHERE timestampMillis >= :sinceMillis " +
       "AND NOT (activity IN ('IN_VEHICLE', 'ON_BICYCLE') AND COALESCE(activityConfidence, 0) >= 50) " +
@@ -114,7 +122,7 @@ interface PressureDao {
     RainEventPendingEntity::class,
     RainEventVerificationEntity::class,
   ],
-  version = 8,
+  version = 9,
   exportSchema = true,
 )
 abstract class FluidWeatherDatabase : RoomDatabase() {

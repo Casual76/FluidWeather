@@ -68,5 +68,19 @@ val MIGRATION_7_8: Migration = object : Migration(7, 8) {
   }
 }
 
+/**
+ * 8 -> 9: telemetria barometro/GPS per Ondata 2a (`elapsedRealtimeNanos` monotono del sensore,
+ * `bootCount` per distinguere stesso boot da riavvio, `verticalAccuracyMeters` del fix e
+ * `speedMetersPerSecond`); tutte nullable, zero riscrittura.
+ */
+val MIGRATION_8_9: Migration = object : Migration(8, 9) {
+  override fun migrate(db: SupportSQLiteDatabase) {
+    db.execSQL("ALTER TABLE `pressure_samples` ADD COLUMN `elapsedRealtimeNanos` INTEGER")
+    db.execSQL("ALTER TABLE `pressure_samples` ADD COLUMN `bootCount` INTEGER")
+    db.execSQL("ALTER TABLE `pressure_samples` ADD COLUMN `verticalAccuracyMeters` REAL")
+    db.execSQL("ALTER TABLE `pressure_samples` ADD COLUMN `speedMetersPerSecond` REAL")
+  }
+}
+
 /** Tutte le migrazioni, nell'ordine: e' quello che `FluidWeatherDatabase.build` passa a Room. */
-val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_6_7, MIGRATION_7_8)
+val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)

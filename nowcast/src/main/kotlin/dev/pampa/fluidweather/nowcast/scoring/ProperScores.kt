@@ -58,6 +58,49 @@ object ProperScores {
   fun baseRate(cases: List<ForecastCase>): Double = mean(cases) { outcome(it.occurred) }
 
   /**
+   * Perdita pinball (quantile loss) propria per valutare un quantile [tau] in `(0, 1)` (es. 0.10,
+   * 0.50, 0.90): piu' bassa e' meglio, zero solo quando `predicted == actual`.
+   */
+  fun pinballLoss(tau: Double, predicted: Double, actual: Double): Double {
+    if (!tau.isFinite() || tau <= 0.0 || tau >= 1.0 || !predicted.isFinite() || !actual.isFinite()) return Double.NaN
+    val diff = actual - predicted
+    return if (diff >= 0.0) tau * diff else (tau - 1.0) * diff
+  }
+
+  /**
+   * CRPS approssimata sui tre quantili (P10, P50, P90) via media ponderata delle perdite pinball
+   * (2 * media delle pinball loss sui 3 quantili): punteggio proprio per valutare nitidezza e
+   * calibrazione delle bande di incertezza di temperatura/pioggia.
+   */
+  fun crpsFromQuantiles(p10: Double, p50: Double, p90: Double, actual: Double): Double {
+    val l10 = pinballLoss(0.10, p10, actual)
+    val l50 = pinballLoss(0.50, p50, actual)
+    val l90 = pinballLoss(0.90, p90, actual)
+    if (l10.isNaN() || l50.isNaN() || l90.isNaN()) return Double.NaN
+    return 2.0 * (l10 + l50 + l90) / 3.0
+  }
+
+  /**
+   * CRPS empirico esatto per un insieme di membri ensemble (`1/M sum |x_i - y| - 1/(2M^2) sum |x_i - x_j|`):
+   * si riduce al MAE per un singolo membro deterministico ed e' strettamente proprio.
+   */
+  fun crpsEnsemble(members: List<Double>, actual: Double): Double {
+    if (!actual.isFinite()) return Double.NaN
+    val valid = members.filter { it.isFinite() }.sorted()
+    val m = valid.size
+    if (m == 0) return Double.NaN
+    val term1 = valid.sumOf { abs(it - actual) } / m
+    if (m == 1) return term1
+    // Formula O(M log M) esatta per sum_{i,j} |x_i - x_j| su vettore ordinato: 2 * sum_k (2k - m + 1) * x_k.
+    var pairSum = 0.0
+    for (k in 0 until m) {
+      pairSum += (2 * k - m + 1) * valid[k]
+    }
+    val spreadTerm = pairSum / (m.toDouble() * m.toDouble())
+    return (term1 - spreadTerm).coerceAtLeast(0.0)
+  }
+
+  /**
    * Skill score contro un riferimento (climatologia, persistenza, "sempre 0%"): 1 - score/rif.
    * Positivo = meglio del riferimento, zero = uguale, negativo = peggio. Vale per qualunque
    * punteggio orientato al "piu' basso e' meglio" (Brier -> BSS). NaN se il riferimento e' zero.

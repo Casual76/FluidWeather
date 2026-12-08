@@ -13,10 +13,11 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Una lettura del sensore con l'orologio di parete, che e' quello che l'archivio capisce. */
+/** Una lettura del sensore con orologio di parete e timestamp monotono del sensore (`event.timestamp`). */
 data class TimedReading(
   val timestampMillis: Long,
   val pressureHpa: Double,
+  val elapsedRealtimeNanos: Long? = null,
 )
 
 /** A rejected registration is a failed attempt, not unsupported hardware. */
@@ -39,7 +40,8 @@ private class AndroidPressureSensorInput(context: Context) : PressureSensorInput
     val pressureSensor = sensor ?: return false
     val registeredListener = object : SensorEventListener {
       override fun onSensorChanged(event: SensorEvent) {
-        onReading(TimedReading(System.currentTimeMillis(), event.values[0].toDouble()))
+        val monoNanos = event.timestamp.takeIf { it > 0L }
+        onReading(TimedReading(System.currentTimeMillis(), event.values[0].toDouble(), monoNanos))
       }
       override fun onAccuracyChanged(changed: Sensor?, accuracy: Int) = Unit
     }
@@ -79,18 +81,25 @@ class Barometer internal constructor(private val inputFactory: () -> PressureSen
 
   /**
    * Una raffica: al piu' una lettura per finestra di [periodMillis], per [durationSeconds].
-   * Il sensore consegna piu' veloce di 1 Hz; il di piu' non porta informazione barica e
-   * gonfierebbe solo l'archivio.
+   * Usa `elapsedRealtimeNanos` (monotono) quando presente per essere immune a salti NTP o manuali
+   * dell'orologio di parete durante la raffica; ripiega sul wall-clock solo nei test sintetici.
    */
   fun burst(durationSeconds: Int, periodMillis: Long = 1_000): Flow<TimedReading> = flow {
-    val start = System.currentTimeMillis()
-    val endAt = start + durationSeconds * 1_000L
+    val durationMillis = durationSeconds * 1_000L
+    var startTickMillis: Long? = null
     var lastBucket = -1L
-    withTimeoutOrNull(durationSeconds * 1_000L) {
+    withTimeoutOrNull(durationMillis) {
       readings()
-        .takeWhile { it.timestampMillis < endAt }
+        .takeWhile { reading ->
+          val tick = reading.elapsedRealtimeNanos?.div(1_000_000L) ?: reading.timestampMillis
+          val start = startTickMillis ?: tick.also { startTickMillis = it }
+          tick - start < durationMillis
+        }
         .collect { reading ->
-          val bucket = (reading.timestampMillis - start) / periodMillis
+          val tick = reading.elapsedRealtimeNanos?.div(1_000_000L) ?: reading.timestampMillis
+          val start = startTickMillis ?: tick.also { startTickMillis = it }
+          val elapsed = (tick - start).coerceAtLeast(0L)
+          val bucket = elapsed / periodMillis
           if (bucket != lastBucket) {
             lastBucket = bucket
             emit(reading)

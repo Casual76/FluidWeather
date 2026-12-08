@@ -40,6 +40,10 @@ data class HourlyPoint(
   val uvIndex: Double? = null,
   val visibilityMeters: Double? = null,
   val kind: WeatherKind? = null,
+  /** Quota dello zero termico (metri MSL) da modello NWP quando disponibile; null altrimenti. */
+  val freezingLevelMeters: Double? = null,
+  /** Temperatura di bulbo umido (°C) da modello NWP o calcolata via Stull; null se assente. */
+  val wetBulbTemperatureC: Double? = null,
 )
 
 /** Model precipitation over the preceding quarter, ending at timestampMillis; not a measurement. */

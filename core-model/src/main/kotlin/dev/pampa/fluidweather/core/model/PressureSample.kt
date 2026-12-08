@@ -49,4 +49,15 @@ data class PressureSample(
   val activity: ActivityKind = ActivityKind.UNKNOWN,
   /** 0-100, dal riconoscimento attivita'; null quando l'attivita' e' UNKNOWN per assenza di dati. */
   val activityConfidence: Int? = null,
+  /**
+   * Orologio monotono del sensore (`SensorEvent.timestamp` / `elapsedRealtimeNanos`): immune ai
+   * salti NTP o regolazioni manuali dell'orologio di parete. Null sui record storici.
+   */
+  val elapsedRealtimeNanos: Long? = null,
+  /** Contatore di boot (`Settings.Global.BOOT_COUNT`): distingue stesso boot da riavvio. */
+  val bootCount: Int? = null,
+  /** Accuratezza verticale dichiarata dal fix GPS (metri, 68% confidenza, API 26+); null se assente. */
+  val verticalAccuracyMeters: Double? = null,
+  /** Velocita' orizzontale stimata del fix fresco o fra fix successivi (m/s); null se non disponibile. */
+  val speedMetersPerSecond: Double? = null,
 )

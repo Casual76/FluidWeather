@@ -129,14 +129,15 @@ class RadarSampler(
       else -> RadarTrend.STEADY
     }
 
-    // Moto: le ultime coppie consecutive di fotogrammi passati.
+    // Moto: le ultime coppie consecutive di fotogrammi passati, rispettando la cadenza nativa (5 o 10 min).
+    val expectedStepMillis = all.cadenceMillis.coerceIn(60_000L, 1_800_000L)
     val motionWindows = validPast.takeLast(MOTION_FRAMES)
     val pairs = mutableListOf<PairMotion>()
-    var pairMinutes = 10.0
+    var pairMinutes = expectedStepMillis / 60_000.0
     for (i in 1 until motionWindows.size) {
       val previous = motionWindows[i - 1]
       val next = motionWindows[i]
-      if (next.timeMillis - previous.timeMillis != 600_000L) { pairs.clear(); continue }
+      if (next.timeMillis - previous.timeMillis != expectedStepMillis) { pairs.clear(); continue }
       pairMinutes = ((next.timeMillis - previous.timeMillis) / 60_000.0).coerceAtLeast(1.0)
       MotionEstimator.pairMotion(previous, next)?.let { pairs += it }
     }
@@ -190,6 +191,7 @@ class RadarSampler(
         tilesDownloadedAtMillis = nowWindow.downloadedAtMillis,
         coverageDownloadedAtMillis = mask.downloadedAtMillis,
         spatialResolutionMeters = mpp,
+        temporalResolutionMillis = expectedStepMillis,
         complete = true,
       ),
     )

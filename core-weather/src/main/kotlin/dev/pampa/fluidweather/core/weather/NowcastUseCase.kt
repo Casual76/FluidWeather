@@ -353,9 +353,11 @@ class NowcastUseCase(
         referenceAltitudeMeters = baseline?.referenceAltitudeMeters ?: calibration?.altitudeMeters,
         latitude = baseline?.latitude,
         longitude = baseline?.longitude,
-        // Usa la stessa marea salvata di `evaluate()` (sola lettura, zero query extra):
+        // Usa la stessa marea salvata di `evaluate()` (sola lettura, zero query extra) e non
+        // fitta mai armoniche S1/S2 su una finestra multi-giorno potenzialmente in viaggio:
         // garantisce un solo segnale pulito fra Home, Pressione, Diagnostica e sorveglianza.
         tidalModelOverride = cachedFittedTide(baseline, baseline?.longitude),
+        allowWindowTideFit = false,
       )
     }
   }
@@ -514,43 +516,63 @@ class NowcastUseCase(
       return cached
     }
 
-    val oldest = pressureRepository.oldestSampleMillis() ?: return cached
+    val oldest = try {
+      pressureRepository.oldestSampleMillis()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      return cached
+    } ?: return cached
     val days = (nowMillis - oldest) / 86_400_000.0
     if (days < TIDE_MIN_FIT_DAYS) return cached
 
-    val windowStart = nowMillis - BarometerBaselineStore.NORMAL_WINDOW_DAYS * 86_400_000L
-    val multiDaySamples = pressureRepository.halfHourlyStationarySamplesSince(windowStart)
-    if (multiDaySamples.isEmpty()) {
-      writeGuarded(epoch) { baselineStore.saveTideAttempt(nowMillis) }
-      return cached
-    }
-    val estimated = cleaningPipeline.estimateTide(
-      samples = multiDaySamples,
-      calibration = calibration,
-      temperatureCelsius = temperatureCelsius,
-      referenceAltitudeMeters = referenceAltitudeMeters,
-      latitude = latitude,
-      longitude = longitude,
-    )
-    val fitted = (estimated as? FittedTide)?.takeIf { candidate ->
-      longitude == null || longitudeDeltaDeg(longitude, candidate.longitude) <= TIDE_MAX_LONGITUDE_DRIFT_DEG
-    }
-    if (fitted == null) {
-      // Registra il tentativo senza sovrascrivere un eventuale fit valido di casa (es. durante un viaggio).
-      writeGuarded(epoch) { baselineStore.saveTideAttempt(nowMillis) }
-      return cached
-    }
-    writeGuarded(epoch) {
-      baselineStore.saveFittedTide(
-        longitude = fitted.longitude,
-        a1 = fitted.a1,
-        b1 = fitted.b1,
-        a2 = fitted.a2,
-        b2 = fitted.b2,
-        nowMillis = nowMillis,
+    return try {
+      val windowStart = nowMillis - BarometerBaselineStore.NORMAL_WINDOW_DAYS * 86_400_000L
+      val multiDaySamples = pressureRepository.halfHourlyStationarySamplesSince(windowStart)
+      if (multiDaySamples.isEmpty()) {
+        writeGuarded(epoch) { baselineStore.saveTideAttempt(nowMillis) }
+        return cached
+      }
+      val estimated = cleaningPipeline.estimateTide(
+        samples = multiDaySamples,
+        calibration = calibration,
+        temperatureCelsius = temperatureCelsius,
+        referenceAltitudeMeters = referenceAltitudeMeters,
+        latitude = latitude,
+        longitude = longitude,
       )
+      val fitted = (estimated as? FittedTide)?.takeIf { candidate ->
+        longitude == null || longitudeDeltaDeg(longitude, candidate.longitude) <= TIDE_MAX_LONGITUDE_DRIFT_DEG
+      }
+      if (fitted == null) {
+        // Registra il tentativo senza sovrascrivere un eventuale fit valido di casa (es. durante un viaggio).
+        writeGuarded(epoch) { baselineStore.saveTideAttempt(nowMillis) }
+        return cached
+      }
+      writeGuarded(epoch) {
+        baselineStore.saveFittedTide(
+          longitude = fitted.longitude,
+          a1 = fitted.a1,
+          b1 = fitted.b1,
+          a2 = fitted.a2,
+          b2 = fitted.b2,
+          nowMillis = nowMillis,
+        )
+      }
+      fitted
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      // Registra il tentativo anche in caso d'errore per evitare di ripetere la query 30 giorni a ogni tick.
+      try {
+        writeGuarded(epoch) { baselineStore.saveTideAttempt(nowMillis) }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        // Best-effort: non mascherare il fallback al modello in cache.
+      }
+      cached
     }
-    return fitted
   }
 
   private fun cachedFittedTide(baseline: BarometerBaseline?, longitude: Double?): FittedTide? {

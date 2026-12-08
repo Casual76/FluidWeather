@@ -56,6 +56,7 @@ import dev.pampa.fluidweather.AppGraph
 import dev.pampa.fluidweather.BuildConfig
 import dev.pampa.fluidweather.MainActivity
 import dev.pampa.fluidweather.account.HomeForecastShareHost
+import dev.pampa.fluidweather.account.SaveSharedPlaceOutcome
 import dev.pampa.fluidweather.account.ShareForecastRequest
 import dev.pampa.fluidweather.account.rememberHomeSharedForecastsUi
 import dev.pampa.fluidweather.account.rememberHomeSharedPlaces
@@ -419,9 +420,9 @@ private fun FluidWeatherRoutes(
                 )
             }
             if (alreadyNearby) {
-              true
+              SaveSharedPlaceOutcome.ALREADY_PRESENT
             } else {
-              graph.savedLocationsRepository.save(
+              val savedOk = graph.savedLocationsRepository.save(
                 place = saved,
                 expectedWipeGeneration = expectedGen,
                 validateInsideGuard = {
@@ -430,11 +431,12 @@ private fun FluidWeatherRoutes(
                   liveAccount == expectedAccount
                 },
               )
+              if (savedOk) SaveSharedPlaceOutcome.SAVED else SaveSharedPlaceOutcome.FAILED
             }
           } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
           } catch (_: Exception) {
-            false
+            SaveSharedPlaceOutcome.FAILED
           }
         },
       )

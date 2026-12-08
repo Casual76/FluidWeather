@@ -35,6 +35,8 @@ data class LocationSnapshot(
    * un riconoscimento dell'attivita' fuori da Google Play, e "in auto" si capisce da qui.
    */
   val speedMetersPerSecond: Double? = null,
+  /** Accuratezza verticale dichiarata dal fix GPS (metri, 1 sigma, API 26+); null se assente. */
+  val verticalAccuracyMeters: Double? = null,
 ) {
 
   /**
@@ -216,6 +218,11 @@ class LocationProvider(
     altitudeMeters = if (hasAltitude()) altitude else null,
     fixedAtMillis = time.takeIf { it > 0L },
     speedMetersPerSecond = if (hasSpeed()) speed.toDouble() else null,
+    verticalAccuracyMeters = if (hasVerticalAccuracy()) {
+      verticalAccuracyMeters.toDouble().takeIf { it.isFinite() && it > 0.0 }
+    } else {
+      null
+    },
   )
 }
 

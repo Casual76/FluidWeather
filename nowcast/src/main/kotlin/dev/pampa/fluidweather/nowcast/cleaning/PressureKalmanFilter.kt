@@ -15,6 +15,10 @@ data class Measurement(
    * riapre la propria incertezza invece di leggere il gradino come una tendenza.
    */
   val levelStep: Boolean = false,
+  /** Orologio monotono del sensore per proteggere il passo `dt` da salti NTP/manuali dell'orologio. */
+  val monotonicNanos: Long? = null,
+  /** Contatore di boot (`Settings.Global.BOOT_COUNT`): distingue stesso boot da riavvio. */
+  val bootCount: Int? = null,
 )
 
 /** Lo stato stimato a un istante: livello e tendenza, ciascuno con la sua incertezza. */
@@ -83,15 +87,27 @@ class PressureKalmanFilter(
     var p01 = 0.0
     var p11 = INITIAL_TREND_SIGMA * INITIAL_TREND_SIGMA
     var lastMillis = ordered.first().timestampMillis
+    var lastMonoNanos = ordered.first().monotonicNanos
+    var lastBootCount = ordered.first().bootCount
     var consecutiveGated = 0
 
     val output = ArrayList<FilteredPoint>(ordered.size)
     output += FilteredPoint(lastMillis, level, trend, sqrt(p00), sqrt(p11))
 
     for (measurement in ordered.drop(1)) {
-      val dt = (measurement.timestampMillis - lastMillis) / 3_600_000.0
+      val dtMillis = MonotonicTime.effectiveDeltaMillis(
+        previousWallMillis = lastMillis,
+        currentWallMillis = measurement.timestampMillis,
+        previousMonoNanos = lastMonoNanos,
+        currentMonoNanos = measurement.monotonicNanos,
+        previousBootCount = lastBootCount,
+        currentBootCount = measurement.bootCount,
+      )
+      val dt = dtMillis / 3_600_000.0
       if (dt <= 0.0) continue // stesso istante: il punto non aggiunge dinamica
       lastMillis = measurement.timestampMillis
+      lastMonoNanos = measurement.monotonicNanos
+      lastBootCount = measurement.bootCount
 
       // Predizione: x' = F x, P' = F P F^T + Q, con F = [[1, dt], [0, 1]] e
       // Q = q * [[dt^3/3, dt^2/2], [dt^2/2, dt]] (accelerazione bianca continua).

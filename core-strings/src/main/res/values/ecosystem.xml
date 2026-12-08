@@ -59,6 +59,8 @@
   <string name="shared_forecast_sheet_title">Shared forecast</string>
   <string name="shared_forecast_save_place">Add place to FluidWeather</string>
   <string name="shared_forecast_place_saved">Place added</string>
+  <string name="shared_forecast_place_already_saved">Already in your places</string>
+  <string name="shared_forecast_save_failed">Could not add this place</string>
   <string name="shared_forecast_replies_title">Replies</string>
   <string name="shared_forecast_reply_sent">Reply sent</string>
   <string name="shared_forecast_reply_failed">Could not send the reply</string>

@@ -177,12 +177,19 @@ internal class HomeSharedForecastsUi(
   val overlaySheets: @Composable () -> Unit,
 )
 
+/** Esito onesto del salvataggio di una localita' ricevuta tramite `PampaPeople`. */
+internal enum class SaveSharedPlaceOutcome {
+  SAVED,
+  ALREADY_PRESENT,
+  FAILED,
+}
+
 @Composable
 internal fun rememberHomeSharedForecastsUi(
   store: PampaSharedForecastsStore,
   wipeGuard: DataWipeGuard,
   remoteWipeEpoch: StateFlow<Long>,
-  onSavePlace: suspend (Place) -> Boolean,
+  onSavePlace: suspend (Place) -> SaveSharedPlaceOutcome,
 ): HomeSharedForecastsUi {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
@@ -204,8 +211,8 @@ internal fun rememberHomeSharedForecastsUi(
   var selectedItem by remember(currentAccountId, wipeEpoch) { mutableStateOf<SharedItem?>(null) }
   var replyTarget by remember(currentAccountId, wipeEpoch) { mutableStateOf<SharedItem?>(null) }
   var savingPlace by remember(selectedItem?.id) { mutableStateOf(false) }
-  var savedPlaceNotice by remember(selectedItem?.id) { mutableStateOf(false) }
-  var sendingReply by remember(replyTarget?.id) { mutableStateOf(false) }
+  var savedPlaceOutcome by remember(selectedItem?.id) { mutableStateOf<SaveSharedPlaceOutcome?>(null) }
+  var sendingReply by remember(currentAccountId, wipeEpoch) { mutableStateOf(false) }
 
   fun showNotice(message: String, warning: Boolean) {
     val host = notificationHost ?: return
@@ -387,9 +394,11 @@ internal fun rememberHomeSharedForecastsUi(
             FluidListGroup {
               item.replies.forEachIndexed { idx, reply ->
                 if (idx > 0) FluidListDivider()
+                val safeFrom = SharedWeatherPayload.sanitizeText(reply.from, 80).ifEmpty { "—" }
+                val safeText = SharedWeatherPayload.sanitizeText(reply.text, 240).ifEmpty { "—" }
                 FluidListRow(
-                  title = reply.from,
-                  subtitle = reply.text,
+                  title = safeFrom,
+                  subtitle = safeText,
                   disclosure = false,
                 )
               }
@@ -400,16 +409,18 @@ internal fun rememberHomeSharedForecastsUi(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
             if (payload.lat != null && payload.lon != null) {
+              val isDone = savedPlaceOutcome == SaveSharedPlaceOutcome.SAVED ||
+                savedPlaceOutcome == SaveSharedPlaceOutcome.ALREADY_PRESENT
               FluidButton(
-                text = if (savedPlaceNotice) {
-                  stringResource(R.string.shared_forecast_place_saved)
-                } else {
-                  stringResource(R.string.shared_forecast_save_place)
+                text = when (savedPlaceOutcome) {
+                  SaveSharedPlaceOutcome.SAVED -> stringResource(R.string.shared_forecast_place_saved)
+                  SaveSharedPlaceOutcome.ALREADY_PRESENT -> stringResource(R.string.shared_forecast_place_already_saved)
+                  else -> stringResource(R.string.shared_forecast_save_place)
                 },
                 style = FluidButtonStyle.Tinted,
-                enabled = !savedPlaceNotice && !savingPlace,
+                enabled = !isDone && !savingPlace,
                 onClick = {
-                  if (savingPlace || savedPlaceNotice) return@FluidButton
+                  if (savingPlace || isDone) return@FluidButton
                   savingPlace = true
                   val saved = Place(
                     id = PampaSharedForecastsStore.deterministicSharedPlaceId(payload.place, payload.lat, payload.lon),
@@ -420,9 +431,10 @@ internal fun rememberHomeSharedForecastsUi(
                   )
                   scope.launch {
                     try {
-                      val ok = onSavePlace(saved)
-                      if (ok) {
-                        savedPlaceNotice = true
+                      val outcome = onSavePlace(saved)
+                      savedPlaceOutcome = outcome
+                      if (outcome == SaveSharedPlaceOutcome.FAILED) {
+                        showNotice(context.getString(R.string.shared_forecast_save_failed), warning = true)
                       }
                     } finally {
                       savingPlace = false

@@ -16,6 +16,8 @@ object FusionVariables {
   const val UV_INDEX = "uv_index"
   const val VISIBILITY = "visibility"
   const val WIND_GUST = "wind_gust"
+  const val FREEZING_LEVEL = "freezing_level"
+  const val WET_BULB = "wet_bulb"
 
   /**
    * Le variabili che si VERIFICANO: osservabili fisiche con una verita' misurabile. Una
@@ -27,7 +29,7 @@ object FusionVariables {
   /** Le variabili che si FONDONO: tutte quelle lineari. La direzione del vento e' circolare
    * e viaggia a parte (la dice il provider col peso maggiore, come la condizione). */
   val all: List<String> = verified +
-    listOf(HUMIDITY, DEW_POINT, PRECIP_PROBABILITY, UV_INDEX, VISIBILITY, WIND_GUST)
+    listOf(HUMIDITY, DEW_POINT, PRECIP_PROBABILITY, UV_INDEX, VISIBILITY, WIND_GUST, FREEZING_LEVEL, WET_BULB)
 
   fun of(point: HourlyPoint, variable: String): Double? = when (variable) {
     TEMPERATURE -> point.temperatureC
@@ -41,6 +43,8 @@ object FusionVariables {
     UV_INDEX -> point.uvIndex
     VISIBILITY -> point.visibilityMeters
     WIND_GUST -> point.windGustKmh
+    FREEZING_LEVEL -> point.freezingLevelMeters
+    WET_BULB -> point.wetBulbTemperatureC
     else -> null
   }
 }
@@ -112,7 +116,12 @@ data class Contribution(
 data class FusedValue(
   val value: Double,
   val contributions: List<Contribution>,
-)
+  /** Banda di accordo/incertezza P10-P50-P90 quando ci sono almeno 2 fonti indipendenti. */
+  val band: QuantileBand? = null,
+) {
+  /** Ritorna la banda persistita o, per snapshot precedenti, la deriva dai contributi. */
+  fun effectiveBand(): QuantileBand? = band ?: WeightedQuantiles.fromContributions(contributions)
+}
 
 data class FusedHour(
   val timestampMillis: Long,

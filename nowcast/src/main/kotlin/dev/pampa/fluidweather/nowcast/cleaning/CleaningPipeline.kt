@@ -33,6 +33,10 @@ data class CleanPoint(
    * incertezza invece di leggere il gradino come una tendenza.
    */
   val levelStep: Boolean = false,
+  /** Orologio monotono del sensore quando disponibile (usato da Kalman e pendenze contro salti NTP). */
+  val elapsedRealtimeNanos: Long? = null,
+  /** Contatore di boot (`Settings.Global.BOOT_COUNT`) per distinguere stesso boot da riavvio. */
+  val bootCount: Int? = null,
 )
 
 data class CleaningResult(
@@ -44,6 +48,8 @@ data class CleaningResult(
   val tide: TidalSummary,
   /** La quota con cui la riduzione ha lavorato in fondo alla serie: la Diagnostica la mostra. */
   val reductionAltitudeMeters: Double = 0.0,
+  /** Pendenze robuste multi-scala (30-60 min, 3 h, 6 h) e curvatura barica d²P/dt². */
+  val dynamics: BarometricDynamics? = null,
 ) {
   /** L'ultima stima disponibile: livello e tendenza con le loro incertezze. */
   val latest: FilteredPoint? get() = filtered.lastOrNull()
@@ -168,6 +174,11 @@ class CleaningPipeline(
      * richiesti da [TideEstimator]). Null = stima locale sulla serie passata (comportamento storico).
      */
     tidalModelOverride: TidalModel? = null,
+    /**
+     * Se falso (es. grafico 7 giorni in viaggio senza fit di casa valido), usa il prior
+     * climatologico invece di fittare armoniche S1/S2 su una finestra potenzialmente in movimento.
+     */
+    allowWindowTideFit: Boolean = true,
   ): CleaningResult {
     val aggregation = aggregator.aggregate(samples)
     val screening = screener.screen(aggregation.points)
@@ -184,13 +195,15 @@ class CleaningPipeline(
         stationPressureHpa = station,
         seaLevelPressureHpa = SeaLevel.reduce(station, altitude, temperature),
         noiseSigmaHpa = measurementSigma(point),
-        altitudeMeters = point.altitudeMeters,
+        altitudeMeters = usableAltitude(point),
         reductionAltitudeMeters = altitude,
         latitude = point.latitude,
         longitude = point.longitude,
         // La quota di riduzione che si sposta e' un gradino annunciato: il filtro non deve
         // leggerlo come tendenza, e non c'e' bisogno che lo indovini.
         levelStep = index > 0 && track[index] != track[index - 1],
+        elapsedRealtimeNanos = point.elapsedRealtimeNanos,
+        bootCount = point.bootCount,
       )
     }
 
@@ -203,18 +216,22 @@ class CleaningPipeline(
       cleaned.map { if (it.latitude == null || it.longitude == null) it.copy(latitude = latitude, longitude = longitude) else it }
     }
     val tide: TidalModel = tidalModelOverride
-      ?: if (tideEstimator != null && located.isNotEmpty()) tideEstimator.estimate(located) else ZeroTide
+      ?: if (tideEstimator != null && located.isNotEmpty()) tideEstimator.estimate(located, allowFit = allowWindowTideFit) else ZeroTide
 
     val filtered = kalman.filter(
       cleaned.map {
         Measurement(
-          it.timestampMillis,
-          it.seaLevelPressureHpa - tide.tideAt(it.timestampMillis),
-          it.noiseSigmaHpa,
+          timestampMillis = it.timestampMillis,
+          valueHpa = it.seaLevelPressureHpa - tide.tideAt(it.timestampMillis),
+          noiseSigmaHpa = it.noiseSigmaHpa,
           levelStep = it.levelStep,
+          monotonicNanos = it.elapsedRealtimeNanos,
+          bootCount = it.bootCount,
         )
       },
     )
+
+    val dynamics = BarometricDynamics.compute(cleaned, tide)
 
     return CleaningResult(
       cleaned = cleaned,
@@ -228,6 +245,7 @@ class CleaningPipeline(
         tideAtLatestHpa = cleaned.lastOrNull()?.let { tide.tideAt(it.timestampMillis) } ?: 0.0,
       ),
       reductionAltitudeMeters = cleaned.lastOrNull()?.reductionAltitudeMeters ?: fallbackAltitude,
+      dynamics = dynamics,
     )
   }
 
@@ -259,11 +277,13 @@ class CleaningPipeline(
         stationPressureHpa = station,
         seaLevelPressureHpa = SeaLevel.reduce(station, altitude, temperature),
         noiseSigmaHpa = measurementSigma(point),
-        altitudeMeters = point.altitudeMeters,
+        altitudeMeters = usableAltitude(point),
         reductionAltitudeMeters = altitude,
         latitude = point.latitude,
         longitude = point.longitude,
         levelStep = index > 0 && track[index] != track[index - 1],
+        elapsedRealtimeNanos = point.elapsedRealtimeNanos,
+        bootCount = point.bootCount,
       )
     }
     val cleaned = screenJumps(reduced, mutableListOf())
@@ -324,15 +344,22 @@ class CleaningPipeline(
     val altitudes = mutableListOf<Double>()
     var i = index
     while (i >= 0 && centre - points[i].timestampMillis <= altitudeMedianWindowMillis) {
-      points[i].altitudeMeters?.let { altitudes += it }
+      usableAltitude(points[i])?.let { altitudes += it }
       i--
     }
     i = index + 1
     while (i < points.size && points[i].timestampMillis - centre <= altitudeMedianWindowMillis) {
-      points[i].altitudeMeters?.let { altitudes += it }
+      usableAltitude(points[i])?.let { altitudes += it }
       i++
     }
     return median(altitudes)
+  }
+
+  private fun usableAltitude(point: AggregatedPoint): Double? {
+    val alt = point.altitudeMeters?.takeIf { it.isFinite() } ?: return null
+    val vAcc = point.verticalAccuracyMeters?.takeIf { it.isFinite() && it > 0.0 }
+    if (vAcc != null && vAcc > MAX_USABLE_VERTICAL_ACCURACY_METERS) return null
+    return alt
   }
 
   /**
@@ -365,12 +392,19 @@ class CleaningPipeline(
         kept += clean
         continue
       }
-      val dtHours = (clean.timestampMillis - previous.timestampMillis) / 3_600_000.0
+      val dtMillis = MonotonicTime.effectiveDeltaMillis(
+        previousWallMillis = previous.timestampMillis,
+        currentWallMillis = clean.timestampMillis,
+        previousMonoNanos = previous.elapsedRealtimeNanos,
+        currentMonoNanos = clean.elapsedRealtimeNanos,
+        previousBootCount = previous.bootCount,
+        currentBootCount = clean.bootCount,
+      )
+      val dtHours = dtMillis / 3_600_000.0
       if (dtHours <= 0.0) continue // duplicato temporale: non porta informazione
       val delta = abs(clean.seaLevelPressureHpa - previous.seaLevelPressureHpa)
       val tooFast = delta >= minJumpHpa && delta / dtHours > maxWeatherRateHpaPerHour
-      val tooBig = delta > maxStepHpa &&
-        clean.timestampMillis - previous.timestampMillis <= maxStepWindowMillis
+      val tooBig = delta > maxStepHpa && dtMillis <= maxStepWindowMillis
 
       // Un gradino gia' annunciato dalla quota di riduzione non e' una sorpresa da giudicare.
       if (clean.levelStep || !(tooFast || tooBig)) {
@@ -402,7 +436,7 @@ class CleaningPipeline(
     values.isNotEmpty() && (values.max() - values.min()) <= stepAgreementHpa
 
   private fun medianAltitude(points: List<AggregatedPoint>): Double =
-    median(points.mapNotNull { it.altitudeMeters }) ?: 0.0
+    median(points.mapNotNull { usableAltitude(it) }) ?: 0.0
 
   private fun median(values: List<Double>): Double? {
     if (values.isEmpty()) return null
@@ -427,5 +461,8 @@ class CleaningPipeline(
 
     /** Una lettura sola: nessuna mediana la difende, e vale tre volte meno. */
     const val SINGLE_SIGMA_FLOOR_HPA = 0.15
+
+    /** Oltre 25 m di errore verticale dichiarato il fix non deve spostare la quota di riduzione. */
+    const val MAX_USABLE_VERTICAL_ACCURACY_METERS = 25.0
   }
 }

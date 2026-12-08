@@ -1,7 +1,14 @@
 package dev.pampa.fluidweather.core.weather
 
+import dev.pampa.fluidweather.core.weather.radar.DpcRadarClient
 import dev.pampa.fluidweather.strings.R
 import kotlinx.coroutines.CancellationException
+
+/** Schema di indirizzamento dei tile radar (valore strutturale, StateFlow/Compose-safe). */
+enum class RadarTileScheme {
+  RAINVIEWER_XYZ,
+  DPC_WMS,
+}
 
 /** Un fotogramma del radar: quando, e il pezzo di percorso che identifica i suoi tile. */
 data class RadarFrame(
@@ -19,9 +26,20 @@ data class RadarFrames(
   val past: List<RadarFrame>,
   val nowcast: List<RadarFrame>,
   val downloadedAtMillis: Long? = null,
+  /** Cadenza nativa fra fotogrammi consecutivi (es. 5 min = 300_000 ms per DPC Italia, 10 min = 600_000 ms per RainViewer). */
+  val cadenceMillis: Long = 600_000L,
+  /** Attribuzione del servizio radar che ha fornito questi fotogrammi. */
+  val sourceAttribution: String = RainViewerClient.ATTRIBUTION,
+  /** Schema tile del provider radar (evita lambda nella data class per preservare equals/hashCode). */
+  val tileScheme: RadarTileScheme = RadarTileScheme.RAINVIEWER_XYZ,
 ) {
-  fun coverageUrl(zoom: Int, x: Int, y: Int, size: Int = 256): String =
-    "$host/v2/coverage/0/$size/$zoom/$x/$y/0/0_0.png"
+  /** Vero solo per RainViewer: i frame DPC WMS non hanno la maschera `/v2/coverage/`. */
+  val supportsRainViewerCoverage: Boolean get() = tileScheme == RadarTileScheme.RAINVIEWER_XYZ
+
+  fun coverageUrl(zoom: Int, x: Int, y: Int, size: Int = 256): String {
+    check(supportsRainViewerCoverage) { "RainViewer coverage URL non disponibile per $tileScheme" }
+    return "$host/v2/coverage/0/$size/$zoom/$x/$y/0/0_0.png"
+  }
 
   val all: List<RadarFrame> get() = past + nowcast
 
@@ -51,10 +69,13 @@ data class RadarFrames(
     smooth: Boolean = true,
     snow: Boolean = true,
     size: Int = 256,
-  ): String = tileTemplate(frame, colorScheme, smooth, snow, size)
-    .replace("{z}", zoom.toString())
-    .replace("{x}", x.toString())
-    .replace("{y}", y.toString())
+  ): String = when (tileScheme) {
+    RadarTileScheme.DPC_WMS -> DpcRadarClient.wmsTileUrl(frame.path, zoom, x, y, size)
+    RadarTileScheme.RAINVIEWER_XYZ -> tileTemplate(frame, colorScheme, smooth, snow, size)
+      .replace("{z}", zoom.toString())
+      .replace("{x}", x.toString())
+      .replace("{y}", y.toString())
+  }
 
   /**
    * Lo stesso indirizzo con i segnaposto `{z}/{x}/{y}` al posto dei numeri: e' la forma che una

@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.nowcast.cleaning
 import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.nowcast.acquisition.AggregatedPoint
 import kotlin.math.abs
+import kotlin.math.hypot
 
 /** Perche' un punto e' stato scartato: la diagnostica mostra lo stato di ogni stadio. */
 enum class RejectionReason {
@@ -45,31 +46,86 @@ class SampleScreener(
   private val altitudeWindowMillis: Long = 10 * 60_000L,
   /** Sotto questa confidenza il riconoscimento attivita' e' un'ipotesi, non un fatto. */
   private val minActivityConfidence: Int = 50,
+  /**
+   * Accuratezza verticale massima (1 sigma) oltre la quale la quota del fix e' troppo rumorosa
+   * (tipicamente indoor) per giustificare uno scarto [RejectionReason.ALTITUDE_CHANGE].
+   */
+  private val maxUsableVerticalAccuracyMeters: Double = 25.0,
+  /** Velocita' verticale rapida (ascensore/funivia) su dislivelli >= [minRapidAltitudeDeltaMeters]. */
+  private val maxVerticalSpeedMetersPerSecond: Double = 0.8,
+  private val minRapidAltitudeDeltaMeters: Double = 8.0,
+  private val rapidAltitudeWindowMillis: Long = 5 * 60_000L,
+  /** Velocita' orizzontale (m/s) che segnala transito (auto/treno ~29 km/h) anche senza activity recognition. */
+  private val minTransitSpeedMetersPerSecond: Double = 8.0,
 ) {
 
   fun screen(points: List<AggregatedPoint>): ScreeningResult {
     val accepted = mutableListOf<AggregatedPoint>()
     val rejected = mutableListOf<RejectedPoint>()
+    var lastReliableAltitude: AggregatedPoint? = null
 
     for (point in points) {
       val reason = when {
         point.isInTransit() -> RejectionReason.VEHICLE
-        point.movedVertically(accepted.lastOrNull()) -> RejectionReason.ALTITUDE_CHANGE
+        point.movedVertically(lastReliableAltitude) -> RejectionReason.ALTITUDE_CHANGE
         else -> null
       }
-      if (reason == null) accepted += point else rejected += RejectedPoint(point, reason)
+      if (reason == null) {
+        accepted += point
+        if (point.usableAltitudeMeters() != null) {
+          lastReliableAltitude = point
+        }
+      } else {
+        rejected += RejectedPoint(point, reason)
+      }
     }
     return ScreeningResult(accepted, rejected)
   }
 
-  private fun AggregatedPoint.isInTransit(): Boolean =
-    TransitRule.isInTransit(activity, activityConfidence, minActivityConfidence)
+  private fun AggregatedPoint.isInTransit(): Boolean {
+    if (TransitRule.isInTransit(activity, activityConfidence, minActivityConfidence)) return true
+    val speed = speedMetersPerSecond?.takeIf { it.isFinite() && it >= 0.0 } ?: return false
+    return activity == ActivityKind.UNKNOWN && speed >= minTransitSpeedMetersPerSecond
+  }
+
+  private fun AggregatedPoint.usableAltitudeMeters(): Double? {
+    val alt = altitudeMeters?.takeIf { it.isFinite() } ?: return null
+    val vAcc = verticalAccuracyMeters?.takeIf { it.isFinite() && it > 0.0 }
+    if (vAcc != null && vAcc > maxUsableVerticalAccuracyMeters) return null
+    return alt
+  }
 
   private fun AggregatedPoint.movedVertically(previous: AggregatedPoint?): Boolean {
-    val here = altitudeMeters ?: return false
-    val there = previous?.altitudeMeters ?: return false
-    val recent = timestampMillis - previous.timestampMillis <= altitudeWindowMillis
-    return recent && abs(here - there) > maxAltitudeDeltaMeters
+    val here = usableAltitudeMeters() ?: return false
+    val there = previous?.usableAltitudeMeters() ?: return false
+    val dtMillis = MonotonicTime.effectiveDeltaMillis(
+      previousWallMillis = previous.timestampMillis,
+      currentWallMillis = timestampMillis,
+      previousMonoNanos = previous.elapsedRealtimeNanos,
+      currentMonoNanos = elapsedRealtimeNanos,
+      previousBootCount = previous.bootCount,
+      currentBootCount = bootCount,
+    )
+    if (dtMillis <= 0L) return false
+    val deltaAlt = abs(here - there)
+    if (dtMillis <= altitudeWindowMillis && deltaAlt > maxAltitudeDeltaMeters) return true
+    if (dtMillis <= rapidAltitudeWindowMillis) {
+      // Soglia adattata all'incertezza verticale dei due fix (2 sigma combinati): evita falsi
+      // scarti da jitter GPS (8-15 m con vAcc 10-20 m) mantenendo sensibilita' sugli ascensori reali.
+      val sigmaHere = verticalAccuracyMeters?.takeIf { it.isFinite() && it > 0.0 } ?: DEFAULT_VERTICAL_SIGMA_METERS
+      val sigmaThere = previous.verticalAccuracyMeters?.takeIf { it.isFinite() && it > 0.0 } ?: DEFAULT_VERTICAL_SIGMA_METERS
+      val requiredDelta = maxOf(minRapidAltitudeDeltaMeters, 2.0 * hypot(sigmaHere, sigmaThere))
+      if (deltaAlt >= requiredDelta) {
+        val verticalSpeed = deltaAlt / (dtMillis / 1_000.0)
+        if (verticalSpeed >= maxVerticalSpeedMetersPerSecond) return true
+      }
+    }
+    return false
+  }
+
+  private companion object {
+    /** Incertezza verticale prudente quando il fix non dichiara `verticalAccuracyMeters`. */
+    const val DEFAULT_VERTICAL_SIGMA_METERS = 3.5
   }
 }
 

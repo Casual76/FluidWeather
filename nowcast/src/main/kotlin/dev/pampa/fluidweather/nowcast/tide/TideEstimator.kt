@@ -20,12 +20,14 @@ class TideEstimator(
 
   private val fitter = HarmonicFitter()
 
-  fun estimate(points: List<CleanPoint>): TidalModel {
+  fun estimate(points: List<CleanPoint>, allowFit: Boolean = true): TidalModel {
     val latitude = median(points.mapNotNull { it.latitude }) ?: return ZeroTide
     val longitude = median(points.mapNotNull { it.longitude }) ?: return ZeroTide
     val reference = points.maxOf { it.timestampMillis }
 
-    tryFit(points, longitude)?.let { return it }
+    if (allowFit) {
+      tryFit(points, longitude)?.let { return it }
+    }
     return ClimatologicalTide(latitude, longitude, reference)
   }
 

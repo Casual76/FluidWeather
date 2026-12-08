@@ -70,6 +70,10 @@ class PressureRepository(private val dao: PressureDao) {
     longitude = longitude,
     activity = activity.name,
     activityConfidence = activityConfidence,
+    elapsedRealtimeNanos = elapsedRealtimeNanos,
+    bootCount = bootCount,
+    verticalAccuracyMeters = verticalAccuracyMeters,
+    speedMetersPerSecond = speedMetersPerSecond,
   )
 
   private fun PressureSampleEntity.toModel() = PressureSample(
@@ -84,5 +88,9 @@ class PressureRepository(private val dao: PressureDao) {
     longitude = longitude,
     activity = runCatching { ActivityKind.valueOf(activity) }.getOrDefault(ActivityKind.UNKNOWN),
     activityConfidence = activityConfidence,
+    elapsedRealtimeNanos = elapsedRealtimeNanos,
+    bootCount = bootCount,
+    verticalAccuracyMeters = verticalAccuracyMeters,
+    speedMetersPerSecond = speedMetersPerSecond,
   )
 }

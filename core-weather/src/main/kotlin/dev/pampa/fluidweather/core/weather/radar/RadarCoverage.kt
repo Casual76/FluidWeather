@@ -17,6 +17,7 @@ object RadarCoverage {
    * https://www.rainviewer.com/api/weather-maps-api.html
    */
   suspend fun read(frames: RadarFrames, tiles: TileSource, placements: List<WindowBuilder.Placement>, zoom: Int, size: Int): CoverageReading {
+    if (!frames.supportsRainViewerCoverage) return CoverageReading(GeographicCoverage.UNKNOWN)
     var outside = 0
     var supported = 0
     val downloads = mutableListOf<Long?>()

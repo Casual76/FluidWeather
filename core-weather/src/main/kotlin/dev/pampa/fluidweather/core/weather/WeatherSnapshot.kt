@@ -227,6 +227,17 @@ object WeatherSnapshotCodec {
                   }
                 },
               )
+              fused.band?.let { band ->
+                put(
+                  "b",
+                  buildJsonArray {
+                    add(JsonPrimitive(band.p10))
+                    add(JsonPrimitive(band.p50))
+                    add(JsonPrimitive(band.p90))
+                    add(JsonPrimitive(band.sourceCount))
+                  },
+                )
+              }
             },
           )
         }
@@ -245,7 +256,24 @@ object WeatherSnapshotCodec {
           value = c.at(2).double() ?: return@mapNotNull null,
         )
       }
-      variable to FusedValue(value, contributions)
+      val bandArr = fused["b"] as? JsonArray
+      val band = if (bandArr != null && bandArr.size >= 4) {
+        val p10 = bandArr.at(0).double()
+        val p50 = bandArr.at(1).double()
+        val p90 = bandArr.at(2).double()
+        val cnt = bandArr.at(3).double()?.toInt()
+        if (p10 != null && p50 != null && p90 != null && cnt != null &&
+          p10.isFinite() && p50.isFinite() && p90.isFinite() &&
+          p10 <= p50 + 1e-9 && p50 <= p90 + 1e-9 && cnt >= 1
+        ) {
+          QuantileBand(p10, p50, p90, cnt)
+        } else {
+          null
+        }
+      } else {
+        null
+      }
+      variable to FusedValue(value, contributions, band)
     }?.toMap() ?: emptyMap()
     return FusedHour(
       timestampMillis = timestamp,
@@ -298,6 +326,8 @@ object WeatherSnapshotCodec {
               putNullable("cape", p.capeJkg)
               putNullable("uv", p.uvIndex)
               putNullable("vis", p.visibilityMeters)
+              putNullable("fl", p.freezingLevelMeters)
+              putNullable("wb", p.wetBulbTemperatureC)
               p.kind?.let { put("kind", it.name) }
             },
           )
@@ -343,6 +373,8 @@ object WeatherSnapshotCodec {
         capeJkg = p["cape"].double(),
         uvIndex = p["uv"].double(),
         visibilityMeters = p["vis"].double(),
+        freezingLevelMeters = p["fl"].double()?.takeIf { it.isFinite() && it in -500.0..12_000.0 },
+        wetBulbTemperatureC = p["wb"].double()?.takeIf { it.isFinite() },
         kind = p["kind"].string()?.let { name -> WeatherKind.entries.firstOrNull { it.name == name } },
       )
     }

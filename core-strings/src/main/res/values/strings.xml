@@ -831,8 +831,11 @@
   <string name="prov_title">Providers and keys</string>
   <string name="provider_why_arome">the high-resolution regional model over western Europe</string>
   <string name="provider_why_ecmwf">the world reference for the medium range</string>
+  <string name="provider_why_ecmwf_aifs">ECMWF\'s AI synoptic model for global medium-range guidance</string>
   <string name="provider_why_gfs">the American global model: an independent opinion everywhere</string>
   <string name="provider_why_icon">the German weather service\'s physics, strong over Europe</string>
+  <string name="provider_why_icon_2i">ItaliaMeteo / ARPAE 2.2 km high-resolution model for Italy</string>
+  <string name="provider_why_icon_d2">DWD 2.2 km convection-permitting model over Central Europe and the Alps</string>
   <string name="provider_why_jma">the Japanese model over East Asia, typhoons included</string>
   <string name="provider_why_met_norway">the Norwegian service, excellent over northern Europe and the Atlantic</string>
   <string name="provider_why_meteosource">independent hourly nowcast, with the user\'s key</string>

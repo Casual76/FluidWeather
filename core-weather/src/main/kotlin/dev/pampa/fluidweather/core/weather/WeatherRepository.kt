@@ -103,7 +103,10 @@ fun buildWeatherClients(http: ProviderHttp): Map<String, WeatherClient> {
   return listOf(
     OpenMeteoClient(descriptor(ProviderRegistry.OPEN_METEO), http, model = null),
     OpenMeteoClient(descriptor(ProviderRegistry.OPEN_METEO_ICON), http, model = "icon_seamless"),
+    OpenMeteoClient(descriptor(ProviderRegistry.OPEN_METEO_ICON_2I), http, model = "italia_meteo_arpae_icon_2i"),
+    OpenMeteoClient(descriptor(ProviderRegistry.OPEN_METEO_ICON_D2), http, model = "icon_d2"),
     OpenMeteoClient(descriptor(ProviderRegistry.OPEN_METEO_ECMWF), http, model = "ecmwf_ifs025"),
+    OpenMeteoClient(descriptor(ProviderRegistry.OPEN_METEO_ECMWF_AIFS), http, model = "ecmwf_aifs025_single"),
     OpenMeteoClient(descriptor(ProviderRegistry.OPEN_METEO_GFS), http, model = "gfs_seamless"),
     OpenMeteoClient(descriptor(ProviderRegistry.OPEN_METEO_AROME), http, model = "meteofrance_seamless"),
     OpenMeteoClient(descriptor(ProviderRegistry.OPEN_METEO_JMA), http, model = "jma_seamless"),

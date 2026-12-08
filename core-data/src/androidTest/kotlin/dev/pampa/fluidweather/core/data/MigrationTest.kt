@@ -267,9 +267,32 @@ class MigrationTest {
   }
 
   @Test
-  fun migration_6_8_usesCompleteChain() {
+  fun migration_8_9_preservesSamplesAndAddsTelemetryColumns() {
+    helper.createDatabase(DB, 8).use { db ->
+      db.execSQL(
+        "INSERT INTO pressure_samples (timestampMillis, pressureHpa, source, burstId, altitudeMeters, latitude, longitude, activity, activityConfidence) " +
+          "VALUES (1700000000000, 1013.25, 'PERIODIC', NULL, 55.0, 43.77, 11.25, 'STILL', 90)",
+      )
+    }
+    helper.runMigrationsAndValidate(DB, 9, true, MIGRATION_8_9).use { db ->
+      db.query(
+        "SELECT timestampMillis, pressureHpa, elapsedRealtimeNanos, bootCount, verticalAccuracyMeters, speedMetersPerSecond FROM pressure_samples",
+      ).use {
+        assertTrue(it.moveToFirst())
+        assertEquals(1700000000000L, it.getLong(0))
+        assertEquals(1013.25, it.getDouble(1), 1e-6)
+        assertTrue(it.isNull(2))
+        assertTrue(it.isNull(3))
+        assertTrue(it.isNull(4))
+        assertTrue(it.isNull(5))
+      }
+    }
+  }
+
+  @Test
+  fun migration_6_9_usesCompleteChain() {
     helper.createDatabase(DB, 6).use { seedV6(it) }
-    helper.runMigrationsAndValidate(DB, 8, true, *ALL_MIGRATIONS).use { db ->
+    helper.runMigrationsAndValidate(DB, 9, true, *ALL_MIGRATIONS).use { db ->
       assertEquals(3, db.count("pressure_samples"))
       assertEquals(1, db.count("saved_locations"))
       db.query("SELECT id, sortOrder, zoneId FROM saved_locations").use {

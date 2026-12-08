@@ -29,7 +29,8 @@ class OpenMeteoClient(
       append("?latitude=$latitude&longitude=$longitude")
       append("&hourly=temperature_2m,relative_humidity_2m,dew_point_2m,pressure_msl,")
       append("precipitation,precipitation_probability,cloud_cover,wind_speed_10m,")
-      append("wind_direction_10m,wind_gusts_10m,cape,uv_index,visibility,weather_code")
+      append("wind_direction_10m,wind_gusts_10m,cape,uv_index,visibility,weather_code,")
+      append("freezing_level_height,wet_bulb_temperature_2m")
       // Il quarto d'ora: due giorni bastano e avanzano — serve a sapere cosa sta succedendo
       // adesso e nell'ora che viene, non a fare previsioni lunghe. `past_minutely_15` porta
       // l'ultima ora e mezza gia' accaduta, che e' la parte che risponde a "sta piovendo?".
@@ -60,13 +61,22 @@ class OpenMeteoClient(
     val uv = series("uv_index")
     val visibility = series("visibility")
     val code = series("weather_code")
+    val freezingLevel = runCatching { series("freezing_level_height") }.getOrDefault(emptyList())
+    val wetBulb = runCatching { series("wet_bulb_temperature_2m") }.getOrDefault(emptyList())
 
     val points = times.mapIndexedNotNull { i, time ->
       val timestamp = time.double()?.takeIf { it.isFinite() && it >= 0 && it < Long.MAX_VALUE / 1000.0 && it % 1.0 == 0.0 }?.toLong()?.times(1_000) ?: return@mapIndexedNotNull null
+      val tempC = temperature.getOrNull(i)
+      val rhPct = humidity.getOrNull(i)
+      val wbC = wetBulb.getOrNull(i) ?: if (tempC != null && rhPct != null) {
+        WetBulbTemperature.celsius(tempC, rhPct)
+      } else {
+        null
+      }
       HourlyPoint(
         timestampMillis = timestamp,
-        temperatureC = temperature.getOrNull(i),
-        relativeHumidityPercent = humidity.getOrNull(i),
+        temperatureC = tempC,
+        relativeHumidityPercent = rhPct,
         dewPointC = dewPoint.getOrNull(i),
         pressureMslHpa = pressure.getOrNull(i),
         precipitationMm = precipitation.getOrNull(i)?.takeIf { it >= 0 },
@@ -79,6 +89,8 @@ class OpenMeteoClient(
         uvIndex = uv.getOrNull(i),
         visibilityMeters = visibility.getOrNull(i),
         kind = code.getOrNull(i)?.toInt()?.let { wmoKind(it) },
+        freezingLevelMeters = freezingLevel.getOrNull(i)?.takeIf { it >= -500.0 && it <= 12_000.0 },
+        wetBulbTemperatureC = wbC,
       )
     }
 

@@ -831,8 +831,11 @@
   <string name="prov_title">Provider e chiavi</string>
   <string name="provider_why_arome">il regionale ad alta risoluzione sull\'Europa occidentale</string>
   <string name="provider_why_ecmwf">il riferimento mondiale della media scadenza</string>
+  <string name="provider_why_ecmwf_aifs">il modello sinottico IA di ECMWF per la guida globale a medio termine</string>
   <string name="provider_why_gfs">il globale americano: un\'opinione indipendente ovunque</string>
   <string name="provider_why_icon">la fisica del servizio meteo tedesco, forte sull\'Europa</string>
+  <string name="provider_why_icon_2i">il modello nazionale ItaliaMeteo / ARPAE a 2,2 km sull\'Italia</string>
+  <string name="provider_why_icon_d2">il modello DWD a 2,2 km ad alta risoluzione su Europa centrale e Alpi</string>
   <string name="provider_why_jma">il giapponese sull\'Asia orientale, tifoni compresi</string>
   <string name="provider_why_met_norway">il servizio norvegese, eccellente su Nord Europa e Atlantico</string>
   <string name="provider_why_meteosource">nowcast orario indipendente, con la chiave dell\'utente</string>

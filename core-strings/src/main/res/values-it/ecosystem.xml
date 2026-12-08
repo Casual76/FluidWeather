@@ -59,6 +59,8 @@
   <string name="shared_forecast_sheet_title">Previsione condivisa</string>
   <string name="shared_forecast_save_place">Aggiungi località a FluidWeather</string>
   <string name="shared_forecast_place_saved">Località aggiunta</string>
+  <string name="shared_forecast_place_already_saved">Già nelle tue località</string>
+  <string name="shared_forecast_save_failed">Impossibile aggiungere questa località</string>
   <string name="shared_forecast_replies_title">Risposte</string>
   <string name="shared_forecast_reply_sent">Risposta inviata</string>
   <string name="shared_forecast_reply_failed">Impossibile inviare la risposta</string>

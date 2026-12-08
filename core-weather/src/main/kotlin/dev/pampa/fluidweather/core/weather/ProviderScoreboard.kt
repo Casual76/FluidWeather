@@ -2,8 +2,10 @@ package dev.pampa.fluidweather.core.weather
 
 import dev.pampa.fluidweather.core.model.ForecastVerification
 import dev.pampa.fluidweather.core.model.HorizonBucket
+import dev.pampa.fluidweather.core.model.RainEventVerification
 import dev.pampa.fluidweather.core.model.VerificationStore
 import kotlin.math.pow
+import kotlinx.coroutines.CancellationException
 
 /** Da dove arriva il peso di un provider: la classifica lo dichiara sempre. */
 enum class WeightSource { LEARNED, PRIOR }
@@ -34,6 +36,11 @@ class ProviderScoreboard(
   private val minVerifications: Int = 20,
   private val halfLifeDays: Double = 14.0,
   private val clock: () -> Long = System::currentTimeMillis,
+  /**
+   * Sorgente opzionale dei giudizi indipendenti sulla pioggia ([RainEventVerification]):
+   * abilita i pesi dinamici per abilita' tramite Brier appaiato ([PairedBrierSkill]) per `PRECIP_PROBABILITY`.
+   */
+  private val rainVerifications: (suspend (sinceMillis: Long) -> List<RainEventVerification>)? = null,
 ) {
 
   suspend fun weights(
@@ -68,6 +75,38 @@ class ProviderScoreboard(
         )
       }
     }
+  }
+
+  /**
+   * Pesi specifici per la probabilita' di pioggia (`PRECIP_PROBABILITY`) basati sul Brier appaiato
+   * contro il pannello di verita' indipendente; `null` se la sorgente pioggia non e' collegata o
+   * fallisce (in tal caso [ForecastFusion] ripiega sulla media dei pesi verificati).
+   */
+  suspend fun precipProbabilityWeights(
+    bucket: HorizonBucket,
+    latitude: Double,
+    longitude: Double,
+    providerIds: List<String>,
+  ): Map<String, ProviderWeight>? {
+    val loader = rainVerifications ?: return null
+    val now = clock()
+    val rows = try {
+      loader(now - PairedBrierSkill.WINDOW_MILLIS)
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      return null
+    }
+    if (rows.isEmpty()) return null
+    val paired = PairedBrierSkill.weights(
+      verifications = rows,
+      bucket = bucket,
+      latitude = latitude,
+      longitude = longitude,
+      providerIds = providerIds,
+      nowMillis = now,
+    )
+    return if (paired.values.any { it.source == WeightSource.LEARNED }) paired else null
   }
 
   private fun decay(verification: ForecastVerification): Double {

@@ -54,6 +54,8 @@ class SamplingEngine(
   private val cleanTrend: (suspend () -> Double?)? = null,
   /** Guardiano condiviso col wipe: una raffica in corso si ferma e non scrive coordinate dopo la cancellazione. */
   private val wipeGuard: DataWipeGuard? = null,
+  /** Contatore di boot di sistema (`Settings.Global.BOOT_COUNT`) per distinguere stesso boot da riavvio. */
+  private val bootCountProvider: () -> Int? = { null },
 ) {
 
   private val collectionMutex = Mutex()
@@ -341,6 +343,11 @@ class SamplingEngine(
     longitude = location?.longitude,
     activity = activity.first,
     activityConfidence = activity.second,
+    elapsedRealtimeNanos = elapsedRealtimeNanos,
+    bootCount = bootCountProvider(),
+    verticalAccuracyMeters = location?.verticalAccuracyMeters,
+    // Una velocita' presa da un lastKnownFix vecchio di ore non deve marcare campioni fermi come VEHICLE.
+    speedMetersPerSecond = location?.takeIf { it.isFreshAt(timestampMillis) }?.speedMetersPerSecond,
   )
 
   private companion object {

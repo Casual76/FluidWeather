@@ -89,6 +89,12 @@ class AgendaWeatherTool(private val resolver: WeatherPlaceResolver) : WeatherToo
         failedCount++
         return@forEachIndexed
       }
+      if (parseIsoMillis(startRaw, ctx.zone) == null) {
+        val safeStart = sanitizeInlineText(startRaw, 40) ?: "—"
+        lines += "- $title: orario non riconosciuto ($safeStart)"
+        failedCount++
+        return@forEachIndexed
+      }
       val placeKey = placeCacheKey(eventObj)
       val cachedEntry = placeCache[placeKey] ?: run {
         val resolved = resolver.resolveFromArgs(eventObj, ctx.selected)
@@ -314,7 +320,7 @@ class WhatToPackTool(private val resolver: WeatherPlaceResolver) : WeatherTool()
     return ToolOutput(
       text = text,
       result = ToolResultDetails(
-        outcome = ToolOutcome.COMPLETED,
+        outcome = if (checklist.missingNotes.isNotEmpty()) ToolOutcome.PARTIAL else ToolOutcome.COMPLETED,
         freshness = snapshotFreshness(snapshot, localCtx.nowMillis),
       ),
     )

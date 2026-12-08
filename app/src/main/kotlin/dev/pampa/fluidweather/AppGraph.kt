@@ -294,7 +294,14 @@ class AppGraph(context: Context) {
     repository = weatherRepository,
     // La pioggia non passa piu' di qui: la iscrive il registratore dei giri e la giudica il pannello.
     verifier = ForecastVerifier(store = verificationStore, wipeGuard = wipeGuard),
-    fusion = ForecastFusion(ProviderScoreboard(verificationStore)),
+    fusion = ForecastFusion(
+      ProviderScoreboard(
+        store = verificationStore,
+        rainVerifications = { since ->
+          rainEventStore.verifications(dev.pampa.fluidweather.nowcast.verdict.ModelVersions.TAG, since)
+        },
+      ),
+    ),
     fusionSettings = fusionSettingsStore,
     wipeGuard = wipeGuard,
   )
@@ -386,6 +393,14 @@ class AppGraph(context: Context) {
       )
     },
     wipeGuard = wipeGuard,
+    bootCountProvider = {
+      try {
+        android.provider.Settings.Global.getInt(appContext.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1)
+          .takeIf { it >= 0 }
+      } catch (_: Exception) {
+        null
+      }
+    },
   )
   val samplingScheduler = SamplingScheduler(context, samplingSettingsStore)
 

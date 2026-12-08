@@ -210,6 +210,9 @@ internal fun HomeForecastShareHost(
       false
     }
     if (!unsealed) {
+      if (wipeGuard.generation() == genBefore) {
+        showShareNotice(context.getString(R.string.share_forecast_failed), warning = true)
+      }
       cleanupAndDismiss(forceDelete = true)
       return@LaunchedEffect
     }
