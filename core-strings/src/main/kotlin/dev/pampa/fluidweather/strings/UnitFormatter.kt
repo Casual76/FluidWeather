@@ -149,5 +149,6 @@ class UnitFormatter(
     return if (text.startsWith("-")) "−" + text.substring(1) else text
   }
 
-  fun percent(fraction01: Double): String = "${(fraction01 * 100).toInt()}%"
+  /** Ondata 2c-4a · Arrotondata, non troncata: 29 / 100.0 * 100 fa 28,999… e diventava «28%». */
+  fun percent(fraction01: Double): String = "${UnitMath.wholePercent(fraction01)}%"
 }

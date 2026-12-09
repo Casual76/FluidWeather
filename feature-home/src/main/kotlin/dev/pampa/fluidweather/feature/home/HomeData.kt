@@ -30,6 +30,9 @@ import dev.pampa.fluidweather.core.model.AirQualityNow
 import dev.pampa.fluidweather.core.model.BarometerReadiness
 import dev.pampa.fluidweather.core.model.CalibrationBurst
 import dev.pampa.fluidweather.core.model.DataAge
+import dev.pampa.fluidweather.core.model.DayArchive
+import dev.pampa.fluidweather.core.model.RainEventVerification
+import dev.pampa.fluidweather.core.model.RainNormInput
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.FusedForecast
@@ -117,6 +120,16 @@ class HomeDependencies(
   val resolveLocationName: suspend (Context, Double, Double) -> String? = ::reverseGeocode,
   /** Optional official CAP/MeteoAlarm/NWS alert lookup (`null` = transient failure, preserve existing). */
   val fetchOfficialAlerts: suspend (latitude: Double, longitude: Double, nowMillis: Long) -> List<OfficialAlert>? = { _, _, _ -> emptyList() },
+  /**
+   * Ondata 2c-4a · I giudizi della classifica pioggia emessi da [sinceMillis] (il diario «Chi ci ha preso, per te»). Sola
+   * lettura dal database locale, niente rete; di serie vuoto (nessun diario).
+   */
+  val rainVerificationsSince: suspend (sinceMillis: Long) -> List<RainEventVerification> = { emptyList() },
+  /**
+   * Ondata 2c-4a · La norma della pioggia della cella del punto dalla climatologia locale **già su disco** (niente rete):
+   * null se la cella non c'è o ha pochi casi.
+   */
+  val rainNorm: suspend (latitude: Double, longitude: Double, nowMillis: Long, zone: ZoneId) -> RainNormInput? = { _, _, _, _ -> null },
 )
 
 data class HomeUiState(
@@ -183,6 +196,10 @@ data class HomeUiState(
    * timeline «prossime 2 ore» la fonde con le ore dei modelli e col barometro. Null se non c'e' o non e' usabile.
    */
   val radarReading: RadarReading? = null,
+  /** Ondata 2c-4a · Le ore passate dei giorni scorsi, dello stesso posto (dall'istantanea): ieri contro oggi, benessere. */
+  val dayArchive: DayArchive? = null,
+  /** Ondata 2c-4a · Il fuso dell'istantanea (quello dei provider), per i giorni locali delle schede del Laboratorio. */
+  val snapshotZoneId: String? = null,
 )
 
 /** Quanto si aspetta al massimo un fix per un giro silenzioso: la ripresa non deve inchiodarsi. */
@@ -600,7 +617,7 @@ private fun HomeUiState.applySnapshot(
   // Un'istantanea senza ore non ha niente da dire, e "niente da dire" non vuol dire "cancella
   // quello che c'era": prima azzerava temperatura, tipo, min/max e nuvole, e la home si svuotava
   // sotto gli occhi. Si aggiorna solo l'eta', che e' l'unica cosa che quel giro ha davvero detto.
-  if (fused.hours.isEmpty()) return copy(dataAtMillis = snapshot.fetchedAtMillis)
+  if (fused.hours.isEmpty()) return copy(dataAtMillis = snapshot.fetchedAtMillis, dayArchive = snapshot.dayArchive ?: dayArchive)
   val nowValues = fused.at(nowMillis)
   val kind = fused.kindAt(nowMillis)
   val (minToday, maxToday) = fused.todayRange(nowMillis)
@@ -614,6 +631,8 @@ private fun HomeUiState.applySnapshot(
     cloudCover = nowValues?.get(FusionVariables.CLOUD_COVER),
     providersResponding = snapshot.providersResponding,
     fusedHours = fused.hours,
+    dayArchive = snapshot.dayArchive,
+    snapshotZoneId = snapshot.zoneId,
     observedPrecipitation = snapshot.context?.hourly
       ?.filter { it.timestampMillis <= nowMillis }
       ?.mapNotNull { point -> point.precipitationMm?.let { point.timestampMillis to it } }

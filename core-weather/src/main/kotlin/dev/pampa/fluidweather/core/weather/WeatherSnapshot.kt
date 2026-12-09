@@ -79,6 +79,16 @@ data class WeatherSnapshot(
   val predictionsRegisteredAtMillis: Long? = null,
   /** Optional IANA zone, independent of the round/download timestamps. */
   val zoneId: String? = null,
+  /**
+   * Ondata 2c-4a · Le ore passate degli ultimi tre giorni (72 ore di temperatura e pioggia), dello stesso posto
+   * ([DayArchive]): «ieri contro oggi» e lo sbalzo termico del benessere.
+   *
+   * **Sempre attivo**, anche con le funzioni del Laboratorio spente: così «ieri» è già pronto il giorno in cui l'utente le
+   * accende (decisione dalla review della 2c-4a). Per questo è dichiarato nella pagina «Dati e privacy»
+   * (`data_day_archive_note`): resta sul telefono, non va nei backup né nella sincronizzazione, e sparisce con
+   * l'istantanea (anche con «Cancella tutti i dati»). Null finche' non c'e' un'ora passata.
+   */
+  val dayArchive: DayArchive? = null,
 ) {
   val providersResponding: Int get() = fetches.count { it.ok }
 
@@ -165,6 +175,8 @@ object WeatherSnapshotCodec {
     // uno nuovo nelle vecchie. Alzare VERSION butterebbe la cache di tutti all'aggiornamento,
     // che e' esattamente il difetto che questa fase chiude.
     snapshot.contextCarriedFromMillis?.let { put("contextCarriedFromMillis", it) }
+    // Ondata 2c-4a · Anche l'archivio delle ore passate e' una chiave opzionale: niente VERSION nuova.
+    snapshot.dayArchive?.let { put("dayArchive", encodeArchive(it)) }
   }.toString()
 
   fun decode(text: String): WeatherSnapshot? {
@@ -196,7 +208,43 @@ object WeatherSnapshotCodec {
       contextCarriedFromMillis = root["contextCarriedFromMillis"].double()?.toLong(),
       predictionsRegisteredAtMillis = root["predictionsRegisteredAtMillis"].double()?.toLong(),
       zoneId = WeatherZones.validId(root["zoneId"].string()),
+      dayArchive = decodeArchive(root["dayArchive"]),
     )
+  }
+
+  // ------------------------------------------------------------------- archivio delle ore (2c-4a)
+
+  /** `{"lat":…,"lon":…,"h":[[t, temperatura|null, pioggia|null], …]}`: compatto, un'ora per riga. */
+  private fun encodeArchive(archive: DayArchive): JsonObject = buildJsonObject {
+    put("lat", archive.latitude)
+    put("lon", archive.longitude)
+    put(
+      "h",
+      buildJsonArray {
+        archive.hours.forEach { hour ->
+          add(
+            buildJsonArray {
+              add(JsonPrimitive(hour.timestampMillis))
+              add(hour.temperatureC?.takeIf { it.isFinite() }?.let { JsonPrimitive(it) } ?: JsonNull)
+              add(hour.precipitationMm?.takeIf { it.isFinite() }?.let { JsonPrimitive(it) } ?: JsonNull)
+            },
+          )
+        }
+      },
+    )
+  }
+
+  /** Un archivio rovinato si scarta (null): si ricostruisce dai giri successivi, l'istantanea resta buona. */
+  private fun decodeArchive(element: JsonElement?): DayArchive? {
+    if (element !is JsonObject) return null
+    val latitude = element["lat"].double()?.takeIf { it.isFinite() } ?: return null
+    val longitude = element["lon"].double()?.takeIf { it.isFinite() } ?: return null
+    val hours = element["h"].asArray().mapNotNull { row ->
+      val t = (row.at(0) as? JsonPrimitive)?.longOrNull ?: return@mapNotNull null
+      ArchivedHour(t, row.at(1).double()?.takeIf { it.isFinite() }, row.at(2).double()?.takeIf { it.isFinite() })
+    }.sortedBy { it.timestampMillis }.distinctBy { it.timestampMillis }
+    if (hours.isEmpty()) return null
+    return DayArchive(latitude, longitude, hours)
   }
 
   // ----------------------------------------------------------------------------- ore fuse
@@ -704,7 +752,10 @@ class WeatherSnapshotRefresher(
           // nemmeno `predictionsRegisteredAtMillis` avanza — su zero fetch non si e' seminato niente.
           // (E il gancio del registratore non parte: un giro a vuoto non si iscrive.)
           if (!round.producedAnything) throw EmptyRoundException(fresh.fetches)
-          val snap = fresh.carryingContextFrom(previous, now)
+          // Ondata 2c-4a · Le ore passate di questo giro si aggiungono all'archivio dello stesso posto (ieri contro oggi).
+          val snap = fresh.carryingContextFrom(previous, now).copy(
+            dayArchive = DayArchive.carry(previous?.dayArchive, latitude, longitude, round.fused.hours, now),
+          )
           store.write(snap)
           if (register && placeKey == WeatherSnapshot.GPS_KEY) {
             try {

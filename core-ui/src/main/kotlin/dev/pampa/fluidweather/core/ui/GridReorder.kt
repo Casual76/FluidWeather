@@ -18,6 +18,14 @@ object GridReorder {
       x >= left && x < left + width && y >= top && y < top + height
   }
 
+  /**
+   * Ondata 2c-4a · Le sole celle che si trascinano: quelle delle tessere della griglia ([draggableKeys]). Testata, allerte,
+   * routine e le schede del Laboratorio sono celle della stessa griglia ma non si riordinano: un tocco lungo su di loro non
+   * deve diventare un trascinamento (che fermerebbe lo scorrimento e riscriverebbe l'ordine salvato).
+   */
+  fun draggableCells(cells: List<CellBounds>, draggableKeys: Set<String>): List<CellBounds> =
+    cells.filter { it.key in draggableKeys }
+
   /** La tessera (diversa da quella trascinata) sotto il centro del trascinamento, se c'e'. */
   fun targetKey(
     cells: List<CellBounds>,

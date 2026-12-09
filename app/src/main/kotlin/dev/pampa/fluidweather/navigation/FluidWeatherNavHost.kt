@@ -63,6 +63,9 @@ import dev.pampa.fluidweather.account.rememberHomeSharedPlaces
 import dev.pampa.fluidweather.core.weather.haversineKm
 import dev.pampa.fluidweather.feature.home.PAMPA_PLACE_DEDUP_KM
 import kotlinx.coroutines.Dispatchers
+import dev.pampa.fluidweather.core.weather.RainNorms
+import dev.pampa.fluidweather.lab.WeatherLabPages
+import dev.pampa.fluidweather.nowcast.verdict.ModelVersions
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.pampa.fluidweather.core.ai.AriaPageBuilder
@@ -328,8 +331,24 @@ private fun FluidWeatherRoutes(
               }
             }
           },
+          // Ondata 2c-4a · Il diario «Chi ci ha preso, per te»: i giudizi della classifica pioggia, dal database locale.
+          rainVerificationsSince = { since -> graph.rainEventStore.verifications(ModelVersions.TAG, since) },
+          // Ondata 2c-4a · La norma della pioggia: la climatologia della cella gia' su disco, mai la rete.
+          rainNorm = { lat, lon, now, zone ->
+            graph.localClimatology.cached(lat, lon)?.climatology?.let { climatology ->
+              RainNorms.input(
+                rateAt = { t -> climatology.rate(RainNorms.HOUR_WINDOW, t) },
+                samples = climatology.samples(RainNorms.HOUR_WINDOW),
+                nowMillis = now,
+                zone = zone,
+              )
+            }
+          },
         )
       }
+      // Ondata 2c-4a · Le funzioni «Per te» accese nel Laboratorio: la Home le mostra subito, senza riavvio.
+      val labPages by remember(graph) { WeatherLabPages.enabled(graph.lab) }
+        .collectAsState(initial = remember(graph) { WeatherLabPages.enabledNow(graph.lab) })
       var benchmarkOpen by remember { mutableStateOf(false) }
       var reportOpen by remember { mutableStateOf(false) }
       // Parte da null e la richiesta arriva dall'effetto, non dal valore iniziale: inizializzarla
@@ -452,6 +471,7 @@ private fun FluidWeatherRoutes(
       val fallbackPlaceName = stringResource(R.string.place_my_location)
       HomeScreen(
         deps = homeDeps,
+        labPages = labPages,
         onOpenRadar = { navController.navigate(Routes.Radar) },
         onOpenBenchmark = { benchmarkOpen = true },
         onOpenSettings = { navController.navigate(Routes.Settings) },

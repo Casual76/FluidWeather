@@ -69,4 +69,11 @@ class UnitsTest {
     assertEquals(1, UnitMath.windDecimals(WindUnit.MS, 0))
     assertEquals(0, UnitMath.windDecimals(WindUnit.BEAUFORT, 1))
   }
+
+  @Test
+  fun `le percentuali si arrotondano, non si troncano`() {
+    // 29 / 100.0 * 100 fa 28,999…: troncato diventava 28.
+    for (n in listOf(29, 57, 58, 0, 100)) assertEquals(n, UnitMath.wholePercent(n / 100.0))
+    assertEquals(35, UnitMath.wholePercent(0.349))
+  }
 }

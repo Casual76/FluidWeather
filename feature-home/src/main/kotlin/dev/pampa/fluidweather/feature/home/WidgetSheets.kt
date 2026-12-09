@@ -15,6 +15,7 @@ import dev.pampa.fluidweather.feature.home.pages.AirQualityPage
 import dev.pampa.fluidweather.feature.home.pages.DailyPage
 import dev.pampa.fluidweather.feature.home.pages.DetailsPage
 import dev.pampa.fluidweather.feature.home.pages.HourlyWeatherSheet
+import dev.pampa.fluidweather.feature.home.pages.LabPageBody
 import dev.pampa.fluidweather.feature.home.pages.MoonPage
 import dev.pampa.fluidweather.feature.home.pages.NowcastPage
 import dev.pampa.fluidweather.feature.home.pages.PrecipitationPage
@@ -97,5 +98,29 @@ internal fun DetailClockNote(state: HomeUiState) {
   val resolved = WeatherZones.resolve(state.weatherBrief?.precipitation?.place?.zoneId, null, device)
   if (resolved.source == dev.pampa.fluidweather.core.model.WeatherZoneSource.DEVICE_FALLBACK || resolved.zoneId != device) {
     BlackSheetNote(stringResource(R.string.quality_device_times, device.id))
+  }
+}
+
+/**
+ * Ondata 2c-4a · Il foglio delle pagine del Laboratorio sul telefono: lo stesso [BlackSheet] delle tessere, montato anche
+ * durante l'uscita perché la molla di discesa si completi.
+ */
+@Composable
+internal fun LabSheetHost(
+  selected: HomeLabPage?,
+  model: HomeLabModel,
+  onDetentChange: (FluidSheetDetent) -> Unit = {},
+  onDismiss: () -> Unit,
+) {
+  var last by remember { mutableStateOf<HomeLabPage?>(null) }
+  if (selected != null) last = selected
+  val shown = selected ?: last ?: return
+  BlackSheet(
+    title = stringResource(shown.titleRes),
+    visible = selected != null,
+    onDetentChange = onDetentChange,
+    onDismiss = onDismiss,
+  ) {
+    LabPageBody(shown, model)
   }
 }

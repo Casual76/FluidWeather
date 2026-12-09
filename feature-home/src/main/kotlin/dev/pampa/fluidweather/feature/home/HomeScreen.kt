@@ -226,6 +226,11 @@ fun HomeScreen(
   sheets: @Composable (onDetentChange: (FluidSheetDetent) -> Unit) -> Unit = {},
   /** Cio' che sta sopra tutto («Chiedi ad Aria»), col backdrop della chrome e il contesto visibile. */
   overlay: @Composable BoxScope.(GlassBackdropState, HomeAriaContext) -> Unit = { _, _ -> },
+  /**
+   * Ondata 2c-4a · Le funzioni del Laboratorio accese (`FluidLab`, spente di serie): ognuna aggiunge la sua scheda in fondo
+   * alla griglia. Vuoto = la Home di prima.
+   */
+  labPages: Set<HomeLabPage> = emptySet(),
 ) {
   val context = LocalContext.current
   val appearance by deps.appearanceStore.settings.collectAsState(initial = AppearanceSettings())
@@ -314,6 +319,7 @@ fun HomeScreen(
       externalSheetKey = externalSheetKey,
       sheets = sheets,
       overlay = overlay,
+      labPages = labPages,
     )
   }
 }
@@ -346,6 +352,7 @@ private fun HomeShell(
   externalSheetKey: Any?,
   sheets: @Composable (onDetentChange: (FluidSheetDetent) -> Unit) -> Unit,
   overlay: @Composable BoxScope.(GlassBackdropState, HomeAriaContext) -> Unit,
+  labPages: Set<HomeLabPage>,
 ) {
   val haptics = rememberFluidHaptics()
   val canvasBackdrop = rememberGlassBackdrop()
@@ -390,7 +397,9 @@ private fun HomeShell(
   val storedOrder by deps.layoutStore.order.collectAsState(initial = emptyList())
   var liveOrder by remember { mutableStateOf<List<String>?>(null) }
   val order = liveOrder ?: HomeWidget.ordered(storedOrder).map { it.id }
-  val drag = remember(gridState) { GridDragController(gridState) }
+  // Ondata 2c-4a · Si trascinano solo le tessere in griglia (quelle visibili adesso).
+  val visibleTiles = rememberUpdatedState(HomeWidget.visibleIds(order, state.barometerApplies).toSet())
+  val drag = remember(gridState) { GridDragController(gridState) { visibleTiles.value } }
   // Ondata 2c-3 · Tablet: sopra la larghezza «expanded» la Home tiene due pannelli fissi (FluidPaneScaffold), con le
   // pagine di dettaglio a destra al posto del foglio. La larghezza e' quella della finestra, non dello schermo: vale
   // anche in split-screen e nelle finestre di DeX, e ogni ridimensionamento la ricalcola.
@@ -406,18 +415,34 @@ private fun HomeShell(
   // alla ricreazione dell'Activity (rotazione, DeX, processo ucciso). La pagina di destra non dipende dal posto.
   var sheetId by rememberSaveable(selectedPlace.id) { mutableStateOf<String?>(null) }
   var paneId by rememberSaveable { mutableStateOf(HomeDetailSelection.DefaultPane.id) }
-  fun currentDetail(): HomeDetailState = HomeDetailSelection.adapt(
-    HomeDetailState(sheet = HomeDetailSelection.sheetOf(sheetId), pane = HomeDetailSelection.paneOf(paneId)),
-    twoPane,
+  // Ondata 2c-4a · Le pagine del Laboratorio, salvate allo stesso modo (il foglio per posto, la pagina di destra no).
+  var labSheetId by rememberSaveable(selectedPlace.id) { mutableStateOf<String?>(null) }
+  var labPaneId by rememberSaveable { mutableStateOf<String?>(null) }
+  fun currentDetail(): HomeDetailState = HomeLabSelection.restrictTo(
+    HomeDetailSelection.adapt(
+      HomeDetailState(
+        sheet = HomeDetailSelection.sheetOf(sheetId),
+        pane = HomeDetailSelection.paneOf(paneId),
+        labSheet = HomeLabPage.of(labSheetId),
+        labPane = HomeLabPage.of(labPaneId),
+      ),
+      twoPane,
+    ),
+    labPages,
   )
   fun applyDetail(next: HomeDetailState) {
     sheetId = next.sheet?.id
     paneId = next.pane.id
+    labSheetId = next.labSheet?.id
+    labPaneId = next.labPane?.id
   }
   val detail = currentDetail()
   // Cambiando regime (rotazione, split-screen, DeX) il foglio aperto diventa la pagina di destra; tornando al pannello
-  // solo nessun foglio si apre da solo. La decisione si disegna subito (detail) e si salva qui.
-  LaunchedEffect(twoPane) { applyDetail(currentDetail()) }
+  // solo nessun foglio si apre da solo. La decisione si disegna subito (detail) e si salva qui. Lo stesso quando una
+  // funzione del Laboratorio si spegne mentre la sua pagina è aperta.
+  LaunchedEffect(twoPane, labPages) { applyDetail(currentDetail()) }
+  val labModel = rememberHomeLabModel(state, deps, labPages)
+  val labSheetOpen = detail.labSheet != null
   val selectedWidget: HomeWidget? = detail.sheet
   var officialAlertsOpen by remember(selectedPlace.id) { mutableStateOf(false) }
   var officialAlertsLarge by remember(selectedPlace.id) { mutableStateOf(false) }
@@ -442,7 +467,7 @@ private fun HomeShell(
   // La pillola e il suo pannello: il pannello nasce dal rettangolo della pillola.
   var locationOpen by remember { mutableStateOf(false) }
   var summaryOpen by remember { mutableStateOf(false) }
-  LaunchedEffect(selectedWidget) { widgetSheetLarge = false }
+  LaunchedEffect(selectedWidget, detail.labSheet) { widgetSheetLarge = false }
   // Ondata 2c-2 · «Il cielo nel tempo»: l'ora che il dito guarda sul grafico orario. Si azzera chiudendo il foglio,
   // anche se il dito non si e' mai alzato dal grafico.
   // Qui si scrive soltanto: la legge HomeSkyScene, cosi' lo scrub ricompone il cielo e non la Home intera.
@@ -519,7 +544,12 @@ private fun HomeShell(
           onOpenWidget = { applyDetail(HomeDetailSelection.open(currentDetail(), it, twoPane)) },
           extraBottomPadding = assistant?.extraBottomPadding ?: 0.dp,
           availableWidthDp = if (twoPane) ({ panesState.value.homeWidth.value }) else null,
-          selectedPane = detail.pane.takeIf { twoPane },
+          selectedPane = detail.pane.takeIf { twoPane && detail.labPane == null },
+          labPages = HomeLabPage.entries.filter { it in labPages },
+          labModel = labModel,
+          selectedLab = detail.labPane.takeIf { twoPane },
+          twoPane = twoPane,
+          onOpenLab = { applyDetail(HomeLabSelection.open(currentDetail(), it, twoPane)) },
           modifier = Modifier
             .fillMaxSize()
             .then(assistant?.pageModifier ?: Modifier)
@@ -603,6 +633,8 @@ private fun HomeShell(
               state = state,
               deps = deps,
               onSkyHour = { skyHour.value = it },
+              labPage = detail.labPane,
+              labModel = labModel,
             )
           },
         )
@@ -624,7 +656,7 @@ private fun HomeShell(
         generation = deps.dataGeneration,
         onDismiss = { summaryOpen = false },
         onOpenAiSettings = onOpenAiSettings,
-        active = !coveredByPage && selectedWidget == null && externalSheetKey == null && !locationOpen && assistant?.active != true,
+        active = !coveredByPage && selectedWidget == null && !labSheetOpen && externalSheetKey == null && !locationOpen && assistant?.active != true,
         onAskAria = assistant?.onAskFromSummary,
         showAiAction = assistant?.visible == true,
       )
@@ -641,6 +673,16 @@ private fun HomeShell(
             applyDetail(HomeDetailSelection.dismiss(currentDetail()))
           },
           onSkyHour = { skyHour.value = it },
+        )
+        // Ondata 2c-4a · Il foglio delle pagine del Laboratorio, come quelli delle tessere.
+        LabSheetHost(
+          selected = detail.labSheet,
+          model = labModel,
+          onDetentChange = { detent -> widgetSheetLarge = detent == FluidSheetDetent.Large },
+          onDismiss = {
+            widgetSheetLarge = false
+            applyDetail(HomeDetailSelection.dismiss(currentDetail()))
+          },
         )
       }
       OfficialAlertsSheet(
@@ -691,7 +733,7 @@ private fun HomeShell(
         busy = gridState.isScrollInProgress,
         // Con un foglio o il pannello dei posti aperti la home e' coperta: un callout qui sotto
         // verrebbe segnato come visto senza che nessuno l'abbia visto davvero.
-        loading = state.loading || selectedWidget != null || externalSheetKey != null || locationOpen,
+        loading = state.loading || selectedWidget != null || labSheetOpen || externalSheetKey != null || locationOpen,
         hidden = if (state.verdict == null || state.verdict?.level == AlertLevel.QUIETE) setOf("home_alert_row") else emptySet(),
       )
       // L'overlay «Chiedi ad Aria» sta sotto l'host dei fogli modali cosi' un foglio aperto non
@@ -708,7 +750,7 @@ private fun HomeShell(
         barometerApplies = state.barometerApplies,
         airQuality = state.airQuality,
         sunTimesToday = state.sunTimesToday,
-        activeWidget = if (twoPane) detail.pane else selectedWidget,
+        activeWidget = if (twoPane) detail.pane.takeIf { detail.labPane == null } else selectedWidget,
         dataAtMillis = state.dataAtMillis,
       )
       overlay(chromeBackdrop, ariaContext)
@@ -762,6 +804,12 @@ private fun HomeGrid(
   availableWidthDp: (() -> Float)? = null,
   /** Ondata 2c-3 · Coi due pannelli, la pagina aperta a destra: la sua scheda si dice «selezionata» a TalkBack. */
   selectedPane: HomeWidget? = null,
+  /** Ondata 2c-4a · Le pagine del Laboratorio accese, nell'ordine fisso: le loro schede in fondo alla griglia. */
+  labPages: List<HomeLabPage> = emptyList(),
+  labModel: HomeLabModel? = null,
+  selectedLab: HomeLabPage? = null,
+  twoPane: Boolean = false,
+  onOpenLab: (HomeLabPage) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val haptics = rememberFluidHaptics()
@@ -917,6 +965,10 @@ private fun HomeGrid(
         Spacer(Modifier.height(10.dp))
         WidgetTileContent(widget = widget, state = state)
       }
+    }
+
+    if (labModel != null) {
+      homeLabSection(pages = labPages, model = labModel, selected = selectedLab, twoPane = twoPane, onOpen = onOpenLab)
     }
   }
 }
@@ -1313,17 +1365,22 @@ private fun BarometerAlertRow(verdict: NowcastVerdict) {
 // ------------------------------------------------------------------------------ trascinamento
 
 /** Il guscio dei gesti attorno a [GridReorder]: pointer nello spazio della griglia. */
-private class GridDragController(private val gridState: LazyGridState) {
+private class GridDragController(
+  private val gridState: LazyGridState,
+  /** Ondata 2c-4a · Gli id delle tessere in griglia: le sole celle che si trascinano. */
+  private val tileKeys: () -> Set<String>,
+) {
 
   var draggingKey by mutableStateOf<String?>(null)
     private set
   var pointer by mutableStateOf(Offset.Zero)
     private set
 
-  private fun widgetCells(): List<GridReorder.CellBounds> =
+  // Ondata 2c-4a · Solo le tessere: testata, allerte, routine e le schede del Laboratorio non si riordinano (un tocco
+  // lungo su di loro diventava un trascinamento che fermava lo scorrimento e riscriveva l'ordine salvato).
+  private fun widgetCells(): List<GridReorder.CellBounds> = GridReorder.draggableCells(
     gridState.layoutInfo.visibleItemsInfo.mapNotNull { info ->
       val key = info.key as? String ?: return@mapNotNull null
-      if (key == HEADER_KEY || key == OFFICIAL_ALERTS_KEY || key == ALERT_KEY || key == ROUTINES_KEY || key == SHARED_WITH_YOU_KEY) return@mapNotNull null
       GridReorder.CellBounds(
         key = key,
         left = info.offset.x.toFloat(),
@@ -1331,7 +1388,9 @@ private class GridDragController(private val gridState: LazyGridState) {
         width = info.size.width.toFloat(),
         height = info.size.height.toFloat(),
       )
-    }
+    },
+    tileKeys(),
+  )
 
   fun start(position: Offset) {
     val cell = widgetCells().firstOrNull { it.contains(position.x, position.y) } ?: return

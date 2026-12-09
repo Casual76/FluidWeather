@@ -1,5 +1,7 @@
 package dev.pampa.fluidweather.core.model
 
+import kotlin.math.roundToInt
+
 /*
  * Le unita' di misura (fase 17): dedotte dal locale, sovrascrivibili una per una. Il dominio
  * resta metrico (°C, km/h, hPa, mm, km): la conversione avviene solo quando un numero viene
@@ -120,6 +122,9 @@ object UnitMath {
     PrecipitationUnit.MM -> mm
     PrecipitationUnit.INCH -> mm / MM_PER_INCH
   }
+
+  /** Una frazione 0..1 come percentuale intera, arrotondata (0,29 fa 29, non 28 per la virgola mobile). */
+  fun wholePercent(fraction01: Double): Int = (fraction01 * 100.0).roundToInt()
 
   fun distance(km: Double, unit: DistanceUnit): Double = when (unit) {
     DistanceUnit.KM -> km

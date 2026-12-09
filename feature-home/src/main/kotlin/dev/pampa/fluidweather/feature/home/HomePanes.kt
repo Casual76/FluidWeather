@@ -70,6 +70,10 @@ object HomePaneLayout {
 data class HomeDetailState(
   val sheet: HomeWidget?,
   val pane: HomeWidget,
+  /** Ondata 2c-4a · Il foglio di una pagina del Laboratorio (col pannello solo); esclude [sheet]. */
+  val labSheet: HomeLabPage? = null,
+  /** Ondata 2c-4a · La pagina del Laboratorio a destra (coi due pannelli): copre [pane], che resta ricordata. */
+  val labPane: HomeLabPage? = null,
 )
 
 object HomeDetailSelection {
@@ -77,20 +81,28 @@ object HomeDetailSelection {
   /** La pagina di destra di serie: l'orario, quella che si apre di piu' e quella del «cielo nel tempo». */
   val DefaultPane: HomeWidget = HomeWidget.HOURLY
 
-  /** Un tocco su una scheda (o una richiesta da fuori): col pannello solo apre il foglio, coi due cambia la pagina. */
+  /**
+   * Un tocco su una scheda (o una richiesta da fuori): col pannello solo apre il foglio, coi due cambia la pagina. Ondata
+   * 2c-4a · Una pagina del Laboratorio aperta lascia il posto (un foglio solo alla volta, una pagina sola a destra).
+   */
   fun open(state: HomeDetailState, widget: HomeWidget, twoPane: Boolean): HomeDetailState =
-    if (twoPane) HomeDetailState(sheet = null, pane = widget) else state.copy(sheet = widget)
+    if (twoPane) HomeDetailState(sheet = null, pane = widget) else state.copy(sheet = widget, labSheet = null)
 
-  /** Il foglio si chiude; la pagina di destra resta quella scelta. */
-  fun dismiss(state: HomeDetailState): HomeDetailState = state.copy(sheet = null)
+  /** Il foglio si chiude (anche quello del Laboratorio); la pagina di destra resta quella scelta. */
+  fun dismiss(state: HomeDetailState): HomeDetailState = state.copy(sheet = null, labSheet = null)
 
   /**
    * La finestra cambia regime (rotazione, split-screen, DeX ridimensionata). Verso i due pannelli il foglio aperto
    * diventa la pagina di destra (la stessa cosa, nel posto nuovo). Verso il pannello solo nessun foglio si apre da solo:
    * la pagina scelta resta ricordata per quando i pannelli tornano.
    */
-  fun adapt(state: HomeDetailState, twoPane: Boolean): HomeDetailState =
-    if (twoPane && state.sheet != null) HomeDetailState(sheet = null, pane = state.sheet) else state
+  fun adapt(state: HomeDetailState, twoPane: Boolean): HomeDetailState = when {
+    !twoPane -> state
+    state.sheet != null -> HomeDetailState(sheet = null, pane = state.sheet)
+    // Ondata 2c-4a · Lo stesso per il foglio di una pagina del Laboratorio: diventa la pagina di destra.
+    state.labSheet != null -> state.copy(labSheet = null, labPane = state.labSheet)
+    else -> state
+  }
 
   /**
    * La pagina di destra da un id salvato (`rememberSaveable` in HomeShell, che sopravvive a rotazione, DeX e processo
@@ -103,6 +115,6 @@ object HomeDetailSelection {
 
   /** Vero se l'orario e' in vista: e' l'unica pagina che scrive l'ora del «cielo nel tempo». */
   fun hourlyVisible(state: HomeDetailState, twoPane: Boolean): Boolean =
-    (if (twoPane) state.pane else state.sheet) == HomeWidget.HOURLY
+    if (twoPane) state.labPane == null && state.pane == HomeWidget.HOURLY else state.sheet == HomeWidget.HOURLY
 
 }

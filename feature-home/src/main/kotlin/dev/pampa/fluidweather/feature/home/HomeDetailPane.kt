@@ -50,6 +50,7 @@ import dev.antigravity.fluidengine.ui.theme.AccentPreset
 import dev.antigravity.fluidengine.ui.theme.fluidColorScheme
 import dev.pampa.fluidweather.core.ui.BlackSheetColor
 import dev.pampa.fluidweather.core.ui.HomeWidget
+import dev.pampa.fluidweather.feature.home.pages.LabPageBody
 import dev.pampa.fluidweather.feature.home.pages.hourlyPage
 import dev.pampa.fluidweather.feature.home.pages.rememberHourlyModel
 import dev.pampa.fluidweather.strings.R
@@ -84,8 +85,11 @@ internal fun HomeDetailPane(
   deps: HomeDependencies,
   onSkyHour: (Long?) -> Unit,
   modifier: Modifier = Modifier,
+  /** Ondata 2c-4a · Una pagina del Laboratorio a destra: copre [page], che resta ricordata sotto. */
+  labPage: HomeLabPage? = null,
+  labModel: HomeLabModel? = null,
 ) {
-  val title = stringResource(page.titleRes)
+  val title = stringResource(labPage?.titleRes ?: page.titleRes)
   val paneLabel = stringResource(R.string.home_pane_detail_a11y, title)
   val canvas = LocalFluidCanvasBackdrop.current
   val surface = if (canvas != null) {
@@ -146,9 +150,14 @@ internal fun HomeDetailPane(
           )
           Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             // Una pagina nuova riparte dall'alto: lo stato dello scorrimento e' della pagina, non del pannello.
-            key(page) {
+            key(page, labPage) {
               val readable = Modifier.widthIn(max = FluidScreenDefaults.ContentMaxWidth).fillMaxSize().padding(horizontal = 20.dp)
-              if (page == HomeWidget.HOURLY) {
+              if (labPage != null && labModel != null) {
+                Column(readable.verticalScroll(rememberScrollState())) {
+                  LabPageBody(labPage, labModel)
+                  Spacer(Modifier.height(28.dp))
+                }
+              } else if (page == HomeWidget.HOURLY) {
                 val model = rememberHourlyModel(state)
                 LazyColumn(readable, state = rememberLazyListState()) {
                   item(key = "hourly-clock-zone") { DetailClockNote(state) }
