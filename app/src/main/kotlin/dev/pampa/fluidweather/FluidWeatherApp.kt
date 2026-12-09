@@ -104,6 +104,13 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
   override val mainActivity get() = ComponentName(this, MainActivity::class.java)
   override suspend fun ensureStorageRecovered(): Boolean = graph.recoverStorageOnStartup()
 
+  // Ondata 2c-3 · La famiglia Widget 4.0 e il riquadro «Pioggia»: il radar gia' letto (mai la rete) e il barometro di
+  // qui pulito dalla stessa pipeline della Home.
+  override suspend fun cachedRadarReading(point: dev.pampa.fluidweather.core.model.GeoPoint) =
+    (graph.weatherBriefService.cachedRadarSample(point) as? dev.pampa.fluidweather.core.weather.radar.RadarSample.Ok)?.reading
+  override val barometerAvailable: Boolean get() = graph.barometer.isAvailable
+  override suspend fun barometerCleaning(sinceMillis: Long) = graph.nowcastUseCase.clean(sinceMillis)
+
   override fun onCreate() {
     super.onCreate()
     graph = AppGraph(this)
@@ -207,6 +214,12 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
         cachedInputUpdates = graph.weatherBriefService.cachedInputUpdates,
         widgetStyles = graph.appearanceSettingsStore.settings.map { it.widgetStyle },
         weatherAccent = graph.weatherAccent,
+        // Ondata 2c-3 · L'istante dell'ultimo campione del barometro: il diradamento (un passo ogni venti minuti, solo
+        // dove il barometro vale, solo i tre widget che lo leggono) e la protezione dagli errori di Room stanno in
+        // feature-appwidget (barometerWidgetTicks, resilientWidgetTrigger).
+        barometerSamples = graph.pressureRepository.latest(1).map { samples -> samples.firstOrNull()?.timestampMillis },
+        // R2-6 · Una scrittura che lascia l'elenco uguale non ridisegna tutti i widget.
+        placeUpdates = graph.savedLocationsRepository.places.distinctUntilChanged(),
       )
       // Sincronizzazione multi-dispositivo `engine-sync` (Fase 7b): avviata solo dopo
       // `recoverOnStartup()`, con osservazione reattiva di account e store personali.

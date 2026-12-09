@@ -1,5 +1,9 @@
 package dev.pampa.fluidweather.feature.home
 
+import dev.pampa.fluidweather.core.weather.NextHoursTimeline
+import dev.pampa.fluidweather.core.weather.RainForecastKind
+import dev.pampa.fluidweather.core.weather.RainForecastPresentation
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Icon

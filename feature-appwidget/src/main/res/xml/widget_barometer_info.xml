@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Ondata 2c-3 · «Barometro». Di serie 2×2 (il quadrante con la tendenza sotto), allargabile a 4×2 (il quadrante con le
+  parole accanto). Le misure min*/minResize* valgono su API 26-30, targetCell*/maxResize* da API 31.
+-->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="110dp"
+    android:minHeight="110dp"
+    android:minResizeWidth="110dp"
+    android:minResizeHeight="110dp"
+    android:maxResizeWidth="400dp"
+    android:maxResizeHeight="260dp"
+    android:targetCellWidth="2"
+    android:targetCellHeight="2"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen"
+    android:updatePeriodMillis="1800000"
+    android:initialLayout="@layout/widget_family_initial"
+    android:previewLayout="@layout/widget_barometer_preview"
+    android:previewImage="@drawable/widget_barometer_preview_image"
+    android:description="@string/widget_baro_description" />

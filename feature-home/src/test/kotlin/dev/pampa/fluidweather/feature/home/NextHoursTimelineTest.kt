@@ -1,5 +1,10 @@
 package dev.pampa.fluidweather.feature.home
 
+import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
+import dev.pampa.fluidweather.core.weather.NextHoursState
+import dev.pampa.fluidweather.core.weather.NextHoursOutlook
+import dev.pampa.fluidweather.core.weather.NextHoursWindow
+
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables

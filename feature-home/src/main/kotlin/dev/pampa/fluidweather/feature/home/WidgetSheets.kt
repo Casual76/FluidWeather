@@ -59,25 +59,34 @@ internal fun WidgetSheetHost(
     onDetentChange = onDetentChange,
     onDismiss = onDismiss,
   ) {
-    // Ondata 2c-1 · Sole e Luna scrivono gli orari nel fuso della localita' e lo dicono da se' (celestial_zone_note):
-    // la nota sul fuso del telefono qui li contraddirebbe.
-    if (shown !in setOf(HomeWidget.PRECIPITATION, HomeWidget.NOWCAST, HomeWidget.SUN, HomeWidget.MOON)) DetailClockNote(state)
-    when (shown) {
-      HomeWidget.NOWCAST -> if (state.barometerApplies) {
-        NowcastPage(state)
-      } else {
-        BlackSheetNote(stringResource(state.providerPressureNoteRes))
-      }
-      // Gestita sopra, nel foglio pigro: qui non ci arriva mai.
-      HomeWidget.HOURLY -> Unit
-      HomeWidget.DAILY -> DailyPage(state)
-      HomeWidget.PRECIPITATION -> PrecipitationPage(state)
-      HomeWidget.PRESSURE -> PressurePage(state, deps)
-      HomeWidget.AIR_QUALITY -> AirQualityPage(state)
-      HomeWidget.SUN -> SunPage(state)
-      HomeWidget.MOON -> MoonPage(state)
-      HomeWidget.DETAILS -> DetailsPage(state)
+    WidgetPageBody(shown, state, deps)
+  }
+}
+
+/**
+ * Il corpo di una pagina di dettaglio (tutte tranne l'orario, che e' pigra): lo stesso nel foglio del telefono e nel
+ * pannello di destra del tablet (Ondata 2c-3), cosi' le due strade non possono divergere.
+ */
+@Composable
+internal fun WidgetPageBody(shown: HomeWidget, state: HomeUiState, deps: HomeDependencies) {
+  // Ondata 2c-1 · Sole e Luna scrivono gli orari nel fuso della localita' e lo dicono da se' (celestial_zone_note):
+  // la nota sul fuso del telefono qui li contraddirebbe.
+  if (shown !in setOf(HomeWidget.PRECIPITATION, HomeWidget.NOWCAST, HomeWidget.SUN, HomeWidget.MOON)) DetailClockNote(state)
+  when (shown) {
+    HomeWidget.NOWCAST -> if (state.barometerApplies) {
+      NowcastPage(state)
+    } else {
+      BlackSheetNote(stringResource(state.providerPressureNoteRes))
     }
+    // Gestita a parte, nel foglio (o nella lista) pigra: qui non ci arriva mai.
+    HomeWidget.HOURLY -> Unit
+    HomeWidget.DAILY -> DailyPage(state)
+    HomeWidget.PRECIPITATION -> PrecipitationPage(state)
+    HomeWidget.PRESSURE -> PressurePage(state, deps)
+    HomeWidget.AIR_QUALITY -> AirQualityPage(state)
+    HomeWidget.SUN -> SunPage(state)
+    HomeWidget.MOON -> MoonPage(state)
+    HomeWidget.DETAILS -> DetailsPage(state)
   }
 }
 

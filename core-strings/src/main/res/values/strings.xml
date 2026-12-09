@@ -1441,4 +1441,58 @@
   <string name="celestial_part_now_above">now %1$s degrees above the horizon</string>
   <string name="celestial_part_now_below">now %1$s degrees below the horizon</string>
   <string name="celestial_zone_note">Times in the time zone of the place (%1$s).</string>
+  <!-- Ondata 2c-3 · Famiglia Widget 4.0: «Pioggia prossima ora», «Barometro», «Adesso», «Pioggia sì/no». -->
+  <string name="widget_rain_label">Rain next hour</string>
+  <string name="widget_rain_description">Rain bars every 5 or 10 minutes for the next hour or two, with the dry window. From the app\'s cache only.</string>
+  <string name="widget_rain_no_data">No recent rain data</string>
+  <string name="widget_rain_brief_only">5-minute detail not available right now</string>
+  <string name="widget_rain_bars_a11y">Bars every %1$d minutes from %2$s to %3$s</string>
+  <string name="widget_rain_preview_summary">Rain likely from 14:35</string>
+  <string name="widget_rain_preview_age">5 min ago</string>
+  <string name="widget_rain_preview_start">14:05</string>
+  <string name="widget_rain_preview_end">16:05</string>
+  <string name="widget_rain_answer_label">Rain yes/no</string>
+  <string name="widget_rain_answer_description">Will it rain in the next two hours? Yes or no, with the time.</string>
+  <string name="widget_rain_answer_preview">Rain from 14:35</string>
+  <string name="widget_rain_yes_at">Rain from %1$s</string>
+  <string name="widget_rain_no_until">No rain until %1$s</string>
+  <string name="widget_rain_not_now">It isn\'t raining now</string>
+  <string name="widget_rain_maybe">Rain: maybe</string>
+  <string name="widget_rain_unknown">Rain: no recent data</string>
+  <!-- Ondata 2c-3 · R2 · Le etichette corte delle frasi con orario: l'orario si scrive a parte, e non finisce mai nei puntini. -->
+  <string name="widget_short_rain_from">Rain from</string>
+  <string name="widget_short_rain_until">Rain until</string>
+  <string name="widget_short_dry_until">Dry until</string>
+  <string name="widget_short_dry_window">Dry</string>
+  <string name="widget_rain_short_yes">Yes</string>
+  <string name="widget_rain_short_no">No</string>
+  <string name="widget_rain_short_maybe">Maybe</string>
+  <string name="widget_baro_label">Barometer</string>
+  <string name="widget_baro_description">Sea-level pressure and its 3-hour trend, from this phone\'s barometer or from the providers.</string>
+  <string name="widget_baro_delta_3h">%1$s in 3 h</string>
+  <string name="widget_baro_no_trend">3-hour trend not available yet</string>
+  <string name="widget_baro_falling">Falling</string>
+  <string name="widget_baro_rising">Rising</string>
+  <string name="widget_baro_steady">Steady</string>
+  <string name="widget_baro_change">Weather change ahead</string>
+  <string name="widget_baro_storm">Stormy air</string>
+  <string name="widget_baro_source_sensor">This phone\'s barometer</string>
+  <string name="widget_baro_source_providers">From the providers</string>
+  <string name="widget_baro_empty">No pressure data</string>
+  <string name="widget_baro_preview_value">1016</string>
+  <string name="widget_baro_preview_trend">Falling · −1.8 hPa in 3 h</string>
+  <string name="widget_now_label">Now</string>
+  <string name="widget_now_description">Temperature and sky in a single cell.</string>
+  <string name="widget_now_forecast_a11y">Forecast for %1$s</string>
+  <string name="widget_age_a11y">Updated %1$s</string>
+  <string name="widget_size_mini">Mini</string>
+  <string name="widget_size_strip">Strip</string>
+  <!-- Ondata 2c-3 · Il riquadro «Pioggia» delle Impostazioni rapide. -->
+  <string name="rain_tile_label">Rain</string>
+  <string name="rain_tile_description">Whether it will rain in the next two hours, one swipe away. From the app\'s cache only.</string>
+  <string name="rain_tile_open_app">Open the app</string>
+  <string name="settings_quick_settings_header">Quick Settings</string>
+  <!-- Ondata 2c-3 · Tablet: i due pannelli della Home. -->
+  <string name="home_pane_today_a11y">Today</string>
+  <string name="home_pane_detail_a11y">Details: %1$s</string>
 </resources>

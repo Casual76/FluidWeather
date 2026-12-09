@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Ondata 2c-3 · «Pioggia prossima ora». Di serie 4×2 (le due ore a passi di 10 minuti), stringibile a 2×2 (l'ora a passi
+  di 5) e allargabile fino al tablet. Le misure min*/minResize* valgono su API 26-30, targetCell*/maxResize* da API 31.
+  Niente android:configure: la localita' e' quella del widget di oggi. updatePeriodMillis come il widget di oggi: i
+  dati li spinge l'app, i 30 minuti servono solo a far invecchiare onestamente l'eta' se il processo e' morto.
+-->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="250dp"
+    android:minHeight="110dp"
+    android:minResizeWidth="110dp"
+    android:minResizeHeight="110dp"
+    android:maxResizeWidth="560dp"
+    android:maxResizeHeight="400dp"
+    android:targetCellWidth="4"
+    android:targetCellHeight="2"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen"
+    android:updatePeriodMillis="1800000"
+    android:initialLayout="@layout/widget_family_initial"
+    android:previewLayout="@layout/widget_rain_preview"
+    android:previewImage="@drawable/widget_rain_preview_image"
+    android:description="@string/widget_rain_description" />

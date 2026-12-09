@@ -1,5 +1,10 @@
 package dev.pampa.fluidweather.feature.home
 
+import dev.pampa.fluidweather.core.weather.NextHoursTimeline
+import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
+import dev.pampa.fluidweather.core.weather.RainForecastKind
+import dev.pampa.fluidweather.core.weather.RainForecastPresentation
+
 import dev.pampa.fluidweather.core.weather.ShortRangeRainStep
 import dev.pampa.fluidweather.core.weather.ShortRangeSourceWeights
 import dev.pampa.fluidweather.core.model.WeatherEvidenceType

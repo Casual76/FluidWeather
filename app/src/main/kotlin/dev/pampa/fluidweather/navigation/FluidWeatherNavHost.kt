@@ -68,6 +68,8 @@ import kotlinx.coroutines.withContext
 import dev.pampa.fluidweather.core.ai.AriaPageBuilder
 import dev.pampa.fluidweather.core.ai.AriaPageSnapshot
 import dev.pampa.fluidweather.core.cycle.CycleTrigger
+import dev.pampa.fluidweather.feature.appwidget.AppWidgetRuntime
+import dev.pampa.fluidweather.feature.appwidget.RainQuickTileCard
 import dev.pampa.fluidweather.feature.appwidget.WidgetShowcaseDependencies
 import dev.pampa.fluidweather.feature.appwidget.WidgetShowcaseScreen
 import dev.pampa.fluidweather.feature.benchmark.BenchmarkDependencies
@@ -608,6 +610,8 @@ private fun FluidWeatherRoutes(
         sync = graph.syncService,
         lab = graph.lab,
         onOpenLab = { navController.navigate(Routes.Lab) },
+        // Ondata 2c-3 · Il riquadro «Pioggia» delle Impostazioni rapide (FluidQuickTileCard dell'engine).
+        quickSettings = { RainQuickTileCard() },
       )
     }
     composable(Routes.Routines) {
@@ -690,6 +694,8 @@ private fun FluidWeatherRoutes(
           nowcastHistory = graph.nowcastHistoryStore,
           cachedWeatherBriefs = graph.weatherBriefService,
           mainActivity = ComponentName(context, MainActivity::class.java),
+          // Ondata 2c-3 · La famiglia Widget 4.0 legge radar e barometro in cache dallo stesso runtime del widget.
+          familyRuntime = context.applicationContext as? AppWidgetRuntime,
         )
       }
       WidgetShowcaseScreen(deps = deps, onBack = { navController.popBackStack() })

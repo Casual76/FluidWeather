@@ -1441,4 +1441,58 @@
   <string name="celestial_part_now_above">adesso a %1$s gradi sopra l\'orizzonte</string>
   <string name="celestial_part_now_below">adesso a %1$s gradi sotto l\'orizzonte</string>
   <string name="celestial_zone_note">Orari nel fuso orario della località (%1$s).</string>
+  <!-- Ondata 2c-3 · Famiglia Widget 4.0: «Pioggia prossima ora», «Barometro», «Adesso», «Pioggia sì/no». -->
+  <string name="widget_rain_label">Pioggia prossima ora</string>
+  <string name="widget_rain_description">Barre della pioggia ogni 5 o 10 minuti per la prossima ora o le prossime due, con la finestra asciutta. Solo dalla cache dell\'app.</string>
+  <string name="widget_rain_no_data">Nessun dato recente sulla pioggia</string>
+  <string name="widget_rain_brief_only">Dettaglio a 5 minuti non disponibile adesso</string>
+  <string name="widget_rain_bars_a11y">Barre ogni %1$d minuti dalle %2$s alle %3$s</string>
+  <string name="widget_rain_preview_summary">Pioggia probabile dalle 14:35</string>
+  <string name="widget_rain_preview_age">5 min fa</string>
+  <string name="widget_rain_preview_start">14:05</string>
+  <string name="widget_rain_preview_end">16:05</string>
+  <string name="widget_rain_answer_label">Pioggia sì/no</string>
+  <string name="widget_rain_answer_description">Piove nelle prossime due ore? Sì o no, con l\'orario.</string>
+  <string name="widget_rain_answer_preview">Pioggia dalle 14:35</string>
+  <string name="widget_rain_yes_at">Pioggia dalle %1$s</string>
+  <string name="widget_rain_no_until">Niente pioggia fino alle %1$s</string>
+  <string name="widget_rain_not_now">Non piove adesso</string>
+  <string name="widget_rain_maybe">Pioggia: forse</string>
+  <string name="widget_rain_unknown">Pioggia: nessun dato recente</string>
+  <!-- Ondata 2c-3 · R2 · Le etichette corte delle frasi con orario: l'orario si scrive a parte, e non finisce mai nei puntini. -->
+  <string name="widget_short_rain_from">Pioggia dalle</string>
+  <string name="widget_short_rain_until">Pioggia fino alle</string>
+  <string name="widget_short_dry_until">Asciutto fino alle</string>
+  <string name="widget_short_dry_window">Asciutto</string>
+  <string name="widget_rain_short_yes">Sì</string>
+  <string name="widget_rain_short_no">No</string>
+  <string name="widget_rain_short_maybe">Forse</string>
+  <string name="widget_baro_label">Barometro</string>
+  <string name="widget_baro_description">Pressione al livello del mare e tendenza a 3 ore, dal barometro del telefono o dai provider.</string>
+  <string name="widget_baro_delta_3h">%1$s in 3 h</string>
+  <string name="widget_baro_no_trend">Tendenza a 3 ore non ancora disponibile</string>
+  <string name="widget_baro_falling">In calo</string>
+  <string name="widget_baro_rising">In salita</string>
+  <string name="widget_baro_steady">Stabile</string>
+  <string name="widget_baro_change">Cambio di tempo in vista</string>
+  <string name="widget_baro_storm">Aria di tempesta</string>
+  <string name="widget_baro_source_sensor">Barometro del telefono</string>
+  <string name="widget_baro_source_providers">Dai provider</string>
+  <string name="widget_baro_empty">Nessun dato di pressione</string>
+  <string name="widget_baro_preview_value">1016</string>
+  <string name="widget_baro_preview_trend">In calo · −1,8 hPa in 3 h</string>
+  <string name="widget_now_label">Adesso</string>
+  <string name="widget_now_description">Temperatura e cielo in una cella sola.</string>
+  <string name="widget_now_forecast_a11y">Previsione delle %1$s</string>
+  <string name="widget_age_a11y">Aggiornato %1$s</string>
+  <string name="widget_size_mini">Mini</string>
+  <string name="widget_size_strip">Striscia</string>
+  <!-- Ondata 2c-3 · Il riquadro «Pioggia» delle Impostazioni rapide. -->
+  <string name="rain_tile_label">Pioggia</string>
+  <string name="rain_tile_description">Se pioverà nelle prossime due ore, a uno scorrimento di distanza. Solo dalla cache dell\'app.</string>
+  <string name="rain_tile_open_app">Apri l\'app</string>
+  <string name="settings_quick_settings_header">Impostazioni rapide</string>
+  <!-- Ondata 2c-3 · Tablet: i due pannelli della Home. -->
+  <string name="home_pane_today_a11y">Oggi</string>
+  <string name="home_pane_detail_a11y">Dettagli: %1$s</string>
 </resources>

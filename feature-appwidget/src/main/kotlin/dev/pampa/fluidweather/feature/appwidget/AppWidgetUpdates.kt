@@ -1,6 +1,8 @@
 package dev.pampa.fluidweather.feature.appwidget
 
 import android.content.Context
+import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.updateAll
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.theme.AccentPreset
@@ -8,6 +10,7 @@ import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WidgetStyle
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -17,10 +20,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 
 /**
@@ -76,12 +77,26 @@ object AppWidgetRefreshBus {
   private val _revision = MutableStateFlow(0L)
   val revision: StateFlow<Long> = _revision.asStateFlow()
 
+  /**
+   * Ondata 2c-3 · R1 · La revisione del barometro di qui: la osservano solo i widget che lo leggono
+   * ([WidgetFamilyAppWidget.followsBarometer]). Stesso contatore di [revision], cosi' il massimo delle due cresce sempre.
+   */
+  private val _barometerRevision = MutableStateFlow(0L)
+  val barometerRevision: StateFlow<Long> = _barometerRevision.asStateFlow()
+
   private var lastObservedKey: AppWidgetRenderKey? = null
   private val lastMismatchRetryByWidget = HashMap<String, Pair<AppWidgetRenderKey, AppWidgetRenderKey>>()
 
   fun invalidate(): Long {
     val next = counter.incrementAndGet()
     _revision.value = next
+    return next
+  }
+
+  /** Il barometro di qui ha un passo nuovo: si ridisegnano solo i widget che lo leggono. */
+  fun invalidateBarometer(): Long {
+    val next = counter.incrementAndGet()
+    _barometerRevision.value = next
     return next
   }
 
@@ -135,18 +150,35 @@ object AppWidgetRefreshBus {
  */
 fun notifyAppWidgetConfigurationChanged(context: Context, scope: CoroutineScope) {
   AppWidgetRefreshBus.invalidate()
-  scope.launch {
-    safeUpdateAllWidgets(context)
+  scope.launch(WidgetUpdateErrors) {
+    safeUpdateWidgets(context, allAppWidgets())
   }
 }
 
-private suspend fun safeUpdateAllWidgets(context: Context) {
-  try {
-    FluidWeatherAppWidget().updateAll(context)
-  } catch (cancelled: CancellationException) {
-    // Una cancellazione interna di wipe durante updateAll non deve uccidere l'osservatore globale.
-    currentCoroutineContext().ensureActive()
-  } catch (_: Exception) {
+/**
+ * Ondata 2c-3 · R1 · L'ultima rete: un errore che sfugge a tutto il resto non arriva al processo (l'`applicationScope` non
+ * ha un gestore suo, e un'eccezione non gestita lo farebbe cadere). Le sorgenti si riagganciano da sole
+ * ([resilientWidgetTrigger]); qui si lascia solo una traccia.
+ */
+private val WidgetUpdateErrors = CoroutineExceptionHandler { _, error ->
+  runCatching { android.util.Log.w("FluidWeatherWidgets", "aggiornamento dei widget fermato", error) }
+}
+
+/**
+ * I [widgets] che hanno istanze sulla Home, ognuno per conto suo: uno che fallisce non ferma gli altri, e un widget che
+ * nessuno ha messo non costa niente.
+ */
+private suspend fun safeUpdateWidgets(context: Context, widgets: List<GlanceAppWidget>) {
+  val manager = GlanceAppWidgetManager(context)
+  for (widget in widgets) {
+    try {
+      if (manager.getGlanceIds(widget.javaClass).isEmpty()) continue
+      widget.updateAll(context)
+    } catch (cancelled: CancellationException) {
+      // Una cancellazione interna di wipe durante updateAll non deve uccidere l'osservatore globale.
+      currentCoroutineContext().ensureActive()
+    } catch (_: Exception) {
+    }
   }
 }
 
@@ -166,6 +198,19 @@ fun installAppWidgetUpdates(
   cachedInputUpdates: Flow<*>? = null,
   widgetStyles: Flow<WidgetStyle> = flow { emit(WidgetStyle.SKY) },
   weatherAccent: Flow<AccentPreset?> = flow { emit(null) },
+  /**
+   * Ondata 2c-3 · L'istante dell'ultimo campione del barometro di qui. Ridisegna solo i widget che lo leggono
+   * ([barometerAppWidgets]), al piu' una volta ogni [BAROMETER_TICK_MILLIS] e solo quando il posto dei widget e' la
+   * posizione del telefono col barometro ([barometerWidgetTicks]).
+   */
+  barometerSamples: Flow<Long?>? = null,
+  /** Ondata 2c-3 · Le localita' salvate: toglierne una o cambiarne l'ordine cambia il posto dei widget fuori casa. */
+  placeUpdates: Flow<*>? = null,
+  /**
+   * Il barometro di qui vale per il posto dei widget (la posizione del telefono, e il telefono ha un barometro). Di serie
+   * lo chiede al runtime dei widget; le prove ne passano uno loro.
+   */
+  barometerApplies: (suspend () -> Boolean)? = null,
 ) {
   val renderKeyChanges: Flow<Unit> = flow {
     var lastObserved: AppWidgetRenderKey? = null
@@ -178,11 +223,14 @@ fun installAppWidgetUpdates(
     }
   }
 
-  scope.launch {
-    merge(
+  scope.launch(WidgetUpdateErrors) {
+    // Ondata 2c-3 · R1 · Ogni sorgente e' protetta per conto suo: Room col disco pieno o un DataStore illeggibile non
+    // chiudono il bus, e gli altri trigger continuano.
+    widgetRefreshTriggers(
       // I dati: il ciclo ha appena scritto un'istantanea nuova.
-      snapshotUpdates.map { },
-      (cachedInputUpdates ?: emptyFlow<Any>()).map { },
+      snapshotUpdates,
+      cachedInputUpdates,
+      placeUpdates,
       // Stile, tema/accento (filtrati in SKY) e unita' senza perdita della prima variazione.
       renderKeyChanges,
     )
@@ -190,7 +238,25 @@ fun installAppWidgetUpdates(
       .conflate()
       .collect {
         AppWidgetRefreshBus.invalidate()
-        safeUpdateAllWidgets(context)
+        safeUpdateWidgets(context, allAppWidgets())
       }
+  }
+  if (barometerSamples != null) {
+    val runtime = context.applicationContext as? AppWidgetRuntime
+    val applies: suspend () -> Boolean = barometerApplies ?: {
+      runtime != null && runtime.barometerAvailable &&
+        widgetLocalRead { resolveWidgetPlace(runtime.snapshotStore, runtime.savedLocations) }?.place?.isGps == true
+    }
+    scope.launch(WidgetUpdateErrors) {
+      barometerWidgetTicks(
+        samples = barometerSamples.resilientWidgetTrigger(),
+        applies = applies,
+      )
+        .conflate()
+        .collect {
+          AppWidgetRefreshBus.invalidateBarometer()
+          safeUpdateWidgets(context, barometerAppWidgets())
+        }
+    }
   }
 }

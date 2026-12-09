@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Ondata 2c-3 · Anteprima del «Barometro» nel selettore del launcher, alla taglia di serie 2×2 (110×110 dp): l'arco
+  fermo col numero dentro e la tendenza a 3 ore sotto. Solo viste ammesse in RemoteViews (`FrameLayout`,
+  `LinearLayout`, `ImageView`, `TextView`), ogni testo su una riga coi puntini.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/appwidget_preview_bg"
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:padding="8dp">
+
+  <FrameLayout
+      android:layout_width="64dp"
+      android:layout_height="64dp">
+
+    <ImageView
+        android:id="@+id/baro_preview_arc"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:src="@drawable/widget_gauge_preview" />
+
+    <TextView
+        android:id="@+id/baro_preview_value"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:ellipsize="end"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:text="@string/widget_baro_preview_value"
+        android:textColor="@color/appwidget_preview_ink"
+        android:textSize="15sp"
+        android:textStyle="bold" />
+  </FrameLayout>
+
+  <TextView
+      android:id="@+id/baro_preview_trend"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="2dp"
+      android:ellipsize="end"
+      android:gravity="center_horizontal"
+      android:includeFontPadding="false"
+      android:maxLines="1"
+      android:text="@string/widget_baro_preview_trend"
+      android:textColor="@color/appwidget_preview_ink"
+      android:textSize="11sp" />
+</LinearLayout>

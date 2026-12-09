@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Ondata 2c-3 · L'arco fermo dell'anteprima del «Barometro»: la pista aperta in basso e il valore fino a meta' circa,
+  come `EngineWidgetGauge` in stile arco. Bianco: sta sul cielo dell'anteprima.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+  <path
+      android:strokeColor="#47FFFFFF"
+      android:strokeWidth="6"
+      android:strokeLineCap="round"
+      android:fillColor="@android:color/transparent"
+      android:pathData="M14.4,51.6 A24,24 0 1,1 49.6,51.6" />
+  <path
+      android:strokeColor="#FFFFFFFF"
+      android:strokeWidth="6"
+      android:strokeLineCap="round"
+      android:fillColor="@android:color/transparent"
+      android:pathData="M14.4,51.6 A24,24 0 0,1 36.2,8.4" />
+</vector>

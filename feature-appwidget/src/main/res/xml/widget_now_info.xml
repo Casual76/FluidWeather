@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Ondata 2c-3 · «Adesso», la variante compatta 1×1: temperatura e icona. Allargabile a 2×1 (col cielo a parole). Le
+  misure min*/minResize* valgono su API 26-30, targetCell*/maxResize* da API 31.
+-->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="40dp"
+    android:minHeight="40dp"
+    android:minResizeWidth="40dp"
+    android:minResizeHeight="40dp"
+    android:maxResizeWidth="250dp"
+    android:maxResizeHeight="110dp"
+    android:targetCellWidth="1"
+    android:targetCellHeight="1"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen"
+    android:updatePeriodMillis="1800000"
+    android:initialLayout="@layout/widget_family_initial"
+    android:previewLayout="@layout/widget_now_preview"
+    android:previewImage="@drawable/widget_now_preview_image"
+    android:description="@string/widget_now_description" />

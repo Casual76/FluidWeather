@@ -1,11 +1,20 @@
-package dev.pampa.fluidweather.feature.home
+package dev.pampa.fluidweather.core.weather
 
+import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.FusedHour
+import dev.pampa.fluidweather.core.model.PrecipitationPeriod
+import dev.pampa.fluidweather.core.model.PrecipitationPeriodRole
+import dev.pampa.fluidweather.core.model.PrecipitationState
+import dev.pampa.fluidweather.core.model.WeatherBrief
+import dev.pampa.fluidweather.core.model.WeatherEvidenceLimit
 import dev.pampa.fluidweather.core.model.WeatherEvidenceType
-import dev.pampa.fluidweather.core.weather.ShortRangeRainFusion
-import dev.pampa.fluidweather.core.weather.ShortRangeRainStep
+import dev.pampa.fluidweather.core.model.WeatherInterval
 import dev.pampa.fluidweather.core.weather.radar.RadarReading
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
+
+// Ondata 2c-3 · Il modello della timeline «prossime 2 ore» vive qui, accanto a ShortRangeRainFusion, e non piu' in
+// feature-home: la Home, il widget «Pioggia prossima ora», il widget «Pioggia sì/no» e il riquadro delle Impostazioni
+// rapide lo leggono dalla stessa funzione ([NextHoursTimelineModel.build]), cosi' non possono dire due cose diverse.
 
 /** Ondata 2c-1 · Com'e' un passo da 5 minuti della timeline «prossime 2 ore». */
 enum class NextHoursState { DRY, UNCERTAIN, WET }
@@ -55,7 +64,7 @@ data class NextHoursTimeline(
  * Ondata 2c-1 · La timeline 2.0 della «prossima ora»: i passi da 5 minuti di [ShortRangeRainFusion] (radar, barometro e
  * modelli) sulle prossime due ore, con la finestra asciutta e il riassunto. Pura: niente orologio globale, niente rete.
  */
-internal object NextHoursTimelineModel {
+object NextHoursTimelineModel {
 
   const val STEP_MINUTES: Int = 5
   const val HORIZON_MINUTES: Int = 120
@@ -74,6 +83,29 @@ internal object NextHoursTimelineModel {
     probabilityPercent < DRY_PERCENT -> NextHoursState.DRY
     else -> NextHoursState.UNCERTAIN
   }
+
+  /**
+   * Ondata 2c-3 · Tutta la strada, dalle ore in cache alla timeline, in un posto solo. Le ore dei modelli passano dalla
+   * stessa soglia di freschezza delle notifiche ([DataAge.hoursForDecisions]): un giro troppo vecchio non decide la
+   * pioggia dei prossimi minuti. [verdict] e [barometerHistoryHours] valgono solo dove e' il telefono (chi chiama lo sa).
+   * Null se non c'e' niente su cui decidere.
+   */
+  fun build(
+    nowMillis: Long,
+    fusedHours: List<FusedHour>,
+    dataAtMillis: Long?,
+    radar: RadarReading?,
+    verdict: NowcastVerdict?,
+    barometerHistoryHours: Double,
+  ): NextHoursTimeline? = of(
+    fuse(
+      nowMillis = nowMillis,
+      fusedHours = DataAge.hoursForDecisions(fusedHours, dataAtMillis, nowMillis),
+      radar = radar,
+      verdict = verdict,
+      barometerHistoryHours = barometerHistoryHours,
+    ),
+  )
 
   /**
    * I passi a breve scadenza per la home: 5 minuti, 2 ore. [fusedHours] sono gia' le ore buone per decidere (le ore di un
@@ -154,4 +186,77 @@ internal object NextHoursTimelineModel {
   /** Vero se passando da [from] a [to] il dito entra o esce dalla finestra asciutta: li' l'aptica segna la soglia. */
   fun crossesWindowEdge(from: Int, to: Int, window: NextHoursWindow?): Boolean =
     window != null && (from in window) != (to in window)
+}
+
+/** Ondata 2c-1 · Un tratto della prossima ora del brief: un intervallo e il periodo che lo copre, se ce n'e' uno solo. */
+data class RainTimelinePart(val interval: WeatherInterval, val period: PrecipitationPeriod?)
+
+/** Ondata 2c-1 · Cosa dice il brief della prossima ora, indipendentemente dalla pioggia di adesso. */
+enum class RainForecastKind { NONE, DRY, WET, UNCERTAIN }
+
+/** Future context is independent from the answer about rain now. Null totals mean incomplete coverage. */
+data class RainForecastPresentation(
+  val kind: RainForecastKind,
+  val knownDurationMillis: Long,
+  val hasGaps: Boolean,
+  val totalAmountMm: Double?,
+  val maximumProbabilityPercent: Double?,
+  val resolutionMillis: Long?,
+)
+
+/**
+ * Ondata 2c-3 · La politica della prossima ora, condivisa: la Home ([forecast], [timeline]) e i widget ([shown]) la
+ * applicano allo stesso modo. Spostata da `HomeRainPresentation` senza cambiare una riga di comportamento.
+ */
+object NextHoursRainPolicy {
+
+  fun forecast(brief: WeatherBrief?, now: Long): RainForecastPresentation {
+    val parts = timeline(brief, now)
+    val known = parts.filter { it.period != null }
+    val gaps = known.size != parts.size
+    val kind = when {
+      known.isEmpty() -> RainForecastKind.NONE
+      known.any { it.period?.state == PrecipitationState.WET } -> RainForecastKind.WET
+      known.any { it.period?.state == PrecipitationState.UNCERTAIN } -> RainForecastKind.UNCERTAIN
+      else -> RainForecastKind.DRY
+    }
+    return RainForecastPresentation(kind,
+      known.sumOf { it.interval.endMillis - it.interval.startMillis }, gaps,
+      known.takeIf { it.isNotEmpty() && !gaps && it.all { p -> p.period?.amountMm != null } }
+        ?.sumOf { it.period!!.amountMm!! },
+      known.mapNotNull { it.period?.probabilityPercent }.maxOrNull(),
+      known.flatMap { it.period!!.evidence }.mapNotNull { it.temporalResolutionMillis }.maxOrNull())
+  }
+
+  /**
+   * Ondata 2c-1 · Una verita' sola nel riquadro: la timeline «prossime 2 ore» ([NextHoursTimeline], ore fuse piu' radar
+   * in cache) si mostra solo se il brief ha una previsione e se, nella sua prima ora, non lo contraddice. Altrimenti
+   * resta la barra del brief (nella Home) o la frase «nessun dato» (nei widget).
+   */
+  fun shown(forecast: RainForecastPresentation, timeline: NextHoursTimeline?): NextHoursTimeline? {
+    if (timeline == null || forecast.kind == RainForecastKind.NONE) return null
+    // La prima ora e' quella che il brief giudica: li' le due letture devono dire la stessa cosa.
+    val firstHour = timeline.steps.filter { it.leadMinutes < 60 }.map { it.state }
+    if (firstHour.isEmpty()) return null
+    val agrees = when (forecast.kind) {
+      RainForecastKind.DRY -> NextHoursState.WET !in firstHour
+      RainForecastKind.WET -> NextHoursState.WET in firstHour
+      RainForecastKind.UNCERTAIN -> firstHour.any { it != NextHoursState.DRY }
+      RainForecastKind.NONE -> false
+    }
+    return timeline.takeIf { agrees }
+  }
+
+  /** Fill holes explicitly; clipped amounts are omitted rather than prorated. */
+  fun timeline(brief: WeatherBrief?, now: Long): List<RainTimelinePart> {
+    val end = now + 3_600_000L
+    val periods = brief?.timeline.orEmpty().filter { it.role == PrecipitationPeriodRole.FORECAST }
+    val boundaries = (listOf(now, end) + periods.flatMap { listOf(it.interval.startMillis, it.interval.endMillis) }.filter { it > now && it < end }).distinct().sorted()
+    return boundaries.zipWithNext { a, b ->
+      val candidates = periods.filter { it.interval.startMillis <= a && it.interval.endMillis >= b }
+      val p = candidates.singleOrNull()?.takeIf { it.state != PrecipitationState.UNAVAILABLE &&
+        it.evidence.none { e -> e.limits.any { limit -> limit == WeatherEvidenceLimit.STALE || limit == WeatherEvidenceLimit.LOCATION_MISMATCH } } }
+      RainTimelinePart(WeatherInterval(a, b), p?.copy(amountMm = p.amountMm.takeIf { p.interval.startMillis == a && p.interval.endMillis == b }))
+    }
+  }
 }

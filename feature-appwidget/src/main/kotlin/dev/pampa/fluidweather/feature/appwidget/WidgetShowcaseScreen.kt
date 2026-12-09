@@ -86,6 +86,11 @@ class WidgetShowcaseDependencies(
   val nowcastHistory: NowcastHistoryStore,
   val cachedWeatherBriefs: CachedWeatherBriefSource,
   val mainActivity: ComponentName,
+  /**
+   * Ondata 2c-3 · Il runtime dei widget (radar e barometro in cache) per le anteprime della famiglia Widget 4.0; null =
+   * le anteprime nuove usano i dati di esempio.
+   */
+  val familyRuntime: AppWidgetRuntime? = null,
 )
 
 /** Modelli dimostrativi coerenti quando l'app non ha ancora un'istantanea meteo in cache. */
@@ -272,6 +277,24 @@ fun WidgetShowcaseScreen(
     }
   }
 
+  // Ondata 2c-3 · I modelli della famiglia, letti dalla stessa cache dei widget veri (mai la rete), o d'esempio.
+  val familyRead by produceState<Pair<WidgetFamilyModels, Boolean>?>(
+    initialValue = null,
+    deps,
+    fallbackCity,
+    snapshotChanges,
+    briefToken,
+    savedPlaces,
+  ) {
+    value = withContext(Dispatchers.IO) {
+      val now = System.currentTimeMillis()
+      val runtime = deps.familyRuntime
+      val inputs = runtime?.let { widgetLocalRead { readWidgetFamilyInputs(it, now) } }
+      if (inputs?.snapshot != null) WidgetFamily.models(inputs).first to inputs.zoneFallback
+      else WidgetFamilyShowcaseSample.models(fallbackCity, now) to false
+    }
+  }
+
   val resolvedData = remember(showcaseData, fallbackCity) {
     showcaseData ?: ShowcaseSnapshotData(
       models = WidgetShowcaseSample.models(fallbackCity, System.currentTimeMillis()),
@@ -381,6 +404,52 @@ fun WidgetShowcaseScreen(
     )
   }
 
+  // Ondata 2c-3 · La famiglia Widget 4.0 nella vetrina: lo stesso contenuto Glance dei widget veri, sulle stesse
+  // superfici (lo stile scelto sopra vale per tutti), alla taglia che il launcher sceglierebbe.
+  val familyTitles = WidgetFamilyTitles(
+    rain = stringResource(R.string.widget_rain_label),
+    rainDescription = stringResource(R.string.widget_rain_description),
+    barometer = stringResource(R.string.widget_baro_label),
+    barometerDescription = stringResource(R.string.widget_baro_description),
+    now = stringResource(R.string.widget_now_label),
+    nowDescription = stringResource(R.string.widget_now_description),
+    rainAnswer = stringResource(R.string.widget_rain_answer_label),
+    rainAnswerDescription = stringResource(R.string.widget_rain_answer_description),
+    mini = stringResource(R.string.widget_size_mini),
+    strip = stringResource(R.string.widget_size_strip),
+  )
+  // Il cielo dipinto della famiglia ha il suo velo in piu' (deepenFamilySky): bitmap sue, in sottofondo.
+  val familySkySurfaces by produceState<Map<AppWidgetTier, WeatherWidgetSurface>?>(initialValue = null, resolvedData) {
+    value = withContext(Dispatchers.Default) {
+      widgetFamilySurfaces(
+        context = context,
+        style = WidgetStyle.SKY,
+        engineSettings = EngineSettings(),
+        accent = null,
+        sky = resolvedData.models.getValue(AppWidgetTier.LARGE),
+        tiers = AppWidgetTier.entries.toSet(),
+        nowMillis = resolvedData.nowMillis,
+        zone = resolvedData.zone,
+      )
+    }
+  }
+  val familySurfaces = if (activeStyle == WidgetStyle.APP_THEME) themedSurfaces else familySkySurfaces
+  val familyEntries = remember(familyRead, familySurfaces, units, previewTarget, familyTitles, language, resolvedData.zone) {
+    val (models, zoneFallback) = familyRead ?: return@remember emptyList()
+    val surfaces = familySurfaces ?: return@remember emptyList()
+    val bundle = WidgetFamilyBundle(
+      models = models,
+      surfaces = surfaces,
+      units = units,
+      nowMillis = System.currentTimeMillis(),
+      zone = resolvedData.zone,
+      placeId = null,
+      home = previewTarget,
+      zoneFallback = zoneFallback,
+    )
+    widgetFamilyEntries(context, bundle, familyTitles, FluidWidgetSize.all(language))
+  }
+
   FluidScreen(
     title = stringResource(R.string.settings_widget_title),
     onBack = onBack,
@@ -422,7 +491,7 @@ fun WidgetShowcaseScreen(
     }
     item(key = "showcase") {
       FluidWidgetShowcase(
-        entries = listOf(entry),
+        entries = listOf(entry) + familyEntries,
         appName = appName,
         home = {
           WeatherScene(

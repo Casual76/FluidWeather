@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-  <application>
+  <!--
+    supportsRtl: i widget e la vetrina si specchiano nelle lingue da destra a sinistra (lo stesso valore di :app, nessun
+    conflitto nella fusione); serve anche alle prove Robolectric del modulo, che girano col manifest della libreria.
+  -->
+  <application android:supportsRtl="true">
     <!--
       exported="true" e' obbligatorio: il broadcast di aggiornamento arriva dal launcher, che e'
       un'altra app. Il ricevitore si fonde in :app come gia' fanno quelli di core-cycle.
@@ -17,5 +21,72 @@
           android:name="android.appwidget.provider"
           android:resource="@xml/fluid_weather_appwidget_info" />
     </receiver>
+
+    <!-- Ondata 2c-3 · La famiglia Widget 4.0: un ricevitore per widget, ognuno col suo appwidget-provider. -->
+    <receiver
+        android:name="dev.pampa.fluidweather.feature.appwidget.RainNextHourAppWidgetReceiver"
+        android:exported="true"
+        android:label="@string/widget_rain_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+          android:name="android.appwidget.provider"
+          android:resource="@xml/widget_rain_info" />
+    </receiver>
+
+    <receiver
+        android:name="dev.pampa.fluidweather.feature.appwidget.BarometerAppWidgetReceiver"
+        android:exported="true"
+        android:label="@string/widget_baro_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+          android:name="android.appwidget.provider"
+          android:resource="@xml/widget_barometer_info" />
+    </receiver>
+
+    <receiver
+        android:name="dev.pampa.fluidweather.feature.appwidget.CompactNowAppWidgetReceiver"
+        android:exported="true"
+        android:label="@string/widget_now_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+          android:name="android.appwidget.provider"
+          android:resource="@xml/widget_now_info" />
+    </receiver>
+
+    <receiver
+        android:name="dev.pampa.fluidweather.feature.appwidget.CompactRainAppWidgetReceiver"
+        android:exported="true"
+        android:label="@string/widget_rain_answer_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+          android:name="android.appwidget.provider"
+          android:resource="@xml/widget_rain_answer_info" />
+    </receiver>
+
+    <!--
+      Ondata 2c-3 · Il riquadro «Pioggia» delle Impostazioni rapide. Lo lega solo il sistema (il permesso
+      BIND_QUICK_SETTINGS_TILE), e non e' «attivo»: Android lo sveglia quando la tendina si apre, e lui legge la cache.
+    -->
+    <service
+        android:name="dev.pampa.fluidweather.feature.appwidget.RainQuickTileService"
+        android:exported="true"
+        android:icon="@drawable/ic_tile_rain"
+        android:label="@string/rain_tile_label"
+        android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter>
+        <action android:name="android.service.quicksettings.action.QS_TILE" />
+      </intent-filter>
+      <meta-data
+          android:name="android.service.quicksettings.ACTIVE_TILE"
+          android:value="false" />
+    </service>
   </application>
 </manifest>

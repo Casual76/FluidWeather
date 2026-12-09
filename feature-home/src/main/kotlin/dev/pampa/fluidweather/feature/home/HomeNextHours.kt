@@ -1,5 +1,10 @@
 package dev.pampa.fluidweather.feature.home
 
+import dev.pampa.fluidweather.core.weather.NextHoursTimeline
+import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
+import dev.pampa.fluidweather.core.weather.NextHoursState
+import dev.pampa.fluidweather.core.weather.NextHoursOutlook
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -63,17 +68,16 @@ internal fun rememberNextHoursTimeline(state: HomeUiState): NextHoursTimeline? {
     }
   }
   return remember(state.fusedHours, state.dataAtMillis, state.radarReading, state.verdict, state.cleaning, state.barometerApplies, minute) {
-    val now = minute * 60_000L
-    val hours = DataAge.hoursForDecisions(state.fusedHours, state.dataAtMillis, now)
     val local = state.barometerApplies
-    val steps = NextHoursTimelineModel.fuse(
-      nowMillis = now,
-      fusedHours = hours,
+    // Ondata 2c-3 · La stessa strada dei widget e del riquadro rapido (NextHoursTimelineModel.build): una funzione sola.
+    NextHoursTimelineModel.build(
+      nowMillis = minute * 60_000L,
+      fusedHours = state.fusedHours,
+      dataAtMillis = state.dataAtMillis,
       radar = state.radarReading,
       verdict = state.verdict.takeIf { local },
       barometerHistoryHours = if (local) state.cleaning?.historyHours ?: 0.0 else 0.0,
     )
-    NextHoursTimelineModel.of(steps)
   }
 }
 

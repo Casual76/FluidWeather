@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Ondata 2c-3 · Anteprima di «Pioggia prossima ora» nel selettore del launcher (API 31+, `android:previewLayout`), alla
+  taglia di serie 4×2 (250×110 dp) senza tagli anche col carattere a 1,3×: solo `LinearLayout`, `ImageView` e
+  `TextView`, ogni testo su una riga coi puntini, i colori di `values` / `values-night`.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/appwidget_preview_bg"
+    android:orientation="vertical"
+    android:paddingStart="12dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="8dp">
+
+  <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:gravity="center_vertical"
+      android:orientation="horizontal">
+
+    <TextView
+        android:id="@+id/rain_preview_place"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:text="@string/appwidget_preview_city"
+        android:textColor="@color/appwidget_preview_ink_secondary"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/rain_preview_age"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:ellipsize="end"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:text="@string/widget_rain_preview_age"
+        android:textColor="@color/appwidget_preview_ink_secondary"
+        android:textSize="10sp" />
+  </LinearLayout>
+
+  <TextView
+      android:id="@+id/rain_preview_summary"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="2dp"
+      android:ellipsize="end"
+      android:includeFontPadding="false"
+      android:maxLines="1"
+      android:text="@string/widget_rain_preview_summary"
+      android:textColor="@color/appwidget_preview_ink"
+      android:textSize="14sp"
+      android:textStyle="bold" />
+
+  <ImageView
+      android:id="@+id/rain_preview_bars"
+      android:layout_width="match_parent"
+      android:layout_height="24dp"
+      android:layout_marginTop="4dp"
+      android:contentDescription="@null"
+      android:scaleType="fitXY"
+      android:src="@drawable/widget_rain_bars_preview" />
+
+  <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="2dp"
+      android:orientation="horizontal">
+
+    <TextView
+        android:id="@+id/rain_preview_start"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:gravity="start"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:text="@string/widget_rain_preview_start"
+        android:textColor="@color/appwidget_preview_ink_secondary"
+        android:textSize="10sp" />
+
+    <TextView
+        android:id="@+id/rain_preview_end"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:gravity="end"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:text="@string/widget_rain_preview_end"
+        android:textColor="@color/appwidget_preview_ink_secondary"
+        android:textSize="10sp" />
+  </LinearLayout>
+</LinearLayout>

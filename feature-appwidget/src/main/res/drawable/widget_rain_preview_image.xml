@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ondata 2c-3 · Fallback grafico per android:previewImage su Android 8-11: «Pioggia prossima ora» 4×2. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="250dp"
+    android:height="110dp"
+    android:viewportWidth="250"
+    android:viewportHeight="110">
+  <path android:pathData="M22,0 H228 A22,22 0 0 1 250,22 V88 A22,22 0 0 1 228,110 H22 A22,22 0 0 1 0,88 V22 A22,22 0 0 1 22,0 Z">
+    <aapt:attr name="android:fillColor">
+      <gradient android:startX="0" android:startY="0" android:endX="0" android:endY="110" android:type="linear">
+        <item android:offset="0" android:color="#FF1B5288" />
+        <item android:offset="1" android:color="#FF3E78AD" />
+      </gradient>
+    </aapt:attr>
+  </path>
+  <path android:fillColor="#B3FFFFFF" android:pathData="M14,12 H74 A3,3 0 0 1 77,15 A3,3 0 0 1 74,18 H14 A3,3 0 0 1 11,15 A3,3 0 0 1 14,12 Z" />
+  <path android:fillColor="#FFFFFFFF" android:pathData="M14,25 H140 A5,5 0 0 1 145,30 A5,5 0 0 1 140,35 H14 A5,5 0 0 1 9,30 A5,5 0 0 1 14,25 Z" />
+  <path android:fillColor="#29FFFFFF" android:pathData="M12,46 H125 V86 H12 Z" />
+  <path android:fillColor="#9EFFFFFF" android:pathData="M14,82 h15 v4 h-15 z M33,82 h15 v4 h-15 z M52,81 h15 v5 h-15 z M71,82 h15 v4 h-15 z M90,81 h15 v5 h-15 z M109,80 h15 v6 h-15 z M128,74 h15 v12 h-15 z" />
+  <path android:fillColor="#FFFFFFFF" android:pathData="M147,64 h15 v22 h-15 z M166,56 h15 v30 h-15 z M185,52 h15 v34 h-15 z M204,58 h15 v28 h-15 z M223,66 h15 v20 h-15 z" />
+  <path android:fillColor="#B3FFFFFF" android:pathData="M12,94 h24 v5 h-24 z M113,94 h24 v5 h-24 z M214,94 h24 v5 h-24 z" />
+</vector>

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ondata 2c-3 · Fallback grafico per android:previewImage su Android 8-11: «Barometro» 2×2. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="110dp"
+    android:height="110dp"
+    android:viewportWidth="110"
+    android:viewportHeight="110">
+  <path android:pathData="M22,0 H88 A22,22 0 0 1 110,22 V88 A22,22 0 0 1 88,110 H22 A22,22 0 0 1 0,88 V22 A22,22 0 0 1 22,0 Z">
+    <aapt:attr name="android:fillColor">
+      <gradient android:startX="0" android:startY="0" android:endX="0" android:endY="110" android:type="linear">
+        <item android:offset="0" android:color="#FF1B5288" />
+        <item android:offset="1" android:color="#FF3E78AD" />
+      </gradient>
+    </aapt:attr>
+  </path>
+  <path android:strokeColor="#47FFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:fillColor="@android:color/transparent" android:pathData="M32,74 A30,30 0 1,1 78,74" />
+  <path android:strokeColor="#FFFFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:fillColor="@android:color/transparent" android:pathData="M32,74 A30,30 0 0,1 61,25.6" />
+  <path android:fillColor="#FFFFFFFF" android:pathData="M40,44 H70 A5,5 0 0 1 75,49 A5,5 0 0 1 70,54 H40 A5,5 0 0 1 35,49 A5,5 0 0 1 40,44 Z" />
+  <path android:fillColor="#E6FFFFFF" android:pathData="M28,88 H82 A3,3 0 0 1 85,91 A3,3 0 0 1 82,94 H28 A3,3 0 0 1 25,91 A3,3 0 0 1 28,88 Z" />
+</vector>

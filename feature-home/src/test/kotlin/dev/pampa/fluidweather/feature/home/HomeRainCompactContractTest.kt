@@ -1,5 +1,7 @@
 package dev.pampa.fluidweather.feature.home
 
+import dev.pampa.fluidweather.core.weather.RainForecastKind
+
 import dev.pampa.fluidweather.core.model.*
 import org.junit.Assert.*
 import org.junit.Test

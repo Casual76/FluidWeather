@@ -12,6 +12,7 @@ import dev.antigravity.fluidengine.account.PampaAccount
 import dev.antigravity.fluidengine.account.ui.PampaAccountRow
 import dev.antigravity.fluidengine.foundation.lab.FluidLab
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
+import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.lab.FluidLabRow
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
@@ -41,6 +42,11 @@ fun SettingsScreen(
   sync: SyncUiController? = null,
   lab: FluidLab? = null,
   onOpenLab: (() -> Unit)? = null,
+  /**
+   * Ondata 2c-3 · La sezione «Impostazioni rapide»: la scheda che propone il riquadro dell'app (`FluidQuickTileCard`).
+   * La passa `:app`, perche' il `TileService` sta in `feature-appwidget`; null = niente sezione.
+   */
+  quickSettings: (@Composable () -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val accountState by remember(context) { PampaAccount.state(context) }.collectAsState()
@@ -104,6 +110,16 @@ fun SettingsScreen(
           subtitle = stringResource(R.string.settings_units_desc),
           onClick = onOpenUnits,
         )
+      }
+    }
+    if (quickSettings != null) {
+      // Ondata 2c-3 · Il riquadro delle Impostazioni rapide si propone da qui, in una sezione sua: mai nella vetrina dei
+      // widget (scelta di Alessio del 26/11/2026, engine F8.25b).
+      item(key = "quick_settings_header") {
+        FluidSectionHeader(title = stringResource(R.string.settings_quick_settings_header))
+      }
+      item(key = "quick_settings_card") {
+        quickSettings()
       }
     }
     item {

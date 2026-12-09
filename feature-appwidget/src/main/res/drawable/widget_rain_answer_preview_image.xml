@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ondata 2c-3 · Fallback grafico per android:previewImage su Android 8-11: «Pioggia sì/no» 2×1. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="110dp"
+    android:height="40dp"
+    android:viewportWidth="110"
+    android:viewportHeight="40">
+  <path android:pathData="M14,0 H96 A14,14 0 0 1 110,14 V26 A14,14 0 0 1 96,40 H14 A14,14 0 0 1 0,26 V14 A14,14 0 0 1 14,0 Z">
+    <aapt:attr name="android:fillColor">
+      <gradient android:startX="0" android:startY="0" android:endX="0" android:endY="40" android:type="linear">
+        <item android:offset="0" android:color="#FF1B5288" />
+        <item android:offset="1" android:color="#FF3E78AD" />
+      </gradient>
+    </aapt:attr>
+  </path>
+  <path android:fillColor="#FFFFFFFF" android:pathData="M18,9.4 C18,9.4 12.4,16 12.4,19.4 a5.6,5.6 0 0,0 11.2,0 C23.6,16 18,9.4 18,9.4 z" />
+  <path android:fillColor="#FFFFFFFF" android:pathData="M34,16 H92 A4,4 0 0 1 96,20 A4,4 0 0 1 92,24 H34 A4,4 0 0 1 30,20 A4,4 0 0 1 34,16 Z" />
+</vector>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ondata 2c-3 · Fallback grafico per android:previewImage su Android 8-11: «Adesso» 1×1. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="57dp"
+    android:height="60dp"
+    android:viewportWidth="57"
+    android:viewportHeight="60">
+  <path android:pathData="M16,0 H41 A16,16 0 0 1 57,16 V44 A16,16 0 0 1 41,60 H16 A16,16 0 0 1 0,44 V16 A16,16 0 0 1 16,0 Z">
+    <aapt:attr name="android:fillColor">
+      <gradient android:startX="0" android:startY="0" android:endX="0" android:endY="60" android:type="linear">
+        <item android:offset="0" android:color="#FF1B5288" />
+        <item android:offset="1" android:color="#FF3E78AD" />
+      </gradient>
+    </aapt:attr>
+  </path>
+  <path android:fillColor="#FFFFCF54" android:pathData="M28.5,18 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0" />
+  <path android:fillColor="#FFFFFFFF" android:pathData="M18,34 H39 A5,5 0 0 1 44,39 V43 A5,5 0 0 1 39,48 H18 A5,5 0 0 1 13,43 V39 A5,5 0 0 1 18,34 Z" />
+</vector>

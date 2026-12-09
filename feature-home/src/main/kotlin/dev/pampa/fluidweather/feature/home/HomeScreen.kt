@@ -61,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -69,6 +70,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,6 +86,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -99,6 +103,7 @@ import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onSizeChanged
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
+import dev.antigravity.fluidengine.ui.fluid.FluidPaneScaffold
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassQuality
 import dev.antigravity.fluidengine.ui.fluid.FluidScreenDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidSpinner
@@ -386,14 +391,41 @@ private fun HomeShell(
   var liveOrder by remember { mutableStateOf<List<String>?>(null) }
   val order = liveOrder ?: HomeWidget.ordered(storedOrder).map { it.id }
   val drag = remember(gridState) { GridDragController(gridState) }
-  var selectedWidget by remember(selectedPlace.id) { mutableStateOf<HomeWidget?>(null) }
+  // Ondata 2c-3 · Tablet: sopra la larghezza «expanded» la Home tiene due pannelli fissi (FluidPaneScaffold), con le
+  // pagine di dettaglio a destra al posto del foglio. La larghezza e' quella della finestra, non dello schermo: vale
+  // anche in split-screen e nelle finestre di DeX, e ogni ridimensionamento la ricalcola.
+  // R1 · La larghezza si legge in un derivedStateOf: ridimensionando una finestra di DeX la shell si ricompone solo quando
+  // cambia il regime (uno o due pannelli), non a ogni passo; le misure le legge solo chi le usa (HomeTwoPanes, la griglia).
+  // `density` e' quella del bordo elastico, qui sopra.
+  val windowInfo = LocalWindowInfo.current
+  val panesState = remember(windowInfo, density) {
+    derivedStateOf { HomePaneLayout.of(with(density) { windowInfo.containerSize.width.toDp() }) }
+  }
+  val twoPane by remember(panesState) { derivedStateOf { panesState.value.twoPane } }
+  // Il foglio aperto (col pannello solo, per posto) e la pagina di destra (coi due): salvati per id, cosi' sopravvivono
+  // alla ricreazione dell'Activity (rotazione, DeX, processo ucciso). La pagina di destra non dipende dal posto.
+  var sheetId by rememberSaveable(selectedPlace.id) { mutableStateOf<String?>(null) }
+  var paneId by rememberSaveable { mutableStateOf(HomeDetailSelection.DefaultPane.id) }
+  fun currentDetail(): HomeDetailState = HomeDetailSelection.adapt(
+    HomeDetailState(sheet = HomeDetailSelection.sheetOf(sheetId), pane = HomeDetailSelection.paneOf(paneId)),
+    twoPane,
+  )
+  fun applyDetail(next: HomeDetailState) {
+    sheetId = next.sheet?.id
+    paneId = next.pane.id
+  }
+  val detail = currentDetail()
+  // Cambiando regime (rotazione, split-screen, DeX) il foglio aperto diventa la pagina di destra; tornando al pannello
+  // solo nessun foglio si apre da solo. La decisione si disegna subito (detail) e si salva qui.
+  LaunchedEffect(twoPane) { applyDetail(currentDetail()) }
+  val selectedWidget: HomeWidget? = detail.sheet
   var officialAlertsOpen by remember(selectedPlace.id) { mutableStateOf(false) }
   var officialAlertsLarge by remember(selectedPlace.id) { mutableStateOf(false) }
   var widgetSheetLarge by remember { mutableStateOf(false) }
   var externalSheetLarge by remember { mutableStateOf(false) }
   LaunchedEffect(homeRequestNonce) {
     homeRequestNonce?.let { nonce ->
-      selectedWidget = null
+      applyDetail(HomeDetailSelection.dismiss(currentDetail()))
       officialAlertsOpen = false
       officialAlertsLarge = false
       onHomeRequestConsumed(nonce)
@@ -402,7 +434,7 @@ private fun HomeShell(
   // Un widget chiesto da fuori (assistente, chip) apre la sua pagina nera come un tocco.
   LaunchedEffect(requestedWidget, requestedWidgetNonce) {
     if (requestedWidget != null) {
-      selectedWidget = requestedWidget
+      applyDetail(HomeDetailSelection.open(currentDetail(), requestedWidget, twoPane))
       onWidgetConsumed()
     }
   }
@@ -415,7 +447,9 @@ private fun HomeShell(
   // anche se il dito non si e' mai alzato dal grafico.
   // Qui si scrive soltanto: la legge HomeSkyScene, cosi' lo scrub ricompone il cielo e non la Home intera.
   val skyHour = remember(selectedPlace.id) { mutableStateOf<Long?>(null) }
-  LaunchedEffect(selectedWidget) { if (selectedWidget != HomeWidget.HOURLY) skyHour.value = null }
+  // Ondata 2c-3 · Coi due pannelli l'orario sta a destra e non si chiude: l'ora si azzera solo quando la pagina cambia.
+  val hourlyVisible = HomeDetailSelection.hourlyVisible(detail, twoPane)
+  LaunchedEffect(hourlyVisible) { if (!hourlyVisible) skyHour.value = null }
   LaunchedEffect(externalSheetKey) { externalSheetLarge = false }
   LaunchedEffect(officialAlertsOpen) { if (!officialAlertsOpen) officialAlertsLarge = false }
   LaunchedEffect(state.officialAlerts.isEmpty()) {
@@ -457,45 +491,124 @@ private fun HomeShell(
       LocalFluidGlassQuality provides glassQuality,
       LocalFluidGlassModalHostState provides modalHost,
     ) {
-      HomeGrid(
-        state = state,
-        onOpenRoutines = onOpenRoutines,
-        onOpenSummary = { summaryOpen = true },
-        onOpenOfficialAlerts = { officialAlertsOpen = true },
-        sharedWithYou = sharedWithYou,
-        gridState = gridState,
-        overscroll = overscroll,
-        collapse = collapse,
-        flingBehavior = platformFling,
-        order = order,
-        quality = glassQuality,
-        drag = drag,
-        onMove = { dragged, target -> liveOrder = GridReorder.moved(order, dragged, target) },
-        onDrop = {
-          val finalOrder = liveOrder
-          // L'ordine torna a essere quello salvato: tenendo `liveOrder` per sempre, la griglia
-          // ignorava ogni aggiornamento successivo dell'ordine (per esempio dalle impostazioni).
-          liveOrder = null
-          if (finalOrder != null) scope.launch { deps.layoutStore.setOrder(finalOrder) }
-        },
-        onOpenWidget = { selectedWidget = it },
-        extraBottomPadding = assistant?.extraBottomPadding ?: 0.dp,
-        modifier = Modifier
-          .fillMaxSize()
-          .then(assistant?.pageModifier ?: Modifier)
-          .fluidGlassModalObscured()
-          .glassBackdropSource(contentBackdrop, frozen = scrolling),
-      )
+      val morphMenu = rememberFluidMorphMenuState()
+      // Ondata 2c-3 · La Home di oggi: sul telefono a tutta finestra come sempre, sul tablet nel pannello di sinistra.
+      // Gli stessi pezzi nello stesso ordine; cambia solo la scatola che li contiene.
+      val todayContent: @Composable BoxScope.() -> Unit = {
+        HomeGrid(
+          state = state,
+          onOpenRoutines = onOpenRoutines,
+          onOpenSummary = { summaryOpen = true },
+          onOpenOfficialAlerts = { officialAlertsOpen = true },
+          sharedWithYou = sharedWithYou,
+          gridState = gridState,
+          overscroll = overscroll,
+          collapse = collapse,
+          flingBehavior = platformFling,
+          order = order,
+          quality = glassQuality,
+          drag = drag,
+          onMove = { dragged, target -> liveOrder = GridReorder.moved(order, dragged, target) },
+          onDrop = {
+            val finalOrder = liveOrder
+            // L'ordine torna a essere quello salvato: tenendo `liveOrder` per sempre, la griglia
+            // ignorava ogni aggiornamento successivo dell'ordine (per esempio dalle impostazioni).
+            liveOrder = null
+            if (finalOrder != null) scope.launch { deps.layoutStore.setOrder(finalOrder) }
+          },
+          onOpenWidget = { applyDetail(HomeDetailSelection.open(currentDetail(), it, twoPane)) },
+          extraBottomPadding = assistant?.extraBottomPadding ?: 0.dp,
+          availableWidthDp = if (twoPane) ({ panesState.value.homeWidth.value }) else null,
+          selectedPane = detail.pane.takeIf { twoPane },
+          modifier = Modifier
+            .fillMaxSize()
+            .then(assistant?.pageModifier ?: Modifier)
+            .fluidGlassModalObscured()
+            .glassBackdropSource(contentBackdrop, frozen = scrolling),
+        )
 
-      CompactHeader(
-        state = state,
-        gridState = gridState,
-        collapse = collapse,
-        backdrop = chromeBackdrop,
-        onTap = { scope.launch { if (reducedMotion) gridState.scrollToItem(0) else gridState.animateScrollToItem(0) } },
-        hidden = assistant?.active == true,
-        modifier = Modifier.align(Alignment.TopCenter).fluidGlassModalObscured(),
-      )
+        CompactHeader(
+          state = state,
+          gridState = gridState,
+          collapse = collapse,
+          backdrop = chromeBackdrop,
+          onTap = { scope.launch { if (reducedMotion) gridState.scrollToItem(0) else gridState.animateScrollToItem(0) } },
+          hidden = assistant?.active == true,
+          modifier = Modifier.align(Alignment.TopCenter).fluidGlassModalObscured(),
+        )
+      }
+      val todayBar: @Composable BoxScope.() -> Unit = {
+        HomeFloatingBar(
+          locationName = if (selectedPlace.isGps) state.locationName else selectedPlace.name,
+          backdrop = chromeBackdrop,
+          menuState = morphMenu,
+          locationExpanded = locationOpen,
+          onLocationBounds = { pillBounds = it },
+          onOpenRadar = onOpenRadar,
+          onOpenBenchmark = onOpenBenchmark,
+          onOpenSettings = onOpenSettings,
+          onOpenReport = onOpenReport,
+          onLocationTap = { locationOpen = true },
+          assistant = assistant,
+          accountMenuAction = accountMenuAction,
+          onShareForecast = onShareForecast?.let { share -> { share(state, selectedPlace) } },
+          onLocationSwipe = { forward ->
+            val target = if (forward) {
+              PlaceCycle.next(places, selectedPlace.id)
+            } else {
+              PlaceCycle.previous(places, selectedPlace.id)
+            }
+            if (target != null) deps.selectedPlaceStore.select(target.id)
+          },
+          modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fluidGlassModalObscured()
+            .navigationBarsPadding()
+            .padding(bottom = 10.dp),
+        )
+      }
+      // La rotella dell'aggiornamento: si rivela mentre il dito tira e resta finche' il giro
+      // non e' finito. Niente disco che galleggia: sta a meta' dello spazio aperto.
+      val todaySpinner: @Composable BoxScope.() -> Unit = {
+        FluidSpinner(
+          modifier = Modifier
+            .align(Alignment.TopCenter)
+            .statusBarsPadding()
+            .graphicsLayer {
+              val opened = overscroll.offsetPx.coerceAtLeast(0f)
+              alpha = if (state.refreshing) 1f else smoothPull(overscroll.refreshPull)
+              translationY = opened * 0.5f - 12.dp.toPx()
+            },
+          size = 24.dp,
+          progress = if (state.refreshing) null else ({ overscroll.refreshPull }),
+        )
+      }
+
+      if (twoPane) {
+        // Due pannelli fissi sopra un cielo solo (HomeSkyScene, qui sopra): a sinistra la Home di oggi, a destra la
+        // pagina scelta. FluidPaneScaffold li affianca in una Row, che con RTL si specchia da sola.
+        val todayLabel = stringResource(R.string.home_pane_today_a11y)
+        HomeTwoPanes(
+          panes = panesState,
+          side = {
+            Box(Modifier.fillMaxSize().semantics { paneTitle = todayLabel }.testTag("home_today_pane")) {
+              todayContent()
+              todayBar()
+              todaySpinner()
+            }
+          },
+          detail = {
+            HomeDetailPane(
+              page = detail.pane,
+              state = state,
+              deps = deps,
+              onSkyHour = { skyHour.value = it },
+            )
+          },
+        )
+      } else {
+        todayContent()
+      }
 
       val resolvedPlaceName = if (selectedPlace.isGps) {
         state.locationName ?: stringResource(R.string.place_my_location)
@@ -516,17 +629,20 @@ private fun HomeShell(
         showAiAction = assistant?.visible == true,
       )
 
-      WidgetSheetHost(
-        selected = selectedWidget,
-        state = state,
-        deps = deps,
-        onDetentChange = { detent -> widgetSheetLarge = detent == FluidSheetDetent.Large },
-        onDismiss = {
-          widgetSheetLarge = false
-          selectedWidget = null
-        },
-        onSkyHour = { skyHour.value = it },
-      )
+      // Coi due pannelli le pagine stanno a destra: nessun foglio.
+      if (!twoPane) {
+        WidgetSheetHost(
+          selected = selectedWidget,
+          state = state,
+          deps = deps,
+          onDetentChange = { detent -> widgetSheetLarge = detent == FluidSheetDetent.Large },
+          onDismiss = {
+            widgetSheetLarge = false
+            applyDetail(HomeDetailSelection.dismiss(currentDetail()))
+          },
+          onSkyHour = { skyHour.value = it },
+        )
+      }
       OfficialAlertsSheet(
         visible = officialAlertsOpen && state.officialAlerts.isNotEmpty(),
         alerts = state.officialAlerts,
@@ -538,35 +654,7 @@ private fun HomeShell(
       )
       sheets { detent -> externalSheetLarge = detent == FluidSheetDetent.Large }
 
-      val morphMenu = rememberFluidMorphMenuState()
-      HomeFloatingBar(
-        locationName = if (selectedPlace.isGps) state.locationName else selectedPlace.name,
-        backdrop = chromeBackdrop,
-        menuState = morphMenu,
-        locationExpanded = locationOpen,
-        onLocationBounds = { pillBounds = it },
-        onOpenRadar = onOpenRadar,
-        onOpenBenchmark = onOpenBenchmark,
-        onOpenSettings = onOpenSettings,
-        onOpenReport = onOpenReport,
-        onLocationTap = { locationOpen = true },
-        assistant = assistant,
-        accountMenuAction = accountMenuAction,
-        onShareForecast = onShareForecast?.let { share -> { share(state, selectedPlace) } },
-        onLocationSwipe = { forward ->
-          val target = if (forward) {
-            PlaceCycle.next(places, selectedPlace.id)
-          } else {
-            PlaceCycle.previous(places, selectedPlace.id)
-          }
-          if (target != null) deps.selectedPlaceStore.select(target.id)
-        },
-        modifier = Modifier
-          .align(Alignment.BottomCenter)
-          .fluidGlassModalObscured()
-          .navigationBarsPadding()
-          .padding(bottom = 10.dp),
-      )
+      if (!twoPane) todayBar()
       FluidMorphMenuHost(state = morphMenu, backdrop = chromeBackdrop)
 
       LocationPane(
@@ -595,20 +683,7 @@ private fun HomeShell(
           }
         },
       )
-      // La rotella dell'aggiornamento: si rivela mentre il dito tira e resta finche' il giro
-      // non e' finito. Niente disco che galleggia: sta a meta' dello spazio aperto.
-      FluidSpinner(
-        modifier = Modifier
-          .align(Alignment.TopCenter)
-          .statusBarsPadding()
-          .graphicsLayer {
-            val opened = overscroll.offsetPx.coerceAtLeast(0f)
-            alpha = if (state.refreshing) 1f else smoothPull(overscroll.refreshPull)
-            translationY = opened * 0.5f - 12.dp.toPx()
-          },
-        size = 24.dp,
-        progress = if (state.refreshing) null else ({ overscroll.refreshPull }),
-      )
+      if (!twoPane) todaySpinner()
 
       // I suggerimenti della home: la griglia che si riordina, la pillola, il tasto dell'IA.
       TutorialSlot(
@@ -633,7 +708,7 @@ private fun HomeShell(
         barometerApplies = state.barometerApplies,
         airQuality = state.airQuality,
         sunTimesToday = state.sunTimesToday,
-        activeWidget = selectedWidget,
+        activeWidget = if (twoPane) detail.pane else selectedWidget,
         dataAtMillis = state.dataAtMillis,
       )
       overlay(chromeBackdrop, ariaContext)
@@ -642,6 +717,19 @@ private fun HomeShell(
       FluidGlassModalHost(state = modalHost, backdrop = chromeBackdrop)
     }
   }
+}
+
+/**
+ * Ondata 2c-3 · I due pannelli del tablet. Le misure si leggono qui dentro: ridimensionando la finestra si ricompone solo
+ * la scaffold, non tutta la shell della Home.
+ */
+@Composable
+private fun HomeTwoPanes(
+  panes: State<HomePanes>,
+  side: @Composable () -> Unit,
+  detail: @Composable () -> Unit,
+) {
+  FluidPaneScaffold(layout = panes.value.layout, list = {}, side = side, detail = detail)
 }
 
 // ------------------------------------------------------------------------------------ griglia
@@ -670,6 +758,10 @@ private fun HomeGrid(
   onDrop: () -> Unit,
   onOpenWidget: (HomeWidget) -> Unit,
   extraBottomPadding: Dp = 0.dp,
+  /** Ondata 2c-3 · La larghezza del pannello della Home sul tablet, letta quando serve; null = la finestra (telefono). */
+  availableWidthDp: (() -> Float)? = null,
+  /** Ondata 2c-3 · Coi due pannelli, la pagina aperta a destra: la sua scheda si dice «selezionata» a TalkBack. */
+  selectedPane: HomeWidget? = null,
   modifier: Modifier = Modifier,
 ) {
   val haptics = rememberFluidHaptics()
@@ -682,10 +774,20 @@ private fun HomeGrid(
   // Tablet (2026-09-26): la larghezza della finestra, non dello schermo, cosi' vale anche in
   // split-screen e in finestra libera. Da 600dp la griglia passa a quattro colonne e le tessere
   // larghe diventano mezza riga — due "telefoni" affiancati invece di una card lunga un metro.
-  val windowWidthDp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp().value }
-  val wide = windowWidthDp >= HomeWidget.WIDE_MIN_WIDTH_DP
+  // Coi due pannelli (Ondata 2c-3) conta la larghezza del pannello, non quella della finestra. Letta in un derivedStateOf:
+  // la griglia si ricompone quando cambiano le colonne, non a ogni passo di un ridimensionamento.
+  val windowInfo = LocalWindowInfo.current
+  val density = LocalDensity.current
+  val gridShape by remember(availableWidthDp, windowInfo, density) {
+    derivedStateOf {
+      val width = availableWidthDp?.invoke() ?: with(density) { windowInfo.containerSize.width.toDp().value }
+      val isWide = width >= HomeWidget.WIDE_MIN_WIDTH_DP
+      isWide to HomeWidget.columnsFor(width - (if (isWide) 24f else 14f) * 2)
+    }
+  }
+  val wide = gridShape.first
   val sidePadding = if (wide) 24.dp else 14.dp
-  val columns = HomeWidget.columnsFor(windowWidthDp - sidePadding.value * 2)
+  val columns = gridShape.second
   LazyVerticalGrid(
     columns = GridCells.Fixed(columns),
     state = gridState,
@@ -781,6 +883,7 @@ private fun HomeGrid(
         onClick = { onOpenWidget(widget) },
         onClickLabel = stringResource(R.string.a11y_open_widget, stringResource(widget.titleRes)),
         modifier = anchor
+          .then(if (selectedPane != null) Modifier.semantics { selected = widget == selectedPane } else Modifier)
           .zIndex(if (dragging) 1f else 0f)
           .then(if (dragging || LocalFluidMotionPolicy.current.reducedMotion) Modifier else Modifier.animateItem())
           .graphicsLayer {

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Ondata 2c-3 · Anteprima di «Pioggia sì/no» (2×1) nel selettore del launcher, alla taglia minima 110×40 dp: la goccia e
+  la risposta con l'orario. Solo viste ammesse in RemoteViews, testo su una riga coi puntini.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/appwidget_preview_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="8dp"
+    android:paddingTop="4dp"
+    android:paddingEnd="8dp"
+    android:paddingBottom="4dp">
+
+  <ImageView
+      android:id="@+id/rain_answer_preview_icon"
+      android:layout_width="16dp"
+      android:layout_height="16dp"
+      android:contentDescription="@null"
+      android:src="@drawable/ic_drop_filled"
+      android:tint="@color/appwidget_preview_ink" />
+
+  <TextView
+      android:id="@+id/rain_answer_preview_line"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_marginStart="6dp"
+      android:layout_weight="1"
+      android:ellipsize="end"
+      android:includeFontPadding="false"
+      android:maxLines="1"
+      android:text="@string/widget_rain_answer_preview"
+      android:textColor="@color/appwidget_preview_ink"
+      android:textSize="12sp"
+      android:textStyle="bold" />
+</LinearLayout>

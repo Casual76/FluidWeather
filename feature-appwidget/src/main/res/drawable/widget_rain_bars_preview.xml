@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Ondata 2c-3 · Le barre ferme dell'anteprima di «Pioggia prossima ora» (previewLayout e previewImage): dodici barre,
+  le prime basse e velate (asciutto), poi la pioggia che sale. Bianche: stanno sul cielo dell'anteprima.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="240dp"
+    android:height="40dp"
+    android:viewportWidth="240"
+    android:viewportHeight="40">
+  <path
+      android:fillColor="#29FFFFFF"
+      android:pathData="M0,0 H120 V40 H0 Z" />
+  <path
+      android:fillColor="#9EFFFFFF"
+      android:pathData="M3,36 h14 v4 h-14 z M23,36 h14 v4 h-14 z M43,35 h14 v5 h-14 z M63,36 h14 v4 h-14 z M83,35 h14 v5 h-14 z M103,34 h14 v6 h-14 z M123,28 h14 v12 h-14 z" />
+  <path
+      android:fillColor="#FFFFFFFF"
+      android:pathData="M143,18 h14 v22 h-14 z M163,10 h14 v30 h-14 z M183,6 h14 v34 h-14 z M203,12 h14 v28 h-14 z M223,20 h14 v20 h-14 z" />
+</vector>

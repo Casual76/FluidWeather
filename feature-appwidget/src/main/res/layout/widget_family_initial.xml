@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Ondata 2c-3 · Il mezzo secondo prima della prima composizione di Glance, per i widget nuovi: abbastanza piccolo da
+  stare anche in una cella 1×1 (40 dp). Solo RemoteViews puro, zero `<View>`.
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/appwidget_preview_bg"
+    android:padding="4dp">
+
+  <TextView
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_gravity="center"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:text="@string/appwidget_label"
+      android:textColor="@color/appwidget_preview_ink"
+      android:textSize="11sp"
+      android:textStyle="bold" />
+</FrameLayout>
