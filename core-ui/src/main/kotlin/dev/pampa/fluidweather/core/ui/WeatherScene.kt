@@ -1,18 +1,30 @@
 package dev.pampa.fluidweather.core.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.imageResource
+import android.util.Log
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
@@ -22,8 +34,13 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidMotion
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassAmbient
+import dev.antigravity.fluidengine.ui.glass.backdrop.RuntimeShader
+import dev.antigravity.fluidengine.ui.glass.backdrop.asComposeShader
+import dev.antigravity.fluidengine.ui.glass.backdrop.rememberFluidRuntimeShader
 import dev.pampa.fluidweather.core.model.SolarEphemeris
 import kotlin.math.roundToInt
+import java.time.ZoneId
+import java.util.Random
 import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -51,6 +68,19 @@ import kotlinx.coroutines.isActive
  *
  * I pennelli vivono in [SkyPainters.kt] e non qui dentro: il widget di sistema rasterizza **gli
  * stessi** in una bitmap, ed e' l'unico modo perche' i due cieli non possano divergere.
+ *
+ * **Ondata 2c-2 · «Cielo vivo».** Con [liveSky] (la Home) e uno shader AGSL disponibile
+ * ([rememberFluidRuntimeShader]: da Android 13, se il compilatore del dispositivo lo accetta) il cielo e' due strati:
+ * sotto il gradiente, le stelle e l'astro, coi pennelli di sempre, registrati solo quando cambiano i colori; sopra
+ * [LiveSkyShader], un solo `RuntimeShader` con le nuvole fbm illuminate dalla luce vera, la foschia e la pioggia o la
+ * neve inclinate dal vento. Le uniform si calcolano in [LiveSkyUniforms] (pure, provate), il passo in [LiveSkyMotion]
+ * (il [SceneBudget], fermo col movimento ridotto o se non c'e' niente che si muove). Senza shader resta il Canvas, lo
+ * stesso codice di prima; e se il cielo vivo lancia mentre disegna (un'uniform che il compilatore del dispositivo ha
+ * tolto, un driver), da quel fotogramma e per tutto il processo resta il Canvas ([LiveSkyHealth]), senza crash.
+ *
+ * Nel cielo vivo le stelle sono **ferme**: stanno nello strato che non legge il tempo, e farle tremolare vorrebbe dire
+ * ridisegnare anche quello a ogni fotogramma. Di notte, col sereno, il cielo vivo non ha niente da muovere e il ciclo
+ * non parte: e' la scelta che costa meno batteria.
  */
 @Composable
 fun WeatherScene(
@@ -61,7 +91,26 @@ fun WeatherScene(
   running: Boolean = true,
   /** Passo minimo fra fotogrammi in ms (dal [SceneBudget] reattivo: 33 / 50 / 67 ms, 0 = fermo). */
   frameIntervalMillis: Long = SceneFrameMillis,
+  /** Ondata 2c-2 · Il cielo vivo in AGSL (la Home). Falso: sempre il Canvas, come prima (l'onboarding). */
+  liveSky: Boolean = false,
+  /** Ondata 2c-2 · Il vento di adesso ([LiveSkyTimeline.windNow]): pendenza di pioggia e neve, deriva delle nuvole. */
+  wind: LiveSkyWind = LiveSkyWind.Calm,
+  /**
+   * Ondata 2c-2 · «Il cielo nel tempo»: l'ora che il dito guarda sul grafico orario ([LiveSkyTimeline.at]); null =
+   * adesso. Col cielo vivo cambia tutto (sole, nuvole, pioggia, vento); col Canvas si ritinge e l'astro si sposta, ma
+   * le nuvole restano quelle di adesso, per non ricostruire la scena a ogni ora sotto il dito.
+   */
+  preview: LiveSkyMoment? = null,
+  /**
+   * Ondata 2c-2 · Il fuso in cui leggere il giorno dell'astro (quale alba, quale tramonto): quello della localita', come
+   * le pagine Sole e Luna. Di serie quello del telefono, come prima.
+   */
+  zone: ZoneId = ZoneId.systemDefault(),
 ) {
+  // Lo shader si chiede solo per il cielo vivo: null sotto Android 13 o se il compilatore lo rifiuta.
+  val shader = if (liveSky) rememberFluidRuntimeShader(LiveSkyShader.SOURCE) else null
+  val path = LiveSkyRenderPath.choose(liveSky, shader != null, LiveSkyHealth.failed)
+
   // L'astro e l'altezza solare si ricalcolano a ogni minuto di orologio, non a ogni fotogramma.
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   val lifecycleState by lifecycle.currentStateAsState()
@@ -81,24 +130,82 @@ fun WeatherScene(
       state.copy(sunAltitudeDegrees = alt, solarMorning = rising)
     }
   }
-  val rendered = remember(stateWithSun) { stateWithSun.forRendering() }
-  val animated = sceneMotionAllowed(quality, LocalFluidMotionPolicy.current.allowDecorativeMotion,
-    running, lifecycleState.isAtLeast(Lifecycle.State.RESUMED)) && frameIntervalMillis > 0L
+  // Ondata 2c-2: lo stato di adesso, e quello che si dipinge (l'ora sotto il dito, se c'e'). Senza anteprima sono lo
+  // stesso oggetto, e il Canvas fa esattamente quello che faceva.
+  val nowRendered = remember(stateWithSun) { stateWithSun.forRendering() }
+  val shown = preview?.state
+  val rendered = if (shown == null) nowRendered else remember(shown) { shown.forRendering() }
+  val decorative = LocalFluidMotionPolicy.current.allowDecorativeMotion
+  val resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+  val animated = sceneMotionAllowed(quality, decorative, running, resumed) && frameIntervalMillis > 0L
   val sky = remember(rendered) { SkyPalette.sky(rendered) }
+
+  // Il passaggio: il meteo che cambia si dissolve con calma come sempre; lo scrub ritinge subito; il rilascio torna ad
+  // adesso morbido. Col movimento ridotto o la scena ferma per il budget, tutto istantaneo.
+  val previewing = preview != null
+  val lastPreviewing = remember { PreviewMemory() }
+  val transition = LiveSkyMotion.transition(previewing, lastPreviewing.value)
+  SideEffect { lastPreviewing.value = previewing }
+  val transitionAnimated = LiveSkyMotion.transitionAnimated(transition, animated, quality, decorative, resumed)
+  val transitionMillis = LiveSkyMotion.transitionMillis(transition, transitionAnimated)
 
   // Il cielo cambia colore con calma: un fronte che arriva e' una dissolvenza, non uno scatto.
   // Si animano le cinque fermate e i tre colori delle nuvole, e il fotogramma legge quelli.
-  val stops = sky.stops.mapIndexed { index, (_, color) -> animatedSkyColor(color, "sky-$index", animated) }
-  val cloud = animatedSkyColor(sky.cloudColor, "cloud", animated)
-  val cloudShadow = animatedSkyColor(sky.cloudShadow, "cloud-shadow", animated)
-  val haze = animatedSkyColor(sky.hazeColor, "haze", animated)
+  val stops = sky.stops.mapIndexed { index, (_, color) ->
+    animatedSkyColor(color, "sky-$index", transitionAnimated, transitionMillis)
+  }
+  val cloud = animatedSkyColor(sky.cloudColor, "cloud", transitionAnimated, transitionMillis)
+  val cloudShadow = animatedSkyColor(sky.cloudShadow, "cloud-shadow", transitionAnimated, transitionMillis)
+  val haze = animatedSkyColor(sky.hazeColor, "haze", transitionAnimated, transitionMillis)
 
+  val previewAt = preview?.atMillis
+  // Albe e tramonti una volta per giorno: lo scrub passa per molte ore dello stesso giorno.
+  val days = remember(state.latitude, state.longitude, zone) { CelestialDays() }
+  val body = remember(state.latitude, state.longitude, minute, previewAt, zone) {
+    Celestial.at(previewAt ?: System.currentTimeMillis(), state.latitude, state.longitude, zone, days)
+  }
+  // Le uniform del cielo vivo: un oggetto per ogni cambio di cielo, mai uno per fotogramma.
+  val target = if (path == SkyRenderPath.SHADER) {
+    val shownWind = preview?.wind ?: wind
+    remember(rendered, sky, body, shownWind, quality, minute, previewAt) {
+      val azimuth = if (rendered.latitude != null && rendered.longitude != null) {
+        SolarEphemeris.azimuthDegrees(previewAt ?: System.currentTimeMillis(), rendered.latitude, rendered.longitude)
+      } else {
+        null
+      }
+      LiveSkyUniforms.of(sky, rendered, body, azimuth, shownWind, quality)
+    }
+  } else {
+    null
+  }
+  // Il passaggio fra due cieli vivi, e se in cielo c'e' qualcosa da muovere: anche la pioggia che sfuma verso il
+  // sereno, finche' sfuma.
+  val animator = if (target != null) remember { LiveSkyAnimator(target) } else null
+  if (animator != null && target != null) {
+    val millis by rememberUpdatedState(transitionMillis)
+    LaunchedEffect(animator, target) { animator.retarget(target, millis) }
+  }
+  val skyMoving = if (animator != null) {
+    remember(animator) {
+      derivedStateOf { LiveSkyMotion.needsMotion(animator.to.hasMotion, animator.from.hasMotion, animator.transitioning) }
+    }.value
+  } else {
+    false
+  }
 
   val ambient = rememberFluidGlassAmbient()
   var frameSeconds by remember { mutableFloatStateOf(0f) }
-  val frameNanos = (frameIntervalMillis.coerceAtLeast(16L)) * 1_000_000L
-  LaunchedEffect(animated, running, lifecycle, ambient, frameNanos) {
-    if (!animated || !running) return@LaunchedEffect
+  // Il Canvas gira come prima; il cielo vivo col passo di LiveSkyMotion (fermo se niente si muove).
+  val loopInterval = when (path) {
+    SkyRenderPath.CANVAS -> if (animated) frameIntervalMillis else 0L
+    SkyRenderPath.SHADER -> LiveSkyMotion.frameIntervalMillis(
+      quality, frameIntervalMillis, decorative, running, resumed, skyMoving,
+    )
+  }
+  val loopOn = loopInterval > 0L
+  val frameNanos = (loopInterval.coerceAtLeast(16L)) * 1_000_000L
+  LaunchedEffect(loopOn, running, lifecycle, ambient, frameNanos) {
+    if (!loopOn || !running) return@LaunchedEffect
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
       // Il tempo riparte da dove si era fermato: riprendendo l'app le nuvole non saltano.
       val startNanos = awaitFrame() - (frameSeconds * 1_000_000_000f).toLong()
@@ -115,13 +222,38 @@ fun WeatherScene(
     }
   }
 
+  // La fotografia della luna: `imageResource` la decodifica una volta e la ricorda.
+  val moon = ImageBitmap.imageResource(R.drawable.moon_nearside)
+  val seed = remember(minute / (24 * 60)) { SkyVariation.seedFor(System.currentTimeMillis()) }
+
+  if (path == SkyRenderPath.SHADER && shader != null && animator != null) {
+    LiveSkyLayers(
+      shader = shader,
+      animator = animator,
+      sky = sky,
+      stops = stops,
+      cloud = cloud,
+      cloudShadow = cloudShadow,
+      haze = haze,
+      body = body,
+      moon = moon,
+      quality = quality,
+      seed = seed,
+      seconds = { frameSeconds },
+      modifier = modifier,
+    )
+    return
+  }
+
+  // ---------------------------------------------------------------------------------------- il Canvas di sempre
+
   // La geometria della scena (dove stanno le nuvole, le stelle, i fiocchi) si decide una volta e
   // resta finche' non cambia il tempo. La copertura si arrotonda al 10%: un 43% che diventa 44%
-  // non deve rifare le nuvole da capo.
-  val coverBucket = ((rendered.cloudCoverPercent ?: SkyPalette.defaultCover(rendered.kind)) / 10.0).roundToInt() * 10.0
+  // non deve rifare le nuvole da capo. Ondata 2c-2: e' quella di adesso anche durante lo scrub.
+  val coverBucket = ((nowRendered.cloudCoverPercent ?: SkyPalette.defaultCover(nowRendered.kind)) / 10.0).roundToInt() * 10.0
   // Esclude `sunAltitudeDegrees`/`solarMorning` dalla chiave del painter: la geometria di nuvole e
   // stelle non dipende dal grado solare (i colori si' e si interpolano gia' a costo zero sopra).
-  val painterState = rendered.copy(cloudCoverPercent = coverBucket, sunAltitudeDegrees = null, solarMorning = null)
+  val painterState = nowRendered.copy(cloudCoverPercent = coverBucket, sunAltitudeDegrees = null, solarMorning = null)
   val request = PainterRequest(painterState, quality, SkyVariation.seedFor(System.currentTimeMillis()))
   // Integrating a fresh optical texture must not stall Compose/the glass render thread.
   // A stale painter is never reused across a hard rain/uncertainty/context transition.
@@ -131,31 +263,168 @@ fun WeatherScene(
     }
   }
   val painter = prepared?.takeIf { it.first == request }?.second
-  val body = remember(state.latitude, state.longitude, minute) {
-    Celestial.at(System.currentTimeMillis(), state.latitude, state.longitude)
-  }
-
-  // La fotografia della luna: `imageResource` la decodifica una volta e la ricorda.
-  val moon = ImageBitmap.imageResource(R.drawable.moon_nearside)
 
   Canvas(modifier) {
-    val animatedSky = sky.copy(
-      stops = sky.stops.mapIndexed { index, (at, _) -> at to stops[index].value },
-      gradient = listOf(stops[0].value, stops[2].value, stops[4].value),
-      cloudColor = cloud.value,
-      cloudShadow = cloudShadow.value,
-      hazeColor = haze.value,
-    )
+    val animatedSky = animatedSky(sky, stops, cloud, cloudShadow, haze)
     if (painter != null) painter.draw(this, animatedSky, body, frameSeconds, moon)
     else SkyGradientPainter.draw(this, animatedSky)
   }
 }
 
+/**
+ * Ondata 2c-2 · I due strati del cielo vivo.
+ *
+ * Sotto, il gradiente, le stelle (ferme: lo strato non legge il tempo) e l'astro, coi pennelli del Canvas; ha un suo
+ * `graphicsLayer`, quindi si registra solo quando cambiano i colori o l'astro, non a ogni fotogramma. Sopra, lo shader:
+ * un solo `RuntimeShader` e un solo [ShaderBrush], ricordati; a ogni fotogramma si scrivono le uniform (solo numeri,
+ * nomi costanti, nessun oggetto nuovo) e si disegna un rettangolo. Anche lui ha un suo `graphicsLayer`: il suo
+ * fotogramma non ri-registra lo strato sotto. Le stelle dello strato sotto sono ferme (t = 0): vedi [WeatherScene].
+ * Un'eccezione mentre si scrivono le uniform o si disegna passa il processo al Canvas ([LiveSkyHealth]).
+ */
+@Composable
+private fun LiveSkyLayers(
+  shader: RuntimeShader,
+  animator: LiveSkyAnimator,
+  sky: SkyPalette.Sky,
+  stops: List<State<Color>>,
+  cloud: State<Color>,
+  cloudShadow: State<Color>,
+  haze: State<Color>,
+  body: CelestialBody?,
+  moon: ImageBitmap,
+  quality: SceneQuality,
+  seed: Int,
+  seconds: () -> Float,
+  modifier: Modifier,
+) {
+  val stars = remember(quality, seed) { StarField(quality, Random(seed.toLong())) }
+  val brush = remember(shader) { ShaderBrush(shader.asComposeShader()) }
+  val clock = remember { LiveSkyClock() }
+  // Il seme del giorno, piccolo: un float grande toglierebbe precisione al rumore.
+  val shaderSeed = (seed % 997) * 0.173f
+
+  Box(modifier) {
+    Canvas(Modifier.matchParentSize().graphicsLayer()) {
+      val animatedSky = animatedSky(sky, stops, cloud, cloudShadow, haze)
+      SkyGradientPainter.draw(this, animatedSky)
+      if (animatedSky.starAlpha > 0f) stars.draw(this, 0f, animatedSky)
+      // L'ordine e' quello del Canvas: l'astro sta DIETRO le nuvole, che sono nello strato sopra.
+      body?.let { CelestialPainter.draw(this, it, animatedSky, moon) }
+    }
+    Spacer(
+      Modifier
+        .matchParentSize()
+        .graphicsLayer()
+        .drawBehind {
+          if (!LiveSkyHealth.failed) {
+            try {
+              animator.write(shader, seconds(), clock, shaderSeed, this)
+              drawRect(brush)
+            } catch (error: RuntimeException) {
+              // IllegalArgumentException per un'uniform che il dispositivo non conosce, o un errore del driver: il cielo
+              // non vale un crash. Da qui in poi il Canvas.
+              LiveSkyHealth.fail(error)
+            }
+          }
+        },
+    )
+  }
+}
+
+/**
+ * Ondata 2c-2 · Il passaggio fra due cieli del cielo vivo: [from] e [to] sono due [LiveSkyUniforms] fatte una volta
+ * per cambio, [progress] va da 0 a 1. Il disegno interpola campo per campo mentre scrive le uniform, senza costruire un
+ * oggetto per fotogramma; un oggetto nuovo nasce solo quando il cielo cambia a meta' passaggio (il punto di partenza).
+ */
+@Stable
+private class LiveSkyAnimator(initial: LiveSkyUniforms) {
+  var from by mutableStateOf(initial)
+    private set
+  var to by mutableStateOf(initial)
+    private set
+  private val progress = Animatable(1f)
+
+  /** Vero mentre il passaggio e' in corso: e' uno stato, chi lo legge si aggiorna quando finisce. */
+  val transitioning: Boolean get() = progress.isRunning
+
+  suspend fun retarget(target: LiveSkyUniforms, millis: Int) {
+    if (target == to && progress.value >= 1f) return
+    if (millis <= 0) {
+      from = target
+      to = target
+      progress.snapTo(1f)
+      return
+    }
+    from = LiveSkyUniforms.lerp(from, to, progress.value)
+    to = target
+    progress.snapTo(0f)
+    progress.animateTo(1f, FluidMotion.color(millis))
+  }
+
+  /** Scrive tutte le uniform per questo fotogramma ([LiveSkyShader.write]). Solo numeri: nessuna allocazione. */
+  fun write(shader: RuntimeShader, sceneSeconds: Float, clock: LiveSkyClock, seed: Float, scope: DrawScope) {
+    val a = from
+    val b = to
+    val t = progress.value.coerceIn(0f, 1f)
+    val drift = a.cloudDrift + (b.cloudDrift - a.cloudDrift) * t
+    LiveSkyShader.write(
+      shader = shader,
+      from = a,
+      to = b,
+      t = t,
+      sceneSeconds = sceneSeconds,
+      cloudShift = clock.cloudShift(sceneSeconds, drift),
+      seed = seed,
+      width = scope.size.width,
+      height = scope.size.height,
+    )
+  }
+}
+
+/**
+ * Ondata 2c-2 · La salute del cielo vivo in questo processo. Alla prima eccezione mentre disegna, il cielo vivo si
+ * spegne per sempre (fino al riavvio dell'app) e resta il Canvas: un cielo meno vivo e' meglio di un crash, e riprovare a
+ * ogni fotogramma vorrebbe dire una riga di log e un fotogramma perso ogni volta. E' uno stato di Compose, scritto sul
+ * filo principale dal disegno: chi sceglie il percorso lo rilegge e ricompone sul Canvas.
+ */
+internal object LiveSkyHealth {
+  private const val LogTag = "LiveSky"
+  private val failedState = mutableStateOf(false)
+
+  val failed: Boolean get() = failedState.value
+
+  fun fail(error: Throwable) {
+    if (failedState.value) return
+    failedState.value = true
+    Log.e(LogTag, "Il cielo vivo ha lanciato mentre disegnava: da qui in poi il Canvas", error)
+  }
+}
+
+/** Ricorda se il fotogramma prima c'era un'anteprima: decide se questo passaggio e' un rilascio. */
+private class PreviewMemory {
+  var value: Boolean = false
+}
+
+/** La tavolozza coi colori animati: la legge il disegno, cosi' la dissolvenza non ricompone niente. */
+private fun animatedSky(
+  sky: SkyPalette.Sky,
+  stops: List<State<Color>>,
+  cloud: State<Color>,
+  cloudShadow: State<Color>,
+  haze: State<Color>,
+): SkyPalette.Sky = sky.copy(
+  stops = sky.stops.mapIndexed { index, (at, _) -> at to stops[index].value },
+  gradient = listOf(stops[0].value, stops[2].value, stops[4].value),
+  cloudColor = cloud.value,
+  cloudShadow = cloudShadow.value,
+  hazeColor = haze.value,
+)
+
 private data class PainterRequest(val state: SkyState, val quality: SceneQuality, val seed: Int)
 
 @Composable
-private fun animatedSkyColor(target: Color, label: String, animated: Boolean): State<Color> =
-  if (animated) animateColorAsState(target, FluidMotion.color(1200), label = label)
+private fun animatedSkyColor(target: Color, label: String, animated: Boolean, durationMillis: Int): State<Color> =
+  if (animated) animateColorAsState(target, FluidMotion.color(durationMillis), label = label)
   else rememberUpdatedState(target)
 
 /**

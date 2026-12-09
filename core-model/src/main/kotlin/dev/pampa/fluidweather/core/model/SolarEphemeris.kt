@@ -2,8 +2,10 @@ package dev.pampa.fluidweather.core.model
 
 import kotlin.math.PI
 import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.tan
 
 /** La fase di luce che governa il cielo: quattro parole, non un angolo nudo. */
 enum class DayPhase { NIGHT, DAWN, DAY, DUSK }
@@ -18,7 +20,43 @@ enum class DayPhase { NIGHT, DAWN, DAY, DUSK }
 object SolarEphemeris {
 
   /** Elevazione del sole sull'orizzonte, in gradi. */
-  fun elevationDegrees(timestampMillis: Long, latitude: Double, longitude: Double): Double {
+  fun elevationDegrees(timestampMillis: Long, latitude: Double, longitude: Double): Double =
+    withSolarAngles(timestampMillis, longitude) { declination, hourAngle ->
+      val latitudeRad = Math.toRadians(latitude)
+      val declinationRad = Math.toRadians(declination)
+      val elevation = asin(
+        sin(latitudeRad) * sin(declinationRad) +
+          cos(latitudeRad) * cos(declinationRad) * cos(hourAngle),
+      )
+      Math.toDegrees(elevation)
+    }
+
+  /**
+   * Ondata 2c-2 · L'azimut del sole, in gradi da nord in senso orario (90 est, 180 sud, 270 ovest), nell'intervallo
+   * [0, 360). Le stesse formule NOAA di [elevationDegrees], con la stessa precisione dell'ordine del grado: al cielo
+   * vivo serve per sapere se il sole illumina le nuvole di fronte (controluce) o alle spalle di chi guarda.
+   */
+  fun azimuthDegrees(timestampMillis: Long, latitude: Double, longitude: Double): Double =
+    withSolarAngles(timestampMillis, longitude) { declination, hourAngle ->
+      // Dal sud, positivo verso ovest; poi da nord, in senso orario.
+      val latitudeRad = Math.toRadians(latitude)
+      val declinationRad = Math.toRadians(declination)
+      val fromSouth = atan2(
+        sin(hourAngle),
+        cos(hourAngle) * sin(latitudeRad) - tan(declinationRad) * cos(latitudeRad),
+      )
+      (Math.toDegrees(fromSouth) + 180.0).mod(360.0)
+    }
+
+  /**
+   * La parte comune di elevazione e azimut: la declinazione del sole (in gradi) e l'angolo orario (in radianti) per
+   * l'istante e la longitudine. `inline` perche' [SunTimes] chiama l'elevazione molte volte per giorno: nessun oggetto.
+   */
+  private inline fun <T> withSolarAngles(
+    timestampMillis: Long,
+    longitude: Double,
+    block: (declinationDegrees: Double, hourAngleRadians: Double) -> T,
+  ): T {
     val days = timestampMillis / 86_400_000.0
     val julianCentury = (days - 10957.5) / 36525.0 // dal J2000
 
@@ -34,7 +72,7 @@ object SolarEphemeris {
     )
 
     // Equazione del tempo (minuti), forma compatta sufficiente al grado di precisione dichiarato.
-    val y = kotlin.math.tan(Math.toRadians(obliquity / 2)).let { it * it }
+    val y = tan(Math.toRadians(obliquity / 2)).let { it * it }
     val longitudeRad = Math.toRadians(meanLongitude)
     val equationOfTime = 4 * Math.toDegrees(
       y * sin(2 * longitudeRad) - 2 * 0.016708 * sin(anomalyRad) +
@@ -44,14 +82,7 @@ object SolarEphemeris {
     val utcHours = Math.floorMod(timestampMillis, 86_400_000L) / 3_600_000.0
     val trueSolarHours = (utcHours + longitude / 15.0 + equationOfTime / 60.0).mod(24.0)
     val hourAngle = Math.toRadians((trueSolarHours - 12.0) * 15.0)
-
-    val latitudeRad = Math.toRadians(latitude)
-    val declinationRad = Math.toRadians(declination)
-    val elevation = asin(
-      sin(latitudeRad) * sin(declinationRad) +
-        cos(latitudeRad) * cos(declinationRad) * cos(hourAngle),
-    )
-    return Math.toDegrees(elevation)
+    return block(declination, hourAngle)
   }
 
   /** La longitudine eclittica vera del sole, in gradi: serve alle fasi vere della luna. */

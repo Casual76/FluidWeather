@@ -157,7 +157,10 @@ internal fun SkyState.cloudCoverPercentOrDefault(): Float =
  * tela minuscola i dettagli spariscano e su una enorme diventino grossolani.
  */
 private val DrawScope.unit: Float
-  get() = (minOf(size.width, size.height) / 360f).coerceIn(0.6f, 2.2f)
+  get() = skyUnit(size.width, size.height)
+
+/** [unit] fuori da un `DrawScope`: lo usa anche lo shader del cielo vivo, perche' i suoi dettagli abbiano le stesse misure. */
+internal fun skyUnit(width: Float, height: Float): Float = (minOf(width, height) / 360f).coerceIn(0.6f, 2.2f)
 
 /**
  * Quanto la tela e' piccola rispetto a uno schermo: 1 sul telefono, meno sul widget.
@@ -350,8 +353,11 @@ internal object CelestialPainter {
    * tessere cominciano li': la luna bassa sull'orizzonte finiva dietro la card del nowcast
    * (Galaxy Tab S9, 2026-09-26). In orizzontale la stessa fascia si stringe dentro la testata.
    */
-  private fun DrawScope.skyY(y: Float): Float {
-    if (size.width <= size.height) return y
+  private fun DrawScope.skyY(y: Float): Float = screenY(y, size.width, size.height)
+
+  /** [skyY] fuori da un `DrawScope`: la luce dello shader del cielo vivo sta dove questo pennello disegna l'astro. */
+  internal fun screenY(y: Float, width: Float, height: Float): Float {
+    if (width <= height) return y
     return LANDSCAPE_TOP + (y - PORTRAIT_TOP) / (PORTRAIT_BOTTOM - PORTRAIT_TOP) * (LANDSCAPE_BOTTOM - LANDSCAPE_TOP)
   }
 

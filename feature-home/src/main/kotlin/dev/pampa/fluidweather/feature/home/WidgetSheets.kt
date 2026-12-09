@@ -34,6 +34,8 @@ internal fun WidgetSheetHost(
   deps: HomeDependencies,
   onDetentChange: (FluidSheetDetent) -> Unit = {},
   onDismiss: () -> Unit,
+  /** Ondata 2c-2 · L'ora sotto il dito sui grafici orari (null al rilascio): il cielo della Home la mostra. */
+  onSkyHour: (Long?) -> Unit = {},
 ) {
   // L'orario e' l'unica pagina lunga (fino a 246 ore): vive nel proprio foglio pigro.
   HourlyWeatherSheet(
@@ -41,6 +43,7 @@ internal fun WidgetSheetHost(
     visible = selected == HomeWidget.HOURLY,
     onDetentChange = onDetentChange,
     onDismiss = onDismiss,
+    onSkyHour = onSkyHour,
   )
 
   // Ricordiamo l'ultimo widget non-orario aperto cosi' mentre `visible` passa a false il contenuto

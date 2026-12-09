@@ -39,6 +39,7 @@ import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.TemperatureUnit
 import dev.pampa.fluidweather.core.model.UnitMath
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.ui.LiveSkyTimeline
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.core.ui.BlackSheetLazy
@@ -85,6 +86,8 @@ internal class HourlyModel(
   val providers: Int,
   val chartTemps: List<Float?> = emptyList(),
   val chartLabels: List<String> = emptyList(),
+  /** Ondata 2c-2 · L'istante di ogni punto dei grafici (le stesse 24 ore): lo scrub lo passa al cielo della Home. */
+  val chartTimes: List<Long> = emptyList(),
   /** Ondata 2c-1 · FW-08 · La fascia P10–P90 della temperatura sulle stesse 24 ore; null dove i dati non la danno. */
   val chartTempBand: ForecastBand? = null,
   /** Ondata 2c-1 · La pioggia fusa delle 24 ore, nell'unita' dell'app; vuota se non c'e' niente da mostrare. */
@@ -167,6 +170,7 @@ internal class HourlyModel(
         providers = state.providersResponding,
         chartTemps = if (tempChart) chartTemps else emptyList(),
         chartLabels = if (tempChart || precipWorthDrawing) chartLabels else emptyList(),
+        chartTimes = if (tempChart || precipWorthDrawing) next24.map { it.timestampMillis } else emptyList(),
         chartTempBand = if (tempChart) tempBand else null,
         chartPrecip = if (precipWorthDrawing) chartPrecip else emptyList(),
         chartPrecipBand = if (precipWorthDrawing) precipBand else null,
@@ -188,7 +192,10 @@ internal class HourlyModel(
  * ~2.400 nodi si componevano tutti all'apertura e venivano ri-posizionati tutti a ogni fotogramma
  * di scorrimento — misurato su un Galaxy S25, 89 ms per fotogramma in apertura e 85 scorrendo.
  */
-internal fun LazyListScope.hourlyPage(model: HourlyModel?) {
+internal fun LazyListScope.hourlyPage(model: HourlyModel?, onSkyHour: (Long?) -> Unit = {}) {
+  // Ondata 2c-2 · «Il cielo nel tempo»: il punto sotto il dito (con due dita il secondo) diventa l'ora che il cielo
+  // della Home mostra; al rilascio null, e il cielo torna adesso. Per TalkBack non cambia niente: il cielo e' decorativo.
+  val onScrub: (IntRange?) -> Unit = { range -> onSkyHour(LiveSkyTimeline.scrubbedInstant(range, model?.chartTimes.orEmpty())) }
   if (model == null) {
     item(key = "hourly-empty") { PageNote(stringResource(R.string.common_waiting_providers)) }
     return
@@ -210,6 +217,7 @@ internal fun LazyListScope.hourlyPage(model: HourlyModel?) {
         valueText = { v -> String.format(Locale.getDefault(), "%.0f°", v) },
         deltaText = { from, to -> formatSignedNumber(to - from, 1, "°") },
         rangeHighlight = FluidChartRangeHighlight.Band,
+        onScrub = onScrub,
         contentDescription = if (band != null) stringResource(R.string.hourly_chart_band_a11y, title) else title,
         // FW-08: la fascia P10–P90 sotto la linea, col colore della serie; nessuna fascia se i dati non la danno.
         bands = band?.let { listOf(FluidChartBand(lower = it.lower, upper = it.upper)) } ?: emptyList(),
@@ -234,6 +242,7 @@ internal fun LazyListScope.hourlyPage(model: HourlyModel?) {
         showLegend = false,
         height = 112.dp,
         valueText = { v -> String.format(Locale.getDefault(), "%.${decimals}f %s", v, symbol) },
+        onScrub = onScrub,
         contentDescription = if (band != null) stringResource(R.string.hourly_chart_band_a11y, title) else title,
         bands = band?.let { listOf(FluidChartBand(lower = it.lower, upper = it.upper)) } ?: emptyList(),
       )
@@ -297,6 +306,8 @@ fun HourlyWeatherSheet(
   visible: Boolean = true,
   onDetentChange: (FluidSheetDetent) -> Unit = {},
   contentMaxWidth: Dp = dev.antigravity.fluidengine.ui.fluid.FluidScreenDefaults.ContentMaxWidth,
+  /** Ondata 2c-2 · L'ora sotto il dito sui grafici (null al rilascio), per «Il cielo nel tempo» della Home. */
+  onSkyHour: (Long?) -> Unit = {},
 ) {
   // Evita di precalcolare fino a 246 ore sul thread principale quando il foglio Orario e' chiuso;
   // conserva l'ultimo modello solo mentre il foglio scorre fuori in uscita.
@@ -314,7 +325,7 @@ fun HourlyWeatherSheet(
     contentMaxWidth = contentMaxWidth,
   ) {
     item(key = "hourly-clock-zone") { DetailClockNote(state) }
-    hourlyPage(model)
+    hourlyPage(model, onSkyHour)
   }
 }
 

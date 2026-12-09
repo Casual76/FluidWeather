@@ -59,11 +59,25 @@ object Celestial {
     latitude: Double?,
     longitude: Double?,
     zone: ZoneId = ZoneId.systemDefault(),
+  ): CelestialBody? = at(nowMillis, latitude, longitude, zone, null)
+
+  /**
+   * Ondata 2c-2 · Come [at], con albe e tramonti presi da [days]: lo scrub del grafico orario passa per molte ore dello
+   * stesso giorno, e `MoonEphemeris.riseSet` (che cerca gli attraversamenti lungo tutta la giornata) si calcola una
+   * volta per giorno e luogo invece che a ogni ora sotto il dito. Lo stesso astro, allo stesso posto.
+   */
+  fun at(
+    nowMillis: Long,
+    latitude: Double?,
+    longitude: Double?,
+    zone: ZoneId,
+    days: CelestialDays?,
   ): CelestialBody? {
     if (latitude == null || longitude == null) return fromClock(nowMillis, zone)
     val sunElevation = SolarEphemeris.elevationDegrees(nowMillis, latitude, longitude)
     if (sunElevation > SUN_VISIBLE_ABOVE_DEG) {
-      val times = SunTimes.forDay(dayStartUtc(nowMillis, zone), latitude, longitude)
+      val dayStart = dayStartUtc(nowMillis, zone)
+      val times = days?.sun(dayStart, latitude, longitude) ?: SunTimes.forDay(dayStart, latitude, longitude)
       return CelestialBody(
         kind = CelestialBody.Kind.SUN,
         x = arcX(nowMillis, times.sunriseMillis to times.sunsetMillis, zone),
@@ -77,7 +91,8 @@ object Celestial {
     if (moonAltitude <= MOON_VISIBLE_ABOVE_DEG) return null
     val illuminated = Moon.illuminatedFraction(nowMillis).toFloat()
     if (illuminated < MOON_INVISIBLE_BELOW) return null
-    val times = MoonEphemeris.riseSet(dayStartUtc(nowMillis, zone), latitude, longitude)
+    val dayStart = dayStartUtc(nowMillis, zone)
+    val times = days?.moon(dayStart, latitude, longitude) ?: MoonEphemeris.riseSet(dayStart, latitude, longitude)
     return CelestialBody(
       kind = CelestialBody.Kind.MOON,
       x = arcX(nowMillis, times.riseMillis to times.setMillis, zone),
@@ -149,4 +164,35 @@ object Celestial {
   /** Il disco non sale mai oltre un decimo dall'alto ne' scende sotto la meta' della tela. */
   private const val SKY_TOP = 0.10
   private const val SKY_BOTTOM = 0.46
+}
+
+/**
+ * Ondata 2c-2 · Albe e tramonti (del sole e della luna) gia' calcolati, per giorno e luogo. Una manciata di giorni
+ * basta: lo scrub ne tocca al massimo due, e chi cambia luogo svuota da se' le chiavi vecchie. Non e' fatto per i fili
+ * paralleli: lo usa la composizione, sul filo principale.
+ */
+class CelestialDays(
+  private val sunTimes: (Long, Double, Double) -> SunTimes.Times = { day, la, lo -> SunTimes.forDay(day, la, lo) },
+  private val moonTimes: (Long, Double, Double) -> MoonEphemeris.Times = { day, la, lo -> MoonEphemeris.riseSet(day, la, lo) },
+) {
+  private data class Key(val dayStartUtc: Long, val latitude: Double, val longitude: Double)
+
+  private val suns = LinkedHashMap<Key, SunTimes.Times>()
+  private val moons = LinkedHashMap<Key, MoonEphemeris.Times>()
+
+  fun sun(dayStartUtc: Long, latitude: Double, longitude: Double): SunTimes.Times =
+    remember(suns, Key(dayStartUtc, latitude, longitude)) { sunTimes(dayStartUtc, latitude, longitude) }
+
+  fun moon(dayStartUtc: Long, latitude: Double, longitude: Double): MoonEphemeris.Times =
+    remember(moons, Key(dayStartUtc, latitude, longitude)) { moonTimes(dayStartUtc, latitude, longitude) }
+
+  private inline fun <T> remember(cache: LinkedHashMap<Key, T>, key: Key, compute: () -> T): T {
+    cache[key]?.let { return it }
+    if (cache.size >= MAX_DAYS) cache.remove(cache.keys.first())
+    return compute().also { cache[key] = it }
+  }
+
+  private companion object {
+    const val MAX_DAYS = 4
+  }
 }

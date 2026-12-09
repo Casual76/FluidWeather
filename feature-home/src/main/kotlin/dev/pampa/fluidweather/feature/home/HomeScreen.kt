@@ -140,12 +140,10 @@ import dev.pampa.fluidweather.core.ui.LocalWeatherEngineSettings
 import dev.pampa.fluidweather.core.ui.SceneBudget
 import dev.pampa.fluidweather.core.ui.SceneBudgetPolicy
 import dev.pampa.fluidweather.core.ui.WidgetPlaceTarget
-import dev.pampa.fluidweather.core.ui.SkyState
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
 import dev.pampa.fluidweather.core.ui.WeatherAccent
 import dev.pampa.fluidweather.core.ui.WeatherColors
-import dev.pampa.fluidweather.core.ui.WeatherScene
 import dev.pampa.fluidweather.core.ui.deviceGlassTier
 import dev.pampa.fluidweather.core.ui.isPowerSaveActive
 import dev.pampa.fluidweather.core.ui.toGlassCeiling
@@ -413,6 +411,11 @@ private fun HomeShell(
   var locationOpen by remember { mutableStateOf(false) }
   var summaryOpen by remember { mutableStateOf(false) }
   LaunchedEffect(selectedWidget) { widgetSheetLarge = false }
+  // Ondata 2c-2 · «Il cielo nel tempo»: l'ora che il dito guarda sul grafico orario. Si azzera chiudendo il foglio,
+  // anche se il dito non si e' mai alzato dal grafico.
+  // Qui si scrive soltanto: la legge HomeSkyScene, cosi' lo scrub ricompone il cielo e non la Home intera.
+  val skyHour = remember(selectedPlace.id) { mutableStateOf<Long?>(null) }
+  LaunchedEffect(selectedWidget) { if (selectedWidget != HomeWidget.HOURLY) skyHour.value = null }
   LaunchedEffect(externalSheetKey) { externalSheetLarge = false }
   LaunchedEffect(officialAlertsOpen) { if (!officialAlertsOpen) officialAlertsLarge = false }
   LaunchedEffect(state.officialAlerts.isEmpty()) {
@@ -436,16 +439,14 @@ private fun HomeShell(
   val scrolling = remember(gridState) { { gridState.isScrollInProgress || pageCovered } }
 
   Box(Modifier.fillMaxSize()) {
-    WeatherScene(
-      state = SkyState(
-        state.phase, state.weatherBrief?.current?.kind ?: state.kind, state.cloudCover, state.latitude, state.longitude,
-        precipitation = state.weatherBrief?.precipitation?.state, assessmentKnown = true,
-        atmosphere = homeSkyAtmosphere(state, deps, selectedPlace,
-          active = !covered && gridState.firstVisibleItemIndex == 0),
-      ),
-      quality = sceneBudget.quality,
-      running = !covered && gridState.firstVisibleItemIndex == 0,
-      frameIntervalMillis = sceneBudget.frameIntervalMillis,
+    HomeSkyScene(
+      state = state,
+      deps = deps,
+      place = selectedPlace,
+      sceneBudget = sceneBudget,
+      covered = covered,
+      gridState = gridState,
+      skyHour = skyHour,
       modifier = Modifier
         .fillMaxSize()
         .glassBackdropSource(canvasBackdrop, frozen = scrolling),
@@ -524,6 +525,7 @@ private fun HomeShell(
           widgetSheetLarge = false
           selectedWidget = null
         },
+        onSkyHour = { skyHour.value = it },
       )
       OfficialAlertsSheet(
         visible = officialAlertsOpen && state.officialAlerts.isNotEmpty(),
