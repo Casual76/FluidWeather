@@ -39,7 +39,7 @@ enum class ToolGroup(
 ) : AiToolGroup {
   PLACES("luogo", "places", "cercare o elencare localita', salvate o nuove"),
   NOWCAST("nowcast", "nowcast", "il barometro del telefono: probabilita' di pioggia nelle prossime 6 ore, pressione, tendenza, fattori"),
-  HOURLY("orario", "hourly", "il tempo di adesso e ora per ora (temperatura, vento, umidita', UV, nuvole)"),
+  HOURLY("orario", "hourly", "il tempo di adesso e ora per ora (temperatura, vento, umidita', UV, nuvole), quando conviene un'attivita' all'aperto, il meteo lungo un viaggio"),
   DAILY("giornaliero", "daily", "i prossimi giorni: minime, massime, pioggia, vento, alba e tramonto per giorno"),
   PRECIP("precipitazioni", "precip", "pioggia o neve nelle prossime ore, quando inizia e finisce, il radar (intensita', celle in arrivo)"),
   AIR("aria", "air", "qualita' dell'aria, inquinanti, pollini"),
@@ -76,6 +76,11 @@ class ToolContext(
   val sessionStamp: Any? = null,
   /** Chiave stabile del target risolto al momento di `describe()` (es. `obs:<id>` / `place:<id>`), verificata dentro `execute()`. */
   val expectedTargetKey: String? = null,
+  /**
+   * Ondata 2c-4b · Lo strumento sta per mettere nel risultato testo di terzi (il testo di un ente nelle allerte): la sessione
+   * di «Chiedi ad Aria» lo segna, e una chat aperta da quella risposta con «Continua in PampAI» nasce non fidata.
+   */
+  val onThirdPartyText: () -> Unit = {},
 ) {
   /** Pigri, cosi' un test JVM costruisce un contesto senza Android sotto. */
   val sources: AiDataSources by lazy { sourcesProvider() }
@@ -95,6 +100,7 @@ class ToolContext(
     clock = clock,
     sessionStamp = sessionStamp,
     expectedTargetKey = targetKey,
+    onThirdPartyText = onThirdPartyText,
   )
 
   fun string(res: Int): String = resources.getString(res)
@@ -280,5 +286,6 @@ internal fun ToolContext.atPlace(place: ResolvedPlace, snapshot: WeatherSnapshot
     clock = clock,
     sessionStamp = sessionStamp,
     expectedTargetKey = expectedTargetKey,
+    onThirdPartyText = onThirdPartyText,
   )
 }

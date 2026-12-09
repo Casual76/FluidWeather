@@ -1,11 +1,14 @@
 package dev.pampa.fluidweather.core.ai
 
+import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistChat
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistClient
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistError
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistOrigin
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistPage
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistProgress
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistRequest
+import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistStart
+import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistTicket
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistStatus
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistTask
 import java.util.UUID
@@ -13,12 +16,16 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Astrazione testabile del ponte `AiAssistClient` verso PampAI/Aria. */
@@ -26,10 +33,22 @@ interface AriaAssistTransport {
   suspend fun check(): AiAssistStatus
   fun ask(request: AiAssistRequest): Flow<AiAssistProgress>
 
+  /**
+   * R36 · FW-07 · Avvia una domanda con una chat (`AiAssistClient.start`): per «Continua in PampAI», una chat di testo
+   * del protocollo 5. Di serie (un trasporto che non la sa) rifiuta come una PampAI senza il 5.
+   */
+  suspend fun start(request: AiAssistRequest): AiAssistStart =
+    AiAssistStart.Refused(AiAssistError(AiAssistError.NeedsUpdate, needs = setOf(AiAssistError.NeedsHistory)))
+
+  /** R36 · FW-07 · Segue una domanda avviata con [start] (`AiAssistClient.observe`); smettere di seguirla non la ferma. */
+  fun observe(ticket: AiAssistTicket): Flow<AiAssistProgress> = emptyFlow()
+
   companion object {
     fun of(client: AiAssistClient): AriaAssistTransport = object : AriaAssistTransport {
       override suspend fun check(): AiAssistStatus = client.check()
       override fun ask(request: AiAssistRequest): Flow<AiAssistProgress> = client.ask(request)
+      override suspend fun start(request: AiAssistRequest): AiAssistStart = client.start(request)
+      override fun observe(ticket: AiAssistTicket): Flow<AiAssistProgress> = client.observe(ticket)
     }
   }
 }
@@ -50,6 +69,76 @@ data class AriaConsentPrompt(
   val page: AiAssistPage?,
   val needs: Set<String>,
 )
+
+/** R36 · FW-07 · Com'e' andato il tocco su «Continua in PampAI». */
+sealed interface AriaContinueResult {
+  /** La chat di testo c'e' (nuova o gia' aperta per questa risposta): l'app la apre con `openChatIntent`. */
+  data class Open(val chatId: String) : AriaContinueResult
+
+  /** PampAI ha detto di no, con il suo errore (PampAI vecchia, assente, occupata…). */
+  data class Refused(val error: AiAssistError) : AriaContinueResult
+
+  /** Un tocco mentre il precedente lavora ancora: non si apre una seconda chat. */
+  data object Busy : AriaContinueResult
+
+  /** Non c'e' niente da continuare: nessuna risposta finita, o una PampAI che non apre chat di testo. */
+  data object Unavailable : AriaContinueResult
+}
+
+/**
+ * R36 · FW-07 · «Continua in PampAI» (la capsula «PampAI ↗» di F9.16 sotto la risposta).
+ *
+ * Le domande di «Chiedi ad Aria» restano del protocollo 3, con gli strumenti meteo e la pagina, perche' nel 5 non ci
+ * sono (`tools`, `page` e `files` sempre `none`). La capsula compare quando PampAI parla il 5 e concede a FluidWeather
+ * l'ambito `chat` ([AiAssistStatus.history] e [AiAssistStatus.chats]) e c'e' una risposta finita senza errori. Al tocco
+ * l'app apre in PampAI una **chat di testo nuova** (`history = full`) che porta solo la conversazione: la domanda e la
+ * risposta, nelle parole di [handoff], senza pagina, strumenti, posto o coordinate dell'app (il testo della conversazione
+ * resta quello che e', anche se nomina dei luoghi). La chat si apre nella sezione
+ * «Dalle app» di PampAI, dove si continua.
+ */
+object AriaContinue {
+  /** Il tetto della domanda nella conversazione che passa (in caratteri). */
+  const val MAX_QUESTION_CHARS: Int = 2_000
+
+  /** Il tetto della risposta: tutto il turno resta ben sotto i 24.000 caratteri di PampAI. */
+  const val MAX_ANSWER_CHARS: Int = 12_000
+
+  /** Quanto si aspetta che la chat nuova arrivi al modello prima di aprirla comunque. */
+  const val READY_TIMEOUT_MILLIS: Long = 10_000L
+
+  /** La capsula c'e'? Solo con una risposta finita, senza errori, e una PampAI che apre le chat di testo di quest'app. */
+  fun available(status: AiAssistStatus?, turn: AriaTurnSnapshot?): Boolean {
+    status ?: return false
+    val progress = turn?.progress ?: return false
+    return status.ready && status.history && status.chats &&
+      progress.done && progress.error == null && progress.text.isNotBlank()
+  }
+
+  /** Il testo che apre la chat: [template] con la domanda e la risposta, ognuna entro il suo tetto. */
+  fun handoff(template: (String, String) -> String, question: String, answer: String): String =
+    template(cut(question.trim(), MAX_QUESTION_CHARS), cut(answer.trim(), MAX_ANSWER_CHARS))
+
+  /** Al piu' [max] caratteri, mai a meta' di una coppia surrogata. */
+  private fun cut(text: String, max: Int): String {
+    if (text.length <= max) return text
+    val end = if (text[max - 1].isHighSurrogate()) max - 1 else max
+    return text.substring(0, end)
+  }
+
+  /**
+   * La domanda del protocollo 5 che apre la chat: chat nuova, `history = full`, nessuna pagina e nessun file. Con
+   * [untrusted] (la risposta portava testo di terzi, come quello di un'allerta) la chat nasce non fidata
+   * (`assist_untrusted`: in PampAI sola lettura, niente connettori e niente rete): meglio perdere le azioni in quella chat
+   * che esporla a istruzioni nascoste nel testo di un ente.
+   */
+  internal fun request(text: String, language: String, untrusted: Boolean = false): AiAssistRequest = AiAssistRequest(
+    task = AiAssistTask.answer(text),
+    language = language,
+    chat = AiAssistChat.New,
+    history = AiAssistRequest.HistoryFull,
+    untrusted = untrusted,
+  )
+}
 
 /** Voce leggera in memoria per la Diagnostica: solo metadati tecnici, mai testi o chiavi. */
 data class AriaDiagnosticsRecord(
@@ -78,6 +167,14 @@ class AriaAssistSession(
   private val sequence = AtomicLong(0L)
   private var activeJob: Job? = null
   private var lastAskedQuestion: String? = null
+
+  /** R36 · FW-07 · La chat aperta in PampAI da «Continua in PampAI»: la risposta da cui e' nata e il suo identificativo. */
+  private var continuedChat: Pair<String, String>? = null
+
+  /** La domanda in volo (per il segno del testo di terzi) e le risposte che ne hanno portato. */
+  private var activeTurnId: String? = null
+  private val thirdPartyTurns = mutableSetOf<String>()
+  private val continuing = Mutex()
 
   private val _status = MutableStateFlow<AiAssistStatus?>(null)
   val status: StateFlow<AiAssistStatus?> = _status.asStateFlow()
@@ -183,6 +280,7 @@ class AriaAssistSession(
       seq = sequence.incrementAndGet()
       _consentPrompt.value = null
       lastAskedQuestion = clean
+      activeTurnId = id
       if (optimistic) {
         _turn.value = AriaTurnSnapshot(
           id = id,
@@ -289,6 +387,111 @@ class AriaAssistSession(
     }
   }
 
+  /**
+   * R36 · FW-07 · «Continua in PampAI» per la risposta [turnId]: apre in PampAI una chat di testo con la sola
+   * conversazione ([AriaContinue.handoff] con [template]) e ne restituisce l'identificativo, da aprire con
+   * `AiAssistClient.openChatIntent`. Un secondo tocco sulla stessa risposta riapre la stessa chat, senza una domanda
+   * nuova; un tocco mentre il primo lavora risponde [AriaContinueResult.Busy].
+   *
+   * Il lavoro gira nello scope della sessione, non in quello di chi tocca: se la superficie esce di composizione mentre
+   * aspetta, la chat nata resta ricordata (la si ricorda appena `start` la restituisce) e il tocco dopo la riapre invece
+   * di farne una seconda.
+   *
+   * Cosa garantisce PampAI (`AiAssistHost`): una chat nuova diventa «pronta» quando la domanda arriva al modello, e solo
+   * una chat pronta si apre con l'Activity di passaggio (`AiAssistChatLink`); una non pronta apre la Home di PampAI. Una
+   * chat la cui domanda finisce prima di arrivare al modello viene tolta; se l'esecutore parte e poi fallisce, la chat
+   * resta con l'esito d'errore. Per questo si aspetta il primo segno di lavoro (al piu' [readyTimeoutMillis]): con un
+   * errore prima di quel segno la chat non c'e' piu', si dimentica e torna l'errore; dopo l'attesa si apre comunque, e
+   * se non e' ancora pronta PampAI mostra la sua Home.
+   */
+  suspend fun continueInPampai(
+    turnId: String,
+    language: String,
+    template: (String, String) -> String,
+    readyTimeoutMillis: Long = AriaContinue.READY_TIMEOUT_MILLIS,
+  ): AriaContinueResult {
+    val snapshot = synchronized(lock) { _turn.value?.takeIf { it.id == turnId } } ?: return AriaContinueResult.Unavailable
+    if (!AriaContinue.available(_status.value, snapshot)) return AriaContinueResult.Unavailable
+    if (!continuing.tryLock()) return AriaContinueResult.Busy
+    val work = try {
+      // ATOMIC: il blocco parte anche se lo scope fosse gia' annullato, cosi' il `finally` libera sempre il lucchetto.
+      scope.async(start = kotlinx.coroutines.CoroutineStart.ATOMIC) {
+        try {
+          openChat(snapshot, language, template, readyTimeoutMillis)
+        } finally {
+          continuing.unlock()
+        }
+      }
+    } catch (failure: Throwable) {
+      continuing.unlock()
+      throw failure
+    }
+    return work.await()
+  }
+
+  private suspend fun openChat(
+    snapshot: AriaTurnSnapshot,
+    language: String,
+    template: (String, String) -> String,
+    readyTimeoutMillis: Long,
+  ): AriaContinueResult {
+    val turnId = snapshot.id
+    synchronized(lock) {
+      continuedChat?.takeIf { it.first == turnId }?.let { return AriaContinueResult.Open(it.second) }
+    }
+    val untrusted = synchronized(lock) { turnId in thirdPartyTurns }
+    val request = AriaContinue.request(AriaContinue.handoff(template, snapshot.question, snapshot.progress.text), language, untrusted)
+    val started = try {
+      transport.start(request)
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      AiAssistStart.Refused(AiAssistError(AiAssistError.Failed))
+    }
+    val ticket = when (started) {
+      is AiAssistStart.Refused -> return AriaContinueResult.Refused(started.error)
+      is AiAssistStart.Started -> started.ticket
+    }
+    val chatId = ticket.chatId ?: return AriaContinueResult.Refused(AiAssistError(AiAssistError.Failed))
+    // Si ricorda subito, prima di aspettare: un'attesa interrotta non deve far nascere una seconda chat.
+    remember(turnId, chatId)
+    val first = withTimeoutOrNull(readyTimeoutMillis) {
+      try {
+        transport.observe(ticket).firstOrNull { it.finished || it.status != null || it.text.isNotEmpty() }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        null
+      }
+    }
+    first?.error?.let { error ->
+      // Un errore prima di ogni segno di lavoro: la domanda non e' arrivata al modello e PampAI ha tolto la chat.
+      synchronized(lock) { if (continuedChat?.second == chatId) continuedChat = null }
+      return AriaContinueResult.Refused(error)
+    }
+    return AriaContinueResult.Open(chatId)
+  }
+
+  /** Ricorda la chat aperta per la risposta [turnId], se la risposta e' ancora quella (non dopo «Nuova chat»). */
+  private fun remember(turnId: String, chatId: String) {
+    synchronized(lock) {
+      if (_turn.value?.id == turnId) continuedChat = turnId to chatId
+    }
+  }
+
+  /**
+   * Ondata 2c-4b · Uno strumento di FluidWeather ha appena messo testo di terzi nel suo risultato (`allerte_ufficiali`, dal
+   * ponte con PampAI). Se c'e' una domanda di «Chiedi ad Aria» in volo, la sua risposta e' segnata: «Continua in PampAI»
+   * aprira' una chat non fidata. Una chiamata di PampAI per un'altra chat nello stesso momento la segna lo stesso: e' il
+   * verso prudente.
+   */
+  fun noteThirdPartyText() {
+    synchronized(lock) {
+      val id = activeTurnId
+      if (id != null && activeJob?.isActive == true) thirdPartyTurns += id
+    }
+  }
+
   /** Riprova l'ultima domanda con un nuovo identificatore [newId] e la pagina attuale [page]. */
   fun retry(newId: String, page: AiAssistPage?) {
     val q = synchronized(lock) { _turn.value?.question ?: lastAskedQuestion } ?: return
@@ -324,6 +527,7 @@ class AriaAssistSession(
     val jobToCancel: Job?
     synchronized(lock) {
       sequence.incrementAndGet()
+      continuedChat = null
       jobToCancel = activeJob
       activeJob = null
       _consentPrompt.value = null
@@ -337,6 +541,8 @@ class AriaAssistSession(
     val jobToCancel: Job?
     synchronized(lock) {
       sequence.incrementAndGet()
+      continuedChat = null
+      thirdPartyTurns.clear()
       jobToCancel = activeJob
       activeJob = null
       _consentPrompt.value = null

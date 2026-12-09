@@ -593,6 +593,8 @@ private fun FluidWeatherRoutes(
               bottomBarClearance = HomeBarHeight + 18.dp,
               installHintText = installHintText,
               onDismissInstallHint = { installHintText = null },
+              // R36 · FW-07: «Continua in PampAI» senza Store o con un rifiuto di PampAI lo dice nello stesso foglio.
+              onInstallHint = { installHintText = it },
             )
           }
         },

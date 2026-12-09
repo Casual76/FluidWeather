@@ -69,9 +69,12 @@ class DailyForecastTool(private val resolver: WeatherPlaceResolver) : WeatherToo
         minC = temps.minOrNull(),
         maxC = temps.maxOrNull(),
         rainProbabilityPercent = only.precipitationProbabilityMaxPercent,
+        open = WeatherCardLinks.open(WeatherCardPage.DAILY, place),
       )
     } else {
-      WeatherToolCards.weatherWeek(place.label, summaries) { kind -> ctx.kindLabel(kind) }
+      WeatherToolCards.weatherWeek(place.label, summaries, open = WeatherCardLinks.open(WeatherCardPage.DAILY, place)) { kind ->
+        ctx.kindLabel(kind)
+      }
     }
     return ToolOutput(
       text = text,
@@ -151,6 +154,7 @@ class DayDetailTool(private val resolver: WeatherPlaceResolver) : WeatherTool() 
         minC = temperatures.minOrNull(),
         maxC = temperatures.maxOrNull(),
         rainProbabilityPercent = day.precipitationProbabilityMaxPercent,
+        open = WeatherCardLinks.open(WeatherCardPage.DAILY, place),
       )
     }
     return ToolOutput(

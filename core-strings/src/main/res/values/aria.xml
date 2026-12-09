@@ -20,7 +20,7 @@
   <string name="aria_include_page_default">Include current page by default</string>
   <string name="aria_include_page_default_desc">You can turn it off before any question in What Aria sees</string>
   <string name="aria_tools_section">Weather tools for Aria</string>
-  <string name="aria_tools_title">%1$d federated tools · 6 visual cards</string>
+  <string name="aria_tools_title">%1$d federated tools · 9 visual cards</string>
   <string name="aria_tools_desc">Aria can read fused forecasts, radar, barometer, alerts and places directly from FluidWeather. Actions that save or change data always ask your confirmation in PampAI.</string>
   <string name="aria_what_sees_title">What Aria sees</string>
   <string name="aria_what_sees_page_row">Page «%1$s»</string>
@@ -39,7 +39,7 @@
   <string name="aria_diag_protocol">Protocol v%1$d</string>
   <string name="aria_diag_scopes">Granted scopes</string>
   <string name="aria_diag_tools">Exposed tools</string>
-  <string name="aria_diag_tools_value">%1$d tools · 6 cards v1</string>
+  <string name="aria_diag_tools_value">%1$d tools · 9 cards v1</string>
   <string name="aria_diag_recent">Recent Aria requests</string>
   <string name="aria_diag_none">No Aria requests in this session.</string>
   <string name="aria_diag_row_ok">Completed · %1$d steps · %2$d ms</string>
@@ -48,4 +48,12 @@
   <string name="aria_diag_without_page">question only</string>
   <string name="aria_summary_ask">Ask Aria</string>
   <string name="aria_waiting_confirmation">Waiting for your confirmation</string>
+  <!-- Ondata 2c-4b · R36 FW-06: le schede nuove di Aria (il viaggio). -->
+  <string name="aria_card_trip_title">%1$s → %2$s</string>
+  <string name="aria_card_trip_partial">%1$s · data up to %2$s</string>
+  <!-- Ondata 2c-4b · R36 FW-07: «Continua in PampAI». Passa solo la conversazione: la domanda e la risposta. -->
+  <string name="aria_continue_handoff">%1$s\n\n(I\'m continuing here a conversation I started in FluidWeather. Aria\'s answer was: %2$s\n\nKeep this exchange in mind for my next questions. For now, just reply that you\'re ready to continue.)</string>
+  <string name="aria_continue_failed">Couldn\'t open the conversation in PampAI. Try again in a moment.</string>
+  <string name="aria_card_trip_from">From %1$s</string>
+  <string name="aria_continue_opening">Opening the conversation in PampAI…</string>
 </resources>

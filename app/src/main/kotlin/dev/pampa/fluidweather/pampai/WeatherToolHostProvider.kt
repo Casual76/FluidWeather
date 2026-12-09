@@ -51,7 +51,7 @@ internal enum class BridgeGroup(
 ) : AiToolGroup {
   PLACES("luogo", "places", "cercare o elencare localita', salvate o nuove, e confrontarle fra loro"),
   NOWCAST("nowcast", "nowcast", "il barometro del telefono: probabilita' di pioggia nelle prossime ore, pressione, tendenza, taratura"),
-  HOURLY("orario", "hourly", "il tempo di adesso, il riepilogo completo e le previsioni ora per ora", loadsWithCategory = true),
+  HOURLY("orario", "hourly", "il tempo di adesso, il riepilogo completo, le previsioni ora per ora, quando conviene un'attivita' all'aperto, il meteo lungo un viaggio", loadsWithCategory = true),
   DAILY("giornaliero", "daily", "i prossimi giorni: minime, massime, pioggia, vento, alba e tramonto"),
   PRECIP("precipitazioni", "precip", "pioggia e neve nelle prossime ore, quando inizia e finisce, le finestre asciutte, il radar", loadsWithCategory = true),
   AIR("aria", "air", "qualita' dell'aria, inquinanti, pollini"),
@@ -393,6 +393,8 @@ class WeatherToolHostProvider : AiToolHostProvider<ToolContext>() {
       actions = BridgeActionSink(app, context!!, token),
       clock = System::currentTimeMillis,
       sessionStamp = token,
+      // Ondata 2c-4b: testo di terzi (allerte) in una risposta di «Chiedi ad Aria» → «Continua in PampAI» non fidata.
+      onThirdPartyText = { assistant.session.noteThirdPartyText() },
     )
   }
 

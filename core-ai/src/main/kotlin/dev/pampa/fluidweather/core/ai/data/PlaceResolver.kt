@@ -66,6 +66,12 @@ interface WeatherPlaceResolver {
   }
   suspend fun search(query: String, limit: Int = 5): List<Place>
   suspend fun snapshot(place: ResolvedPlace, maxAgeMillis: Long = PlaceResolver.DEFAULT_MAX_AGE_MILLIS): WeatherSnapshot?
+
+  /**
+   * Ondata 2c-4b · L'istantanea del posto **solo dalla cache** (al piu' [maxAgeMillis]), senza nessun giro di rete: per
+   * chi ha gia' speso il suo giro e vuole solo rileggere (la timeline di `pioggia_prossime_ore`). Null se non c'e'.
+   */
+  suspend fun cachedSnapshot(place: ResolvedPlace, maxAgeMillis: Long = PlaceResolver.STALE_MAX_AGE_MILLIS): WeatherSnapshot? = null
 }
 
 class PlaceResolver(private val sources: AiDataSources) : WeatherPlaceResolver {
@@ -113,36 +119,20 @@ class PlaceResolver(private val sources: AiDataSources) : WeatherPlaceResolver {
     if (!latitude.isFinite() || !longitude.isFinite() || latitude !in -90.0..90.0 || longitude !in -180.0..180.0) {
       return null
     }
-    val places = sources.savedLocations.places.first()
-    val selectedId = sources.selectedPlaceStore.current()
-    places.firstOrNull {
-      !it.isGps && it.latitude.isFinite() && it.longitude.isFinite() &&
-        haversineKm(it.latitude, it.longitude, latitude, longitude) <= COORDINATE_MATCH_KM
-    }?.let { return resolvePlace(it, isSelected = it.id == selectedId) }
-
-    if (selected != null &&
-      selected.latitude.isFinite() &&
-      selected.longitude.isFinite() &&
-      haversineKm(selected.latitude, selected.longitude, latitude, longitude) <= COORDINATE_MATCH_KM
-    ) {
-      return selected
-    }
-
-    val name = sanitizeLabelHint(labelHint)
-      ?: nameFor(latitude, longitude)
-      ?: "%.2f, %.2f".format(Locale.ROOT, latitude, longitude)
-    return ResolvedPlace(
-      name = name,
-      region = null,
+    return resolveCoordinatesIn(
+      labelHint = labelHint,
       latitude = latitude,
       longitude = longitude,
-      snapshotKey = adHocKey(latitude, longitude),
-      placeId = null,
-      isSelected = false,
-      isSaved = false,
-      isGps = false,
+      selected = selected,
+      places = sources.savedLocations.places.first(),
+      selectedId = sources.selectedPlaceStore.current(),
+      resolveSaved = { place, isSelected -> resolvePlace(place, isSelected) },
+      nameFor = { lat, lon -> nameFor(lat, lon) },
     )
   }
+
+  override suspend fun cachedSnapshot(place: ResolvedPlace, maxAgeMillis: Long): WeatherSnapshot? =
+    sources.snapshotRefresher.fresh(place.snapshotKey, place.latitude, place.longitude, maxAgeMillis)
 
   /** Il geocoding grezzo, per i tool che vogliono piu' risultati (cerca_luogo, salva_luogo). */
   override suspend fun search(query: String, limit: Int): List<Place> =
@@ -231,6 +221,54 @@ class PlaceResolver(private val sources: AiDataSources) : WeatherPlaceResolver {
     private val CONTROL_AND_FORMAT = Regex("[\\p{Cc}\\p{Cf}]")
     private val LINE_WHITESPACE = Regex("[\\r\\n\\t]+")
     private val MULTI_SPACE = Regex("\\s+")
+
+    /**
+     * La logica di [resolveCoordinates], pura cosi' si prova da sola: coordinate fuori scala o non finite → null; un
+     * posto salvato entro [COORDINATE_MATCH_KM] → quel posto ([resolveSaved]); il posto selezionato entro la stessa
+     * distanza → lui; altrimenti un posto al volo col nome dato ([labelHint] ripulito), o quello del geocoding inverso
+     * ([nameFor]), o le coordinate a due decimali (circa 1 km, come nel resto degli strumenti).
+     */
+    internal suspend fun resolveCoordinatesIn(
+      labelHint: String?,
+      latitude: Double,
+      longitude: Double,
+      selected: ResolvedPlace?,
+      places: List<Place>,
+      selectedId: Long?,
+      resolveSaved: suspend (Place, Boolean) -> ResolvedPlace?,
+      nameFor: suspend (Double, Double) -> String?,
+    ): ResolvedPlace? {
+      if (!latitude.isFinite() || !longitude.isFinite() || latitude !in -90.0..90.0 || longitude !in -180.0..180.0) {
+        return null
+      }
+      places.firstOrNull {
+        !it.isGps && it.latitude.isFinite() && it.longitude.isFinite() &&
+          haversineKm(it.latitude, it.longitude, latitude, longitude) <= COORDINATE_MATCH_KM
+      }?.let { return resolveSaved(it, it.id == selectedId) }
+
+      if (selected != null &&
+        selected.latitude.isFinite() &&
+        selected.longitude.isFinite() &&
+        haversineKm(selected.latitude, selected.longitude, latitude, longitude) <= COORDINATE_MATCH_KM
+      ) {
+        return selected
+      }
+
+      val name = sanitizeLabelHint(labelHint)
+        ?: nameFor(latitude, longitude)
+        ?: "%.2f, %.2f".format(Locale.ROOT, latitude, longitude)
+      return ResolvedPlace(
+        name = name,
+        region = null,
+        latitude = latitude,
+        longitude = longitude,
+        snapshotKey = adHocKey(latitude, longitude),
+        placeId = null,
+        isSelected = false,
+        isSaved = false,
+        isGps = false,
+      )
+    }
 
     internal fun sanitizeLabelHint(raw: String?): String? {
       if (raw == null) return null

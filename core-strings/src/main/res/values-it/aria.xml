@@ -20,7 +20,7 @@
   <string name="aria_include_page_default">Includi questa pagina di default</string>
   <string name="aria_include_page_default_desc">Puoi toglierla prima di ogni domanda in Cosa vede Aria</string>
   <string name="aria_tools_section">Strumenti meteo per Aria</string>
-  <string name="aria_tools_title">%1$d strumenti federati · 6 schede visive</string>
+  <string name="aria_tools_title">%1$d strumenti federati · 9 schede visive</string>
   <string name="aria_tools_desc">Aria può leggere previsioni fuse, radar, barometro, allerte e località direttamente da FluidWeather. Le azioni che salvano o modificano dati chiedono sempre conferma in PampAI.</string>
   <string name="aria_what_sees_title">Cosa vede Aria</string>
   <string name="aria_what_sees_page_row">La pagina «%1$s»</string>
@@ -39,7 +39,7 @@
   <string name="aria_diag_protocol">Protocollo v%1$d</string>
   <string name="aria_diag_scopes">Ambiti concessi</string>
   <string name="aria_diag_tools">Strumenti esposti</string>
-  <string name="aria_diag_tools_value">%1$d strumenti · 6 schede v1</string>
+  <string name="aria_diag_tools_value">%1$d strumenti · 9 schede v1</string>
   <string name="aria_diag_recent">Ultime richieste ad Aria</string>
   <string name="aria_diag_none">Nessuna richiesta ad Aria in questa sessione.</string>
   <string name="aria_diag_row_ok">Completata · %1$d passaggi · %2$d ms</string>
@@ -48,4 +48,12 @@
   <string name="aria_diag_without_page">solo domanda</string>
   <string name="aria_summary_ask">Chiedi ad Aria</string>
   <string name="aria_waiting_confirmation">Aspetto la tua conferma</string>
+  <!-- Ondata 2c-4b · R36 FW-06: le schede nuove di Aria (il viaggio). -->
+  <string name="aria_card_trip_title">%1$s → %2$s</string>
+  <string name="aria_card_trip_partial">%1$s · dati fino a %2$s</string>
+  <!-- Ondata 2c-4b · R36 FW-07: «Continua in PampAI». Passa solo la conversazione: la domanda e la risposta. -->
+  <string name="aria_continue_handoff">%1$s\n\n(Continuo qui una conversazione iniziata in FluidWeather. La risposta di Aria era: %2$s\n\nTienine conto per le prossime domande. Per ora rispondi solo che sei pronta a continuare.)</string>
+  <string name="aria_continue_failed">Non è stato possibile aprire la conversazione in PampAI. Riprova tra poco.</string>
+  <string name="aria_card_trip_from">Da %1$s</string>
+  <string name="aria_continue_opening">Apro la conversazione in PampAI…</string>
 </resources>

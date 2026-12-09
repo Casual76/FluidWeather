@@ -20,6 +20,9 @@ object AllTools {
       HourlyForecastTool(resolver),
       AgendaWeatherTool(resolver),
       WhatToPackTool(resolver),
+      // Ondata 2c-4b · R36 FW-06: le finestre per un'attivita' e il meteo lungo un viaggio.
+      ActivityWindowTool(resolver),
+      TripWeatherTool(resolver),
       DailyForecastTool(resolver),
       DayDetailTool(resolver),
       UpcomingPrecipitationTool(resolver),

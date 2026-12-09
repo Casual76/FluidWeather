@@ -163,20 +163,6 @@ class AgendaWeatherTool(private val resolver: WeatherPlaceResolver) : WeatherToo
     )
   }
 
-  private fun placeCacheKey(eventObj: JsonObject): String {
-    val hasLat = "lat" in eventObj
-    val hasLon = "lon" in eventObj
-    if (hasLat || hasLon) {
-      val lat = eventObj.double("lat")
-      val lon = eventObj.double("lon")
-      if (lat != null && lon != null && lat.isFinite() && lon.isFinite()) {
-        return "coord:%.4f:%.4f".format(java.util.Locale.ROOT, lat, lon)
-      }
-      return "coord-raw:${eventObj["lat"]}:${eventObj["lon"]}:${eventObj.str("luogo")?.lowercase().orEmpty()}"
-    }
-    return "q:${eventObj.str("luogo")?.lowercase().orEmpty()}"
-  }
-
   private fun formatEventLine(
     title: String,
     timeSpan: String,
@@ -212,6 +198,25 @@ class AgendaWeatherTool(private val resolver: WeatherPlaceResolver) : WeatherToo
 
   companion object {
     const val MAX_EVENTS: Int = 8
+
+    /**
+     * La chiave di un luogo dentro una chiamata: le stesse coordinate (a 4 decimali) o lo stesso nome si cercano e si
+     * scaricano una volta sola. La usa anche `meteo_viaggio` (2c-4b), con lo stesso budget di luoghi per chiamata.
+     */
+    internal fun placeCacheKey(eventObj: JsonObject): String {
+      val hasLat = "lat" in eventObj
+      val hasLon = "lon" in eventObj
+      if (hasLat || hasLon) {
+        val lat = eventObj.double("lat")
+        val lon = eventObj.double("lon")
+        if (lat != null && lon != null && lat.isFinite() && lon.isFinite()) {
+          return "coord:%.4f:%.4f".format(java.util.Locale.ROOT, lat, lon)
+        }
+        return "coord-raw:${eventObj["lat"]}:${eventObj["lon"]}:${eventObj.str("luogo")?.lowercase().orEmpty()}"
+      }
+      return "q:${eventObj.str("luogo")?.lowercase().orEmpty()}"
+    }
+
     private const val MAX_TITLE_CODE_POINTS: Int = 60
     private const val HOUR_MILLIS: Long = 3_600_000L
     private val CONTROL_AND_FORMAT = Regex("[\\p{Cc}\\p{Cf}]")

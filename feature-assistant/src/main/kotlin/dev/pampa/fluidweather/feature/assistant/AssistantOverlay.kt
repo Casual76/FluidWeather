@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.feature.assistant
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
@@ -15,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -32,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistClient
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistConsent
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistConsentState
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistEntry
@@ -64,6 +67,8 @@ import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
 import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.pampa.fluidweather.core.ai.AiAssistant
+import dev.pampa.fluidweather.core.ai.AriaAssistSession
+import dev.pampa.fluidweather.core.ai.AriaContinueResult
 import dev.pampa.fluidweather.core.ai.AriaPreferences
 import dev.pampa.fluidweather.core.ai.AriaTurnSnapshot
 import dev.pampa.fluidweather.strings.R
@@ -71,6 +76,7 @@ import java.text.NumberFormat
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 /** Mappa pura dallo stato del ponte (`AriaTurnSnapshot`) al turno `FluidAskAriaTurn`. */
@@ -196,6 +202,59 @@ fun BoxScope.AriaAskOverlay(
   bottomBarClearance: Dp = 70.dp,
   installHintText: String? = null,
   onDismissInstallHint: () -> Unit = {},
+  /** R36 · FW-07: una frase per il foglio di «Aria e PampAI» (lo stesso di [installHintText]), da «Continua in PampAI». */
+  onInstallHint: (String) -> Unit = {},
+) {
+  val intents = remember(assistant) { AriaAskIntents.of(assistant.assistClient) }
+  AriaAskOverlayContent(
+    session = assistant.session,
+    preferences = assistant.preferences.preferences,
+    intents = intents,
+    ariaState = ariaState,
+    pageTitle = pageTitle,
+    pageProvider = pageProvider,
+    backdrop = backdrop,
+    bottomBarClearance = bottomBarClearance,
+    installHintText = installHintText,
+    onDismissInstallHint = onDismissInstallHint,
+    onInstallHint = onInstallHint,
+  )
+}
+
+/**
+ * Le Activity di PampAI e di Pampa Store che la superficie apre, separate da `AiAssistClient` cosi' la superficie si
+ * prova da sola (Robolectric) con una sessione finta.
+ */
+internal interface AriaAskIntents {
+  fun installIntent(): Intent?
+  fun openIntent(): Intent?
+  fun openChatIntent(chatId: String): Intent?
+  fun consentIntent(page: Boolean): Intent?
+
+  companion object {
+    fun of(client: AiAssistClient): AriaAskIntents = object : AriaAskIntents {
+      override fun installIntent(): Intent? = client.installIntent()
+      override fun openIntent(): Intent? = client.openIntent()
+      override fun openChatIntent(chatId: String): Intent? = client.openChatIntent(chatId)
+      override fun consentIntent(page: Boolean): Intent? = client.consentIntent(page = page)
+    }
+  }
+}
+
+/** La superficie vera, con le sue dipendenze esplicite: la sessione, le preferenze di Aria e le Activity da aprire. */
+@Composable
+internal fun BoxScope.AriaAskOverlayContent(
+  session: AriaAssistSession,
+  preferences: Flow<AriaPreferences>,
+  intents: AriaAskIntents,
+  ariaState: FluidAskAriaState,
+  pageTitle: String?,
+  pageProvider: () -> AiAssistPage?,
+  backdrop: GlassBackdropState,
+  bottomBarClearance: Dp = 70.dp,
+  installHintText: String? = null,
+  onDismissInstallHint: () -> Unit = {},
+  onInstallHint: (String) -> Unit = {},
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -204,10 +263,10 @@ fun BoxScope.AriaAskOverlay(
   val language: FluidLanguage = fluidLanguage()
   val latestPageProvider = rememberUpdatedState(pageProvider)
 
-  val status by assistant.session.status.collectAsState()
-  val turnSnapshot by assistant.session.turn.collectAsState()
-  val consentPrompt by assistant.session.consentPrompt.collectAsState()
-  val prefs by assistant.preferences.preferences.collectAsState(initial = AriaPreferences())
+  val status by session.status.collectAsState()
+  val turnSnapshot by session.turn.collectAsState()
+  val consentPrompt by session.consentPrompt.collectAsState()
+  val prefs by preferences.collectAsState(initial = AriaPreferences())
 
   val pageScopeAvailable = status?.page == true && status?.pageConsent != AiAssistConsentState.Denied
   var userPageOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
@@ -220,17 +279,17 @@ fun BoxScope.AriaAskOverlay(
 
   // Dopo una morte del processo, il Saver di FluidAskAriaState puo' ripristinare un `pending`
   // orfano mentre la sessione e' vuota: lo rilasciamo subito ripristinando la bozza.
-  LaunchedEffect(assistant) {
+  LaunchedEffect(session) {
     val orphan = ariaState.pending
-    if (orphan != null && assistant.session.turn.value == null && !assistant.session.isActive) {
+    if (orphan != null && session.turn.value == null && !session.isActive) {
       ariaState.release(orphan.id, restoreDraft = true)
     }
   }
 
   // Aggiorna lo stato di PampAI a ogni ritorno in primo piano (es. dopo installazione o cambio chiave).
-  LaunchedEffect(assistant, lifecycle) {
+  LaunchedEffect(session, lifecycle) {
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-      assistant.session.refreshStatus()
+      session.refreshStatus()
     }
   }
 
@@ -253,7 +312,7 @@ fun BoxScope.AriaAskOverlay(
     pendingConsentIncludePage = false
     val answer = AiAssistConsent.resultOf(result.resultCode, result.data)
     scope.launch {
-      val freshStatus = assistant.session.refreshStatus()
+      val freshStatus = session.refreshStatus()
       if (answer?.page == AiAssistConsentState.Denied) {
         userPageOverride = false
       }
@@ -263,18 +322,18 @@ fun BoxScope.AriaAskOverlay(
           answer.page != AiAssistConsentState.Denied
         val freshPage = if (allowPage) latestPageProvider.value() else null
         ariaState.draft = ""
-        assistant.session.ask(UUID.randomUUID().toString(), question, freshPage, optimistic = true)
+        session.ask(UUID.randomUUID().toString(), question, freshPage, optimistic = true)
       }
     }
   }
 
   LaunchedEffect(consentPrompt) {
     val prompt = consentPrompt ?: return@LaunchedEffect
-    assistant.session.consumeConsentPrompt(prompt.requestId)
+    session.consumeConsentPrompt(prompt.requestId)
     // Sblocca il campo e ripristina la bozza prima di aprire il foglio del consenso in PampAI.
     ariaState.release(prompt.requestId)
     if (ariaState.draft.isEmpty()) ariaState.draft = prompt.question
-    val intent = assistant.assistClient.consentIntent(
+    val intent = intents.consentIntent(
       page = AiAssistError.NeedsPage in prompt.needs,
     )
     if (intent != null) {
@@ -284,12 +343,77 @@ fun BoxScope.AriaAskOverlay(
         .onFailure {
           pendingConsentQuestion = null
           pendingConsentIncludePage = false
-          assistant.session.showConsentFallback(prompt)
+          session.showConsentFallback(prompt)
         }
     } else {
-      assistant.session.showConsentFallback(prompt)
+      session.showConsentFallback(prompt)
     }
   }
+
+  // R36 · FW-07 · «Continua in PampAI»: la chat di testo si apre con StartActivityForResult, cosi' PampAI sa dal sistema
+  // chi chiede (`AiAssistChatLink`); il risultato non serve.
+  val chatLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.StartActivityForResult(),
+  ) { }
+  var continuing by remember { mutableStateOf(false) }
+  val continueFailed = stringResource(R.string.aria_continue_failed)
+  val continueOpening = stringResource(R.string.aria_continue_opening)
+  // Il si' chiesto da PampAI per «Continua in PampAI»: dopo il si' si riprova lo stesso tocco.
+  val continueAgain = remember { arrayOfNulls<() -> Unit>(1) }
+  val consentForContinue = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.StartActivityForResult(),
+  ) { result ->
+    val answer = AiAssistConsent.resultOf(result.resultCode, result.data)
+    scope.launch {
+      session.refreshStatus()
+      if (answer?.app == AiAssistConsentState.Allowed) continueAgain[0]?.invoke()
+    }
+  }
+  val continueTap: () -> Unit = tap@{
+    val snapshot = turnSnapshot ?: return@tap
+    if (continuing) return@tap
+    continuing = true
+    // Il riscontro subito, poi la nota «Apro la conversazione in PampAI…» finche' si aspetta la chat.
+    haptics.play(FluidHapticEvent.Confirm)
+    scope.launch {
+      try {
+        // Passa solo la conversazione (la domanda e la risposta): niente pagina, strumenti, posto o coordinate.
+        val result = session.continueInPampai(
+          turnId = snapshot.id,
+          language = language.tag,
+          template = { question, answer -> context.getString(R.string.aria_continue_handoff, question, answer) },
+        )
+        val store = if (result is AriaContinueResult.Refused) intents.installIntent() else null
+        when (val step = ariaContinueStep(result, storeAvailable = store != null, languageTag = language.tag)) {
+          is AriaContinueStep.OpenChat -> {
+            val chat = intents.openChatIntent(step.chatId)
+            val opened = chat != null && runCatching { chatLauncher.launch(chat) }.isSuccess
+            if (!opened) {
+              // Una PampAI senza l'Activity di passaggio: si apre PampAI, dove la chat sta in «Dalle app».
+              val home = intents.openIntent()
+              if (home == null || runCatching { context.startActivity(home) }.isFailure) onInstallHint(continueFailed)
+            }
+          }
+          AriaContinueStep.OpenStore ->
+            if (store == null || runCatching { context.startActivity(store) }.isFailure) {
+              onInstallHint(AiAssistTexts.installHint(language.tag))
+            }
+          AriaContinueStep.AskConsent -> {
+            val consent = intents.consentIntent(page = false)
+            if (consent == null || runCatching { consentForContinue.launch(consent) }.isFailure) {
+              onInstallHint(AiAssistError(AiAssistError.ConsentRequired).message(language.tag))
+            }
+          }
+          is AriaContinueStep.ShowNote -> onInstallHint(step.text)
+          AriaContinueStep.Nothing -> Unit
+        }
+      } finally {
+        continuing = false
+      }
+    }
+  }
+  SideEffect { continueAgain[0] = continueTap }
+  val onContinue = ariaOnContinue(status, turnSnapshot, continueTap)
 
   val waitingConfirmLine = stringResource(R.string.aria_waiting_confirmation)
   val turn: FluidAskAriaTurn? = remember(turnSnapshot, language, context, waitingConfirmLine) {
@@ -309,27 +433,27 @@ fun BoxScope.AriaAskOverlay(
 
   FluidAskAria(
     state = ariaState,
-    turn = turn,
+    turn = ariaContinuingTurn(turn, continueOpening.takeIf { continuing }),
     backdrop = backdrop,
     modifier = Modifier.padding(bottom = if (ariaState.showsWhy) bottomBarClearance else 0.dp),
     onSend = { request ->
       val livePage = if (withPage) latestPageProvider.value() else null
-      assistant.session.ask(
+      session.ask(
         id = request.id,
         question = request.text,
         page = livePage,
       )
     },
-    onStop = { assistant.session.stop() },
+    onStop = { session.stop() },
     onRetry = {
       val livePage = if (withPage) latestPageProvider.value() else null
-      assistant.session.retry(
+      session.retry(
         newId = UUID.randomUUID().toString(),
         page = livePage,
       )
     },
-    onClose = { assistant.session.clear() },
-    onNewChat = { assistant.session.clear() },
+    onClose = { session.clear() },
+    onNewChat = { session.clear() },
     suggestions = suggestions,
     onAdd = if (pageTitle != null && pageScopeAvailable) { { showWhatAriaSees = true } } else null,
     tray = if (pageTitle != null && pageScopeAvailable) {
@@ -352,9 +476,10 @@ fun BoxScope.AriaAskOverlay(
         haptics.play(FluidHapticEvent.Confirm)
       }
     },
-    // FluidWeather usa `ask()` senza ambito `chat` / `HistoryFull` (`chatId` null): in PampAI non
-    // c'e' una chat da continuare, quindi per F9.16 la capsula «Continua in PampAI» non si mostra.
-    onContinue = null,
+    // R36 · FW-07: le domande restano del protocollo 3 (strumenti e pagina); la capsula «PampAI ↗» c'e' solo con una
+    // risposta finita e una PampAI che apre chat di testo per FluidWeather (ambito `chat`), e apre una chat nuova con la
+    // sola conversazione. Con una PampAI vecchia o senza l'ambito resta nascosta, come prima.
+    onContinue = onContinue,
     strings = FluidAskAriaStrings.of(language),
   )
 

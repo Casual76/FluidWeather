@@ -13,13 +13,18 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * Costruttori puri e validati delle 6 schede `ToolCard` v1 esposte da FluidWeather ad Aria
- * (`weather/now`, `weather/hours`, `weather/day`, `weather/week`, `weather/alert`, `places/place`).
+ * Costruttori puri e validati delle 9 schede `ToolCard` v1 esposte da FluidWeather ad Aria
+ * (`weather/now`, `weather/hours`, `weather/day`, `weather/week`, `weather/alert`, `places/place` e, da R36 FW-06,
+ * `weather/window`, `weather/trip`, `weather/nowcast`).
+ *
+ * R36 · FW-05 · Ogni scheda meteo riceve in `open` l'indirizzo canonico della sua pagina ([WeatherCardLinks]); `places/place`
+ * non ne ha uno (l'engine non lo ammette per quella vista).
  *
  * Ogni scheda passa sempre da [ToolCard.validated]: se manca un dato obbligatorio o un valore e'
  * fuori intervallo la proposta viene omessa (`null`) e resta il testo dello strumento.
@@ -102,6 +107,7 @@ object WeatherToolCards {
     zone: ZoneId,
     feelsLikeC: Double? = null,
     rainProbabilityPercent: Double? = null,
+    open: String? = null,
   ): ToolCard? {
     val cleanPlace = cleanText(place, 120) ?: return null
     val cleanCond = cleanText(condition, 80) ?: return null
@@ -123,7 +129,7 @@ object WeatherToolCards {
         if (feels != null) put("feelsLikeC", feels)
         if (rain != null) put("rainProbability", rain)
       },
-      open = null,
+      open = open,
     ).validated()
   }
 
@@ -132,6 +138,7 @@ object WeatherToolCards {
     place: String,
     hours: List<FusedHour>,
     zone: ZoneId,
+    open: String? = null,
   ): ToolCard? {
     val cleanPlace = cleanText(place, 120) ?: return null
     val entries = hours.mapNotNull { hour ->
@@ -154,7 +161,7 @@ object WeatherToolCards {
         put("place", cleanPlace)
         put("hours", buildJsonArray { entries.forEach { add(it) } })
       },
-      open = null,
+      open = open,
     ).validated()
   }
 
@@ -167,6 +174,7 @@ object WeatherToolCards {
     minC: Double?,
     maxC: Double?,
     rainProbabilityPercent: Double?,
+    open: String? = null,
   ): ToolCard? {
     val cleanPlace = cleanText(place, 120) ?: return null
     val cleanCond = cleanText(condition, 80) ?: return null
@@ -193,7 +201,7 @@ object WeatherToolCards {
         }
         if (rain != null) put("rainProbability", rain)
       },
-      open = null,
+      open = open,
     ).validated()
   }
 
@@ -201,6 +209,7 @@ object WeatherToolCards {
   fun weatherWeek(
     place: String,
     days: List<DaySummary>,
+    open: String? = null,
     conditionLabel: (WeatherKind?) -> String,
   ): ToolCard? {
     val cleanPlace = cleanText(place, 120) ?: return null
@@ -230,7 +239,7 @@ object WeatherToolCards {
         put("place", cleanPlace)
         put("days", buildJsonArray { entries.forEach { add(it) } })
       },
-      open = null,
+      open = open,
     ).validated()
   }
 
@@ -239,6 +248,7 @@ object WeatherToolCards {
     place: String,
     alerts: List<OfficialAlert>,
     zone: ZoneId,
+    open: String? = null,
   ): ToolCard? {
     val cleanPlace = cleanText(place, 120) ?: return null
     val ranked = alerts.mapNotNull { alert ->
@@ -266,7 +276,7 @@ object WeatherToolCards {
         if (to != null) put("to", to)
         if (area != null) put("area", area)
       },
-      open = null,
+      open = open,
     ).validated()
   }
 
@@ -294,4 +304,166 @@ object WeatherToolCards {
       open = null,
     ).validated()
   }
+  /**
+   * R36 · FW-06 · Scheda `weather/window` per `quando_conviene`: la finestra migliore per un'attivita' (i «Momenti» di
+   * 2c-4a, [dev.pampa.fluidweather.core.model.ActivityWindows]) da [startMillis] a [endMillis], nel fuso [zone] del posto.
+   * `date` e `from` sono l'inizio; se la fine cade in un altro giorno (le stelle, una finestra fino a mezzanotte) c'e'
+   * anche `endDate`. Una finestra vuota o rovesciata (anche solo al minuto) non diventa scheda; i facoltativi fuori
+   * regola si omettono uno per uno.
+   */
+  fun weatherWindow(
+    place: String,
+    activity: String,
+    startMillis: Long,
+    endMillis: Long,
+    zone: ZoneId,
+    condition: String? = null,
+    kind: WeatherKind? = null,
+    temperatureC: Double? = null,
+    rainProbabilityPercent: Double? = null,
+    note: String? = null,
+    open: String? = null,
+  ): ToolCard? {
+    val cleanPlace = cleanText(place, 120) ?: return null
+    val cleanActivity = cleanText(activity, 80) ?: return null
+    if (endMillis <= startMillis) return null
+    val start = Instant.ofEpochMilli(startMillis).atZone(zone)
+    val end = Instant.ofEpochMilli(endMillis).atZone(zone)
+    val startDate = start.toLocalDate()
+    val endDate = end.toLocalDate()
+    if (startDate.year !in 1..9999 || endDate.year !in 1..9999) return null
+    val from = start.format(TIME_HH_MM)
+    val to = end.format(TIME_HH_MM)
+    // Al minuto: «17:00»–«17:00» dello stesso giorno non e' una finestra.
+    if (endDate == startDate && to <= from) return null
+    val cleanCondition = cleanText(condition, 80)
+    val code = conditionCode(kind)
+    val temp = validTemp(temperatureC)
+    val rain = validRainProb(rainProbabilityPercent)
+    val cleanNote = cleanText(note, 160)
+    return ToolCard(
+      domain = "weather",
+      view = "window",
+      version = 1,
+      fields = buildJsonObject {
+        put("place", cleanPlace)
+        put("activity", cleanActivity)
+        put("date", startDate.format(ISO_DATE))
+        put("from", from)
+        put("to", to)
+        if (endDate != startDate) put("endDate", endDate.format(ISO_DATE))
+        if (cleanCondition != null) put("condition", cleanCondition)
+        if (code != null) put("conditionCode", code)
+        if (temp != null) put("temperatureC", temp)
+        if (rain != null) put("rainProbability", rain)
+        if (cleanNote != null) put("note", cleanNote)
+      },
+      open = open,
+    ).validated()
+  }
+
+  /**
+   * R36 · FW-06 · Scheda `weather/trip` per `meteo_viaggio`: da 2 a 12 tappe nell'ordine del viaggio, ognuna con l'ora di
+   * passaggio nel fuso della tappa e la condizione. Una tappa senza posto o senza condizione riconosciuta non si
+   * inventa: la scheda non c'e', e cosa mostrare (per esempio le tappe fino al primo buco) lo decide lo strumento.
+   */
+  fun weatherTrip(
+    legs: List<TripLeg>,
+    title: String? = null,
+    date: LocalDate? = null,
+    open: String? = null,
+  ): ToolCard? {
+    if (legs.size !in TRIP_LEGS) return null
+    val entries = legs.map { leg ->
+      val cleanPlace = cleanText(leg.place, 120) ?: return null
+      val code = conditionCode(leg.kind) ?: return null
+      val cleanCondition = cleanText(leg.condition, 80)
+      val temp = validTemp(leg.temperatureC)
+      val rain = validRainProb(leg.rainProbabilityPercent)
+      buildJsonObject {
+        put("place", cleanPlace)
+        put("time", formatTime(leg.timeMillis, leg.zone))
+        put("conditionCode", code)
+        if (cleanCondition != null) put("condition", cleanCondition)
+        if (temp != null) put("temperatureC", temp)
+        if (rain != null) put("rainProbability", rain)
+      }
+    }
+    val cleanTitle = cleanText(title, 120)
+    val day = date?.takeIf { it.year in 1..9999 }
+    return ToolCard(
+      domain = "weather",
+      view = "trip",
+      version = 1,
+      fields = buildJsonObject {
+        put("legs", buildJsonArray { entries.forEach { add(it) } })
+        if (cleanTitle != null) put("title", cleanTitle)
+        if (day != null) put("date", day.format(ISO_DATE))
+      },
+      open = open,
+    ).validated()
+  }
+
+  /**
+   * R36 · FW-06 · Scheda `weather/nowcast` per `pioggia_prossime_ore`: le intensita' in mm/h a passi di [stepMinutes]
+   * minuti da [fromMillis] (nel fuso [zone]). Dalla prima, si tengono i valori finche' sono numeri veri fra 0 e 500
+   * mm/h: un buco o un valore impossibile ferma la serie (come la timeline «prossime 2 ore», che non salta i buchi). Poi
+   * i limiti dell'engine: al piu' 180 valori e al piu' tre ore in tutto. Con meno di due valori la scheda non c'e'.
+   */
+  fun weatherNowcast(
+    place: String,
+    fromMillis: Long,
+    stepMinutes: Int,
+    rainMmH: List<Double?>,
+    zone: ZoneId,
+    summary: String? = null,
+    open: String? = null,
+  ): ToolCard? {
+    val cleanPlace = cleanText(place, 120) ?: return null
+    if (stepMinutes !in NOWCAST_STEP_MINUTES) return null
+    val maxValues = minOf(NOWCAST_MAX_VALUES, NOWCAST_SPAN_MINUTES / stepMinutes + 1)
+    val values = rainMmH.asSequence()
+      .takeWhile { it != null && it.isFinite() && it in 0.0..NOWCAST_MAX_MM_H }
+      .take(maxValues)
+      .map { (it!! * 100.0).roundToInt() / 100.0 }
+      .toList()
+    if (values.size < 2) return null
+    val cleanSummary = cleanText(summary, 160)
+    return ToolCard(
+      domain = "weather",
+      view = "nowcast",
+      version = 1,
+      fields = buildJsonObject {
+        put("place", cleanPlace)
+        put("from", formatTime(fromMillis, zone))
+        put("stepMinutes", stepMinutes)
+        put("rainMmH", buildJsonArray { values.forEach { add(JsonPrimitive(it)) } })
+        if (cleanSummary != null) put("summary", cleanSummary)
+      },
+      open = open,
+    ).validated()
+  }
+
+  /** `weather/trip`: da 2 a 12 tappe. */
+  private val TRIP_LEGS = 2..12
+
+  /** `weather/nowcast`: passo da 1 a 15 minuti, da 2 a 180 valori, al piu' tre ore, intensita' fino a 500 mm/h. */
+  private val NOWCAST_STEP_MINUTES = 1..15
+  private const val NOWCAST_MAX_VALUES = 180
+  private const val NOWCAST_SPAN_MINUTES = 180
+  private const val NOWCAST_MAX_MM_H = 500.0
 }
+
+/**
+ * R36 · FW-06 · Una tappa di `weather/trip`: il posto, l'istante di passaggio con il fuso della tappa (un viaggio puo'
+ * cambiare fuso), la condizione dell'ora fusa piu' vicina e, se ci sono, temperatura e probabilita' di pioggia.
+ */
+data class TripLeg(
+  val place: String,
+  val timeMillis: Long,
+  val zone: ZoneId,
+  val kind: WeatherKind?,
+  val condition: String? = null,
+  val temperatureC: Double? = null,
+  val rainProbabilityPercent: Double? = null,
+)

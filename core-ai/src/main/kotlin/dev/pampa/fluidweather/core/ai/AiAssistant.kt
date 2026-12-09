@@ -27,7 +27,9 @@ object AiFlags {
  * - all'avvio e al wipe rimuove in modo idempotente i residui BYOK su disco e Keystore;
  * - in-app «Chiedi ad Aria» parla con PampAI tramite [assistClient] e [session];
  * - verso l'esterno, [registry] e [actionExecutor] alimentano `WeatherToolHostProvider` (protocollo
- *   v2 con `DelegatingAiTool`, `describe()` sulle scritture e 6 schede `ToolCard` validate).
+ *   v2 con `DelegatingAiTool`, `describe()` sulle scritture e 9 schede `ToolCard` validate, con l'`open` canonico
+ *   delle schede meteo, R36 FW-05/FW-06);
+ * - «Continua in PampAI» (R36 FW-07) apre in PampAI una chat di testo con la sola conversazione ([AriaAssistSession.continueInPampai]).
  */
 class AiAssistant(
   context: Context,

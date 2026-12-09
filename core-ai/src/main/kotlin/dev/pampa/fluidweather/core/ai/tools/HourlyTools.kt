@@ -128,6 +128,8 @@ class NowTool internal constructor(
         zone = ctx.zone,
         feelsLikeC = feelsLike,
         rainProbabilityPercent = rainProb,
+        // R36 · FW-05: «adesso» e' la testata della Home.
+        open = WeatherCardLinks.open(WeatherCardPage.HOME, place),
       )
     }
     return ToolOutput(
@@ -193,7 +195,11 @@ class HourlyForecastTool(private val resolver: WeatherPlaceResolver) : WeatherTo
       }
     }
     val freshness = snapshotFreshness(snapshot, ctx.nowMillis)
-    val card = if (freshness.stale == true) null else WeatherToolCards.weatherHours(place.label, sampled, ctx.zone)
+    val card = if (freshness.stale == true) {
+      null
+    } else {
+      WeatherToolCards.weatherHours(place.label, sampled, ctx.zone, open = WeatherCardLinks.open(WeatherCardPage.HOURLY, place))
+    }
     return ToolOutput(
       text = text,
       result = ToolResultDetails(

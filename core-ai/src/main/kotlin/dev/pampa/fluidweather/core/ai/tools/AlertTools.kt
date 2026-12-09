@@ -57,6 +57,8 @@ class OfficialAlertsTool internal constructor(
         result = ToolResultDetails(outcome = ToolOutcome.COMPLETED),
       )
     }
+    // Il testo degli enti (descrizione, istruzioni) arriva al modello: e' testo di terzi, e la sessione lo sa.
+    ctx.onThirdPartyText()
     val text = ToolText.build {
       line("luogo", place.label)
       active.take(6).forEach { alert ->
@@ -70,7 +72,8 @@ class OfficialAlertsTool internal constructor(
       }
       if (active.size > 6) line("(altre ${active.size - 6} allerte)")
     }
-    val card = WeatherToolCards.weatherAlert(place.label, active, ctx.zone)
+    // R36 · FW-05: le allerte stanno nella Home (il banner e il suo foglio), sul posto della domanda.
+    val card = WeatherToolCards.weatherAlert(place.label, active, ctx.zone, open = WeatherCardLinks.open(WeatherCardPage.HOME, place))
     return ToolOutput(
       text = text,
       result = ToolResultDetails(
