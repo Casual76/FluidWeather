@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.feature.home.pages
 
 import android.content.res.Resources
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +13,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
+import dev.antigravity.fluidengine.ui.fluid.FluidRadius
+import dev.antigravity.fluidengine.ui.fluid.FluidChartBand
 import dev.antigravity.fluidengine.ui.fluid.FluidChartRangeHighlight
 import dev.antigravity.fluidengine.ui.fluid.FluidChartSeries
 import dev.antigravity.fluidengine.ui.fluid.FluidLineChart
@@ -22,13 +26,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.TemperatureUnit
 import dev.pampa.fluidweather.core.model.UnitMath
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.ui.WeatherColors
@@ -77,6 +85,16 @@ internal class HourlyModel(
   val providers: Int,
   val chartTemps: List<Float?> = emptyList(),
   val chartLabels: List<String> = emptyList(),
+  /** Ondata 2c-1 · FW-08 · La fascia P10–P90 della temperatura sulle stesse 24 ore; null dove i dati non la danno. */
+  val chartTempBand: ForecastBand? = null,
+  /** Ondata 2c-1 · La pioggia fusa delle 24 ore, nell'unita' dell'app; vuota se non c'e' niente da mostrare. */
+  val chartPrecip: List<Float?> = emptyList(),
+  /** Ondata 2c-1 · FW-08 · La fascia P10–P90 della pioggia. */
+  val chartPrecipBand: ForecastBand? = null,
+  /** Ondata 2c-1 · L'accordo fra le fonti sulla temperatura, per il chip sopra il grafico. */
+  val agreement: SourceAgreement? = null,
+  /** L'unita' della temperatura con cui e' scritto [agreement]. */
+  val temperatureUnit: TemperatureUnit = TemperatureUnit.CELSIUS,
 ) {
 
   companion object {
@@ -96,6 +114,21 @@ internal class HourlyModel(
           ?.let { UnitMath.temperature(it, units.units.temperature).toFloat() }
       }
       val chartLabels = next24.map { fmtHour(it.timestampMillis) }
+      val temperatureUnit = units.units.temperature
+      val precipitationUnit = units.units.precipitation
+      // FW-08: le fasce dai dati che la fusione ha gia' (Ondata 2a); dove non ci sono, un buco e non una fascia inventata.
+      val tempBand = ForecastBands.of(next24, FusionVariables.TEMPERATURE) { UnitMath.temperature(it, temperatureUnit) }
+      val chartPrecip = next24.map { h ->
+        h.values[FusionVariables.PRECIPITATION]?.value
+          ?.takeIf { it.isFinite() && it >= 0.0 }
+          ?.let { UnitMath.precipitation(it, precipitationUnit).toFloat() }
+      }
+      val precipBand = ForecastBands.of(next24, FusionVariables.PRECIPITATION) {
+        UnitMath.precipitation(it.coerceAtLeast(0.0), precipitationUnit)
+      }
+      // Un grafico della pioggia tutto a zero, senza nemmeno una fascia sopra lo zero, non dice niente in piu' delle righe.
+      val precipWorthDrawing = chartPrecip.count { it != null } >= 2 &&
+        (chartPrecip.any { (it ?: 0f) > 0f } || precipBand?.upper?.any { it.isFinite() && it > 0f } == true)
       val today = localDate(nowMillis)
       val days = hours
         .groupBy { localDate(it.timestampMillis) }
@@ -128,11 +161,18 @@ internal class HourlyModel(
             },
           )
         }
+      val tempChart = chartTemps.count { it != null } >= 2
       return HourlyModel(
         days = days,
         providers = state.providersResponding,
-        chartTemps = if (chartTemps.count { it != null } >= 2) chartTemps else emptyList(),
-        chartLabels = if (chartTemps.count { it != null } >= 2) chartLabels else emptyList(),
+        chartTemps = if (tempChart) chartTemps else emptyList(),
+        chartLabels = if (tempChart || precipWorthDrawing) chartLabels else emptyList(),
+        chartTempBand = if (tempChart) tempBand else null,
+        chartPrecip = if (precipWorthDrawing) chartPrecip else emptyList(),
+        chartPrecipBand = if (precipWorthDrawing) precipBand else null,
+        // Il chip parla della fascia: senza fascia disegnata, niente chip.
+        agreement = if (tempChart) SourceAgreementRule.forChart(next24, temperatureUnit, tempBand) else null,
+        temperatureUnit = temperatureUnit,
       )
     }
   }
@@ -157,6 +197,8 @@ internal fun LazyListScope.hourlyPage(model: HourlyModel?) {
     item(key = "hourly-temp-chart") {
       val title = stringResource(R.string.hourly_chart_title)
       PageSection(title)
+      model.agreement?.let { SourceAgreementChip(it) }
+      val band = model.chartTempBand
       FluidLineChart(
         series = listOf(FluidChartSeries(label = stringResource(R.string.common_temperature), color = WeatherColors.Twilight)),
         points = listOf(model.chartTemps),
@@ -168,7 +210,32 @@ internal fun LazyListScope.hourlyPage(model: HourlyModel?) {
         valueText = { v -> String.format(Locale.getDefault(), "%.0f°", v) },
         deltaText = { from, to -> formatSignedNumber(to - from, 1, "°") },
         rangeHighlight = FluidChartRangeHighlight.Band,
-        contentDescription = title,
+        contentDescription = if (band != null) stringResource(R.string.hourly_chart_band_a11y, title) else title,
+        // FW-08: la fascia P10–P90 sotto la linea, col colore della serie; nessuna fascia se i dati non la danno.
+        bands = band?.let { listOf(FluidChartBand(lower = it.lower, upper = it.upper)) } ?: emptyList(),
+      )
+    }
+  }
+  if (model.chartPrecip.size >= 2 && model.chartPrecip.size == model.chartLabels.size) {
+    item(key = "hourly-precip-chart") {
+      val title = stringResource(R.string.hourly_precip_chart_title)
+      val units = rememberUnitFormatter()
+      val symbol = units.precipitationSymbol()
+      // I pollici con due decimali: «0.0 in» per una pioggia debole non direbbe niente.
+      val decimals = UnitMath.precipitationDecimals(units.units.precipitation, 1)
+      PageSection(title)
+      val band = model.chartPrecipBand
+      FluidLineChart(
+        series = listOf(FluidChartSeries(label = stringResource(R.string.widget_precipitation), color = PageBlue)),
+        points = listOf(model.chartPrecip),
+        xLabels = model.chartLabels,
+        fill = true,
+        startAtZero = true,
+        showLegend = false,
+        height = 112.dp,
+        valueText = { v -> String.format(Locale.getDefault(), "%.${decimals}f %s", v, symbol) },
+        contentDescription = if (band != null) stringResource(R.string.hourly_chart_band_a11y, title) else title,
+        bands = band?.let { listOf(FluidChartBand(lower = it.lower, upper = it.upper)) } ?: emptyList(),
       )
     }
   }
@@ -180,8 +247,42 @@ internal fun LazyListScope.hourlyPage(model: HourlyModel?) {
     items(day.rows, key = { it.timestampMillis }) { HourRow(it) }
   }
   item(key = "hourly-note") {
-    PageDisclosure { PageNote(stringResource(R.string.hourly_note, model.providers)) }
+    PageDisclosure {
+      PageNote(stringResource(R.string.hourly_note, model.providers))
+      if (model.chartTempBand != null || model.chartPrecipBand != null) PageNote(stringResource(R.string.hourly_band_note))
+    }
   }
+}
+
+/**
+ * Ondata 2c-1 · Il chip d'accordo fra le fonti sopra il grafico della temperatura: «4 fonti d'accordo» o «±3° fra le
+ * fonti». Per TalkBack una frase intera, senza simboli da leggere lettera per lettera.
+ */
+@Composable
+private fun SourceAgreementChip(agreement: SourceAgreement) {
+  val (text, description) = when (agreement) {
+    is SourceAgreement.Agree ->
+      stringResource(R.string.hourly_agreement_agree, agreement.sources) to
+        stringResource(R.string.hourly_agreement_agree_a11y, agreement.sources)
+    is SourceAgreement.Spread -> {
+      val degrees = kotlin.math.max(1, kotlin.math.round(agreement.halfSpread).toInt())
+      stringResource(R.string.hourly_agreement_spread, "$degrees°") to
+        stringResource(R.string.hourly_agreement_spread_a11y, agreement.sources, degrees.toString())
+    }
+  }
+  Text(
+    text = text,
+    style = MaterialTheme.typography.labelLarge,
+    color = White,
+    modifier = Modifier
+      .padding(bottom = 6.dp)
+      // Angoli fissi e non la capsula: col testo al 200% il chip va su due righe e la capsula taglierebbe le lettere.
+      .clip(ContinuousCornerShape(FluidRadius.Control))
+      .background(White.copy(alpha = 0.14f))
+      .padding(horizontal = 10.dp, vertical = 4.dp)
+      .testTag("hourly_source_agreement")
+      .clearAndSetSemantics { contentDescription = description },
+  )
 }
 
 private class HourlyModelCache {

@@ -41,6 +41,25 @@ object HomeRainPresentation {
       known.flatMap { it.period!!.evidence }.mapNotNull { it.temporalResolutionMillis }.maxOrNull())
   }
 
+  /**
+   * Ondata 2c-1 · Una verita' sola nel riquadro: la timeline «prossime 2 ore» ([NextHoursTimeline], ore fuse piu' radar
+   * in cache) si mostra solo se il brief ha una previsione e se, nella sua prima ora, non lo contraddice. Altrimenti
+   * resta la barra del brief.
+   */
+  fun nextHours(forecast: RainForecastPresentation, timeline: NextHoursTimeline?): NextHoursTimeline? {
+    if (timeline == null || forecast.kind == RainForecastKind.NONE) return null
+    // La prima ora e' quella che il brief giudica: li' le due letture devono dire la stessa cosa.
+    val firstHour = timeline.steps.filter { it.leadMinutes < 60 }.map { it.state }
+    if (firstHour.isEmpty()) return null
+    val agrees = when (forecast.kind) {
+      RainForecastKind.DRY -> NextHoursState.WET !in firstHour
+      RainForecastKind.WET -> NextHoursState.WET in firstHour
+      RainForecastKind.UNCERTAIN -> firstHour.any { it != NextHoursState.DRY }
+      RainForecastKind.NONE -> false
+    }
+    return timeline.takeIf { agrees }
+  }
+
   /** Fill holes explicitly; clipped amounts are omitted rather than prorated. */
   fun timeline(brief: WeatherBrief?, now: Long): List<RainTimelinePart> {
     val end = now + 3_600_000L

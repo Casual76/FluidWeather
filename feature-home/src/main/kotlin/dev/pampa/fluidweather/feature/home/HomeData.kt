@@ -68,6 +68,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.catch
 import dev.pampa.fluidweather.core.weather.WeatherBriefService
+import dev.pampa.fluidweather.core.weather.radar.RadarReading
+import dev.pampa.fluidweather.core.weather.radar.RadarSample
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -176,6 +178,11 @@ data class HomeUiState(
   val routineReadError: Boolean = false,
   /** Allerte ufficiali attive (MeteoAlarm / NWS) per la localita' in scena. */
   val officialAlerts: List<OfficialAlert> = emptyList(),
+  /**
+   * Ondata 2c-1 · La lettura del radar che il brief ha gia' fatto per questo punto (dalla cache, senza rete): la
+   * timeline «prossime 2 ore» la fonde con le ore dei modelli e col barometro. Null se non c'e' o non e' usabile.
+   */
+  val radarReading: RadarReading? = null,
 )
 
 /** Quanto si aspetta al massimo un fix per un giro silenzioso: la ripresa non deve inchiodarsi. */
@@ -524,6 +531,29 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
               holder.value = holder.value.copy(routineReadError = failed)
             }
           }) { brief -> holder.value = holder.value.copy(weatherBrief = brief) }
+        }
+    }
+  }
+
+  // Ondata 2c-1 · La lettura del radar gia' in cache per il brief di adesso: la timeline «prossime 2 ore» della home la
+  // usa senza chiedere niente alla rete. Segue ogni brief nuovo (anche quello che arriva col radar dopo quello subito).
+  LaunchedEffect(deps, place, lifecycle, active, wiped) {
+    if (!active || wiped) return@LaunchedEffect
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      snapshotFlow { holder.value.weatherBrief to homePoint(holder.value.latitude, holder.value.longitude) }
+        .distinctUntilChanged()
+        .collectLatest { (brief, point) ->
+          val observed = deps.dataGeneration()
+          val reading = if (brief == null || point == null) null else try {
+            (deps.weatherBriefService.cachedRadarSample(point) as? RadarSample.Ok)?.reading
+          } catch (cancelled: CancellationException) {
+            throw cancelled
+          } catch (_: Exception) {
+            null
+          }
+          if (deps.dataGeneration() == observed && holder.value.radarReading != reading) {
+            holder.value = holder.value.copy(radarReading = reading)
+          }
         }
     }
   }

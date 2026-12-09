@@ -2,12 +2,12 @@ package dev.pampa.fluidweather.feature.radar
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * La mappa del radar su MapLibre e OpenFreeMap: le scelte che si possono provare senza un telefono.
+ * Gli strati raster di `engine-map` (Ondata 2c-1, FW-02) si provano in [RadarRasterLayersTest].
  *
  * Prima c'era OverzoomTest, per il ritaglio a mano dei tile oltre lo zoom nativo: ora lo fa
  * MapLibre da se' con il `maxzoom` della sorgente, e qui si prova che il massimo e' quello vero.
@@ -15,11 +15,11 @@ import org.junit.Test
 class RadarMapCatalogTest {
 
   @Test
-  fun `lo stile segue il tema e nessuno chiede una chiave`() {
-    assertTrue(RadarMapCatalog.styleUrl(dark = true).endsWith("/dark"))
-    assertTrue(RadarMapCatalog.styleUrl(dark = false).endsWith("/positron"))
+  fun `lo stile della superficie segue il tema e nessuno chiede una chiave`() {
+    assertTrue(RadarMapCatalog.STYLE.uriFor(dark = true).endsWith("/dark"))
+    assertTrue(RadarMapCatalog.STYLE.uriFor(dark = false).endsWith("/positron"))
     for (dark in listOf(true, false)) {
-      val url = RadarMapCatalog.styleUrl(dark)
+      val url = RadarMapCatalog.STYLE.uriFor(dark)
       assertTrue(url.startsWith("https://tiles.openfreemap.org/"))
       assertFalse("niente chiavi nell'indirizzo: $url", "key" in url.lowercase())
     }
@@ -62,18 +62,14 @@ class RadarMapCatalogTest {
   }
 
   @Test
-  fun `i nomi dei posti si traducono solo fuori dall'inglese`() {
-    assertNull(RadarMapCatalog.labelLanguage("en"))
-    assertNull(RadarMapCatalog.labelLanguage(""))
-    assertEquals("it", RadarMapCatalog.labelLanguage("it"))
-    assertEquals("it", RadarMapCatalog.labelLanguage("IT"))
-  }
-
-  @Test
-  fun `gli identificativi degli strati non si pestano`() {
-    val ids = (0 until 20).flatMap { listOf(RadarMapCatalog.frameSourceId(it), RadarMapCatalog.frameLayerId(it)) } +
-      listOf(RadarMapCatalog.OWM_SOURCE, RadarMapCatalog.OWM_LAYER)
-    assertEquals(ids.size, ids.toSet().size)
+  fun `la chiave OWM si codifica nell'indirizzo, spazi e simboli compresi`() {
+    assertEquals(
+      "https://tile.openweathermap.org/map/wind_new/{z}/{x}/{y}.png?appid=ab%20cd",
+      RadarMapCatalog.owmTemplate("wind_new", "ab cd"),
+    )
+    val tricky = RadarMapCatalog.owmTemplate("temp_new", "a+b&c=d/e")
+    assertTrue(tricky, tricky.endsWith("appid=a%2Bb%26c%3Dd%2Fe"))
+    assertFalse(tricky.any { it.isWhitespace() })
   }
 
   @Test

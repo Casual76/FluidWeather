@@ -862,6 +862,7 @@ private fun HomeHeader(
       locationName = state.locationName.orEmpty(),
       onOpenSummary = onOpenSummary,
       showCurrent = false,
+      nextHours = rememberNextHoursTimeline(state),
       modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
     )
   }

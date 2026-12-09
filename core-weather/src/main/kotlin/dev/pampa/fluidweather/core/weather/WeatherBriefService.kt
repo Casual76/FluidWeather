@@ -88,6 +88,29 @@ class WeatherBriefService(
     }
   }
 
+  /**
+   * Ondata 2c-1 · La lettura del radar gia' fatta per [coordinates] (disco o memoria, come [cachedBrief]), **senza
+   * rete**: la timeline «prossime 2 ore» della home la fonde con le ore dei modelli e col barometro. In memoria vale
+   * [inputTtlMillis]; **sul disco non scade**: l'eta' la giudica chi la usa (`RadarReading.isUsableAt`, dentro
+   * `ShortRangeRainFusion.fuse`, scarta un fotogramma troppo vecchio). Null se non c'e' o se i dati sono stati
+   * cancellati nel frattempo.
+   */
+  suspend fun cachedRadarSample(coordinates: GeoPoint): RadarSample? {
+    val e = epoch()
+    val disk = radarCache?.read(coordinates, e.disk!!)
+    var result: RadarSample? = null
+    // Come cachedBrief: la lettura si pubblica solo se nel frattempo i dati non sono stati cancellati.
+    publish(e) {
+      result = if (radarCache != null) {
+        disk
+      } else {
+        cache.values.lastOrNull { it.point == coordinates }
+          ?.takeIf { clock() - it.loadedAt in 0..inputTtlMillis }?.sample
+      }
+    }
+    return result
+  }
+
   private suspend fun load(point: GeoPoint, key: String, e: Epoch, sharePoint: Boolean = false): RadarSample {
     currentCoroutineContext().ensureActive()
     var immediate: RadarSample? = null

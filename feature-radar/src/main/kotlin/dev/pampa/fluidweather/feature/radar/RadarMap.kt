@@ -1,54 +1,53 @@
 package dev.pampa.fluidweather.feature.radar
 
-import android.annotation.SuppressLint
-import android.content.ComponentCallbacks2
-import android.content.Context
-import android.content.res.Configuration
 import android.graphics.PointF
-import android.os.Build
-import android.os.Trace
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.IntState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import dev.antigravity.fluidengine.map.FluidMapLibreEngine
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import dev.antigravity.fluidengine.map.FluidGeoPoint
+import dev.antigravity.fluidengine.map.FluidMapCamera
+import dev.antigravity.fluidengine.map.FluidMapProjector
+import dev.antigravity.fluidengine.map.FluidMapState
+import dev.antigravity.fluidengine.map.FluidSystemLocationEffect
+import dev.antigravity.fluidengine.map.rememberFluidMapEngine
 import dev.pampa.fluidweather.core.weather.RadarFrames
-import org.maplibre.android.camera.CameraPosition
-import org.maplibre.android.camera.CameraUpdate
-import org.maplibre.android.camera.CameraUpdateFactory
-import org.maplibre.android.geometry.LatLng
-import org.maplibre.android.location.LocationComponentActivationOptions
-import org.maplibre.android.location.modes.CameraMode
-import org.maplibre.android.location.modes.RenderMode
-import org.maplibre.android.maps.MapLibreMap
-import org.maplibre.android.maps.MapLibreMapOptions
-import org.maplibre.android.maps.MapView
-import org.maplibre.android.maps.Style
-import org.maplibre.android.style.expressions.Expression
-import org.maplibre.android.style.layers.Layer
-import org.maplibre.android.style.layers.PropertyFactory
-import org.maplibre.android.style.layers.RasterLayer
-import org.maplibre.android.style.layers.SymbolLayer
-import org.maplibre.android.style.layers.TransitionOptions
-import org.maplibre.android.style.sources.RasterSource
-import org.maplibre.android.style.sources.TileSet
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Quello che la mappa deve mostrare, deciso dalla schermata. Un valore solo, confrontabile: il
- * controller lo riceve a ogni composizione e tocca la mappa solo dove e' cambiato.
+ * renderer lo riceve a ogni composizione e la mappa tocca solo cio' che e' cambiato.
  */
 internal data class RadarMapScene(
   val dark: Boolean = false,
@@ -61,37 +60,52 @@ internal data class RadarMapScene(
   /** Lo spazio in alto (tasti) e in basso (barra del tempo), in pixel: la camera centra fra i due. */
   val topPaddingPx: Int = 0,
   val bottomPaddingPx: Int = 0,
-  /** La lingua dei nomi dei posti (`it`, `en`). */
-  val language: String = "en",
   /**
    * Vero durante la riproduzione (fuori da movimento ridotto): attiva la dissolvenza rapida
    * «sosta e fusione» da 110 ms; falso nello scrub manuale o con movimento ridotto (taglio 0 ms).
    */
   val smoothTransition: Boolean = false,
-)
+  /**
+   * Ondata 2c-1 · Vero mentre la timeline scorre da sola. In pausa e nello scrub resta montato solo il fotogramma in
+   * vista (vedi [RadarRasterLayers.mountedFrameIndices]).
+   */
+  val playing: Boolean = false,
+) {
+  /** [owmTemplate] porta la chiave OWM: la scena non la stampa mai (log, eccezioni, strumenti di debug). */
+  override fun toString(): String =
+    "RadarMapScene(frameIndex=$frameIndex, precipitation=$precipitation, owm=${owmTemplate != null}, " +
+      "smoothTransition=$smoothTransition, playing=$playing)"
+}
 
 /**
  * Contratto minimo fra [RadarScreen] e la superficie cartografica sottostante.
  *
- * Separa la schermata dal `MapView` nativo: permette prove Compose/Robolectric complete senza
- * librerie native `.so` e prepara il punto di innesto pulito per `FluidMap(..., rasterLayers,
- * onStyleLoadFailed)` di `engine-map` in R36 (`FW-02`).
+ * Separa la schermata dal motore della mappa: permette prove Compose/Robolectric complete senza
+ * librerie native `.so`. Dalla Ondata 2c-1 la superficie vera e' quella di `engine-map`
+ * ([EngineRadarMapRenderer], FW-02).
  */
 internal interface RadarMapSurfaceController {
-  /** Cresce a ogni movimento della camera: i pin lo leggono nel layout senza ricomporre. */
+  /** Cambia a ogni movimento della camera: i pin lo leggono nel layout senza ricomporre. */
   val cameraTick: IntState
+
+  /** Vero quando il nord non e' in alto (la mappa girata con due dita): compare il tasto che lo riporta su. */
+  val rotated: Boolean get() = false
 
   /** Dove cade un punto sulla mappa, in pixel dal suo angolo in alto a sinistra. Null senza mappa. */
   fun screenPoint(latitude: Double, longitude: Double): PointF?
 
-  /** Porta la camera su un punto, con gli zoom storici del radar (vedi [RadarMapCatalog.zoom]). */
+  /** Porta la camera su un punto, con gli zoom storici del radar (vedi [RadarMapCatalog.zoom]), col nord in alto. */
   fun flyTo(latitude: Double, longitude: Double, googleZoom: Double)
+
+  /** Riporta il nord in alto. */
+  fun resetNorth() = Unit
 }
 
 /**
- * Motore di resa della mappa radar. Di serie usa [MapLibreRadarMapRenderer] (TextureView + limite
- * FPS dello schermo da `engine-map` + notifica del backdrop per la rifrazione vetro); nelle prove
- * JVM/Robolectric viene sostituito tramite [LocalRadarMapRenderer].
+ * Motore di resa della mappa radar. Di serie usa [EngineRadarMapRenderer] (`engine-map`: MapLibre in `TextureView` col
+ * limite dei fotogrammi dello schermo, gli strati raster FW-02, lo stile che non arriva); nelle prove JVM/Robolectric
+ * viene sostituito tramite [LocalRadarMapRenderer], o si prova lui stesso col disegno di `engine-map`
+ * (`LocalFluidMapEngine provides FluidSketchMapEngine()`).
  */
 internal interface RadarMapRenderer {
   @Composable
@@ -109,281 +123,131 @@ internal interface RadarMapRenderer {
   )
 }
 
-internal val LocalRadarMapRenderer = staticCompositionLocalOf<RadarMapRenderer> { MapLibreRadarMapRenderer }
+internal val LocalRadarMapRenderer = staticCompositionLocalOf<RadarMapRenderer> { EngineRadarMapRenderer }
 
 /**
- * La mappa del radar dietro le quinte: tiene il riferimento a MapLibre, applica la scena e risponde
- * alla schermata (dove sta un punto sullo schermo, vola qui, mostra le fonti).
+ * Ondata 2c-1 · La mappa del radar dietro le quinte, sopra lo stato di `engine-map` ([FluidMapState]): dove sta un punto
+ * sullo schermo, vola qui, il nord in alto.
  *
- * Vive solo sul thread principale, come la mappa. Tutto cio' che arriva prima che MapLibre consegni
- * la mappa (`getMapAsync` arriva dopo la prima composizione) si ricorda e si applica al [bind]:
- * Fluid-transit l'ha imparato sul telefono, con una mappa che restava vuota e una camera che non
- * partiva.
+ * **La camera dell'apertura.** Il motore collega la sua mappa allo stato qualche fotogramma dopo la prima composizione, e
+ * una camera chiesta in quel mezzo andrebbe persa (il collegamento riporta la camera della mappa appena nata). Per questo
+ * la superficie nasce solo quando si sa dove guardare: il primo [flyTo] arrivato prima la decide ([initialTarget]); se
+ * non arriva niente entro [RadarMapCatalog.INITIAL_CAMERA_WAIT_MILLIS] parte sull'Italia, come prima.
+ *
+ * Le misure le prende la superficie ([sizePx]): la proiezione ([FluidMapProjector]) e' quella della camera di adesso,
+ * con la stessa matematica di MapLibre. Vive sul thread principale, come la mappa.
  */
-internal class RadarMapController(private val context: Context) : RadarMapSurfaceController {
+internal class EngineRadarMapController(private val scope: CoroutineScope) : RadarMapSurfaceController {
 
-  private var map: MapLibreMap? = null
-  private var cameraMoveListener: MapLibreMap.OnCameraMoveListener? = null
-  private var cameraIdleListener: MapLibreMap.OnCameraIdleListener? = null
-  private var mapLongClickListener: MapLibreMap.OnMapLongClickListener? = null
-  var onMapLongPress: (Double, Double) -> Unit = { _, _ -> }
-  private var desired = RadarMapScene()
-  private var pendingCamera: CameraUpdate? = null
+  /** Lo stato della mappa: null finche' la superficie non e' nata. */
+  var mapState: FluidMapState? by mutableStateOf(null)
+    private set
 
-  // Cio' che e' gia' sulla mappa, per non rifarlo a ogni fotogramma.
-  private var styleDark: Boolean? = null
-  private var styleLanguage: String? = null
-  private var installedFrames: RadarFrames? = null
-  private var installedFrameCount = 0
-  private var shownFrame = -1
-  private var shownPrecipitation: Boolean? = null
-  private var appliedSmoothTransition: Boolean? = null
-  private var installedOwm: String? = null
-  private var appliedPadding: Pair<Int, Int>? = null
+  /** Il punto e lo zoom (di MapLibre) chiesti prima che la superficie nascesse: la sua prima camera. */
+  var initialTarget: Pair<FluidGeoPoint, Double>? by mutableStateOf(null)
+    private set
 
-  override val cameraTick = mutableIntStateOf(0)
+  /** La misura della superficie, in pixel. */
+  var sizePx: IntSize by mutableStateOf(IntSize.Zero)
 
-  fun bind(map: MapLibreMap) {
-    if (this.map != null) unbind()
-    this.map = map
-    val onMove = MapLibreMap.OnCameraMoveListener { cameraTick.intValue++ }
-    val onIdle = MapLibreMap.OnCameraIdleListener { cameraTick.intValue++ }
-    val onLongClick = MapLibreMap.OnMapLongClickListener { point ->
-      onMapLongPress(point.latitude, point.longitude)
-      true
-    }
-    cameraMoveListener = onMove
-    cameraIdleListener = onIdle
-    mapLongClickListener = onLongClick
-    map.addOnCameraMoveListener(onMove)
-    map.addOnCameraIdleListener(onIdle)
-    map.addOnMapLongClickListener(onLongClick)
-    pendingCamera?.let { map.moveCamera(it) }
-    pendingCamera = null
-    render(desired)
-    cameraTick.intValue++
+  /** La densita' dello schermo, per la proiezione. */
+  var density: Float = 1f
+
+  /** Le fasce coperte dai comandi in alto e dalla barra del tempo in basso, in pixel. */
+  var topPaddingPx: Int = 0
+  var bottomPaddingPx: Int = 0
+
+  override val cameraTick: IntState = object : IntState {
+    // Leggere la camera qui registra la lettura nel layout dei pin: si rimettono a ogni movimento, senza ricomporre.
+    override val intValue: Int get() = mapState?.camera?.hashCode() ?: 0
   }
 
-  /** La mappa e' stata distrutta: da qui in poi nessuno la tocca. */
-  fun unbind() {
-    val previous = map
-    cameraMoveListener?.let { previous?.removeOnCameraMoveListener(it) }
-    cameraIdleListener?.let { previous?.removeOnCameraIdleListener(it) }
-    mapLongClickListener?.let { previous?.removeOnMapLongClickListener(it) }
-    cameraMoveListener = null
-    cameraIdleListener = null
-    mapLongClickListener = null
-    map = null
-    styleDark = null
-    styleLanguage = null
-    installedFrames = null
-    installedFrameCount = 0
-    shownFrame = -1
-    shownPrecipitation = null
-    appliedSmoothTransition = null
-    installedOwm = null
-    appliedPadding = null
+  private val rotatedState = derivedStateOf { mapState?.camera?.isRotated == true }
+
+  override val rotated: Boolean get() = rotatedState.value
+
+  private fun projector(): FluidMapProjector? {
+    val state = mapState ?: return null
+    val size = sizePx
+    if (size.width <= 0 || size.height <= 0) return null
+    return FluidMapProjector(state.camera, size.width.toFloat(), size.height.toFloat(), density)
   }
 
-  fun render(scene: RadarMapScene) {
-    desired = scene
-    val m = map ?: return
-    applyPadding(m, scene)
-    if (styleDark != scene.dark || styleLanguage != scene.language) {
-      val requestedDark = scene.dark
-      val requestedLanguage = scene.language
-      styleDark = requestedDark
-      styleLanguage = requestedLanguage
-      // Uno stile nuovo parte senza i nostri strati: tutto va rimesso.
-      installedFrames = null
-      installedFrameCount = 0
-      installedOwm = null
-      shownFrame = -1
-      shownPrecipitation = null
-      appliedSmoothTransition = null
-      m.setStyle(Style.Builder().fromUri(RadarMapCatalog.styleUrl(requestedDark))) { style ->
-        // Ignora callback ritardate dopo unbind o cambio tema/lingua successivo.
-        if (this.map !== m || styleDark != requestedDark || styleLanguage != requestedLanguage) return@setStyle
-        localizeLabels(style, desired.language)
-        sync(style, desired)
-        cameraTick.intValue++
-      }
-      return
-    }
-    val style = m.style ?: return
-    if (style.isFullyLoaded) sync(style, scene)
+  override fun screenPoint(latitude: Double, longitude: Double): PointF? {
+    val at = projector()?.toScreen(FluidGeoPoint(latitude.coerceIn(-90.0, 90.0), longitude)) ?: return null
+    return PointF(at.x, at.y)
   }
 
-  override fun screenPoint(latitude: Double, longitude: Double): PointF? =
-    map?.projection?.toScreenLocation(LatLng(latitude, longitude))
+  /** Il punto della Terra sotto il pixel [offset] della superficie. Null senza mappa. */
+  fun geoAt(offset: Offset): FluidGeoPoint? = projector()?.toGeo(offset)
 
   override fun flyTo(latitude: Double, longitude: Double, googleZoom: Double) {
-    val update = CameraUpdateFactory.newLatLngZoom(LatLng(latitude, longitude), RadarMapCatalog.zoom(googleZoom))
-    val m = map
-    if (m == null) pendingCamera = update else m.animateCamera(update)
-  }
-
-  private fun applyPadding(m: MapLibreMap, scene: RadarMapScene) {
-    val padding = scene.topPaddingPx to scene.bottomPaddingPx
-    if (padding == appliedPadding) return
-    appliedPadding = padding
-    m.moveCamera(CameraUpdateFactory.paddingTo(0.0, padding.first.toDouble(), 0.0, padding.second.toDouble()))
-  }
-
-  private fun sync(style: Style, scene: RadarMapScene) {
-    if (!style.isFullyLoaded) return
-    syncFrames(style, scene)
-    syncOwm(style, scene.owmTemplate)
-    syncLocation(style, scene.location)
-  }
-
-  /**
-   * Un sorgente e uno strato per fotogramma, tutti montati e uno solo visibile: come i
-   * `TileOverlay` di prima. Con l'opacita' a zero MapLibre non scarica i tile di uno strato, quindi
-   * il primo giro li chiede mentre passa e dal secondo arrivano dalla cache: lo stesso patto di
-   * prima con il servizio, nessuna raffica di tredici fotogrammi all'apertura.
-   */
-  private fun syncFrames(style: Style, scene: RadarMapScene) {
-    val frames = scene.frames
-    if (frames !== installedFrames) {
-      for (index in 0 until installedFrameCount) {
-        style.removeLayer(RadarMapCatalog.frameLayerId(index))
-        style.removeSource(RadarMapCatalog.frameSourceId(index))
-      }
-      installedFrameCount = 0
-      shownFrame = -1
-      shownPrecipitation = null
-      appliedSmoothTransition = null
-      installedFrames = frames
-      if (frames != null) {
-        val transition = TransitionOptions(RadarMapCatalog.transitionDurationMillis(scene.smoothTransition), 0)
-        frames.all.forEachIndexed { index, frame ->
-          val tiles = TileSet("2.2.0", frames.tileTemplate(frame))
-          tiles.setMaxZoom(RadarMapCatalog.RAINVIEWER_MAX_ZOOM)
-          style.addSource(RasterSource(RadarMapCatalog.frameSourceId(index), tiles, RadarMapCatalog.TILE_SIZE))
-          val layer = RasterLayer(RadarMapCatalog.frameLayerId(index), RadarMapCatalog.frameSourceId(index)).withProperties(
-            PropertyFactory.rasterOpacity(0f),
-            PropertyFactory.rasterFadeDuration(0f),
-          )
-          // «Sosta e fusione»: 110 ms rapidi in riproduzione, 0 ms nello scrub manuale o con moto ridotto.
-          layer.setRasterOpacityTransition(transition)
-          addBelowLabels(style, layer)
-        }
-        installedFrameCount = frames.all.size
-        appliedSmoothTransition = scene.smoothTransition
-      }
+    val target = FluidGeoPoint(latitude.coerceIn(-90.0, 90.0), longitude)
+    val zoom = RadarMapCatalog.zoom(googleZoom)
+    val state = mapState
+    if (state == null) {
+      initialTarget = target to zoom
+      return
     }
-    if (appliedSmoothTransition != scene.smoothTransition && installedFrameCount > 0) {
-      val transition = TransitionOptions(RadarMapCatalog.transitionDurationMillis(scene.smoothTransition), 0)
-      for (index in 0 until installedFrameCount) {
-        (style.getLayer(RadarMapCatalog.frameLayerId(index)) as? RasterLayer)
-          ?.setRasterOpacityTransition(transition)
+    val camera = centeredCamera(target, zoom)
+    flight?.cancel()
+    flight = scope.launch {
+      state.animateTo(camera)
+      if (state.isGestureActive) return@launch
+      // R36 · Il motore puo' collegare la mappa durante il volo o subito dopo, riportando la camera della mappa appena
+      // nata (richiesta all'engine per la R37). Mitigazione: a fine volo la camera chiesta si riafferma una volta, e di
+      // nuovo se nei secondi dopo la mappa riporta un'altra camera senza che il dito l'abbia presa.
+      state.moveTo(camera)
+      val drift = withTimeoutOrNull(RadarMapCatalog.CAMERA_REASSERT_MILLIS) {
+        snapshotFlow { state.camera to state.isGestureActive }
+          .first { (current, gesture) -> gesture || !RadarCamera.near(current, camera) }
       }
-      appliedSmoothTransition = scene.smoothTransition
-    }
-    if (shownFrame == scene.frameIndex && shownPrecipitation == scene.precipitation) return
-    for (index in 0 until installedFrameCount) {
-      val wanted = RadarMapCatalog.frameOpacity(index, scene.frameIndex, scene.precipitation)
-      val before = RadarMapCatalog.frameOpacity(index, shownFrame, shownPrecipitation == true)
-      if (wanted == before && shownFrame >= 0) continue
-      (style.getLayer(RadarMapCatalog.frameLayerId(index)) as? RasterLayer)
-        ?.setProperties(PropertyFactory.rasterOpacity(wanted))
-    }
-    shownFrame = scene.frameIndex
-    shownPrecipitation = scene.precipitation
-  }
-
-  private fun syncOwm(style: Style, template: String?) {
-    if (template == installedOwm) return
-    style.removeLayer(RadarMapCatalog.OWM_LAYER)
-    style.removeSource(RadarMapCatalog.OWM_SOURCE)
-    installedOwm = template
-    if (template == null) return
-    val tiles = TileSet("2.2.0", template)
-    tiles.setMaxZoom(RadarMapCatalog.OWM_MAX_ZOOM)
-    style.addSource(RasterSource(RadarMapCatalog.OWM_SOURCE, tiles, RadarMapCatalog.TILE_SIZE))
-    addBelowLabels(
-      style,
-      RasterLayer(RadarMapCatalog.OWM_LAYER, RadarMapCatalog.OWM_SOURCE)
-        .withProperties(PropertyFactory.rasterOpacity(RadarMapCatalog.OWM_OPACITY)),
-    )
-  }
-
-  /**
-   * Il radar sotto i nomi dei posti: sopra un temporale "Firenze" si legge ancora. Con Google i
-   * tile coprivano anche le scritte.
-   */
-  private fun addBelowLabels(style: Style, layer: Layer) {
-    val firstLabel = style.layers.firstOrNull { it is SymbolLayer }?.id
-    if (firstLabel != null) style.addLayerBelow(layer, firstLabel) else style.addLayer(layer)
-  }
-
-  /**
-   * Il puntino blu del telefono, quello che con Google era `isMyLocationEnabled`. Il motore della
-   * posizione e' quello di serie di MapLibre (il LocationManager di Android, niente Play
-   * Services). Con il permesso tolto, o un motore che rifiuta, resta una mappa senza puntino: mai
-   * un'app che si chiude.
-   */
-  @SuppressLint("MissingPermission")
-  private fun syncLocation(style: Style, enabled: Boolean) {
-    val m = map ?: return
-    val component = m.locationComponent
-    runCatching {
-      if (enabled) {
-        if (!component.isLocationComponentActivated) {
-          component.activateLocationComponent(
-            LocationComponentActivationOptions.builder(context, style)
-              .useDefaultLocationEngine(true)
-              .build(),
-          )
-        }
-        component.isLocationComponentEnabled = true
-        component.cameraMode = CameraMode.NONE
-        component.renderMode = RenderMode.NORMAL
-      } else if (component.isLocationComponentActivated) {
-        component.isLocationComponentEnabled = false
-      }
+      if (drift != null && !drift.second && !state.isGestureActive) state.moveTo(camera)
     }
   }
 
-  /**
-   * I nomi della mappa nella lingua dell'app: gli stili scrivono `name_en`, e in italiano si
-   * vuole Firenze, non Florence. Se lo schema dello stile cambiasse, il fallimento e' silenzioso
-   * e innocuo: restano i nomi inglesi.
-   */
-  private fun localizeLabels(style: Style, language: String) {
-    val lang = RadarMapCatalog.labelLanguage(language) ?: return
-    val localized = Expression.coalesce(
-      Expression.get("name:$lang"),
-      Expression.get("name:latin"),
-      Expression.get("name"),
-    )
-    for (layer in style.layers) {
-      if (layer !is SymbolLayer) continue
-      runCatching {
-        val current = layer.textField.expression ?: return@runCatching
-        if ("name_en" !in current.toString()) return@runCatching
-        layer.setProperties(PropertyFactory.textField(localized))
-      }
-    }
+  override fun resetNorth() {
+    val state = mapState ?: return
+    flight?.cancel()
+    scope.launch { state.resetNorth() }
   }
+
+  /** Il volo in corso (e la sua riaffermazione): un volo nuovo lo sostituisce. */
+  private var flight: Job? = null
+
+  /** La camera con cui nasce la superficie: il punto chiesto, o l'Italia. */
+  fun initialCamera(): FluidMapCamera {
+    val (target, zoom) = initialTarget ?: (RadarCamera.Italy to RadarMapCatalog.zoom(RadarCamera.INITIAL_GOOGLE_ZOOM))
+    return centeredCamera(target, zoom)
+  }
+
+  /** Fa nascere lo stato della mappa (una volta): da qui i [flyTo] volano. */
+  fun mount(): FluidMapState = mapState ?: FluidMapState(initialCamera()).also {
+    it.minZoom = RadarMapCatalog.MIN_ZOOM
+    it.maxZoom = RadarMapCatalog.MAX_ZOOM
+    mapState = it
+  }
+
+  private fun centeredCamera(target: FluidGeoPoint, zoom: Double): FluidMapCamera =
+    RadarCamera.centered(target, zoom, sizePx.width, sizePx.height, density, topPaddingPx, bottomPaddingPx)
 }
 
 /**
- * Motore MapLibre 4.0 per il radar:
- * - `TextureView` disegnata dentro Compose cosi' i controlli e i popover di vetro rifrangono la
- *   mappa viva (come `FluidMapLibreEngine` di `engine-map`);
- * - limite FPS ancorato al refresh massimo dello schermo ([FluidMapLibreEngine.screenMaximumFps])
- *   per evitare 220+ fps sprecati sul Tab S9 a 120 Hz;
- * - notifica [onFrameRendered] a ogni fotogramma disegnato per aggiornare il `GlassBackdropState`;
- * - ciclo di vita `created/started/resumed` bilanciato e pulizia dei listener in `onDispose`.
+ * Ondata 2c-1 · FW-02 · Il radar sulla mappa di `engine-map`:
+ * - la superficie del motore ([dev.antigravity.fluidengine.map.FluidMapEngine.Surface]) con gli strati raster di
+ *   [RadarRasterLayers] (fotogrammi RainViewer o DPC, oppure OpenWeatherMap) sotto le scritte, e `onStyleLoadFailed` che
+ *   porta la schermata al ripiego onesto;
+ * - il limite dei fotogrammi allo schermo e la `TextureView` che il vetro rifrange sono quelli del motore
+ *   (`FluidMapLibreEngine`);
+ * - la pressione lunga per la sonda del radar ([radarLongPress]), il puntino della posizione
+ *   ([FluidSystemLocationEffect]) e l'avviso al vetro sopra quando la mappa si muove o cambia fotogramma.
  */
-internal object MapLibreRadarMapRenderer : RadarMapRenderer {
+internal object EngineRadarMapRenderer : RadarMapRenderer {
 
   @Composable
   override fun rememberController(): RadarMapSurfaceController {
-    val context = LocalContext.current
-    return remember(context) { RadarMapController(context) }
+    val scope = rememberCoroutineScope()
+    return remember(scope) { EngineRadarMapController(scope) }
   }
 
   @Composable
@@ -396,140 +260,105 @@ internal object MapLibreRadarMapRenderer : RadarMapRenderer {
     modifier: Modifier,
     onLongPress: (Double, Double) -> Unit,
   ) {
-    val mapController = controller as? RadarMapController
-      ?: error("MapLibreRadarMapRenderer requires a controller created by rememberController()")
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
+    val map = controller as? EngineRadarMapController
+      ?: error("EngineRadarMapRenderer requires a controller created by rememberController()")
+    val engine = rememberFluidMapEngine()
+    val density = LocalDensity.current.density
     val currentOnFrameRendered by rememberUpdatedState(onFrameRendered)
     val currentOnFailed by rememberUpdatedState(onFailed)
     val currentOnLongPress by rememberUpdatedState(onLongPress)
-
-    val view = remember(context, lifecycleOwner) {
-      FluidMapLibreEngine.ensureStarted(context.applicationContext)
-      val options = MapLibreMapOptions.createFromAttributes(context)
-        .textureMode(true)
-        .foregroundLoadColor(loadColor.toArgb())
-        // Logo e "i" nativi spenti: l'attribuzione 4.0 e' la capsula vetro della schermata.
-        .logoEnabled(false)
-        .attributionEnabled(false)
-        .compassEnabled(false)
-        .rotateGesturesEnabled(false)
-        .tiltGesturesEnabled(false)
-        .minZoomPreference(RadarMapCatalog.MIN_ZOOM)
-        .maxZoomPreference(RadarMapCatalog.MAX_ZOOM)
-        // Sull'Italia, finche' la localita' non e' nota.
-        .camera(
-          CameraPosition.Builder()
-            .target(LatLng(42.5, 12.5))
-            .zoom(RadarMapCatalog.zoom(5.0))
-            .build(),
-        )
-      MapView(context, options).apply {
-        val maxFps = FluidMapLibreEngine.screenMaximumFps(context)
-        if (maxFps > 0) setMaximumFps(maxFps)
-      }
-    }
-
-    DisposableEffect(lifecycleOwner, view, mapController) {
-      var created = false
-      var started = false
-      var resumed = false
-      var disposed = false
-
-      val failListener = MapView.OnDidFailLoadingMapListener { currentOnFailed() }
-      val frameListener = MapView.OnDidFinishRenderingFrameListener { _, _, renderSeconds ->
-        if (Build.VERSION.SDK_INT >= 29) {
-          Trace.setCounter("FluidRadar.drawUs", (renderSeconds * 1_000_000).toLong())
-        }
-        currentOnFrameRendered()
-      }
-      view.addOnDidFailLoadingMapListener(failListener)
-      view.addOnDidFinishRenderingFrameListener(frameListener)
-
-      val observer = LifecycleEventObserver { _, event ->
-        when (event) {
-          Lifecycle.Event.ON_CREATE -> if (!created) {
-            view.onCreate(null)
-            created = true
-          }
-          Lifecycle.Event.ON_START -> if (created && !started) {
-            view.onStart()
-            started = true
-          }
-          Lifecycle.Event.ON_RESUME -> if (started && !resumed) {
-            view.onResume()
-            resumed = true
-          }
-          Lifecycle.Event.ON_PAUSE -> if (resumed) {
-            view.onPause()
-            resumed = false
-          }
-          Lifecycle.Event.ON_STOP -> if (started) {
-            view.onStop()
-            started = false
-          }
-          Lifecycle.Event.ON_DESTROY -> if (created) {
-            view.onDestroy()
-            created = false
-          }
-          else -> Unit
-        }
-      }
-      val memory = object : ComponentCallbacks2 {
-        override fun onConfigurationChanged(newConfig: Configuration) = Unit
-
-        @Suppress("OVERRIDE_DEPRECATION")
-        override fun onLowMemory() {
-          view.onLowMemory()
-        }
-
-        override fun onTrimMemory(level: Int) {
-          if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) view.onLowMemory()
-        }
-      }
-      val appContext = context.applicationContext
-      appContext.registerComponentCallbacks(memory)
-      lifecycleOwner.lifecycle.addObserver(observer)
-      // Se il ciclo di vita era gia' oltre CREATED, l'observer ha gia' chiamato onCreate(null);
-      // in caso contrario lo garantiamo prima di `getMapAsync`.
-      if (!created) {
-        view.onCreate(null)
-        created = true
-      }
-      view.getMapAsync { map ->
-        if (!disposed) mapController.bind(map)
-      }
-
-      onDispose {
-        disposed = true
-        view.removeOnDidFailLoadingMapListener(failListener)
-        view.removeOnDidFinishRenderingFrameListener(frameListener)
-        lifecycleOwner.lifecycle.removeObserver(observer)
-        appContext.unregisterComponentCallbacks(memory)
-        mapController.unbind()
-        if (resumed) {
-          view.onPause()
-          resumed = false
-        }
-        if (started) {
-          view.onStop()
-          started = false
-        }
-        if (created) {
-          view.onDestroy()
-          created = false
-        }
-      }
-    }
-
     SideEffect {
-      mapController.onMapLongPress = { lat, lon -> currentOnLongPress(lat, lon) }
-      mapController.render(scene)
+      map.density = density
+      map.topPaddingPx = scene.topPaddingPx
+      map.bottomPaddingPx = scene.bottomPaddingPx
     }
 
-    AndroidView(
-      factory = { view },
-      modifier = modifier,
-    )
+    // La superficie nasce quando si sa dove guardare (vedi EngineRadarMapController), e solo con le misure.
+    var waited by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+      delay(RadarMapCatalog.INITIAL_CAMERA_WAIT_MILLIS)
+      waited = true
+    }
+    val state = map.mapState
+    val ready = (map.initialTarget != null || waited) && map.sizePx.width > 0 && map.sizePx.height > 0
+    LaunchedEffect(ready) { if (ready) map.mount() }
+
+    // `playing` conta da solo: col movimento ridotto `smoothTransition` resta falso anche in riproduzione, e senza di
+    // lui la pausa lascerebbe montati i fotogrammi avanti.
+    val layers = remember(scene.frames, scene.frameIndex, scene.precipitation, scene.owmTemplate, scene.smoothTransition, scene.playing) {
+      RadarRasterLayers.of(scene)
+    }
+    val styleFailed = remember { { _: String -> currentOnFailed() } }
+
+    Box(
+      modifier
+        .background(loadColor)
+        .onSizeChanged { map.sizePx = it }
+        .radarLongPress { offset -> map.geoAt(offset)?.let { currentOnLongPress(it.latitude, it.longitude) } }
+        .testTag(RadarTags.Map),
+    ) {
+      if (state != null) {
+        engine.Surface(state, RadarMapCatalog.STYLE, scene.dark, Modifier.fillMaxSize(), layers, styleFailed)
+        FluidSystemLocationEffect(state, enabled = scene.location)
+        RadarUserDot(state, map)
+      }
+    }
+
+    // Il vetro sopra rilegge la mappa quando la camera si muove e quando cambia il fotogramma (le tessere che arrivano
+    // a mappa ferma le sente da se' dai fotogrammi della finestra, F7.33e).
+    LaunchedEffect(state) {
+      val current = state ?: return@LaunchedEffect
+      snapshotFlow { current.camera }.collect { currentOnFrameRendered() }
+    }
+    LaunchedEffect(layers) { currentOnFrameRendered() }
+  }
+}
+
+/**
+ * Il puntino del telefono, quello che MapLibre disegnava col suo `LocationComponent`: la posizione viva la tiene
+ * [FluidSystemLocationEffect] in [FluidMapState.userLocation]. Decorativo per TalkBack: il pin «Qui» dice gia' dove sei.
+ */
+@Composable
+private fun RadarUserDot(state: FluidMapState, map: EngineRadarMapController) {
+  val color = MaterialTheme.colorScheme.primary
+  Canvas(Modifier.fillMaxSize()) {
+    val here = state.userLocation ?: return@Canvas
+    val projector = FluidMapProjector(state.camera, size.width, size.height, map.density)
+    val at = projector.toScreen(here.point)
+    val accuracy = here.accuracyMeters
+    if (accuracy != null && accuracy > 0f) {
+      // I metri in pixel alla latitudine del punto: il mondo e' lungo 40 075 km all'equatore.
+      val metersPerPx = 40_075_016.686 * kotlin.math.cos(Math.toRadians(here.point.latitude)) / projector.worldPx
+      val radius = (accuracy / metersPerPx).toFloat()
+      if (radius > UserDotRadius.toPx()) drawCircle(color.copy(alpha = 0.14f), radius, at)
+    }
+    drawCircle(Color.White, UserDotRadius.toPx() + UserDotRing.toPx(), at)
+    drawCircle(color, UserDotRadius.toPx(), at)
+  }
+}
+
+private val UserDotRadius = 7.dp
+private val UserDotRing = 2.5.dp
+
+/**
+ * La pressione lunga sulla mappa, per la sonda del radar. Si ascolta nel passaggio iniziale e **senza consumare
+ * niente**: i gesti della mappa (trascinare, pizzicare, ruotare) arrivano al motore come prima. Un secondo dito, un
+ * movimento oltre la soglia del tocco o il dito alzato prima del tempo la annullano.
+ */
+internal fun Modifier.radarLongPress(onLongPress: (Offset) -> Unit): Modifier = pointerInput(Unit) {
+  awaitEachGesture {
+    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+    val slop = viewConfiguration.touchSlop
+    val cancelled = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+      var broken = false
+      while (!broken) {
+        val event = awaitPointerEvent(PointerEventPass.Initial)
+        val pressed = event.changes.filter { it.pressed }
+        broken = pressed.size != 1 || pressed[0].id != down.id ||
+          (pressed[0].position - down.position).getDistance() > slop
+      }
+      true
+    }
+    if (cancelled == null) onLongPress(down.position)
   }
 }

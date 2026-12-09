@@ -57,7 +57,6 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
@@ -143,6 +142,7 @@ import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.icons.AcUnit
 import dev.pampa.fluidweather.core.ui.icons.Air
 import dev.pampa.fluidweather.core.ui.icons.BlurOn
+import dev.pampa.fluidweather.core.ui.icons.Navigation
 import dev.pampa.fluidweather.core.ui.icons.Thermostat
 import dev.pampa.fluidweather.core.ui.icons.Thunderstorm
 import dev.pampa.fluidweather.core.ui.icons.WaterDrop
@@ -240,6 +240,8 @@ internal object RadarTags {
   const val ProbeCard = "radar:probe"
   const val ProbeClose = "radar:probe:close"
   const val Unavailable = "radar:unavailable"
+  const val Map = "radar:map"
+  const val NorthButton = "radar:north"
 
   fun layerOption(layer: RadarLayer): String = "radar:layer:${layer.name.lowercase()}"
   fun pin(name: String): String = "radar:pin:$name"
@@ -334,7 +336,9 @@ fun RadarScreen(deps: RadarDependencies, onBack: () -> Unit) {
 internal fun RadarScreenContent(dataSource: RadarDataSource, onBack: () -> Unit) {
   var mapFailed by remember { mutableStateOf(false) }
   if (mapFailed) {
-    RadarUnavailable(onBack)
+    // Ondata 2c-1 · Lo stile della mappa non arriva (`onStyleLoadFailed`): senza la mappa sotto il radar non ha dove
+    // posarsi, e la schermata lo dice invece di mostrare un vuoto. «Riprova» rimonta la mappa e richiede lo stile.
+    RadarUnavailable(onBack = onBack, onRetry = { mapFailed = false })
     return
   }
   val settings = LocalWeatherEngineSettings.current
@@ -373,7 +377,7 @@ internal fun RadarScreenContent(dataSource: RadarDataSource, onBack: () -> Unit)
 }
 
 @Composable
-private fun RadarUnavailable(onBack: () -> Unit) {
+private fun RadarUnavailable(onBack: () -> Unit, onRetry: () -> Unit) {
   FluidScreen(
     title = stringResource(R.string.radar_title),
     onBack = onBack,
@@ -383,6 +387,8 @@ private fun RadarUnavailable(onBack: () -> Unit) {
       FluidEmptyState(
         title = stringResource(R.string.radar_map_failed),
         detail = stringResource(R.string.radar_map_failed_desc),
+        actionLabel = stringResource(R.string.radar_map_retry),
+        onAction = onRetry,
         illustration = {
           FluidIcon(FluidIcons.Map, contentDescription = null, size = 56.dp)
         },
@@ -559,7 +565,6 @@ private fun RadarShell(
   val defaultBottomPaddingPx = with(density) { 104.dp.roundToPx() }
   var timelineSectionHeightPx by remember { mutableIntStateOf(defaultBottomPaddingPx) }
 
-  val language = LocalConfiguration.current.locales[0]?.language ?: "en"
   val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
   val owmLayer = layer.owmLayer
   val scene = RadarMapScene(
@@ -571,8 +576,8 @@ private fun RadarShell(
     location = hasLocationPermission,
     topPaddingPx = defaultTopPaddingPx,
     bottomPaddingPx = navigationBottomPx + timelineSectionHeightPx,
-    language = language,
     smoothTransition = playing && !reducedMotion,
+    playing = playing,
   )
 
   FluidMapGlassHost(
@@ -653,6 +658,16 @@ private fun RadarShell(
           modifier = Modifier
             .fluidTutorialAnchor("radar_locate_button")
             .testTag(RadarTags.LocateButton),
+        )
+      }
+      // Ondata 2c-1 · La mappa di engine-map si gira con due dita: quando il nord non e' in alto, un tasto lo riporta su.
+      if (map.rotated) {
+        FluidGlassButtonGroupSeparator()
+        FluidGlassButtonGroupItem(
+          icon = FluidIcons.Navigation,
+          contentDescription = stringResource(R.string.radar_reset_north),
+          onClick = { map.resetNorth() },
+          modifier = Modifier.testTag(RadarTags.NorthButton),
         )
       }
     }

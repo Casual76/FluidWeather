@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.feature.radar
 
 import androidx.annotation.StringRes
+import dev.antigravity.fluidengine.map.FluidMapStyle
 import dev.antigravity.fluidengine.map.FluidMapStyles
 import dev.pampa.fluidweather.strings.R
 
@@ -49,18 +50,30 @@ enum class RadarLayer(@param:StringRes val labelRes: Int, val owmLayer: String?)
  * scrive sotto la barra del tempo. tile.openstreetmap.org no: la sua policy vieta l'uso pesante da
  * un'app. OpenFreeMap e' infrastruttura di altri, a donazioni e senza garanzie: il giorno in cui
  * andasse cambiata, si cambia qui.
+ *
+ * Dalla Ondata 2c-1 la mappa e gli strati del radar li tiene `engine-map` (FW-02): le scritte nella lingua dell'app e il
+ * limite dei fotogrammi sono del motore, gli strati raster sono in [RadarRasterLayers].
  */
 internal object RadarMapCatalog {
 
   /**
-   * Gli stili per tema: delegati direttamente a `FluidMapStyles.Essential` (`positron` chiaro,
-   * `dark` scuro) di `engine-map`, così il radar resta silenzioso sotto i colori della pioggia e
-   * non duplica gli URL OpenFreeMap dell'engine.
+   * Lo stile della superficie di `engine-map`: `FluidMapStyles.Essential` (`positron` chiaro, `dark` scuro), cosi' il
+   * radar resta silenzioso sotto i colori della pioggia e non duplica gli URL OpenFreeMap dell'engine.
    */
-  val STYLE_LIGHT: String = FluidMapStyles.Essential.uriFor(dark = false)
-  val STYLE_DARK: String = FluidMapStyles.Essential.uriFor(dark = true)
+  val STYLE: FluidMapStyle = FluidMapStyles.Essential
 
-  fun styleUrl(dark: Boolean): String = FluidMapStyles.Essential.uriFor(dark = dark)
+  /**
+   * Quanto la superficie aspetta di sapere dove guardare prima di nascere sull'Italia (vedi
+   * [EngineRadarMapController]): il posto salvato arriva dal database in pochi millisecondi, la posizione del
+   * telefono puo' metterci di piu', e allora la mappa parte e poi vola.
+   */
+  const val INITIAL_CAMERA_WAIT_MILLIS: Long = 800L
+
+  /**
+   * Per quanto, dopo un volo, si riafferma la camera chiesta se il motore riporta la camera della mappa appena collegata
+   * (R36: il collegamento puo' arrivare dopo il primo volo; la richiesta all'engine e' per la R37).
+   */
+  const val CAMERA_REASSERT_MILLIS: Long = 3_000L
 
   /** I tile dei servizi del radar sono da 256 px, come quelli che Google chiedeva. */
   const val TILE_SIZE = 256
@@ -93,14 +106,20 @@ internal object RadarMapCatalog {
   fun transitionDurationMillis(smoothTransition: Boolean): Long =
     if (smoothTransition) BLEND_MILLIS else 0L
 
-  fun frameSourceId(index: Int): String = "radar-frame-$index"
-  fun frameLayerId(index: Int): String = "radar-frame-layer-$index"
-  const val OWM_SOURCE = "radar-owm"
-  const val OWM_LAYER = "radar-owm-layer"
-
-  /** I tile di OpenWeatherMap, con la chiave dell'utente: temperatura e vento lisci. */
+  /**
+   * I tile di OpenWeatherMap, con la chiave dell'utente: temperatura e vento lisci. Ondata 2c-1 · La chiave si codifica
+   * (percent-encoding come `Uri.encode`: uno spazio diventa `%20`, `+`, `&`, `=` e `/` le loro sequenze): una chiave
+   * incollata con uno spazio dentro non deve rompere l'indirizzo che la mappa accetta.
+   */
   fun owmTemplate(layer: String, apiKey: String): String =
-    "https://tile.openweathermap.org/map/$layer/{z}/{x}/{y}.png?appid=$apiKey"
+    "https://tile.openweathermap.org/map/$layer/{z}/{x}/{y}.png?appid=${encodeQueryValue(apiKey)}"
+
+  /**
+   * Un valore di query codificato come `android.net.Uri.encode`. Si usa `URLEncoder` (con `%20` al posto del `+` dei
+   * moduli) perche' resta puro: il catalogo si prova sul computer senza Android.
+   */
+  private fun encodeQueryValue(value: String): String =
+    java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
   /**
    * Lo zoom di MapLibre per lo zoom che il radar usava con Google. MapLibre misura il mondo in
@@ -117,10 +136,4 @@ internal object RadarMapCatalog {
   /** Un solo fotogramma si vede; gli altri restano montati, trasparenti. */
   fun frameOpacity(index: Int, shown: Int, precipitation: Boolean): Float =
     if (precipitation && index == shown) PRECIPITATION_OPACITY else 0f
-
-  /**
-   * Il nome dei posti nella lingua dell'app. Gli stili di OpenFreeMap scrivono `name_en`; in
-   * italiano Firenze resterebbe "Florence". Null quando lo stile va gia' bene cosi'.
-   */
-  fun labelLanguage(language: String): String? = language.lowercase().takeIf { it.isNotBlank() && it != "en" }
 }

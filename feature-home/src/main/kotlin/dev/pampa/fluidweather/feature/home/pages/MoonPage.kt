@@ -32,12 +32,15 @@ import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
 import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
 import dev.pampa.fluidweather.core.model.Moon
 import dev.pampa.fluidweather.core.model.MoonEphemeris
+import dev.pampa.fluidweather.core.ui.CelestialCurve
+import dev.pampa.fluidweather.strings.TimeFormats
+import androidx.compose.ui.platform.LocalConfiguration
+import java.time.Instant
 import dev.pampa.fluidweather.core.ui.Charts
 import dev.pampa.fluidweather.feature.home.HomeUiState
 import dev.pampa.fluidweather.feature.home.moonPhaseLabel
 import java.time.LocalDate
 import java.time.YearMonth
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import dev.pampa.fluidweather.strings.R
@@ -56,8 +59,12 @@ internal fun MoonPage(state: HomeUiState) {
   var offsetDays by remember { mutableIntStateOf(0) }
   val units = rememberUnitFormatter()
   val now = System.currentTimeMillis()
-  val selected = now + offsetDays * 86_400_000L
-  val date = localDate(selected)
+  // Ondata 2c-1 · Il giorno scelto si conta sul calendario del posto (a mezzogiorno): intestazione, calendario, righe e
+  // curva parlano dello stesso giorno, anche con la localita' in un altro fuso o col cambio d'ora.
+  val zone = celestialZone(state)
+  val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+  val date = today.plusDays(offsetDays.toLong())
+  val selected = if (offsetDays == 0) now else date.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
 
   PageSection(if (offsetDays == 0) stringResource(R.string.common_now) else fmtDate(date))
   DayScrubber(offsetDays = offsetDays, onOffsetChange = { offsetDays = it })
@@ -91,25 +98,36 @@ internal fun MoonPage(state: HomeUiState) {
   if (latitude == null || longitude == null) {
     PageNote(stringResource(R.string.moon_needs_location))
   } else {
-    val times = remember(date, latitude, longitude) {
-      MoonEphemeris.riseSet(date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(), latitude, longitude)
+    // Ondata 2c-1 · Righe e curva dalla stessa giornata del posto, nel suo fuso: prima le righe leggevano la giornata UTC
+    // (che in Italia comincia all'una) e il fuso del telefono. Il giorno scelto si conta sul calendario del posto, a
+    // mezzogiorno, cosi' il cambio d'ora non ripete ne' salta un giorno.
+    val locale = LocalConfiguration.current.locales[0]
+    val localDay = date
+    val moonDay = remember(localDay, latitude, longitude, zone) {
+      CelestialCurve.day(localDay.atTime(12, 0).atZone(zone).toInstant().toEpochMilli(), latitude, longitude, zone)
     }
     StatGrid(
       listOf(
-        stringResource(R.string.moon_rises) to (times.riseMillis?.let { fmtTime(it) } ?: stringResource(R.string.moon_no_rise)),
-        stringResource(R.string.moon_sets) to (times.setMillis?.let { fmtTime(it) } ?: stringResource(R.string.moon_no_set)),
+        stringResource(R.string.moon_rises) to (moonDay.moonrise?.let { TimeFormats.time(it, zone, locale) } ?: stringResource(R.string.moon_no_rise)),
+        stringResource(R.string.moon_sets) to (moonDay.moonset?.let { TimeFormats.time(it, zone, locale) } ?: stringResource(R.string.moon_no_set)),
       ),
     )
+    // Ondata 2c-1 · L'altezza vera della luna lungo il giorno scelto, nel fuso del posto, col sole tratteggiato.
+    if (offsetDays == 0) PageSection(stringResource(R.string.celestial_moon_title))
+    CelestialDaySection(moonDay, CelestialFocus.MOON, nowMillis = now)
   }
 
   PageSection(stringResource(R.string.moon_next_phases))
+  // Nel fuso della localita', come le righe e la curva qui sopra.
+  val phaseZone = celestialZone(state)
+  val phaseLocale = LocalConfiguration.current.locales[0]
   nextPhases(now).forEach { (label, millis) ->
-    StatRow(label, fmtDay(millis), fmtTime(millis))
+    StatRow(label, TimeFormats.day(millis, phaseZone, phaseLocale), TimeFormats.time(millis, phaseZone, phaseLocale))
   }
 
   val month = YearMonth.from(date)
   PageSection(stringResource(R.string.moon_calendar_of) + DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault()).format(month).replaceFirstChar { it.uppercase() })
-  MonthCalendar(month = month, selected = date, today = localDate(now))
+  MonthCalendar(month = month, selected = date, today = today)
   PageDisclosure {
     PageNote(stringResource(R.string.moon_skip_note))
     PageNote(stringResource(R.string.moon_method_note))

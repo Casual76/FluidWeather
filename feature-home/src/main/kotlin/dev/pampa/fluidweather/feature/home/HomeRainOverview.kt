@@ -52,6 +52,11 @@ fun HomeRainOverview(
   showCurrent: Boolean = true,
   /** Detail pages with their own forecast chart only need the shared rain-now status. */
   showForecast: Boolean = true,
+  /**
+   * Ondata 2c-1 · La timeline 2.0 a passi da 5 minuti sulle prossime due ore ([rememberNextHoursTimeline]): quando c'e'
+   * prende il posto della barra dell'ora a periodi del brief, che resta per chi non la passa (le prove strumentali).
+   */
+  nextHours: NextHoursTimeline? = null,
 ) {
   var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
   val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -126,7 +131,15 @@ fun HomeRainOverview(
           modifier = Modifier.testTag("home_rain_transition"))
       }
       // No decorative chart for entirely missing data. Gaps within a useful forecast stay visible.
-      if (hasForecast) RainTimeline(brief, now, zone.zoneId, forecast)
+      // Ondata 2c-1 · La timeline a passi da 5 minuti solo se il brief ha una previsione e non la contraddice nella
+      // prima ora (HomeRainPresentation.nextHours): una verita' sola nel riquadro. Le metriche restano in tutti e due i casi.
+      val shownNextHours = if (hasForecast) HomeRainPresentation.nextHours(forecast, nextHours) else null
+      if (shownNextHours != null) {
+        NextHoursRainTimeline(shownNextHours, zone.zoneId, qualityDescription = rainForecastQuality(forecast))
+        RainForecastMetrics(forecast)
+      } else if (hasForecast) {
+        RainTimeline(brief, now, zone.zoneId, forecast)
+      }
     }
     // These actions sit on the weather glass. Use its foreground ink; a brand-blue label
     // can disappear over a bright cloud even though the app's dark-theme palette is valid.
@@ -170,16 +183,13 @@ private fun RainTimeline(brief: WeatherBrief?, now: Long, zone: ZoneId,
       .map { stringResource(R.string.accessibility_resolution, "${it / 1000.0} s") }
     interval + ": " + (listOfNotNull(label, amount, probability) + precision).joinToString(" · ")
   }
-  val resolution = forecast.resolutionMillis?.let { stringResource(R.string.rain_quality_resolution, rainResolution(it)) }
-    ?: stringResource(R.string.rain_quality_resolution_unknown)
+  val quality = rainForecastQuality(forecast)
   val amountScale = parts.mapNotNull { it.period?.amountMm }.maxOrNull()?.takeIf { it > 0 }
   val hasRain = forecast.kind == RainForecastKind.WET
-  val partial = stringResource(R.string.rain_quality_partial)
   val scaleDescription = if (hasRain && amountScale != null)
     stringResource(R.string.rain_quality_amount_bars, units.precipitation(amountScale)) else ""
   Column(Modifier.fillMaxWidth().padding(top = 4.dp).testTag("home_rain_timeline")
-    .clearAndSetSemantics { contentDescription = listOf(title, resolution,
-      if (forecast.hasGaps) partial else "",
+    .clearAndSetSemantics { contentDescription = listOf(title, quality,
       scaleDescription, descriptions.joinToString("; ")).filter { it.isNotBlank() }.joinToString(". ") },
     verticalArrangement = Arrangement.spacedBy(4.dp)) {
     Text(title, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
@@ -213,6 +223,25 @@ private fun RainTimeline(brief: WeatherBrief?, now: Long, zone: ZoneId,
       }
     }
   }
+  RainForecastMetrics(forecast)
+}
+
+/** La risoluzione della previsione del brief e, se ha buchi, «dati parziali»: la parte di qualita' letta da TalkBack. */
+@Composable
+private fun rainForecastQuality(forecast: RainForecastPresentation): String {
+  val resolution = forecast.resolutionMillis?.let { stringResource(R.string.rain_quality_resolution, rainResolution(it)) }
+    ?: stringResource(R.string.rain_quality_resolution_unknown)
+  val partial = stringResource(R.string.rain_quality_partial)
+  return listOf(resolution, if (forecast.hasGaps) partial else "").filter { it.isNotBlank() }.joinToString(". ")
+}
+
+/**
+ * Le metriche della previsione del brief (probabilita' massima, millimetri totali, la chiave dei buchi), comuni alla barra
+ * a periodi e alla timeline a passi da 5 minuti.
+ */
+@Composable
+private fun RainForecastMetrics(forecast: RainForecastPresentation) {
+  val units = rememberUnitFormatter()
   // Separate concise values from the chart's interval semantics so each metric is reachable.
   FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
     forecast.maximumProbabilityPercent?.let {

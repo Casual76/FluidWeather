@@ -37,8 +37,8 @@ android {
 
 dependencies {
   implementation project(':engine-ui')
-  // Motore mappa 4.0: limite FPS schermo (`screenMaximumFps`), host modali sopra mappa
-  // (`FluidMapGlassHost`), licenze e base pronta per il raccordo `FluidMap` (R36 FW-02).
+  // Motore mappa 4.0: la superficie MapLibre col limite FPS dello schermo, gli strati raster del radar
+  // (R36 FW-02, Ondata 2c-1), l'host dei modali sopra la mappa (`FluidMapGlassHost`) e le licenze.
   implementation project(':engine-map')
   // Il tema (chiaro/scuro) vive nelle impostazioni del motore: la mappa e i controlli lo seguono.
   implementation project(':engine-storage')
@@ -46,8 +46,6 @@ dependencies {
   api project(':core-sensor')
   api project(':core-weather')
 
-  // La mappa: MapLibre, libero (BSD-2-Clause), stessa versione dell'engine (`engine.maplibre`).
-  implementation "org.maplibre.gl:android-sdk-opengl:${engine.maplibre}"
   implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:${engine.coroutines}"
 
   testImplementation "junit:junit:${engine.junit}"

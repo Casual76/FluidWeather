@@ -19,10 +19,12 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import dev.pampa.fluidweather.core.model.SunCalendar
+import dev.pampa.fluidweather.core.ui.CelestialCurve
+import dev.pampa.fluidweather.core.ui.CelestialDay
+import java.time.Instant
 import dev.pampa.fluidweather.core.model.SunTimes
 import dev.pampa.fluidweather.core.model.Twilight
 import dev.pampa.fluidweather.feature.home.HomeUiState
-import java.time.ZoneOffset
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -33,14 +35,6 @@ import java.time.format.TextStyle
 import java.util.Locale
 import dev.pampa.fluidweather.strings.TimeFormats
 
-private class SunDay(
-  val sun: SunTimes.Times,
-  val civil: SunTimes.Times,
-  val nautical: SunTimes.Times,
-  val astronomical: SunTimes.Times,
-  val noonMillis: Long,
-  val noonElevation: Double,
-)
 
 /**
  * La pagina del sole: alba, tramonto, mezzogiorno solare e altezza massima; i tre crepuscoli
@@ -57,39 +51,42 @@ fun SunPage(state: HomeUiState) {
   }
   val now = System.currentTimeMillis()
   val locale = LocalConfiguration.current.locales[0]
-  val time: (Long) -> String = { TimeFormats.time(it, zone(), locale) }
-  val today = localDate(now)
-  val dayStart = today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-  val day = remember(today, latitude, longitude) {
-    val (noon, elevation) = SunTimes.solarNoon(dayStart, latitude, longitude)
-    SunDay(
-      sun = SunTimes.forDay(dayStart, latitude, longitude),
-      civil = SunTimes.forDay(dayStart, latitude, longitude, Twilight.CIVIL),
-      nautical = SunTimes.forDay(dayStart, latitude, longitude, Twilight.NAUTICAL),
-      astronomical = SunTimes.forDay(dayStart, latitude, longitude, Twilight.ASTRONOMICAL),
-      noonMillis = noon,
-      noonElevation = elevation,
-    )
+  // Ondata 2c-1 · Righe, curva e TalkBack dicono gli stessi orari: tutti dalla giornata del posto, nel suo fuso
+  // (prima le righe leggevano la giornata UTC e il fuso del telefono, la curva quelli della localita').
+  val zone = celestialZone(state)
+  val time: (Long) -> String = { TimeFormats.time(it, zone, locale) }
+  val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+  val day = remember(today, latitude, longitude, zone) { CelestialCurve.day(now, latitude, longitude, zone) }
+  val yesterday = remember(today, latitude, longitude, zone) {
+    CelestialCurve.day(today.minusDays(1).atTime(12, 0).atZone(zone).toInstant().toEpochMilli(), latitude, longitude, zone)
   }
+  val civil = remember(day) { day.sunEvents(-6.0) }
+  val nautical = remember(day) { day.sunEvents(-12.0) }
+  val astronomical = remember(day) { day.sunEvents(-18.0) }
 
   PageSection(stringResource(R.string.common_today))
-  val length = state.dayLengthTodayMillis
-  val delta = if (length != null && state.dayLengthYesterdayMillis != null) (length - state.dayLengthYesterdayMillis) / 60_000L else null
+  val length = daylightMillis(day)
+  val delta = (length - daylightMillis(yesterday)) / 60_000L
+  val noon = day.solarNoon
   StatGrid(
     listOf(
-      stringResource(R.string.sun_rise) to (day.sun.sunriseMillis?.let(time) ?: stringResource(R.string.sun_no_rise)),
-      stringResource(R.string.sun_set) to (day.sun.sunsetMillis?.let(time) ?: stringResource(R.string.sun_no_set)),
-      stringResource(R.string.sun_day_length) to (length?.let { fmtDuration(it) } ?: "—"),
-      stringResource(R.string.sun_vs_yesterday) to (delta?.let { if (it > 0) stringResource(R.string.sun_plus_min, it) else stringResource(R.string.sun_min, it) } ?: "—"),
-      stringResource(R.string.sun_solar_noon) to time(day.noonMillis),
-      stringResource(R.string.sun_max_elevation) to stringResource(R.string.sun_above_horizon, fmt0(day.noonElevation)),
+      stringResource(R.string.sun_rise) to (day.sunrise?.let(time) ?: stringResource(R.string.sun_no_rise)),
+      stringResource(R.string.sun_set) to (day.sunset?.let(time) ?: stringResource(R.string.sun_no_set)),
+      stringResource(R.string.sun_day_length) to fmtDuration(length),
+      stringResource(R.string.sun_vs_yesterday) to (if (delta > 0) stringResource(R.string.sun_plus_min, delta) else stringResource(R.string.sun_min, delta)),
+      stringResource(R.string.sun_solar_noon) to (noon?.let { time(it.timeMillis) } ?: "—"),
+      stringResource(R.string.sun_max_elevation) to (noon?.let { stringResource(R.string.sun_above_horizon, fmt0(it.altitudeDegrees)) } ?: "—"),
     ),
   )
 
+  // Ondata 2c-1 · L'altezza vera del sole lungo la giornata del posto, con l'ora d'oro e l'ora blu.
+  PageSection(stringResource(R.string.celestial_sun_title))
+  CelestialDaySection(day, CelestialFocus.SUN, nowMillis = now)
+
   PageSection(stringResource(R.string.sun_twilights))
-  TwilightRow(stringResource(R.string.sun_civil), day.civil.sunriseMillis, day.sun.sunriseMillis, day.sun.sunsetMillis, day.civil.sunsetMillis, time)
-  TwilightRow(stringResource(R.string.sun_nautical), day.nautical.sunriseMillis, day.civil.sunriseMillis, day.civil.sunsetMillis, day.nautical.sunsetMillis, time)
-  TwilightRow(stringResource(R.string.sun_astronomical), day.astronomical.sunriseMillis, day.nautical.sunriseMillis, day.nautical.sunsetMillis, day.astronomical.sunsetMillis, time)
+  TwilightRow(stringResource(R.string.sun_civil), civil.rise, day.sunrise, day.sunset, civil.set, time)
+  TwilightRow(stringResource(R.string.sun_nautical), nautical.rise, civil.rise, civil.set, nautical.set, time)
+  TwilightRow(stringResource(R.string.sun_astronomical), astronomical.rise, nautical.rise, nautical.set, astronomical.set, time)
 
   PageSection(stringResource(R.string.sun_year_title))
   val year by produceState<List<SunCalendar.DayLength>?>(initialValue = null, today.year, latitude, longitude) {
@@ -132,6 +129,24 @@ fun SunPage(state: HomeUiState) {
   PageDisclosure {
     PageNote(stringResource(R.string.sun_twilight_note))
     PageNote(stringResource(R.string.sun_year_note))
+  }
+}
+
+/**
+ * Ondata 2c-1 · Quanto sta il sole sopra l'orizzonte nella giornata del posto: dall'alba al tramonto; nei giorni polari
+ * tutte le 24 ore (il sole di mezzanotte) o nessuna (la notte polare).
+ */
+private fun daylightMillis(day: CelestialDay): Long {
+  val rise = day.sunrise
+  val set = day.sunset
+  return when {
+    rise != null && set != null && set > rise -> set - rise
+    // Il sole di mezzanotte che finisce o comincia: tramonta prima di sorgere nella stessa giornata.
+    rise != null && set != null -> (day.endMillis - rise) + (set - day.startMillis)
+    rise != null -> day.endMillis - rise
+    set != null -> set - day.startMillis
+    (day.solarNoon?.altitudeDegrees ?: -90.0) > CelestialCurve.SUN_HORIZON_DEG -> day.endMillis - day.startMillis
+    else -> 0L
   }
 }
 

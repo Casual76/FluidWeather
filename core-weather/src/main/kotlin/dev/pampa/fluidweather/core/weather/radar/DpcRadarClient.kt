@@ -142,12 +142,22 @@ class DpcRadarClient(
       return doubleArrayOf(minX, minY, maxX, maxY)
     }
 
+    /**
+     * Ondata 2c-1 · L'indirizzo WMS di un fotogramma come lo vuole una sorgente raster di MapLibre: lo stesso di
+     * [wmsTileUrl], col riquadro lasciato al segnaposto `{bbox-epsg-3857}` che MapLibre riempie tessera per tessera.
+     */
+    fun wmsTileTemplate(isoTime: String, size: Int = 256): String =
+      "$WMS_BASE_URL?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&TILED=true" +
+        "&LAYERS=$WMS_LAYER_VMI&STYLES=&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857" +
+        "&WIDTH=$size&HEIGHT=$size&BBOX=$BBOX_TOKEN&TIME=$isoTime"
+
+    /** Il segnaposto del riquadro EPSG:3857 che MapLibre riempie da se' nelle sorgenti raster. */
+    const val BBOX_TOKEN: String = "{bbox-epsg-3857}"
+
     fun wmsTileUrl(isoTime: String, zoom: Int, x: Int, y: Int, size: Int = 256): String {
       val bbox = tileBbox3857(zoom, x, y)
       val bboxStr = String.format(Locale.ROOT, "%.2f,%.2f,%.2f,%.2f", bbox[0], bbox[1], bbox[2], bbox[3])
-      return "$WMS_BASE_URL?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&TILED=true" +
-        "&LAYERS=$WMS_LAYER_VMI&STYLES=&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857" +
-        "&WIDTH=$size&HEIGHT=$size&BBOX=$bboxStr&TIME=$isoTime"
+      return wmsTileTemplate(isoTime, size).replace(BBOX_TOKEN, bboxStr)
     }
   }
 }

@@ -56,7 +56,9 @@ internal fun WidgetSheetHost(
     onDetentChange = onDetentChange,
     onDismiss = onDismiss,
   ) {
-    if (shown != HomeWidget.PRECIPITATION && shown != HomeWidget.NOWCAST) DetailClockNote(state)
+    // Ondata 2c-1 · Sole e Luna scrivono gli orari nel fuso della localita' e lo dicono da se' (celestial_zone_note):
+    // la nota sul fuso del telefono qui li contraddirebbe.
+    if (shown !in setOf(HomeWidget.PRECIPITATION, HomeWidget.NOWCAST, HomeWidget.SUN, HomeWidget.MOON)) DetailClockNote(state)
     when (shown) {
       HomeWidget.NOWCAST -> if (state.barometerApplies) {
         NowcastPage(state)
