@@ -505,7 +505,8 @@ class SnapshotAndAlertsTest {
   fun `il client sceglie il servizio dal paese e filtra per area`() = runTest {
     val xml = javaClass.getResource("/meteoalarm-italy.xml")!!.readText()
     val http = ProviderHttp(FakeHttp(xml), UrlCache(Files.createTempDirectory("cache").toFile()))
-    val client = OfficialAlertsClient(http)
+    // L'orologio del feed (2026-09-02 12:00 UTC): il risolutore CAP scarta le voci gia' scadute.
+    val client = OfficialAlertsClient(http, clock = { 1_788_350_400_000L })
     assertEquals(2, client.forPoint(40.1, 9.0, "IT", listOf("Sardegna", "Cagliari")).size)
     assertTrue(client.forPoint(43.8, 11.2, "IT", listOf("Toscana")).isEmpty())
     assertTrue(client.forPoint(43.8, 11.2, null, listOf("Toscana")).isEmpty())

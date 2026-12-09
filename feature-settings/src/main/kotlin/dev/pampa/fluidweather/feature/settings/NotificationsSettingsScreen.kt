@@ -7,6 +7,15 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import dev.antigravity.fluidengine.ui.fluid.FluidSectionFootnote
+import dev.antigravity.fluidengine.ui.fluid.FluidSelect
+import dev.antigravity.fluidengine.ui.fluid.FluidSelectOption
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -150,6 +159,64 @@ fun NotificationsSettingsScreen(
             )
           }
         }
+        FluidListDivider()
+        FluidToggleRow(
+          title = stringResource(R.string.notif_routine_moments),
+          // Spento, l'interruttore dice perche' (TalkBack direbbe solo «disattivato»).
+          subtitle = if (settings.precipitation) {
+            stringResource(R.string.notif_routine_moments_desc)
+          } else {
+            stringResource(R.string.notif_routine_moments_needs, stringResource(R.string.channel_precipitation))
+          },
+          checked = settings.routineMoments,
+          // I momenti sono avvisi del canale Precipitazioni: senza quello non fanno niente.
+          enabled = settings.precipitation,
+          onCheckedChange = { enabled ->
+            scope.launch {
+              deps.settingsStore.setRoutineMoments(enabled)
+              deps.onSettingsChanged()
+            }
+          },
+        )
+        FluidListDivider()
+        FluidToggleRow(
+          title = stringResource(R.string.notif_quiet_hours),
+          subtitle = stringResource(
+            R.string.notif_quiet_hours_desc,
+            TimeFormats.clock(settings.quietStartHour, 0),
+            TimeFormats.clock(settings.quietEndHour, 0),
+          ),
+          checked = settings.quietHoursEnabled,
+          onCheckedChange = { enabled ->
+            scope.launch {
+              deps.settingsStore.setQuietHours(enabled, settings.quietStartHour, settings.quietEndHour)
+              deps.onSettingsChanged()
+            }
+          },
+        )
+        if (settings.quietHoursEnabled) {
+          FluidListDivider()
+          QuietHoursSelects(
+            startHour = settings.quietStartHour,
+            endHour = settings.quietEndHour,
+            onChange = { start, end ->
+              scope.launch {
+                deps.settingsStore.setQuietHours(true, start, end)
+                deps.onSettingsChanged()
+              }
+            },
+          )
+        }
+        FluidListDivider()
+        DailyBudgetSelect(
+          selected = settings.dailyOrdinaryBudget,
+          onSelect = { budget ->
+            scope.launch {
+              deps.settingsStore.setDailyOrdinaryBudget(budget)
+              deps.onSettingsChanged()
+            }
+          },
+        )
       }
     }
 
@@ -236,4 +303,76 @@ fun NotificationsSettingsScreen(
       }
     },
   )
+}
+
+/** I tetti proposti per gli avvisi ordinari al giorno; 0 vuol dire nessun limite. */
+private val DAILY_BUDGET_CHOICES = listOf(1, 2, 3, 5, 0)
+
+/**
+ * Il budget giornaliero degli avvisi ordinari (Ondata 2b): un [FluidSelect] come le unita', con il
+ * valore scritto per intero ("2 al giorno", "Nessun limite") invece di un numero da indovinare.
+ */
+@Composable
+private fun DailyBudgetSelect(selected: Int, onSelect: (Int) -> Unit) {
+  val resources = LocalContext.current.resources
+  val unlimited = stringResource(R.string.notif_daily_budget_unlimited)
+  // Un valore fuori elenco (da un ripristino o da un'altra versione) si mostra com'e', non come il default.
+  val choices = if (selected in DAILY_BUDGET_CHOICES) {
+    DAILY_BUDGET_CHOICES
+  } else {
+    (DAILY_BUDGET_CHOICES.filter { it > 0 } + selected).sorted() + 0
+  }
+  val options = choices.map { value ->
+    FluidSelectOption(
+      value = value,
+      label = if (value == 0) unlimited else resources.getQuantityString(R.plurals.notif_daily_budget_count, value, value),
+    )
+  }
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 16.dp, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    FluidSelect(
+      options = options,
+      selected = selected,
+      onSelect = onSelect,
+      label = stringResource(R.string.notif_daily_budget),
+      modifier = Modifier.fillMaxWidth(),
+    )
+    FluidSectionFootnote(text = stringResource(R.string.notif_daily_budget_desc))
+  }
+}
+
+/** Le ore della fascia silenziosa: due [FluidSelect] a ore intere, quelle che il modello conserva. */
+@Composable
+private fun QuietHoursSelects(startHour: Int, endHour: Int, onChange: (start: Int, end: Int) -> Unit) {
+  val hours = remember { (0..23).toList() }
+  val options = hours.map { hour -> FluidSelectOption(value = hour, label = TimeFormats.clock(hour, 0)) }
+  // Inizio uguale alla fine vuol dire fascia spenta (`NotificationSettings.isQuietHour`): non si offre.
+  // Un valore gia' salvato cosi' (ripristino, altra versione) resta selezionabile per poterlo correggere.
+  val startOptions = options.filter { it.value != endHour || it.value == startHour }
+  val endOptions = options.filter { it.value != startHour || it.value == endHour }
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 16.dp, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    FluidSelect(
+      options = startOptions,
+      selected = startHour.coerceIn(0, 23),
+      onSelect = { onChange(it, endHour) },
+      label = stringResource(R.string.notif_quiet_start),
+      modifier = Modifier.fillMaxWidth(),
+    )
+    FluidSelect(
+      options = endOptions,
+      selected = endHour.coerceIn(0, 23),
+      onSelect = { onChange(startHour, it) },
+      label = stringResource(R.string.notif_quiet_end),
+      modifier = Modifier.fillMaxWidth(),
+    )
+  }
 }

@@ -2,13 +2,21 @@ package dev.pampa.fluidweather.core.cycle
 
 import dev.pampa.fluidweather.core.model.AppNotification
 import dev.pampa.fluidweather.core.model.FusedHour
+import dev.pampa.fluidweather.core.model.NotificationActionSpec
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.NotificationSettings
 import dev.pampa.fluidweather.core.model.NotificationUrgency
 import dev.pampa.fluidweather.core.model.OfficialAlert
+import dev.pampa.fluidweather.core.model.OfficialLineageMark
+import dev.pampa.fluidweather.core.model.PrecipitationState
+import dev.pampa.fluidweather.core.model.RoutineWindowAssessment
+import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.weather.ShortRangeRainStep
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
+import dev.pampa.fluidweather.nowcast.verdict.AlertThresholds
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
+import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.abs
 
@@ -23,6 +31,12 @@ data class AlertInputs(
   val officialAlerts: List<OfficialAlert>,
   /** Sta piovendo adesso, secondo cio' che si e' visto (quarto d'ora, radar). */
   val rainingNow: Boolean = false,
+  /** Serie fusa a breve termine (0–6 h: radar + barometro + NWP) per episodi pioggia con isteresi. */
+  val shortRangeSteps: List<ShortRangeRainStep> = emptyList(),
+  /** Valutazioni delle finestre di routine (`RoutineWindowEvaluator`) per momenti contestuali. */
+  val routineAssessments: List<RoutineWindowAssessment> = emptyList(),
+  /** Famiglie ([OfficialAlert.lineageKey]) di allerte ufficiali cancellate da un messaggio CAP `Cancel`. */
+  val cancelledOfficialLineages: Set<String> = emptySet(),
 )
 
 /** Mutazione pura e confrontabile per valore su [NotificationLedger], applicata solo a consegna riuscita. */
@@ -36,34 +50,93 @@ sealed interface LedgerMutation {
   data class PrecipitationOnset(
     val atMillis: Long,
     val clearNowcastActive: Boolean = false,
+    val markEpisodeActive: Boolean = false,
+    val ordinaryDay: Long? = null,
   ) : LedgerMutation {
-    override fun apply(ledger: NotificationLedger): NotificationLedger = ledger.copy(
-      precipitationOnsetMillis = atMillis,
-      nowcastAlertActive = if (clearNowcastActive) false else ledger.nowcastAlertActive,
+    override fun apply(ledger: NotificationLedger): NotificationLedger = incrementOrdinary(
+      ledger.copy(
+        precipitationOnsetMillis = atMillis,
+        nowcastAlertActive = if (clearNowcastActive) false else ledger.nowcastAlertActive,
+        rainEpisodeActive = if (markEpisodeActive) true else ledger.rainEpisodeActive,
+        rainEpisodeClearSinceMillis = if (markEpisodeActive) null else ledger.rainEpisodeClearSinceMillis,
+        rainEpisodeEtaMillis = if (markEpisodeActive) atMillis else ledger.rainEpisodeEtaMillis,
+      ),
+      ordinaryDay,
     )
   }
 
-  data class PrecipitationEnd(val atMillis: Long) : LedgerMutation {
-    override fun apply(ledger: NotificationLedger): NotificationLedger =
-      ledger.copy(precipitationEndMillis = atMillis)
+  data class PrecipitationEnd(
+    val atMillis: Long,
+    val ordinaryDay: Long? = null,
+  ) : LedgerMutation {
+    override fun apply(ledger: NotificationLedger): NotificationLedger = incrementOrdinary(
+      ledger.copy(precipitationEndMillis = atMillis),
+      ordinaryDay,
+    )
   }
 
   data class NowcastAlert(
     val atMillis: Long,
     val probability: Double,
+    val ordinaryDay: Long? = null,
   ) : LedgerMutation {
-    override fun apply(ledger: NotificationLedger): NotificationLedger = ledger.copy(
-      nowcastAlertAtMillis = atMillis,
-      nowcastAlertProbability = probability,
-      nowcastAlertActive = true,
+    override fun apply(ledger: NotificationLedger): NotificationLedger = incrementOrdinary(
+      ledger.copy(
+        nowcastAlertAtMillis = atMillis,
+        nowcastAlertProbability = probability,
+        nowcastAlertActive = true,
+      ),
+      ordinaryDay,
     )
   }
 
-  data class OfficialAlertSent(val id: String) : LedgerMutation {
-    override fun apply(ledger: NotificationLedger): NotificationLedger = ledger.copy(
-      officialAlertIds = (ledger.officialAlertIds + id)
-        .takeLast(NotificationLedger.MAX_OFFICIAL_IDS),
+  data class RoutineNotified(
+    val key: String,
+    val ordinaryDay: Long? = null,
+  ) : LedgerMutation {
+    override fun apply(ledger: NotificationLedger): NotificationLedger = incrementOrdinary(
+      ledger.copy(
+        routineNotifiedKeys = (ledger.routineNotifiedKeys + key)
+          .distinct()
+          .takeLast(NotificationLedger.MAX_ROUTINE_KEYS),
+      ),
+      ordinaryDay,
     )
+  }
+
+  data class OfficialAlertSent(
+    val id: String,
+    val lineageKey: String = id,
+    val severityRank: Int = 0,
+    val untilMillis: Long = Long.MAX_VALUE,
+    /** Un rientro (arancione -> giallo): la gravita' della famiglia scende a [severityRank]. */
+    val deEscalation: Boolean = false,
+  ) : LedgerMutation {
+    override fun apply(ledger: NotificationLedger): NotificationLedger {
+      val updatedIds = (ledger.officialAlertIds.filterNot { it == id } + id)
+        .takeLast(NotificationLedger.MAX_OFFICIAL_IDS)
+      val previous = ledger.officialLineages[lineageKey]
+      val mark = OfficialLineageMark(
+        rank = if (deEscalation) severityRank else maxOf(severityRank, previous?.rank ?: Int.MIN_VALUE),
+        untilMillis = maxOf(untilMillis, previous?.untilMillis ?: Long.MIN_VALUE),
+        notificationId = previous?.notificationId,
+      )
+      // Si tengono le famiglie che scadono piu' tardi: le altre si dimenticano per prime.
+      val updatedLineages = (ledger.officialLineages + (lineageKey to mark))
+        .entries
+        .sortedByDescending { it.value.untilMillis }
+        .take(NotificationLedger.MAX_OFFICIAL_IDS)
+        .associate { it.key to it.value }
+      return ledger.copy(officialAlertIds = updatedIds, officialLineages = updatedLineages)
+    }
+  }
+
+  companion object {
+    internal fun incrementOrdinary(ledger: NotificationLedger, epochDay: Long?): NotificationLedger {
+      if (epochDay == null) return ledger
+      val count = if (ledger.ordinarySentEpochDay == epochDay) ledger.ordinarySentCount + 1 else 1
+      return ledger.copy(ordinarySentEpochDay = epochDay, ordinarySentCount = count)
+    }
   }
 }
 
@@ -92,6 +165,10 @@ data class AlertDecision(
   val baseLedger: NotificationLedger = ledger,
   /** Notifiche pianificate con aggiornamento ledger condizionato a `deliver() == true`. */
   val planned: List<PlannedNotification> = notifications.map { PlannedNotification(it) },
+  /** Episodio pioggia rientrato dopo 20 minuti sotto il 40%: ritira automaticamente la notifica Precipitazioni. */
+  val cancelPrecipitationAlert: Boolean = false,
+  /** ID numerici delle notifiche di allerte ufficiali cancellate da CAP `Cancel` da ritirare. */
+  val cancelOfficialNotificationIds: List<Int> = emptyList(),
 )
 
 /**
@@ -106,11 +183,21 @@ data class AlertDecision(
  *    quando il livello rientra, la notifica si ritira. E tace del tutto in due casi: quando sta
  *    gia' piovendo — annunciare pioggia a chi la sta prendendo e' rumore, non un servizio — e
  *    quando la notifica di inizio precipitazione ha gia' detto (o sta annunciando in questo stesso
- *    giro!) la stessa cosa per lo stesso periodo, con in piu' l'ora esatta che il barometro non sa;
+ *    giro!) la stessa cosa per lo stesso periodo, con in piu' l'ora esatta che il barometro non sa.
+ *    «Troppo frequente» alza le sue soglie di 5 punti per passo ([nowcastPassesFeedback]);
  *  - inizio/fine precipitazione: un evento si annuncia una volta; un altro evento e' tale se
  *    dista piu' di [EVENT_DISTINCT_MILLIS] da quello gia' annunciato;
- *  - allerte ufficiali: ogni identificativo una volta sola, al massimo [MAX_OFFICIAL_PER_ROUND]
- *    per giro (le altre al giro dopo: non e' un bollettino, e' una tendina).
+ *  - episodi di pioggia con isteresi ([RainEpisodeTracker]): ingresso >=70% o >=0,2 mm/h, uscita
+ *    sotto il 40% per almeno 20 minuti, e allora la notifica Precipitazioni si ritira da sola;
+ *  - momenti delle routine: silenzio nei giorni calmi, un avviso solo per una finestra che inizia
+ *    entro [ROUTINE_LEAD_MILLIS] con pioggia vera (>= [ROUTINE_RAIN_MM_MIN] mm o >= 60%);
+ *  - fascia silenziosa, «Posticipa» e budget giornaliero ([NotificationSettings.dailyOrdinaryBudget],
+ *    di serie 2) valgono per gli avvisi ordinari: barometro, inizio pioggia, momenti. La fine della
+ *    pioggia non consuma il budget. Le allerte ufficiali `Severe`/`Extreme` passano sempre;
+ *  - allerte ufficiali: si annuncia una famiglia ([OfficialAlert.lineageKey]) una volta; un `Update`
+ *    con un id nuovo tace finche' la gravita' non sale, e allora sostituisce la notifica; un
+ *    `Cancel` la ritira. Al massimo [MAX_OFFICIAL_PER_ROUND] per giro (le altre al giro dopo:
+ *    non e' un bollettino, e' una tendina).
  */
 object AlertPolicy {
 
@@ -121,11 +208,94 @@ object AlertPolicy {
   /** L'orizzonte del verdetto: oltre le sei ore le due notifiche non parlano piu' della stessa cosa. */
   const val NOWCAST_HORIZON_MILLIS: Long = 6 * 3_600_000L
   const val MAX_OFFICIAL_PER_ROUND: Int = 3
+  const val ROUTINE_LEAD_MILLIS: Long = 2 * 3_600_000L
+  const val ROUTINE_RAIN_PROBABILITY_MIN: Double = 60.0
+  /** Sotto questa pioggia accumulata nella finestra un «WET» e' una traccia, non un motivo per suonare. */
+  const val ROUTINE_RAIN_MM_MIN: Double = 0.2
 
   const val NOWCAST_ID = 100
   const val PRECIPITATION_ID = 200
   const val OFFICIAL_ID_BASE = 300
   const val SUMMARY_ID = 400
+  /** Fuori dall'intervallo delle allerte ufficiali (`OFFICIAL_ID_BASE` + 0..0xFFFF). */
+  const val ROUTINE_ID_BASE = 70_000
+
+  /**
+   * Un `Cancel` ritira la famiglia con la stessa chiave; se il messaggio non dichiara l'inizio
+   * (chiave che finisce con il separatore vuoto) ritira la stessa area e pericolo di qualunque giorno.
+   */
+  internal fun cancelsLineage(cancelKey: String, familyKey: String): Boolean =
+    cancelKey == familyKey ||
+      // Solo le chiavi Meteoalarm (fonte|area|pericolo|giorno) hanno il giorno vuoto: una catena NWS con
+      // l'id vuoto ("NWS|") non deve ritirare ogni famiglia NWS.
+      (cancelKey.endsWith("|") && cancelKey.count { it == '|' } >= 3 && familyKey.startsWith(cancelKey))
+
+  /** L'id in tendina di una famiglia di allerte ([OfficialAlert.lineageKey]). */
+  fun officialNotificationId(lineageKey: String): Int = OFFICIAL_ID_BASE + (lineageKey.hashCode() and 0xFFFF)
+
+  /** L'id in tendina di una famiglia: quello ereditato dalla versione precedente, se c'e' ([OfficialLineageMark.notificationId]). */
+  internal fun officialNotificationId(lineageKey: String, mark: OfficialLineageMark?): Int =
+    mark?.notificationId ?: officialNotificationId(lineageKey)
+
+  /** L'id in tendina che la versione precedente dava a un'allerta: per identificativo, non per famiglia. */
+  internal fun legacyOfficialNotificationId(alertId: String): Int = OFFICIAL_ID_BASE + (alertId.hashCode() and 0xFFFF)
+
+  /** Quanto alza le soglie del barometro ogni passo di «Troppo frequente». */
+  const val FEEDBACK_STEP_PROBABILITY: Double = 0.05
+
+  /** Il verdetto e' ancora ALLERTA con le soglie alzate dal feedback dell'utente? */
+  internal fun nowcastPassesFeedback(verdict: NowcastVerdict, tooFrequentBias: Int): Boolean {
+    val raise = tooFrequentBias.coerceIn(0, NotificationSettings.MAX_TOO_FREQUENT_BIAS) * FEEDBACK_STEP_PROBABILITY
+    if (raise <= 0.0) return true
+    val base = AlertThresholds.DEFAULT
+    val raised = base.copy(short01 = base.short01 + raise, medium13 = base.medium13 + raise)
+    return raised.levelOf(verdict.windows) == AlertLevel.ALLERTA
+  }
+
+  /** Senza scadenza dichiarata, una famiglia si ricorda per [OFFICIAL_MEMORY_FALLBACK_MILLIS]. */
+  const val OFFICIAL_MEMORY_FALLBACK_MILLIS: Long = 48 * 3_600_000L
+
+  internal fun officialMemoryUntil(alert: OfficialAlert, nowMillis: Long): Long =
+    alert.expiresMillis?.takeIf { it > nowMillis } ?: (nowMillis + OFFICIAL_MEMORY_FALLBACK_MILLIS)
+
+  fun routineNotificationId(routineId: String): Int = ROUTINE_ID_BASE + (routineId.hashCode() and 0x0FFF)
+
+  private const val MAX_REMOTE_LINE = 160
+  private const val MAX_REMOTE_PARAGRAPH = 1_500
+  // I caratteri di formato (bidi, zero-width) spariscono: uno spazio al loro posto spezzerebbe le
+  // parole («Tos\u200Bcana»). I controlli invece valgono come separatori.
+  private val REMOTE_FORMAT = Regex("\\p{Cf}+")
+  private val REMOTE_CONTROL_LINE = Regex("\\p{Cc}+")
+  private val REMOTE_CONTROL_PARAGRAPH = Regex("[\\x00-\\x09\\x0B-\\x1F\\x7F-\\x9F]+")
+  private val REMOTE_SPACE_RUN = Regex(" {2,}")
+
+  /** Una riga di testo remoto: niente controlli/formato, spazi compattati, al piu' [max] code point. */
+  internal fun remoteLine(raw: String?, max: Int): String? =
+    raw?.replace(REMOTE_FORMAT, "")?.replace(REMOTE_CONTROL_LINE, " ")?.replace(ROUTINE_NAME_SPACES, " ")?.trim()?.takeIf { it.isNotEmpty() }?.let { cutCodePoints(it, max) }
+
+  /** Un paragrafo di testo remoto: tiene gli a capo, toglie il resto dei controlli e i caratteri bidi. */
+  internal fun remoteParagraph(raw: String?): String? =
+    raw?.replace("\r\n", "\n")?.replace(REMOTE_FORMAT, "")?.replace(REMOTE_CONTROL_PARAGRAPH, " ")
+      ?.replace(REMOTE_SPACE_RUN, " ")?.trim()?.takeIf { it.isNotEmpty() }
+      ?.let { cutCodePoints(it, MAX_REMOTE_PARAGRAPH) }
+
+  private fun cutCodePoints(text: String, max: Int): String {
+    if (text.codePointCount(0, text.length) <= max) return text
+    return text.substring(0, text.offsetByCodePoints(0, max - 1)).trimEnd() + "…"
+  }
+
+  private const val MAX_ROUTINE_NAME_CODE_POINTS = 40
+  private val ROUTINE_NAME_UNSAFE = Regex("[\\p{Cc}\\p{Cf}]")
+  private val ROUTINE_NAME_SPACES = Regex("\\s+")
+
+  /** Nome della routine pronto per la tendina: senza caratteri di controllo/formato, al piu' 40 code point. */
+  internal fun safeRoutineName(raw: String): String? {
+    val clean = raw.replace(ROUTINE_NAME_UNSAFE, "").replace(ROUTINE_NAME_SPACES, " ").trim()
+    if (clean.isEmpty()) return null
+    val count = clean.codePointCount(0, clean.length)
+    if (count <= MAX_ROUTINE_NAME_CODE_POINTS) return clean
+    return clean.substring(0, clean.offsetByCodePoints(0, MAX_ROUTINE_NAME_CODE_POINTS - 1)).trimEnd() + "…"
+  }
 
   /** Il canale delle precipitazioni ha gia' consegnato l'inizio di questa pioggia entro l'orizzonte? */
   private fun alreadyAnnouncedPreviously(inputs: AlertInputs): Boolean {
@@ -139,17 +309,88 @@ object AlertPolicy {
     val planned = mutableListOf<PlannedNotification>()
     var baseLedger = inputs.ledger
     var cancelNowcast = false
+    var cancelPrecipitation = false
+    val cancelOfficialIds = mutableListOf<Int>()
 
-    // ------------------------------------------------------ 1) inizio/fine precipitazione
-    // Valutata PRIMA dell'allerta del barometro (deduplica unificata pre-invio): se l'inizio
-    // pioggia con ora esatta parte in questo stesso giro E viene davvero consegnato, sostituisce
-    // l'allerta barometro generica; se invece la consegna fallisce (es. canale Precipitazioni
-    // disattivato in Android), il ripiego barometro viene consegnato al suo posto.
+    val zonedNow = Instant.ofEpochMilli(inputs.nowMillis).atZone(inputs.zone)
+    val todayEpochDay = zonedNow.toLocalDate().toEpochDay()
+    val inQuietHours = inputs.settings.isQuietHour(zonedNow.hour)
+    val inSnooze = inputs.ledger.snoozedUntilMillis?.let { inputs.nowMillis < it } == true
+    val budgetLimit = inputs.settings.dailyOrdinaryBudget
+    var ordinaryUsedToday = if (inputs.ledger.ordinarySentEpochDay == todayEpochDay) {
+      inputs.ledger.ordinarySentCount
+    } else {
+      0
+    }
+    val ordinaryBlockedByQuietOrSnooze = inQuietHours || inSnooze
+
+    fun canEmitOrdinary(): Boolean {
+      if (ordinaryBlockedByQuietOrSnooze) return false
+      if (budgetLimit > 0 && ordinaryUsedToday >= budgetLimit) return false
+      return true
+    }
+
+    fun reserveOrdinarySlot(): Long? {
+      if (budgetLimit <= 0) return null
+      ordinaryUsedToday++
+      return todayEpochDay
+    }
+
+    val rainActions = listOf(
+      NotificationActionSpec(NotificationActionKeys.FOLLOW_RAIN, texts.actionFollowRain(), opensApp = false),
+      NotificationActionSpec(NotificationActionKeys.FEEDBACK_USEFUL, texts.actionUseful(), opensApp = false),
+      NotificationActionSpec(NotificationActionKeys.FEEDBACK_TOO_FREQUENT, texts.actionTooFrequent(), opensApp = false),
+    )
+    val feedbackActions = listOf(
+      NotificationActionSpec(NotificationActionKeys.OPEN_RADAR, texts.actionOpenRadar(), opensApp = true),
+      NotificationActionSpec(NotificationActionKeys.FEEDBACK_USEFUL, texts.actionUseful(), opensApp = false),
+      NotificationActionSpec(NotificationActionKeys.FEEDBACK_TOO_FREQUENT, texts.actionTooFrequent(), opensApp = false),
+    )
+
+    // ------------------------------------------------------ 1) inizio/fine precipitazione + episodi
     var scheduledOnsetIndex: Int? = null
     var scheduledOnsetAtMillis: Long? = null
     if (inputs.settings.precipitation) {
-      val transition = PrecipitationTransitions.next(inputs.fusedHours, inputs.nowMillis)
-      if (transition != null) {
+      val episodeEval = if (inputs.shortRangeSteps.isNotEmpty() || inputs.ledger.rainEpisodeActive) {
+        RainEpisodeTracker.evaluate(
+          nowMillis = inputs.nowMillis,
+          ledger = inputs.ledger,
+          shortRangeSteps = inputs.shortRangeSteps,
+          fusedHours = inputs.fusedHours,
+          rainingNow = inputs.rainingNow,
+          tooFrequentBias = inputs.settings.tooFrequentBias,
+        )
+      } else {
+        null
+      }
+
+      if (episodeEval != null) {
+        if (episodeEval.shouldAutoDismiss) {
+          cancelPrecipitation = true
+          baseLedger = baseLedger.copy(
+            rainEpisodeActive = false,
+            rainEpisodeClearSinceMillis = null,
+            rainEpisodeEtaMillis = null,
+          )
+        } else if (inputs.ledger.rainEpisodeActive) {
+          baseLedger = baseLedger.copy(
+            rainEpisodeActive = episodeEval.nextActive,
+            rainEpisodeClearSinceMillis = episodeEval.nextClearSinceMillis,
+            rainEpisodeEtaMillis = episodeEval.etaStartMillis,
+          )
+        }
+      }
+
+      // Se l'episodio si chiude in questo giro la notifica Precipitazioni si ritira: pianificarne
+      // un'altra sullo stesso id la farebbe suonare e sparire subito, bruciando anche il budget.
+      val transition = if (cancelPrecipitation) null else PrecipitationTransitions.next(inputs.fusedHours, inputs.nowMillis)
+      val transitionAllowed = when (transition?.kind) {
+        null -> false
+        TransitionKind.ONSET -> canEmitOrdinary()
+        // La fine della pioggia e' una buona notizia: non consuma il budget, ma rispetta fascia e posticipo.
+        TransitionKind.END -> !ordinaryBlockedByQuietOrSnooze
+      }
+      if (transition != null && transitionAllowed) {
         val already = when (transition.kind) {
           TransitionKind.ONSET -> inputs.ledger.precipitationOnsetMillis
           TransitionKind.END -> inputs.ledger.precipitationEndMillis
@@ -157,6 +398,7 @@ object AlertPolicy {
         val isNewEvent = already == null || abs(transition.atMillis - already) > EVENT_DISTINCT_MILLIS
         if (isNewEvent) {
           val time = texts.time(transition.atMillis, inputs.zone)
+          val slotDay = if (transition.kind == TransitionKind.ONSET) reserveOrdinarySlot() else null
           val notification = when (transition.kind) {
             TransitionKind.ONSET -> AppNotification(
               channel = NotificationChannelKind.PRECIPITATION,
@@ -164,6 +406,7 @@ object AlertPolicy {
               title = texts.onsetTitle(transition.weatherKind),
               text = texts.onsetText(time),
               urgency = NotificationUrgency.WATCH,
+              actions = rainActions,
             )
             TransitionKind.END -> AppNotification(
               channel = NotificationChannelKind.PRECIPITATION,
@@ -171,19 +414,57 @@ object AlertPolicy {
               title = texts.endTitle(transition.weatherKind),
               text = texts.endText(time),
               urgency = NotificationUrgency.CLEAR,
+              actions = feedbackActions,
             )
           }
           val mutation = when (transition.kind) {
             TransitionKind.ONSET -> {
               scheduledOnsetIndex = planned.size
               scheduledOnsetAtMillis = transition.atMillis
-              LedgerMutation.PrecipitationOnset(transition.atMillis)
+              LedgerMutation.PrecipitationOnset(
+                atMillis = transition.atMillis,
+                markEpisodeActive = inputs.shortRangeSteps.isNotEmpty(),
+                ordinaryDay = slotDay,
+              )
             }
-            TransitionKind.END -> LedgerMutation.PrecipitationEnd(transition.atMillis)
+            TransitionKind.END -> LedgerMutation.PrecipitationEnd(transition.atMillis, ordinaryDay = slotDay)
           }
           planned += PlannedNotification(notification = notification, mutation = mutation)
         }
+      } else if (episodeEval != null && episodeEval.shouldNotifyEpisodeOnset && canEmitOrdinary()) {
+        val etaStart = episodeEval.etaStartMillis ?: inputs.nowMillis
+        val already = inputs.ledger.precipitationOnsetMillis
+        val isNewEvent = already == null || abs(etaStart - already) > EVENT_DISTINCT_MILLIS
+        if (isNewEvent) {
+          val startLabel = texts.time(etaStart, inputs.zone)
+          val bodyText = episodeEval.etaEndMillis?.let { endTs ->
+            texts.episodeEtaEndText(startLabel, texts.time(endTs, inputs.zone), episodeEval.peakProbabilityPercent)
+          } ?: texts.episodeEtaText(startLabel, episodeEval.peakProbabilityPercent)
+          val slotDay = reserveOrdinarySlot()
+          val notification = AppNotification(
+            channel = NotificationChannelKind.PRECIPITATION,
+            id = PRECIPITATION_ID,
+            title = texts.onsetTitle(WeatherKind.RAIN),
+            text = bodyText,
+            urgency = NotificationUrgency.WATCH,
+            actions = rainActions,
+          )
+          scheduledOnsetIndex = planned.size
+          scheduledOnsetAtMillis = etaStart
+          planned += PlannedNotification(
+            notification = notification,
+            mutation = LedgerMutation.PrecipitationOnset(
+              atMillis = etaStart,
+              markEpisodeActive = true,
+              ordinaryDay = slotDay,
+            ),
+          )
+        }
       }
+    } else if (inputs.ledger.rainEpisodeActive) {
+      // Precipitazioni spento a episodio aperto: l'episodio si chiude qui. Restando aperto, alla
+      // riaccensione il primo episodio nuovo non si annuncerebbe finche' non passano 20 minuti asciutti.
+      baseLedger = baseLedger.copy(rainEpisodeActive = false, rainEpisodeClearSinceMillis = null, rainEpisodeEtaMillis = null)
     }
 
     // ------------------------------------------------------------- 2) allerta del barometro
@@ -199,7 +480,12 @@ object AlertPolicy {
         !alreadyAnnouncedPreviously(inputs)
       ) {
         val strongest = verdict.windows.maxByOrNull { it.probability }
-        val nowcastPlan = if (strongest != null) {
+        // Il feedback «Troppo frequente» alza le soglie vere dell'ALLERTA (0,55 a breve, 0,60 a medio)
+        // di 5 punti per passo: il verdetto deve restare ALLERTA anche con le soglie alzate.
+        val allowedNowcast = strongest != null &&
+          nowcastPassesFeedback(verdict, inputs.settings.tooFrequentBias) &&
+          (sameRoundOnsetCoversHorizon || canEmitOrdinary())
+        val nowcastPlan = if (allowedNowcast && strongest != null) {
           val lastAt = inputs.ledger.nowcastAlertAtMillis
           val lastProbability = inputs.ledger.nowcastAlertProbability ?: 0.0
           val due = lastAt == null ||
@@ -208,6 +494,11 @@ object AlertPolicy {
           if (due) {
             val factors = strongest.topFactors.take(2).joinToString(", ") { factor ->
               texts.factorLabel(factor.name) + if (factor.contribution > 0) " ▲" else " ▼"
+            }
+            val slotDay = if (sameRoundOnsetCoversHorizon) {
+              if (budgetLimit > 0) todayEpochDay else null
+            } else {
+              reserveOrdinarySlot()
             }
             val notification = AppNotification(
               channel = NotificationChannelKind.NOWCAST_ALERT,
@@ -222,10 +513,15 @@ object AlertPolicy {
                 factors = factors.takeIf { it.isNotBlank() },
               ),
               urgency = NotificationUrgency.ALARM,
+              actions = feedbackActions,
             )
             PlannedNotification(
               notification = notification,
-              mutation = LedgerMutation.NowcastAlert(inputs.nowMillis, strongest.probability),
+              mutation = LedgerMutation.NowcastAlert(
+                atMillis = inputs.nowMillis,
+                probability = strongest.probability,
+                ordinaryDay = slotDay,
+              ),
             )
           } else {
             null
@@ -236,11 +532,14 @@ object AlertPolicy {
         if (sameRoundOnsetCoversHorizon) {
           val idx = scheduledOnsetIndex!!
           val onsetItem = planned[idx]
+          val onsetMut = onsetItem.mutation as? LedgerMutation.PrecipitationOnset
           val clearActive = inputs.ledger.nowcastAlertActive
           planned[idx] = onsetItem.copy(
             mutation = LedgerMutation.PrecipitationOnset(
               atMillis = scheduledOnsetAtMillis!!,
               clearNowcastActive = clearActive,
+              markEpisodeActive = onsetMut?.markEpisodeActive == true,
+              ordinaryDay = onsetMut?.ordinaryDay,
             ),
             cancelNowcastOnDeliver = clearActive,
             fallbackOnUndelivered = nowcastPlan,
@@ -254,31 +553,151 @@ object AlertPolicy {
       }
     }
 
-    // ------------------------------------------------------------------ 3) allerte ufficiali
-    if (inputs.settings.officialAlerts) {
-      val fresh = inputs.officialAlerts
-        .filter { it.isActive(inputs.nowMillis) && it.id !in inputs.ledger.officialAlertIds }
-        .distinctBy { it.id }
-      fresh.take(MAX_OFFICIAL_PER_ROUND).forEach { alert ->
+    // --------------------------------------------------- 3) momenti contestuali (silenziosi nei giorni calmi)
+    if (inputs.settings.precipitation && inputs.settings.routineMoments && inputs.routineAssessments.isNotEmpty()) {
+      for (assessment in inputs.routineAssessments) {
+        if (!canEmitOrdinary()) break
+        val occurrence = assessment.occurrence
+        val start = occurrence.interval.startMillis
+        // Avvisa solo per finestre imminenti entro 2 ore, mai su giorni calmi/asciutti.
+        if (start !in inputs.nowMillis..(inputs.nowMillis + ROUTINE_LEAD_MILLIS)) continue
+        // Per il valutatore `WET` e' qualunque quantita' > 0: una traccia di 0,1 mm al 10% non e' un
+        // giorno di pioggia. Suona solo con pioggia vera (quantita' o probabilita' alta).
+        val probable = assessment.maxProbabilityPercent?.let { it.isFinite() && it >= ROUTINE_RAIN_PROBABILITY_MIN } == true
+        val enoughRain = assessment.rainAmountMm?.let { it.isFinite() && it >= ROUTINE_RAIN_MM_MIN } == true
+        val wet = probable || (assessment.precipitation == PrecipitationState.WET && enoughRain)
+        if (!wet) continue
+        val key = "${occurrence.routine.id}@$start"
+        if (key in inputs.ledger.routineNotifiedKeys) continue
+        val windowLabel = "${texts.time(start, inputs.zone)}–${texts.time(occurrence.interval.endMillis, inputs.zone)}"
+        // Il nome della routine lo scrive l'utente (e arriva anche dal sync): niente controlli/bidi, lunghezza limitata.
+        val routineName = safeRoutineName(occurrence.routine.name) ?: continue
+        val slotDay = reserveOrdinarySlot()
         val notification = AppNotification(
-          channel = NotificationChannelKind.OFFICIAL_ALERTS,
-          id = OFFICIAL_ID_BASE + (alert.id.hashCode() and 0xFFFF),
-          title = alert.event,
-          text = alert.headline ?: alert.areaDescription ?: alert.source.label,
-          bigText = buildString {
-            alert.headline?.let { append(it).append("\n\n") }
-            alert.description?.let { append(it).append("\n\n") }
-            alert.instruction?.let { append(it).append("\n\n") }
-            alert.areaDescription?.let { append(texts.officialArea()).append(it).append("\n") }
-            append(texts.officialSource()).append(alert.source.label)
-            alert.sender?.let { append(" · ").append(it) }
-            append(texts.officialVerbatim())
-          },
-          urgency = NotificationUrgency.ALARM,
+          channel = NotificationChannelKind.PRECIPITATION,
+          id = routineNotificationId(occurrence.routine.id),
+          title = texts.routineTitle(routineName),
+          text = texts.routineRainText(routineName, windowLabel),
+          urgency = NotificationUrgency.WATCH,
+          openDeepLink = "fluidweather://open/hourly",
+          actions = feedbackActions,
+          // Il nome della routine e' dell'utente («Palestra», «Scuola di Anna»): non a schermo bloccato.
+          sensitive = true,
         )
         planned += PlannedNotification(
           notification = notification,
-          mutation = LedgerMutation.OfficialAlertSent(alert.id),
+          mutation = LedgerMutation.RoutineNotified(key = key, ordinaryDay = slotDay),
+        )
+      }
+    }
+
+    // --------------------------------------------------------- 4) allerte ufficiali CAP (famiglie, Cancel, escalation)
+    // Si annuncia una FAMIGLIA ([OfficialAlert.lineageKey]: fonte, area, pericolo), non un identificativo:
+    // Meteoalarm riemette lo stesso avviso come `Update` con un id nuovo, e suonare a ogni riemissione e'
+    // rumore. Suona di nuovo solo un'escalation (giallo -> arancione -> rosso); un `Cancel` ritira la
+    // notifica della famiglia. Le allerte `Severe`/`Extreme` bucano fascia silenziosa e posticipo; le
+    // minori aspettano la fine della fascia (non si perdono: restano fuori dal registro).
+    if (inputs.settings.officialAlerts) {
+      val nowMillis = inputs.nowMillis
+      var lineages = baseLedger.officialLineages.filterValues { it.untilMillis > nowMillis }
+      val live = inputs.officialAlerts.filter { it.isActive(nowMillis) && !it.msgType.equals("Cancel", ignoreCase = true) }
+      // Un `Cancel` senza inizio ritira area e pericolo di ogni giorno: non pero' una famiglia che ha ancora
+      // un'allerta in feed (quella del giorno dopo), che altrimenti sparirebbe dalla tendina mentre vale.
+      val liveKeys = live.flatMapTo(mutableSetOf()) { it.lineageKeyCandidates() }
+      val cancelledLineages = lineages.keys.filter { key ->
+        key !in liveKeys && inputs.cancelledOfficialLineages.any { cancelsLineage(it, key) }
+      }
+      // L'id ereditato e quello della chiave: il secondo, se mai usato, non resta orfano.
+      cancelledLineages.forEach { key ->
+        cancelOfficialIds += officialNotificationId(key, lineages[key])
+        cancelOfficialIds += officialNotificationId(key)
+      }
+      lineages = lineages - cancelledLineages.toSet()
+      var knownIds = baseLedger.officialAlertIds
+
+      // La famiglia gia' nota dell'allerta sotto una qualsiasi delle sue chiavi (catene NWS), o la sua chiave.
+      fun familyOf(alert: OfficialAlert): String =
+        alert.lineageKeyCandidates().firstOrNull { it in lineages } ?: alert.lineageKey()
+
+      // Dalla piu' grave: se piu' voci gia' note della stessa famiglia sono in feed, l'adozione prende
+      // la gravita' e la notifica di quella piu' grave, non della prima che capita.
+      for (alert in live.sortedByDescending { it.severityRank() }) {
+        val key = familyOf(alert)
+        val until = officialMemoryUntil(alert, nowMillis)
+        val mark = lineages[key]
+        lineages = when {
+          // Finche' l'allerta e' in feed la memoria della famiglia resta viva, anche senza riemissioni
+          // (allerte senza scadenza): altrimenti scadrebbe a meta' allerta e la riemissione suonerebbe.
+          mark != null -> if (until > mark.untilMillis) lineages + (key to mark.copy(untilMillis = until)) else lineages
+          // Annunciata da una versione precedente (id noto, nessuna famiglia): la famiglia si registra in
+          // silenzio e resta su quella notifica, cosi' una riemissione tace e un `Cancel` o un'escalation
+          // agiscono su cio' che l'utente ha gia' in tendina invece di affiancargli un doppione.
+          alert.id in knownIds -> lineages + (key to OfficialLineageMark(alert.severityRank(), until, legacyOfficialNotificationId(alert.id)))
+          else -> lineages
+        }
+      }
+
+      val candidates = live
+        .filter { alert -> (alert.isSafetyCritical || !(inQuietHours || inSnooze)) && alert.id !in knownIds }
+        .distinctBy { it.id }
+        .sortedByDescending { it.severityRank() }
+      // La gravita' piu' alta ancora in feed per famiglia: un rientro conta solo se nessuna voce resta piu' su.
+      val liveRankByFamily = live.groupBy(::familyOf).mapValues { (_, alerts) -> alerts.maxOf { it.severityRank() } }
+
+      val toAnnounce = mutableListOf<Triple<OfficialAlert, String, Boolean>>()
+      val keysThisRound = mutableSetOf<String>()
+      for (alert in candidates) {
+        val key = familyOf(alert)
+        val until = officialMemoryUntil(alert, nowMillis)
+        val mark = lineages[key]
+        val rank = alert.severityRank()
+        val sameRoundSibling = key in keysThisRound
+        // Rientro (arancione -> giallo): la tendina si aggiorna in silenzio invece di restare sul livello vecchio.
+        val deEscalation = !sameRoundSibling && mark != null && rank < mark.rank && rank == liveRankByFamily[key]
+        if (!deEscalation && (sameRoundSibling || (mark != null && rank <= mark.rank))) {
+          // Riemissione della stessa famiglia senza cambiare livello: silenzio, ma si ricorda l'id e si
+          // allunga la memoria fino alla nuova scadenza.
+          knownIds = (knownIds + alert.id).takeLast(NotificationLedger.MAX_OFFICIAL_IDS)
+          if (mark != null) lineages = lineages + (key to mark.copy(untilMillis = maxOf(mark.untilMillis, until)))
+          continue
+        }
+        keysThisRound += key
+        toAnnounce += Triple(alert, key, deEscalation)
+      }
+      baseLedger = baseLedger.copy(officialAlertIds = knownIds, officialLineages = lineages)
+
+      toAnnounce.take(MAX_OFFICIAL_PER_ROUND).forEach { (alert, key, deEscalation) ->
+        // Testo remoto: il contenuto resta quello della fonte, ma senza controlli e caratteri bidi
+        // (che rigirerebbero la riga in tendina) e con un tetto di lunghezza.
+        val headline = remoteLine(alert.headline, MAX_REMOTE_LINE)
+        val area = remoteLine(alert.areaDescription, MAX_REMOTE_LINE)
+        val notification = AppNotification(
+          channel = NotificationChannelKind.OFFICIAL_ALERTS,
+          // Per famiglia: l'escalation sostituisce in tendina l'avviso meno grave, non gli si affianca.
+          id = officialNotificationId(key, lineages[key]),
+          title = remoteLine(alert.event, MAX_REMOTE_LINE) ?: alert.source.label,
+          text = headline ?: area ?: alert.source.label,
+          bigText = buildString {
+            headline?.let { append(it).append("\n\n") }
+            remoteParagraph(alert.description)?.let { append(it).append("\n\n") }
+            remoteParagraph(alert.instruction)?.let { append(it).append("\n\n") }
+            area?.let { append(texts.officialArea()).append(it).append("\n") }
+            append(texts.officialSource()).append(alert.source.label)
+            remoteLine(alert.sender, MAX_REMOTE_LINE)?.let { append(" · ").append(it) }
+            append(texts.officialVerbatim())
+          },
+          urgency = if (deEscalation) NotificationUrgency.INFO else NotificationUrgency.ALARM,
+          onlyAlertOnce = deEscalation,
+        )
+        planned += PlannedNotification(
+          notification = notification,
+          mutation = LedgerMutation.OfficialAlertSent(
+            id = alert.id,
+            lineageKey = key,
+            severityRank = alert.severityRank(),
+            untilMillis = officialMemoryUntil(alert, nowMillis),
+            deEscalation = deEscalation,
+          ),
         )
       }
     }
@@ -290,6 +709,8 @@ object AlertPolicy {
       ledger = projectedLedger,
       baseLedger = baseLedger,
       planned = planned,
+      cancelPrecipitationAlert = cancelPrecipitation,
+      cancelOfficialNotificationIds = cancelOfficialIds.distinct(),
     )
   }
 }

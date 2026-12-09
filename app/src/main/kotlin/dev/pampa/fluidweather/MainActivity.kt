@@ -125,12 +125,23 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     remoteWipeUiTrigger.longValue = graph.remoteWipeEpoch.value
     unregisterWipeHook = graph.registerRemoteWipeUiHook {
+      // FW-03 (R36): azzera lo stato feedback e attende la cancellazione cooperativa + cleanup di
+      // eventuali export/salvataggi in volo prima che il wipe prosegua.
+      val feedback = activeFeedbackState.get()
+      if (feedback != null) {
+        withTimeoutOrNull(2_000L) {
+          try {
+            feedback.resetAndAwaitExports()
+          } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+          } catch (_: Exception) {
+            // Best-effort: `resetOnWipe()` e `FeedbackStorageBarrier.sealStrict()` proteggono comunque il wipe.
+          }
+        }
+      }
       val disposeSignal = CompletableDeferred<Unit>()
       withContext(Dispatchers.Main.immediate) {
-        activeFeedbackState.get()?.apply {
-          discard()
-          close()
-        }
+        activeFeedbackState.get()?.resetOnWipe()
         when {
           isDestroyed -> disposeSignal.complete(Unit)
           lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) -> {

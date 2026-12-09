@@ -94,6 +94,13 @@ internal data class SyncedPrefsSnapshot(
   val samplingContinuousWhileOpen: Boolean,
   val fusionOnlyProviderId: String?,
   val ariaIncludePageByDefault: Boolean,
+  // Ondata 2b: le scelte esplicite di rumore delle notifiche. `tooFrequentBias` invece no: e'
+  // l'adattamento di QUESTO dispositivo ai tasti «Utile»/«Troppo frequente», non una preferenza.
+  val notifQuietEnabled: Boolean = NotificationSettings().quietHoursEnabled,
+  val notifQuietStartHour: Int = NotificationSettings().quietStartHour,
+  val notifQuietEndHour: Int = NotificationSettings().quietEndHour,
+  val notifDailyBudget: Int = NotificationSettings().dailyOrdinaryBudget,
+  val notifRoutineMoments: Boolean = NotificationSettings().routineMoments,
 ) {
   companion object {
     /** Valori puliti di fabbrica usati come fallback/reset su cambio account A -> B (mai i dati di A). */
@@ -1221,6 +1228,11 @@ internal class WipeSafeSyncStore(
           put("samplingContinuousWhileOpen", prefs.samplingContinuousWhileOpen)
           prefs.fusionOnlyProviderId?.let { put("fusionOnlyProviderId", it) }
           put("ariaIncludePageByDefault", prefs.ariaIncludePageByDefault)
+          put("notifQuietEnabled", prefs.notifQuietEnabled)
+          put("notifQuietStartHour", prefs.notifQuietStartHour)
+          put("notifQuietEndHour", prefs.notifQuietEndHour)
+          put("notifDailyBudget", prefs.notifDailyBudget)
+          put("notifRoutineMoments", prefs.notifRoutineMoments)
         }
       }
     }
@@ -1346,6 +1358,12 @@ internal class WipeSafeSyncStore(
           samplingContinuousWhileOpen = p.bool("samplingContinuousWhileOpen") ?: return@let null,
           fusionOnlyProviderId = p.str("fusionOnlyProviderId"),
           ariaIncludePageByDefault = p.bool("ariaIncludePageByDefault") ?: return@let null,
+          // Facoltativi: i metadati scritti prima di Ondata 2b non li hanno.
+          notifQuietEnabled = p.bool("notifQuietEnabled") ?: NotificationSettings().quietHoursEnabled,
+          notifQuietStartHour = (p.intVal("notifQuietStartHour") ?: NotificationSettings().quietStartHour).coerceIn(0, 23),
+          notifQuietEndHour = (p.intVal("notifQuietEndHour") ?: NotificationSettings().quietEndHour).coerceIn(0, 23),
+          notifDailyBudget = (p.intVal("notifDailyBudget") ?: NotificationSettings().dailyOrdinaryBudget).coerceIn(0, 10),
+          notifRoutineMoments = p.bool("notifRoutineMoments") ?: NotificationSettings().routineMoments,
         )
       }
       return SyncBridgeMetadata(
@@ -1427,6 +1445,12 @@ internal class WipeSafeSyncStore(
         put("summary", n.dailySummary)
         put("hour", n.summaryHour)
         put("min", n.summaryMinute)
+        put("quiet", n.quietHoursEnabled)
+        put("qStart", n.quietStartHour)
+        put("qEnd", n.quietEndHour)
+        put("budget", n.dailyOrdinaryBudget)
+        put("moments", n.routineMoments)
+        put("bias", n.tooFrequentBias)
       }
       j.notifPre?.let { put("notifPre", encodeNotif(it)) }
       j.notifWritten?.let { put("notifWritten", encodeNotif(it)) }
@@ -1525,6 +1549,13 @@ internal class WipeSafeSyncStore(
           dailySummary = o.bool("summary") ?: return null,
           summaryHour = o.intVal("hour") ?: return null,
           summaryMinute = o.intVal("min") ?: return null,
+          // Facoltativi: un giornale scritto prima di Ondata 2b non li ha.
+          quietHoursEnabled = o.bool("quiet") ?: NotificationSettings().quietHoursEnabled,
+          quietStartHour = (o.intVal("qStart") ?: NotificationSettings().quietStartHour).coerceIn(0, 23),
+          quietEndHour = (o.intVal("qEnd") ?: NotificationSettings().quietEndHour).coerceIn(0, 23),
+          dailyOrdinaryBudget = (o.intVal("budget") ?: NotificationSettings().dailyOrdinaryBudget).coerceIn(0, 10),
+          routineMoments = o.bool("moments") ?: NotificationSettings().routineMoments,
+          tooFrequentBias = (o.intVal("bias") ?: 0).coerceIn(0, NotificationSettings.MAX_TOO_FREQUENT_BIAS),
         )
       }
       fun decodeStrList(key: String): List<String>? {

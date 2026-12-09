@@ -53,6 +53,29 @@ interface NotificationTexts {
     level: AlertLevel?,
     delivered: Int,
   ): String
+
+  // --- Ondata 2b: default JVM-safe per azioni, confronto ieri, momenti, episodi e Live Update ---
+  fun actionOpenRadar(): String = "Apri radar"
+  fun actionSnooze(): String = "Silenzia 30 min"
+  fun actionMarkSeen(): String = "Segna visto"
+  fun actionUseful(): String = "Utile"
+  fun actionTooFrequent(): String = "Troppo frequente"
+  fun actionFollowRain(): String = "Segui la pioggia"
+  fun summaryDeltaWarmer(deltaFormatted: String): String = "Oggi $deltaFormatted più caldo di ieri"
+  fun summaryDeltaCooler(deltaFormatted: String): String = "Oggi $deltaFormatted più fresco di ieri"
+  fun formatTemperatureDelta(absDeltaCelsius: Double): String = "${kotlin.math.round(absDeltaCelsius).toInt()}°"
+  fun routineTitle(routineLabel: String): String = "$routineLabel · pioggia in vista"
+  fun routineRainText(routineLabel: String, windowLabel: String): String = "Pioggia prevista durante $routineLabel ($windowLabel)"
+  fun episodeEtaText(startTime: String, probabilityPercent: Int): String = "Prevista verso le $startTime ($probabilityPercent%)"
+  fun episodeEtaEndText(startTime: String, endTime: String, probabilityPercent: Int): String =
+    "Prevista tra le $startTime e le $endTime ($probabilityPercent%)"
+  fun liveRainTitle(): String = "Sto seguendo la pioggia"
+  fun liveRainApproaching(etaMinutes: Int): String = "Pioggia in arrivo tra $etaMinutes min"
+  fun liveRainApproachingSoon(): String = "Pioggia in arrivo"
+  fun liveRainOngoing(etaMinutes: Int): String = "Piove · schiarita tra ~$etaMinutes min"
+  fun liveRainOngoingNoEta(): String = "Sta piovendo"
+  fun liveRainClearing(): String = "Pioggia in esaurimento"
+  fun liveRainFinished(): String = "La pioggia è passata"
 }
 
 /** Le risorse del telefono: lingua di sistema, unita' scelte dall'utente. */
@@ -155,4 +178,29 @@ class ResourceNotificationTexts(
     append(s(R.string.cycle_verdict, level?.let { s(it.labelRes()).lowercase() } ?: s(R.string.cycle_verdict_absent)))
     append(s(R.string.cycle_notifications, delivered))
   }
+
+  override fun actionOpenRadar() = s(R.string.notif_action_open_radar)
+  override fun actionSnooze() = s(R.string.notif_action_snooze)
+  override fun actionMarkSeen() = s(R.string.notif_action_mark_seen)
+  override fun actionUseful() = s(R.string.notif_action_useful)
+  override fun actionTooFrequent() = s(R.string.notif_action_too_frequent)
+  override fun actionFollowRain() = s(R.string.notif_action_follow_rain)
+  override fun summaryDeltaWarmer(deltaFormatted: String) = s(R.string.summary_delta_warmer, deltaFormatted)
+  override fun summaryDeltaCooler(deltaFormatted: String) = s(R.string.summary_delta_cooler, deltaFormatted)
+  // Un'ampiezza senza segno nell'unita' scelta (°F scala 9/5, senza offset): "4°".
+  override fun formatTemperatureDelta(absDeltaCelsius: Double): String = units().temperatureSpan(absDeltaCelsius, decimals = 0)
+  override fun routineTitle(routineLabel: String) = s(R.string.notif_routine_title, routineLabel)
+  override fun routineRainText(routineLabel: String, windowLabel: String) =
+    s(R.string.notif_routine_rain_text, routineLabel, windowLabel)
+  override fun episodeEtaText(startTime: String, probabilityPercent: Int) =
+    s(R.string.notif_episode_eta_text, startTime, probabilityPercent)
+  override fun episodeEtaEndText(startTime: String, endTime: String, probabilityPercent: Int) =
+    s(R.string.notif_episode_eta_end_text, startTime, endTime, probabilityPercent)
+  override fun liveRainTitle() = s(R.string.live_rain_title)
+  override fun liveRainApproaching(etaMinutes: Int) = s(R.string.live_rain_approaching, etaMinutes)
+  override fun liveRainApproachingSoon() = s(R.string.live_rain_approaching_soon)
+  override fun liveRainOngoing(etaMinutes: Int) = s(R.string.live_rain_ongoing, etaMinutes)
+  override fun liveRainOngoingNoEta() = s(R.string.live_rain_ongoing_no_eta)
+  override fun liveRainClearing() = s(R.string.live_rain_clearing)
+  override fun liveRainFinished() = s(R.string.live_rain_finished)
 }

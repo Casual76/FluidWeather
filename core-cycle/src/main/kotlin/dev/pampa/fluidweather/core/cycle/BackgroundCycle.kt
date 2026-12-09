@@ -18,16 +18,26 @@ import dev.pampa.fluidweather.core.model.AppNotification
 import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.DataFreshness
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.GeoPoint
+import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.OfficialAlert
+import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.RainEventStore
+import dev.pampa.fluidweather.core.model.RoutineWindow
 import dev.pampa.fluidweather.core.model.hourAround
 import dev.pampa.fluidweather.core.sensor.LocationProvider
+import dev.pampa.fluidweather.core.weather.CapResolution
 import dev.pampa.fluidweather.core.weather.OfficialAlertsClient
 import dev.pampa.fluidweather.core.weather.NowcastUseCase
+import dev.pampa.fluidweather.core.weather.RoutineWindowEvaluator
+import dev.pampa.fluidweather.core.weather.ShortRangeRainFusion
+import dev.pampa.fluidweather.core.weather.ShortRangeRainStep
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotRefresher
 import dev.pampa.fluidweather.core.weather.WeatherWipeEpoch
 import dev.pampa.fluidweather.core.weather.WeatherWipeInvalidatedException
+import dev.pampa.fluidweather.core.weather.haversineKm
+import dev.pampa.fluidweather.core.weather.radar.RadarReading
 import dev.pampa.fluidweather.core.weather.withWeatherWipeEpoch
 import dev.pampa.fluidweather.nowcast.cleaning.CalibrationMath
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline
@@ -176,6 +186,14 @@ class BackgroundCycle(
   private val wipeGuard: DataWipeGuard? = null,
   /** Nota opzionale di Aria (`AiAssistOrigin.Background`) per arricchire il riepilogo del mattino senza bloccarlo. */
   private val morningAriaEnricher: (suspend (AppNotification, Long) -> String?)? = null,
+  /** Condizioni dispositivo (`EngineConditions` / `FluidDeviceConditions`) per la cadenza adattiva (Ondata 2b). */
+  private val deviceConditions: () -> AdaptiveRefreshContext? = { null },
+  /** Finestre di routine configurate dall'utente per gli avvisi contestuali in background (Ondata 2b). */
+  private val routineWindowsProvider: (suspend () -> List<RoutineWindow>)? = null,
+  /** Lettura radar opzionale per episodi pioggia 0–6 h e Live Update «Segui la pioggia». */
+  private val radarReadingProvider: (suspend (Double, Double) -> RadarReading?)? = null,
+  /** Controller user-started del Live Update Android 16 «Segui la pioggia» (aggiornato solo se gia' avviato). */
+  private val rainFollowController: RainFollowController? = null,
 ) {
 
   private val mutex = Mutex()
@@ -204,10 +222,23 @@ class BackgroundCycle(
 
     // 1) Il giro meteo, ma solo se serve davvero: un'istantanea abbastanza giovane vale quanto
     // un giro nuovo, e costa zero. La soglia e' un fatto dei dati, non di chi ha chiamato
-    // (vedi RefreshBudget), cosi' vale anche per i chiamanti che non esistono ancora.
+    // (vedi RefreshBudget), cosi' vale anche per i chiamanti che non esistono ancora. Ondata 2b:
+    // la soglia si adatta a batteria/rete e al regime barico (alta pressione stabile 60-75 min,
+    // fronte o pioggia 15 min).
     val cadenceMillis = samplingSettings.current().mode.cadenceMinutes * 60_000L
-    val enough = RefreshBudget.enoughMillis(trigger, cadenceMillis)
+    val here = key == WeatherSnapshot.GPS_KEY
     val cached = refresher.fresh(key, latitude, longitude, maxAgeMillis = DataAge.SHOWABLE_AGE_MILLIS)
+    // Il contesto costa una lettura del barometro e una pulizia: serve solo quando l'eta' della cache
+    // cade dove le soglie adattive possono cambiare la risposta (fra il pavimento e il tetto).
+    val cachedAge = cached?.ageMillis(now)
+    val adaptiveCtx = if (cachedAge != null && cachedAge > RefreshBudget.MIN_REFRESH_INTERVAL_MILLIS &&
+      cachedAge <= RefreshBudget.POWER_SAVE_CALM_INTERVAL_MILLIS
+    ) {
+      buildAdaptiveRefreshContext(here, now, cached)
+    } else {
+      null
+    }
+    val enough = RefreshBudget.enoughMillis(trigger, cadenceMillis, adaptiveCtx)
     epoch?.checkCurrent()
     val snapshot = when {
       cached != null && cached.ageMillis(now) <= enough -> cached
@@ -230,7 +261,6 @@ class BackgroundCycle(
     // localita' salvata, e allora il barometro di questo telefono non parla di quel posto: un
     // verdetto calcolato li' sarebbe un'allerta per una citta' dove il sensore non c'e', e
     // finirebbe anche nello storico e nella classifica del benchmark.
-    val here = key == WeatherSnapshot.GPS_KEY
     val nowcast = if (here) nowcastUseCase.evaluate(
       snapshot, now, calibrationProgress = null, record = true, pointLatitude = latitude, pointLongitude = longitude,
     ) else null
@@ -274,9 +304,91 @@ class BackgroundCycle(
     } else {
       null
     }
-    val alerts: List<OfficialAlert> = if (settings.officialAlerts && context != null) {
+    val capResolution: CapResolution = if (settings.officialAlerts && context != null) {
       try {
-        officialAlerts.forPoint(latitude, longitude, context.countryCode, context.areaCandidates)
+        officialAlerts.forPointResolved(latitude, longitude, context.countryCode, context.areaCandidates)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        CapResolution(emptyList())
+      }
+    } else {
+      CapResolution(emptyList())
+    }
+    val alerts: List<OfficialAlert> = capResolution.active
+    epoch?.checkCurrent()
+
+    // 4) La politica decide, il registro ricorda, la consegna sceglie il mezzo.
+    // Stessa soglia della riga in testata: l'app e il centro notifiche devono essere d'accordo su
+    // cosa vuol dire "fresco", e un numero solo e' l'unico modo perche' lo restino.
+    val ledger = ledgerStore.current()
+    // Le ore fuse servono a decidere l'inizio e la fine della pioggia. Dopo la correzione
+    // del giro a vuoto qui puo' arrivare la previsione IN CACHE, e annunciare "pioggia alle
+    // 16" leggendo un bundle di cinque ore fa sarebbe una bugia con l'orologio sbagliato.
+    // Il barometro invece continua: quello e' il sensore di questo telefono e non aspetta
+    // nessuno — ed e' proprio quando manca la rete che serve di piu'.
+    val decisionHours = DataAge.hoursForDecisions(snapshot?.fused?.hours.orEmpty(), snapshot?.fetchedAtMillis, now)
+    // Chi sta gia' prendendo la pioggia non ha bisogno che il telefono gliela annunci.
+    val rainingNow = nowcast?.observation?.rainingNow == true
+    // Il radar costa tile e batteria a ogni giro (in sorveglianza, ogni minuto): si legge solo se
+    // puo' cambiare qualcosa — un episodio aperto, «Segui la pioggia» avviato, pioggia in atto o
+    // possibile nelle prossime ore secondo le ore fuse.
+    val radarWorthReading = rainFollowController?.isFollowing() == true ||
+      (settings.precipitation && (ledger.rainEpisodeActive || rainingNow || rainPossibleSoon(decisionHours, now)))
+    val radarReading = if (radarWorthReading && radarReadingProvider != null) {
+      try {
+        radarReadingProvider.invoke(latitude, longitude)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        null
+      }
+    } else {
+      null
+    }
+    val shortRangeSteps = if (decisionHours.isNotEmpty() || radarReading != null || verdict != null) {
+      ShortRangeRainFusion.fuse(
+        nowMillis = now,
+        fusedHours = decisionHours,
+        radar = radarReading,
+        verdict = verdict,
+        barometerHistoryHours = cleaning?.historyHours ?: 0.0,
+        stepMinutes = 15,
+        horizonMinutes = 180,
+      )
+    } else {
+      emptyList()
+    }
+    val routineAssessments = if (settings.precipitation && settings.routineMoments && routineWindowsProvider != null && snapshot != null) {
+      try {
+        val windows = routineWindowsProvider.invoke()
+        if (windows.isEmpty()) {
+          emptyList()
+        } else {
+          // Il posto deve essere quello dell'istantanea: un Place inventato con un id diverso farebbe
+          // dire al valutatore LOCATION_MISMATCH, e una localita' sparita non merita avvisi.
+          val placeForRoutine = if (here) {
+            Place(
+              id = Place.GPS_ID,
+              name = context?.locality.orEmpty(),
+              region = null,
+              latitude = latitude,
+              longitude = longitude,
+              zoneId = snapshot.zoneId,
+            )
+          } else {
+            savedLocations.places.first().firstOrNull { !it.isGps && WeatherSnapshot.keyFor(it.id) == key }
+          }
+          if (placeForRoutine == null) emptyList() else RoutineWindowEvaluator().evaluate(
+            windows = windows,
+            place = placeForRoutine,
+            coordinates = GeoPoint(latitude, longitude),
+            snapshot = snapshot,
+            evaluatedAtMillis = now,
+            deviceZone = zone(),
+            limit = 4,
+          )
+        }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
@@ -285,12 +397,7 @@ class BackgroundCycle(
     } else {
       emptyList()
     }
-    epoch?.checkCurrent()
 
-    // 4) La politica decide, il registro ricorda, la consegna sceglie il mezzo.
-    // Stessa soglia della riga in testata: l'app e il centro notifiche devono essere d'accordo su
-    // cosa vuol dire "fresco", e un numero solo e' l'unico modo perche' lo restino.
-    val ledger = ledgerStore.current()
     val decision = AlertPolicy.decide(
       texts = texts,
       inputs = AlertInputs(
@@ -299,46 +406,39 @@ class BackgroundCycle(
         settings = settings,
         ledger = ledger,
         verdict = verdict,
-        // Le ore fuse servono a decidere l'inizio e la fine della pioggia. Dopo la correzione
-        // del giro a vuoto qui puo' arrivare la previsione IN CACHE, e annunciare "pioggia alle
-        // 16" leggendo un bundle di cinque ore fa sarebbe una bugia con l'orologio sbagliato.
-        // Il barometro invece continua: quello e' il sensore di questo telefono e non aspetta
-        // nessuno — ed e' proprio quando manca la rete che serve di piu'.
-        fusedHours = DataAge.hoursForDecisions(snapshot?.fused?.hours.orEmpty(), snapshot?.fetchedAtMillis, now),
+        fusedHours = decisionHours,
         officialAlerts = alerts,
-        // Chi sta gia' prendendo la pioggia non ha bisogno che il telefono gliela annunci.
-        rainingNow = nowcast?.observation?.rainingNow == true,
+        rainingNow = rainingNow,
+        shortRangeSteps = shortRangeSteps,
+        routineAssessments = routineAssessments,
+        cancelledOfficialLineages = capResolution.cancelledLineages,
       ),
     )
     epoch?.checkCurrent()
-    val delivered = mutableListOf<AppNotification>()
-    // Aggiorna il ledger di ciascuna notifica SOLO se `deliver(...)` ha confermato la consegna
-    // (`posted == true`): un invio rifiutato o fallito non deve mai bruciare la memoria dell'evento
-    // ne' silenziare un ripiego ad alta priorita' (es. allerta barometro se il canale Precipitazioni
-    // e' stato disattivato dall'utente nelle impostazioni di sistema).
-    var nextLedger = decision.baseLedger
-    var cancelNowcast = decision.cancelNowcastAlert
-    for (item in decision.planned) {
-      val posted = if (epoch != null) epoch.write { deliver(item.notification) } else deliver(item.notification)
-      if (posted) {
-        delivered += item.notification
-        nextLedger = item.applyToLedger(nextLedger)
-        if (item.cancelNowcastOnDeliver) cancelNowcast = true
-      } else {
-        val fallback = item.fallbackOnUndelivered
-        if (fallback != null) {
-          val fallbackPosted = if (epoch != null) epoch.write { deliver(fallback.notification) } else deliver(fallback.notification)
-          if (fallbackPosted) {
-            delivered += fallback.notification
-            nextLedger = fallback.applyToLedger(nextLedger)
-          }
-        }
-      }
-    }
-    if (cancelNowcast) {
-      if (epoch != null) epoch.write { notifier.cancel(AlertPolicy.NOWCAST_ID) }
-      else notifier.cancel(AlertPolicy.NOWCAST_ID)
-    }
+    // Il registro di ciascuna notifica si aggiorna SOLO se `deliver(...)` ha confermato la consegna:
+    // un invio rifiutato o fallito non deve mai bruciare la memoria dell'evento ne' silenziare un
+    // ripiego ad alta priorita' (es. allerta barometro se il canale Precipitazioni e' spento in Android).
+    val delivery = deliverDecision(
+      decision = decision,
+      deliver = { notification ->
+        if (epoch != null) epoch.write { deliver(notification) } else deliver(notification)
+      },
+      cancel = { id ->
+        if (epoch != null) epoch.write { notifier.cancel(id) } else notifier.cancel(id)
+      },
+    )
+    val delivered = delivery.delivered.toMutableList()
+    var nextLedger = delivery.ledger
+    // Aggiorna il Live Update «Segui la pioggia» SOLO se gia' avviato esplicitamente dall'utente.
+    updateRainFollowIfActive(
+      nowMillis = now,
+      shortRangeSteps = shortRangeSteps,
+      rainingNow = rainingNow,
+      episodeCleared = decision.cancelPrecipitationAlert,
+      episodeStillActive = nextLedger.rainEpisodeActive,
+      episodeEtaMillis = nextLedger.rainEpisodeEtaMillis,
+      locationName = context?.locality,
+    )
 
     // 5) La potatura degli archivi, una volta al giorno.
     //
@@ -352,22 +452,40 @@ class BackgroundCycle(
     if (trigger == CycleTrigger.DAILY_SUMMARY && settings.dailySummary) {
       val today = Instant.ofEpochMilli(now).atZone(zone()).toLocalDate().toEpochDay()
       if (nextLedger.summaryEpochDay != today) {
+        // «Oggi 4° piu' fresco di ieri» ha senso solo per lo stesso posto: dopo un viaggio si tace,
+        // anche col GPS (la chiave porta dove si era, [summaryPlaceKey]).
+        val placeKey = summaryPlaceKey(key, latitude, longitude)
+        val yesterdayMax = if (
+          nextLedger.lastSummaryMaxTempDay == today - 1L && sameSummaryPlace(nextLedger.lastSummaryPlaceKey, placeKey)
+        ) {
+          nextLedger.lastSummaryMaxTempC
+        } else {
+          null
+        }
+        val summaryHours = snapshot?.fused?.hours ?: emptyList()
         val summary = DailySummary.compose(
           nowMillis = now,
           zone = zone(),
-          hours = snapshot?.fused?.hours ?: emptyList(),
+          hours = summaryHours,
           verdict = verdict,
           pressureTrendHpaPerHour = cleaning?.latest?.trendHpaPerHour,
           locationName = context?.locality,
           texts = texts,
           dataAtMillis = snapshot?.fetchedAtMillis,
+          yesterdayMaxTempC = yesterdayMax,
         )
         if (summary != null) {
           val enriched = enrichDailySummaryWithAria(summary, now, morningAriaEnricher)
           val posted = if (epoch != null) epoch.write { deliver(enriched) } else deliver(enriched)
           if (posted) {
             delivered += enriched
-            nextLedger = nextLedger.copy(summaryEpochDay = today)
+            val todayMax = DailySummary.todayMaxTemperatureC(now, zone(), summaryHours)
+            nextLedger = nextLedger.copy(
+              summaryEpochDay = today,
+              lastSummaryMaxTempC = todayMax ?: nextLedger.lastSummaryMaxTempC,
+              lastSummaryMaxTempDay = if (todayMax != null) today else nextLedger.lastSummaryMaxTempDay,
+              lastSummaryPlaceKey = if (todayMax != null) placeKey else nextLedger.lastSummaryPlaceKey,
+            )
           }
         }
       }
@@ -384,10 +502,15 @@ class BackgroundCycle(
       delivered = delivered.size,
     )
     val outcome = CycleOutcome(note, snapshot, verdict, delivered)
+    // Il «Posticipa» lo scrive l'utente dalla notifica, anche mentre questo giro e' in corso: il ciclo
+    // non lo tocca mai, quindi vale quello sul disco adesso, non quello letto a inizio giro.
+    val writeLedger: (NotificationLedger) -> NotificationLedger = { onDisk ->
+      nextLedger.copy(lastCycleAtMillis = now, lastCycleNote = note, snoozedUntilMillis = onDisk.snoozedUntilMillis)
+    }
     if (epoch != null) {
-      epoch.write { ledgerStore.update { nextLedger.copy(lastCycleAtMillis = now, lastCycleNote = note) } }
+      epoch.write { ledgerStore.update(writeLedger) }
     } else {
-      ledgerStore.update { nextLedger.copy(lastCycleAtMillis = now, lastCycleNote = note) }
+      ledgerStore.update(writeLedger)
     }
 
     // 7) Per ultimo il lavoro senza fretta: a notifiche consegnate e registro scritto, un giudice
@@ -469,6 +592,56 @@ class BackgroundCycle(
   private fun deliver(notification: AppNotification): Boolean =
     if (appVisibility.inForeground.value) inAppAlerts.emit(notification) else notifier.post(notification)
 
+  private suspend fun buildAdaptiveRefreshContext(
+    here: Boolean,
+    nowMillis: Long,
+    cached: WeatherSnapshot?,
+  ): AdaptiveRefreshContext? {
+    val base = deviceConditions() ?: return null
+    val recentSamples = if (here) {
+      try {
+        pressureRepository.samplesSince(nowMillis - 6 * 3_600_000L)
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        emptyList()
+      }
+    } else {
+      emptyList()
+    }
+    val cleaning = if (recentSamples.size >= 2) {
+      runCatching { cleaningPipeline.process(recentSamples, allowWindowTideFit = false) }.getOrNull()
+    } else {
+      null
+    }
+    val cachedWet = cached?.fused?.hourAround(nowMillis)?.let { PrecipitationTransitions.isWet(it) } == true
+    return base.copy(
+      pressureTrendHpaPerHour = cleaning?.latest?.trendHpaPerHour ?: cleaning?.dynamics?.slope3hHpaPerHour,
+      barometricRegime = cleaning?.dynamics?.regime,
+      rainingNow = base.rainingNow || cachedWet,
+    )
+  }
+
+  private fun updateRainFollowIfActive(
+    nowMillis: Long,
+    shortRangeSteps: List<ShortRangeRainStep>,
+    rainingNow: Boolean,
+    episodeCleared: Boolean,
+    episodeStillActive: Boolean,
+    episodeEtaMillis: Long?,
+    locationName: String?,
+  ) {
+    val controller = rainFollowController ?: return
+    val snapshot = rainFollowSnapshotFor(
+      nowMillis, shortRangeSteps, rainingNow, episodeCleared, episodeStillActive, locationName, episodeEtaMillis,
+    )
+    when (snapshot) {
+      RainFollowDecision.Keep -> Unit
+      RainFollowDecision.Finish -> if (controller.isFollowing()) controller.finishEpisode()
+      is RainFollowDecision.Show -> controller.updateIfFollowing(snapshot.snapshot)
+    }
+  }
+
   /**
    * Dove fare il giro: il posto del telefono se lo si puo' dire, altrimenti la prima localita'
    * salvata. La decisione e' di [PointResolver] (pura, provata); qui si raccolgono solo i fatti.
@@ -520,6 +693,14 @@ class BackgroundCycle(
     }
   }
 
+  /** Cosa fare della sessione «Segui la pioggia» dopo un giro. */
+  internal sealed interface RainFollowDecision {
+    /** Nessun dato utile in questo giro: la notifica resta com'e' (non si inventa una fine). */
+    data object Keep : RainFollowDecision
+    data object Finish : RainFollowDecision
+    data class Show(val snapshot: RainFollowSnapshot) : RainFollowDecision
+  }
+
   companion object {
     /**
      * Oltre tre ore un giro non e' piu' un riferimento con cui correggere un barometro: e' lo
@@ -540,6 +721,171 @@ class BackgroundCycle(
     private const val MAX_ARIA_BRIEF_CODE_POINTS = 220
     private val CONTROL_AND_FORMAT = Regex("[\\p{Cc}\\p{Cf}]")
     private val MULTI_SPACE = Regex("\\s+")
+
+    /** Entro questa distanza il GPS di oggi e quello di ieri sono «lo stesso posto» per il riepilogo. */
+    private const val SUMMARY_SAME_PLACE_KM = 25.0
+    private const val SUMMARY_GPS_PREFIX = WeatherSnapshot.GPS_KEY + "@"
+
+    /**
+     * Il posto del riepilogo per il confronto con ieri. Una localita' salvata e' la sua chiave; il GPS
+     * ha una chiave sola (`gps`) ovunque si sia, quindi porta anche le coordinate (due decimali, ~1 km).
+     */
+    internal fun summaryPlaceKey(key: String, latitude: Double, longitude: Double): String =
+      if (key == WeatherSnapshot.GPS_KEY && latitude.isFinite() && longitude.isFinite()) {
+        "%s%.2f,%.2f".format(Locale.ROOT, SUMMARY_GPS_PREFIX, latitude, longitude)
+      } else {
+        key
+      }
+
+    /** Stesso posto: stessa localita' salvata, o GPS entro [SUMMARY_SAME_PLACE_KM]. Senza dati, no. */
+    internal fun sameSummaryPlace(previous: String?, current: String): Boolean {
+      if (previous == null) return false
+      if (previous == current) return true
+      val a = summaryGpsPoint(previous) ?: return false
+      val b = summaryGpsPoint(current) ?: return false
+      return haversineKm(a.first, a.second, b.first, b.second) <= SUMMARY_SAME_PLACE_KM
+    }
+
+    private fun summaryGpsPoint(key: String): Pair<Double, Double>? {
+      if (!key.startsWith(SUMMARY_GPS_PREFIX)) return null
+      val parts = key.removePrefix(SUMMARY_GPS_PREFIX).split(',')
+      if (parts.size != 2) return null
+      val lat = parts[0].toDoubleOrNull()?.takeIf { it.isFinite() && it in -90.0..90.0 } ?: return null
+      val lon = parts[1].toDoubleOrNull()?.takeIf { it.isFinite() && it in -180.0..180.0 } ?: return null
+      return lat to lon
+    }
+
+    /** Probabilita' da cui una pioggia «possibile» nelle prossime ore merita uno sguardo al radar. */
+    private const val RADAR_LOOK_PROBABILITY: Double = 30.0
+    private const val RADAR_LOOK_HORIZON_MILLIS: Long = 3 * 3_600_000L
+
+    /** Le ore fuse dicono pioggia possibile (>= 30% o quantita' > 0) da adesso alle prossime tre ore? */
+    internal fun rainPossibleSoon(hours: List<dev.pampa.fluidweather.core.model.FusedHour>, nowMillis: Long): Boolean =
+      hours.any { hour ->
+        hour.timestampMillis in (nowMillis - 3_600_000L)..(nowMillis + RADAR_LOOK_HORIZON_MILLIS) &&
+          ((hour.values[FusionVariables.PRECIP_PROBABILITY]?.value?.takeIf { it.isFinite() } ?: 0.0) >= RADAR_LOOK_PROBABILITY ||
+            (hour.values[FusionVariables.PRECIPITATION]?.value?.takeIf { it.isFinite() } ?: 0.0) > 0.0)
+      }
+
+    /**
+     * Pura: la tappa di «Segui la pioggia» dai fatti del giro. Si chiude solo quando l'episodio e'
+     * finito davvero (isteresi del [RainEpisodeTracker]) o quando i dati ci sono e dicono asciutto
+     * senza un episodio aperto; con i dati mancanti (radar in errore, istantanea vecchia) si aspetta.
+     *
+     * «Bagnato» e «asciutto» sono le soglie d'uscita del [RainEpisodeTracker]: con una soglia piu' alta
+     * per il bagnato, un picco fra il 40 e il 50% prima della pioggia diventava «in esaurimento».
+     */
+    internal fun rainFollowSnapshotFor(
+      nowMillis: Long,
+      shortRangeSteps: List<ShortRangeRainStep>,
+      rainingNow: Boolean,
+      episodeCleared: Boolean,
+      episodeStillActive: Boolean,
+      locationName: String?,
+      episodeEtaMillis: Long? = null,
+    ): RainFollowDecision {
+      if (episodeCleared && !rainingNow) return RainFollowDecision.Finish
+      if (shortRangeSteps.isEmpty() && !rainingNow) return RainFollowDecision.Keep
+      fun rate(step: ShortRangeRainStep) = step.rateMmPerHour?.takeIf { it.isFinite() } ?: 0.0
+      fun isDry(step: ShortRangeRainStep) =
+        step.probabilityPercent < RainEpisodeTracker.EXIT_PROBABILITY_PERCENT && rate(step) < RainEpisodeTracker.EXIT_AMOUNT_MM_H
+      val nextWet = shortRangeSteps.firstOrNull { it.timestampMillis >= nowMillis && !isDry(it) }
+      val nextDryAfterWet = if (rainingNow || nextWet != null) {
+        val anchor = nextWet?.timestampMillis ?: nowMillis
+        shortRangeSteps.firstOrNull { it.timestampMillis > anchor && isDry(it) }
+      } else {
+        null
+      }
+      return when {
+        rainingNow -> {
+          val remainMin = nextDryAfterWet?.let { ((it.timestampMillis - nowMillis) / 60_000L).toInt().coerceIn(5, 180) }
+          val progress = if (remainMin != null) 0.35f + (1f - (remainMin / 120f).coerceIn(0f, 1f)) * 0.45f else 0.55f
+          RainFollowDecision.Show(
+            RainFollowSnapshot(
+              stage = if (remainMin != null && remainMin <= 15) RainFollowStage.CLEARING else RainFollowStage.RAINING,
+              etaMinutes = remainMin,
+              progress = progress,
+              locationName = locationName,
+            ),
+          )
+        }
+        nextWet != null -> {
+          val etaMin = ((nextWet.timestampMillis - nowMillis) / 60_000L).toInt().coerceIn(1, 180)
+          RainFollowDecision.Show(
+            RainFollowSnapshot(
+              stage = RainFollowStage.APPROACHING,
+              etaMinutes = etaMin,
+              progress = (1f - (etaMin / 120f).coerceIn(0f, 1f)) * 0.35f,
+              locationName = locationName,
+            ),
+          )
+        }
+        // Asciutto prima dell'inizio annunciato: la pioggia non e' ancora venuta, quindi non «finisce».
+        episodeStillActive && episodeEtaMillis != null && episodeEtaMillis > nowMillis -> {
+          val etaMin = ((episodeEtaMillis - nowMillis) / 60_000L).toInt().coerceIn(1, 180)
+          RainFollowDecision.Show(
+            RainFollowSnapshot(
+              stage = RainFollowStage.APPROACHING,
+              etaMinutes = etaMin,
+              progress = (1f - (etaMin / 120f).coerceIn(0f, 1f)) * 0.35f,
+              locationName = locationName,
+            ),
+          )
+        }
+        // Asciutto dopo l'inizio, ma l'episodio e' ancora nell'isteresi: si mostra la schiarita, non la fine.
+        episodeStillActive -> RainFollowDecision.Show(
+          RainFollowSnapshot(stage = RainFollowStage.CLEARING, etaMinutes = null, progress = 0.85f, locationName = locationName),
+        )
+        else -> RainFollowDecision.Finish
+      }
+    }
+
+    internal data class DeliveryOutcome(
+      val delivered: List<AppNotification>,
+      val ledger: NotificationLedger,
+      val cancelledIds: List<Int>,
+    )
+
+    internal suspend fun deliverDecision(
+      decision: AlertDecision,
+      deliver: suspend (AppNotification) -> Boolean,
+      cancel: suspend (Int) -> Unit,
+    ): DeliveryOutcome {
+      val delivered = mutableListOf<AppNotification>()
+      val cancelled = mutableListOf<Int>()
+      var nextLedger = decision.baseLedger
+      var cancelNowcast = decision.cancelNowcastAlert
+      for (item in decision.planned) {
+        val posted = deliver(item.notification)
+        if (posted) {
+          delivered += item.notification
+          nextLedger = item.applyToLedger(nextLedger)
+          if (item.cancelNowcastOnDeliver) cancelNowcast = true
+        } else {
+          val fallback = item.fallbackOnUndelivered
+          if (fallback != null) {
+            val fallbackPosted = deliver(fallback.notification)
+            if (fallbackPosted) {
+              delivered += fallback.notification
+              nextLedger = fallback.applyToLedger(nextLedger)
+            }
+          }
+        }
+      }
+      if (cancelNowcast) {
+        cancel(AlertPolicy.NOWCAST_ID)
+        cancelled += AlertPolicy.NOWCAST_ID
+      }
+      if (decision.cancelPrecipitationAlert) {
+        cancel(AlertPolicy.PRECIPITATION_ID)
+        cancelled += AlertPolicy.PRECIPITATION_ID
+      }
+      for (officialId in decision.cancelOfficialNotificationIds) {
+        cancel(officialId)
+        cancelled += officialId
+      }
+      return DeliveryOutcome(delivered = delivered, ledger = nextLedger, cancelledIds = cancelled)
+    }
 
     internal suspend fun enrichDailySummaryWithAria(
       summary: AppNotification,

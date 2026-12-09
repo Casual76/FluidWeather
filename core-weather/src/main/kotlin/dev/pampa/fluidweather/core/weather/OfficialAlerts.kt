@@ -7,8 +7,19 @@ import java.text.Normalizer
 import java.time.OffsetDateTime
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import org.w3c.dom.Element
 import org.xml.sax.InputSource
+
+/**
+ * Risultato della risoluzione CAP 1.2: allerte attive ordinate per gravita', ID cancellati e
+ * famiglie ([OfficialAlert.lineageKey]) cancellate, da cui il ciclo ritira la notifica gia' in tendina.
+ */
+data class CapResolution(
+  val active: List<OfficialAlert>,
+  val cancelledIds: Set<String> = emptySet(),
+  val cancelledLineages: Set<String> = emptySet(),
+)
 
 /**
  * Le allerte ufficiali, dal servizio che ha giurisdizione sul punto: NWS negli Stati Uniti
@@ -19,19 +30,37 @@ import org.xml.sax.InputSource
  * Meteoalarm nel feed ATOM "legacy" non porta poligoni ma nomi di area (regioni in Italia,
  * dipartimenti in Francia, Landkreise in Germania): il punto si abbina per NOME, coi
  * candidati che il geocoder del telefono da' per quel punto. E' una corrispondenza onesta ma
- * non perfetta; le allerte a scala nazionale ("Italy") passano sempre.
+ * non perfetta; le allerte a scala nazionale ("Italy") passano sempre. Se una voce porta un
+ * `<cap:polygon>`, vince il poligono.
+ *
+ * Perche' non l'API EDR di Meteoalarm (`api.meteoalarm.org/edr/v1`): verificato il 2026-12-08,
+ * risponde solo con autenticazione (401) e solo alla query `locations` (la `position` e' 404).
+ * Una chiave non si mette in un'app: il feed ATOM pubblico resta la fonte.
+ *
+ * Sopra i due parser lavora il risolutore CAP 1.2 ([CapLifecycleResolver]): `Cancel`, `Update`
+ * (`references`), scadenze e ordinamento per gravita'.
  */
-class OfficialAlertsClient(private val http: ProviderHttp) {
+class OfficialAlertsClient(
+  private val http: ProviderHttp,
+  private val clock: () -> Long = System::currentTimeMillis,
+) {
 
   suspend fun forPoint(
     latitude: Double,
     longitude: Double,
     countryCode: String?,
     areaCandidates: List<String>,
-  ): List<OfficialAlert> = when {
-    countryCode == null -> emptyList()
-    countryCode.equals("US", ignoreCase = true) -> nws(latitude, longitude)
-    else -> meteoalarm(countryCode, areaCandidates)
+  ): List<OfficialAlert> = forPointResolved(latitude, longitude, countryCode, areaCandidates).active
+
+  suspend fun forPointResolved(
+    latitude: Double,
+    longitude: Double,
+    countryCode: String?,
+    areaCandidates: List<String>,
+  ): CapResolution = when {
+    countryCode == null -> CapResolution(emptyList())
+    countryCode.equals("US", ignoreCase = true) -> CapLifecycleResolver.resolve(nws(latitude, longitude), clock())
+    else -> CapLifecycleResolver.resolve(meteoalarm(countryCode, areaCandidates, latitude, longitude), clock())
   }
 
   suspend fun nws(latitude: Double, longitude: Double): List<OfficialAlert> {
@@ -41,17 +70,167 @@ class OfficialAlertsClient(private val http: ProviderHttp) {
     return NwsAlertsParser.parse(root)
   }
 
-  suspend fun meteoalarm(countryCode: String, areaCandidates: List<String>): List<OfficialAlert> {
+  suspend fun meteoalarm(
+    countryCode: String,
+    areaCandidates: List<String>,
+    latitude: Double? = null,
+    longitude: Double? = null,
+  ): List<OfficialAlert> {
     val slug = MeteoalarmFeeds.slugFor(countryCode) ?: return emptyList()
     val xml = http.readText("https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-$slug", ALERTS_TTL_MILLIS)
-    return MeteoalarmFeedParser.parse(xml).filter { alert ->
-      MeteoalarmFeedParser.matchesArea(alert.areaDescription, areaCandidates)
-    }
+    val point = if (latitude != null && longitude != null && latitude.isFinite() && longitude.isFinite()) latitude to longitude else null
+    return MeteoalarmFeedParser.parse(xml, latitude = point?.first, longitude = point?.second).filter { parsed ->
+      // Un `Cancel` passa sempre al risolutore, che ne ricava cosa ritirare.
+      parsed.alert.msgType.equals("Cancel", ignoreCase = true) ||
+        (parsed.polygonMatched ?: MeteoalarmFeedParser.matchesArea(parsed.alert.areaDescription, areaCandidates))
+    }.map { it.alert }
   }
 
   private companion object {
     /** Dieci minuti: un'allerta nuova deve arrivare in fretta, e i feed reggono il ritmo. */
     const val ALERTS_TTL_MILLIS = 10 * 60_000L
+  }
+}
+
+/**
+ * Risolutore del ciclo di vita CAP 1.2 (`msgType`, `references`, scadenze):
+ * - un `Cancel` cancella tutti gli ID citati in `references` e non entra mai tra le allerte attive;
+ * - un `Update` sostituisce gli ID citati in `references` cosi' l'utente vede solo l'ultima versione;
+ * - le allerte gia' scadute (`expiresMillis <= nowMillis`) vengono filtrate;
+ * - ordina le allerte attive per gravita' decrescente (`Extreme > Severe > Moderate > Minor`).
+ */
+object CapLifecycleResolver {
+
+  fun resolve(alerts: List<OfficialAlert>, nowMillis: Long): CapResolution {
+    if (alerts.isEmpty()) return CapResolution(emptyList())
+    val cancelledRawIds = mutableSetOf<String>()
+    val supersededRawIds = mutableSetOf<String>()
+
+    for (alert in alerts) {
+      val type = alert.msgType?.trim()?.lowercase()
+      if (type == "cancel") {
+        cancelledRawIds += alert.id
+        cancelledRawIds += baseIdentifier(alert.id)
+        alert.references.forEach { ref ->
+          cancelledRawIds += ref
+          cancelledRawIds += baseIdentifier(ref)
+        }
+      } else if (type == "update") {
+        alert.references.forEach { ref ->
+          supersededRawIds += ref
+          supersededRawIds += baseIdentifier(ref)
+        }
+      }
+    }
+
+    val cancelledAlertIds = mutableSetOf<String>()
+    val cancelledLineages = mutableSetOf<String>()
+    val active = mutableListOf<OfficialAlert>()
+    for (alert in alerts) {
+      val baseId = baseIdentifier(alert.id)
+      val type = alert.msgType?.trim()?.lowercase()
+      // Tutte le chiavi candidate: una catena NWS puo' essere nota sotto un qualsiasi suo anello.
+      if (type == "cancel") {
+        cancelledAlertIds += alert.id
+        cancelledLineages += alert.lineageKeyCandidates()
+        continue
+      }
+      if (alert.id in cancelledRawIds || baseId in cancelledRawIds) {
+        cancelledAlertIds += alert.id
+        cancelledLineages += alert.lineageKeyCandidates()
+        continue
+      }
+      if (alert.id in supersededRawIds || baseId in supersededRawIds) {
+        continue
+      }
+      if (alert.expiresMillis != null && alert.expiresMillis!! <= nowMillis) {
+        continue
+      }
+      active += alert
+    }
+
+    val deduped = active
+      .distinctBy { it.id }
+      .sortedWith(
+        compareByDescending<OfficialAlert> { it.severityRank() }
+          .thenBy { it.onsetMillis ?: Long.MAX_VALUE }
+          .thenBy { it.id },
+      )
+    // Una famiglia ancora viva in un'altra voce (es. Cancel di un'area e Update nella stessa) non si ritira.
+    val stillActive = deduped.flatMapTo(mutableSetOf()) { it.lineageKeyCandidates() }
+    return CapResolution(
+      active = deduped,
+      cancelledIds = cancelledAlertIds + cancelledRawIds,
+      cancelledLineages = cancelledLineages - stillActive,
+    )
+  }
+
+  /** Estrae l'identificativo CAP puro da un id composito `identifier@area` o tripla CAP `sender,id,sent`. */
+  fun baseIdentifier(idOrRef: String): String {
+    val trimmed = idOrRef.trim()
+    // Formato CAP 1.2 `<references>`: `sender,identifier,sent` separato da virgole. Prima la tripla: il
+    // mittente e' spesso un indirizzo (`w-nws.webmaster@noaa.gov`) e il taglio a `@` lo prenderebbe per l'id.
+    // E' una tripla solo con tre parti e un `sent` vero: un id composito `identificativo@area` con le
+    // virgole nel nome dell'area («Cumbria, Lancashire, Merseyside») non lo e'.
+    val commaParts = trimmed.split(',')
+    if (commaParts.size == 3 && commaParts[1].isNotBlank() && parseSentMillis(commaParts[2]) != null) {
+      return commaParts[1].trim()
+    }
+    return trimmed.substringBefore('@').trim()
+  }
+
+  /**
+   * Parsa il campo CAP `<references>` (elenco separato da spazi di `sender,identifier,sent` o ID), dal
+   * riferimento piu' vecchio: la radice della catena fa da chiave di famiglia ([OfficialAlert.lineageKey]).
+   * Senza `sent` leggibile l'ordine resta quello della fonte, in coda.
+   */
+  fun parseReferences(raw: String?): List<String> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return raw.trim()
+      .split(Regex("\\s+"))
+      .mapNotNull { token -> baseIdentifier(token).takeIf { it.isNotEmpty() }?.let { it to referenceSentMillis(token) } }
+      .oldestFirst()
+  }
+
+  /** L'istante `sent` di un riferimento CAP `sender,identifier,sent`, se c'e' ed e' leggibile. */
+  internal fun referenceSentMillis(token: String): Long? =
+    token.trim().split(',').takeIf { it.size >= 3 }?.get(2)?.let { parseSentMillis(it) }
+
+  internal fun parseSentMillis(text: String): Long? =
+    runCatching { java.time.OffsetDateTime.parse(text.trim()).toInstant().toEpochMilli() }.getOrNull()
+
+  /** Ordinamento stabile per `sent`: chi non lo dichiara resta nell'ordine della fonte, dopo gli altri. */
+  internal fun List<Pair<String, Long?>>.oldestFirst(): List<String> =
+    sortedBy { it.second ?: Long.MAX_VALUE }.map { it.first }.distinct()
+}
+
+/** Geometria pura point-in-polygon (ray-casting 2D) per i poligoni CAP (`lat,lon lat,lon ...`). */
+object CapPolygonMath {
+
+  fun parseCapRing(capPolygon: String): List<Pair<Double, Double>> {
+    val pts = capPolygon.trim().split(Regex("\\s+")).mapNotNull { pair ->
+      val parts = pair.split(',')
+      if (parts.size != 2) return@mapNotNull null
+      val lat = parts[0].toDoubleOrNull()?.takeIf { it.isFinite() && it in -90.0..90.0 } ?: return@mapNotNull null
+      val lon = parts[1].toDoubleOrNull()?.takeIf { it.isFinite() && it in -180.0..180.0 } ?: return@mapNotNull null
+      lat to lon
+    }
+    return if (pts.size >= 3) pts else emptyList()
+  }
+
+  fun pointInRing(latitude: Double, longitude: Double, ring: List<Pair<Double, Double>>): Boolean {
+    if (ring.size < 3 || !latitude.isFinite() || !longitude.isFinite()) return false
+    var inside = false
+    var j = ring.size - 1
+    for (i in ring.indices) {
+      val (yi, xi) = ring[i]
+      val (yj, xj) = ring[j]
+      val intersects = ((yi > latitude) != (yj > latitude)) &&
+        (longitude < (xj - xi) * (latitude - yi) / (yj - yi) + xi)
+      if (intersects) inside = !inside
+      j = i
+    }
+    return inside
   }
 }
 
@@ -76,21 +255,60 @@ object NwsAlertsParser {
         onsetMillis = parseIsoMillis(p["onset"].string() ?: p["effective"].string()),
         expiresMillis = parseIsoMillis(p["ends"].string() ?: p["expires"].string()),
         link = p["@id"].string() ?: feature["id"].string(),
+        msgType = p["messageType"].string() ?: p["msgType"].string(),
+        references = parseJsonReferences(p["references"]),
+        geocodes = parseJsonGeocodes(p["geocode"]),
       )
     }
 }
 
+private fun parseJsonReferences(element: JsonElement?): List<String> {
+  if (element == null) return emptyList()
+  element.string()?.let { return CapLifecycleResolver.parseReferences(it) }
+  return with(CapLifecycleResolver) {
+    element.asArray().mapNotNull { item ->
+      val raw = item.string() ?: item["identifier"].string() ?: item["@id"].string()
+      val id = raw?.let { baseIdentifier(it) }?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+      id to (item["sent"].string()?.let { parseSentMillis(it) } ?: referenceSentMillis(raw))
+    }.oldestFirst()
+  }
+}
+
+private fun parseJsonGeocodes(element: JsonElement?): Map<String, String> {
+  val obj = element as? JsonObject ?: return emptyMap()
+  val map = linkedMapOf<String, String>()
+  for ((k, v) in obj.entries) {
+    val single = v.string()
+    if (single != null) {
+      map[k] = single
+    } else {
+      val joined = v.asArray().mapNotNull { it.string() }.joinToString(",")
+      if (joined.isNotEmpty()) map[k] = joined
+    }
+  }
+  return map
+}
+
+/** Voce parsata dal feed ATOM CAP di Meteoalarm con eventuale esito del controllo poligono. */
+data class ParsedAtomAlert(
+  val alert: OfficialAlert,
+  /** `true` se il punto cade nel `<cap:polygon>`, `false` se fuori, `null` se il poligono non c'e'. */
+  val polygonMatched: Boolean? = null,
+)
+
 /**
  * Il parser del feed ATOM di Meteoalarm: un `entry` per area, coi campi CAP in namespace
- * `urn:oasis:names:tc:emergency:cap:1.2`. DOM e non pull-parser perche' il DOM di
- * `javax.xml` esiste identico su Android e sulla JVM, e un feed nazionale e' decine di KB.
+ * `urn:oasis:names:tc:emergency:cap:1.2`. Supporta anche `<cap:msgType>`, `<cap:references>`,
+ * `<cap:geocode>` e `<cap:polygon>` quando presenti nel feed.
  */
 object MeteoalarmFeedParser {
 
   private const val ATOM = "http://www.w3.org/2005/Atom"
   private const val CAP = "urn:oasis:names:tc:emergency:cap:1.2"
 
-  fun parse(xml: String): List<OfficialAlert> {
+  fun parse(xml: String): List<OfficialAlert> = parse(xml, latitude = null, longitude = null).map { it.alert }
+
+  fun parse(xml: String, latitude: Double?, longitude: Double?): List<ParsedAtomAlert> {
     val factory = DocumentBuilderFactory.newInstance().apply {
       isNamespaceAware = true
       // Niente entita' esterne: un feed e' dati, non un programma.
@@ -108,21 +326,35 @@ object MeteoalarmFeedParser {
       if (entry.cap("status")?.equals("Actual", ignoreCase = true) == false) return@mapNotNull null
       val identifier = entry.cap("identifier") ?: entry.atom("id") ?: return@mapNotNull null
       val area = entry.cap("areaDesc")
+      val polygons = entry.capAll("polygon").map(CapPolygonMath::parseCapRing).filter { it.isNotEmpty() }
+      val polyMatch = if (polygons.isNotEmpty() && latitude != null && longitude != null) {
+        polygons.any { ring -> CapPolygonMath.pointInRing(latitude, longitude, ring) }
+      } else {
+        null
+      }
+      val geocodes = entry.capGeocodes()
+      // Il feed legacy scrive `<cap:message_type>` (verificato sul feed italiano, 2026-12-08); il CAP puro `msgType`.
+      val msgType = entry.cap("message_type") ?: entry.cap("msgType")
+      val references = CapLifecycleResolver.parseReferences(entry.cap("references"))
       // L'id del feed e' per (avviso, area): lo stesso avviso su due regioni sono due voci.
-      OfficialAlert(
+      val alert = OfficialAlert(
         id = if (area != null) "$identifier@$area" else identifier,
         source = OfficialAlertSource.METEOALARM,
         event = entry.cap("event") ?: entry.atom("title") ?: return@mapNotNull null,
         severity = entry.cap("severity"),
         headline = entry.atom("title"),
-        description = null,
-        instruction = null,
+        description = entry.cap("description"),
+        instruction = entry.cap("instruction"),
         areaDescription = area,
-        sender = "meteoalarm.org",
+        sender = entry.cap("senderName") ?: "meteoalarm.org",
         onsetMillis = parseIsoMillis(entry.cap("onset") ?: entry.cap("effective")),
         expiresMillis = parseIsoMillis(entry.cap("expires")),
         link = entry.htmlLink(),
+        msgType = msgType,
+        references = references,
+        geocodes = geocodes,
       )
+      ParsedAtomAlert(alert = alert, polygonMatched = polyMatch)
     }
   }
 
@@ -154,6 +386,29 @@ object MeteoalarmFeedParser {
 
   private fun Element.cap(name: String): String? =
     getElementsByTagNameNS(CAP, name).item(0)?.textContent?.trim()?.takeIf { it.isNotEmpty() }
+
+  private fun Element.capAll(name: String): List<String> {
+    val nodes = getElementsByTagNameNS(CAP, name)
+    return (0 until nodes.length).mapNotNull { i ->
+      nodes.item(i)?.textContent?.trim()?.takeIf { it.isNotEmpty() }
+    }
+  }
+
+  private fun Element.capGeocodes(): Map<String, String> {
+    val nodes = getElementsByTagNameNS(CAP, "geocode")
+    val map = linkedMapOf<String, String>()
+    for (i in 0 until nodes.length) {
+      val geo = nodes.item(i) as? Element ?: continue
+      val key = geo.getElementsByTagNameNS(CAP, "valueName").item(0)?.textContent?.trim()
+        ?: geo.getElementsByTagName("valueName").item(0)?.textContent?.trim()
+      val value = geo.getElementsByTagNameNS(CAP, "value").item(0)?.textContent?.trim()
+        ?: geo.getElementsByTagName("value").item(0)?.textContent?.trim()
+      if (!key.isNullOrEmpty() && !value.isNullOrEmpty()) {
+        map[key] = value
+      }
+    }
+    return map
+  }
 
   private fun Element.atom(name: String): String? {
     val nodes = getElementsByTagNameNS(ATOM, name)

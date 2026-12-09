@@ -217,7 +217,7 @@ class Ondata2aMeteoFusionTest {
     val rvTs = (now - 10 * 60_000L) / 1_000L
     val http = fakeHttp { url ->
       when {
-        url.contains("protezionecivile") -> """{"time":$dpcTs}"""
+        url.contains("protezionecivile") -> """{"total":1,"lastProducts":[{"productType":"VMI","time":$dpcTs,"period":"PT5M"}]}"""
         url.contains("rainviewer") -> """{"host":"https://tilecache.rainviewer.com","generated":$rvTs,"radar":{"past":[{"time":$rvTs,"path":"/v2/radar/$rvTs"}],"nowcast":[]}}"""
         else -> error("unexpected url $url")
       }
@@ -226,8 +226,9 @@ class Ondata2aMeteoFusionTest {
     val rv = RainViewerClient(http)
     val composite = CompositeRadarFramesSource(dpc, rv)
 
-    // In Italia -> DPC 5 minuti con WMS GeoWebCache EPSG:3857 valido, senza lambda in RadarFrames.
+    // In Italia -> DPC 5 minuti con 12 fotogrammi ricostruiti e WMS GeoWebCache EPSG:3857 valido.
     val italy = composite.framesFor(43.77, 11.25)!!
+    assertEquals(DpcRadarClient.MAX_PAST_FRAMES, italy.past.size)
     assertEquals(DpcRadarClient.CADENCE_MILLIS, italy.cadenceMillis)
     assertEquals(DpcRadarClient.ATTRIBUTION, italy.sourceAttribution)
     assertEquals(RadarTileScheme.DPC_WMS, italy.tileScheme)

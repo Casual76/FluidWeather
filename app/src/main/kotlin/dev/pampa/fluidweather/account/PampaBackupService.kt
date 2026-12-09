@@ -6,6 +6,7 @@ import dev.antigravity.fluidengine.account.AppKeyResult
 import dev.antigravity.fluidengine.account.BackupInfo
 import dev.antigravity.fluidengine.account.KeyPurpose
 import dev.antigravity.fluidengine.account.PampaAccount
+import dev.antigravity.fluidengine.account.RemoteWipeSyncResult
 import dev.antigravity.fluidengine.account.TokenResult
 import dev.antigravity.fluidengine.account.backup.PampaBackupFormat
 import dev.antigravity.fluidengine.account.crypto.PampaBase64
@@ -79,6 +80,22 @@ internal interface PampaBackupHttp {
   ): BackupHttpResponse
 }
 
+/**
+ * Vero se non resta un'uscita da remoto da eseguire: lo Store l'ha confermata (e nessun handler
+ * `onWiped` e' partito nel frattempo), oppure lo Store non c'e' o e' troppo vecchio — stati
+ * definitivi che l'R36 riporta come `Inconclusive` ([definitiveStateWithoutStore]). Come a R35.
+ */
+internal fun pendingRemoteWipeSettled(
+  result: RemoteWipeSyncResult,
+  published: AccountState,
+  storeFound: Boolean,
+  callbacksStable: Boolean,
+): Boolean = when (result) {
+  is RemoteWipeSyncResult.Confirmed -> callbacksStable
+  RemoteWipeSyncResult.Inconclusive -> definitiveStateWithoutStore(published, storeFound) != null
+  RemoteWipeSyncResult.PendingWipe -> false
+}
+
 /** Porta verso `PampaAccount`, sostituibile nei test senza Pampa Store installato. */
 internal interface PampaBackupAccountPort {
   /** Rilegge lo stato fresco dallo Store (`PampaAccount.refresh`): chiamare SOLO fuori da `DataWipeGuard`. */
@@ -109,60 +126,24 @@ internal class SystemBackupAccountPort(
   override suspend fun backupToken(): TokenResult = PampaAccount.token(app, AUDIENCE_SYNC, setOf(SCOPE_BACKUP))
 
   /**
-   * Workaround difensivo su `engine-account` R35 in attesa di **`FW-04` (R36)** (`PampaAccount.syncRemoteWipe` /
-   * `refreshResult()` con esito conclusivo `Confirmed` | `Inconclusive` | `PendingWipe`). Su R35
-   * `PampaAccountClient` non espone `CACHE_WIPED` ne' distingue `METHOD_STATE == null` da `SignedOut`
-   * in cache; questo metodo combina doppio `refresh()` + `appKey` + contatore callback per chiudere
-   * il piu' possibile la finestra fino all'aggiornamento a R36.
+   * FW-04 (R36): `PampaAccount.syncRemoteWipe(app)` rilegge lo stato live dallo Store e attende la
+   * pulizia durevole di un'eventuale uscita da remoto; l'esito lo legge [pendingRemoteWipeSettled].
    */
   override suspend fun syncPendingRemoteWipe(): Boolean {
-    val client = PampaAccount.client(app)
-    val refreshed = PampaAccount.refresh(app)
-    if (refreshed is AccountState.NoStore && client.store == null) return true
-    if (refreshed is AccountState.StoreTooOld) return true
-    // Una negoziazione a freddo inconclusiva (`unavailable`) lascia `storeCapabilities` vuoto:
-    // non prendere MAI una scorciatoia di successo se `"state"` non e' stato negoziato!
-    val caps = client.storeCapabilities
-    if ("state" !in caps) return false
-    val hasAppKeyCap = "appKey" in caps
-    return when (refreshed) {
-      AccountState.SignedOut -> {
-        if (hasAppKeyCap && PampaAccount.appKey(app, KeyPurpose.BACKUP) != AppKeyResult.SignedOut) {
-          return false
-        }
-        // Verifica che un `refresh()` successivo NON ri-esegua `onWiped` (prova che `CACHE_WIPED`
-        // e' stato scritto durabilmente da `PampaAccountClient.wipeLocked()`, anche se un altro
-        // handler era fallito o se la seconda `METHOD_STATE` in `wipeIfConfirmed()` era fallita).
-        confirmSignedOutWithNoPendingWipe(client) || confirmSignedOutWithNoPendingWipe(client)
-      }
-      is AccountState.SignedIn -> {
-        if (!hasAppKeyCap) return true
-        when (PampaAccount.appKey(app, KeyPurpose.BACKUP)) {
-          is AppKeyResult.Ok, AppKeyResult.NoE2e, AppKeyResult.NeedsDoor, AppKeyResult.NotAllowed -> true
-          // `Locked` (che `PampaAccountClient` restituisce anche su `unavailable`), `NoStore` o
-          // `SignedOut` indicano uno Store irraggiungibile o uscito: fallisce chiuso.
-          AppKeyResult.Locked, AppKeyResult.NoStore, AppKeyResult.SignedOut -> false
-        }
-      }
-      AccountState.NoStore -> client.store == null
-      is AccountState.StoreTooOld -> true
-    }
-  }
-
-  private suspend fun confirmSignedOutWithNoPendingWipe(
-    client: dev.antigravity.fluidengine.account.PampaAccountClient,
-  ): Boolean {
     val beforeCallbacks = remoteWipeCallbacksCompleted()
-    val recheck = PampaAccount.refresh(app)
-    if (remoteWipeCallbacksCompleted() != beforeCallbacks) return false
-    if (recheck != AccountState.SignedOut) return false
-    val recheckCaps = client.storeCapabilities
-    if ("state" !in recheckCaps) return false
-    return if ("appKey" in recheckCaps) {
-      PampaAccount.appKey(app, KeyPurpose.BACKUP) == AppKeyResult.SignedOut
-    } else {
-      true
+    val result = try {
+      PampaAccount.syncRemoteWipe(app)
+    } catch (ce: CancellationException) {
+      throw ce
+    } catch (_: Exception) {
+      return false
     }
+    return pendingRemoteWipeSettled(
+      result = result,
+      published = PampaAccount.state(app).value,
+      storeFound = PampaAccount.client(app).store != null,
+      callbacksStable = remoteWipeCallbacksCompleted() == beforeCallbacks,
+    )
   }
 
   companion object {

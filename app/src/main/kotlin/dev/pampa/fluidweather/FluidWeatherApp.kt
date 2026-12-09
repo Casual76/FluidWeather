@@ -2,12 +2,15 @@ package dev.pampa.fluidweather
 
 import android.app.Application
 import android.content.ComponentName
+import dev.antigravity.fluidengine.account.AccountProtocol
 import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.PampaAccount
 import dev.antigravity.fluidengine.account.PampaPeople
 import dev.antigravity.fluidengine.diagnostics.FluidDiagnostics
 import dev.antigravity.fluidengine.diagnostics.FluidDiagnosticsConfig
 import dev.antigravity.fluidengine.net.EngineConditions
+import dev.antigravity.fluidengine.notify.FluidNotify
+import dev.antigravity.fluidengine.notify.FluidNotifyEvent
 import dev.antigravity.fluidengine.ui.fluid.share.FluidShareFiles
 import dev.pampa.fluidweather.account.PampaSharedForecastsStore
 import dev.pampa.fluidweather.account.SyncStorageGateState
@@ -15,6 +18,9 @@ import dev.pampa.fluidweather.core.data.DataWipeGuard
 import dev.pampa.fluidweather.lab.WeatherExperiments
 import dev.pampa.fluidweather.core.cycle.BackgroundCycle
 import dev.pampa.fluidweather.core.cycle.CycleRuntime
+import dev.pampa.fluidweather.core.cycle.NotificationActionKeys
+import dev.pampa.fluidweather.core.cycle.RainFollowSnapshot
+import dev.pampa.fluidweather.core.cycle.RainFollowStage
 import dev.pampa.fluidweather.core.cycle.WeatherNotifyChannels
 import dev.pampa.fluidweather.core.data.LatestActivityStore
 import dev.pampa.fluidweather.core.sensor.CalibrationController
@@ -30,6 +36,7 @@ import dev.pampa.fluidweather.feedback.WeatherReportSection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -65,7 +72,13 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
     val locales = newConfig.locales.toLanguageTags()
     if (locales != lastNotifyLocales) {
       lastNotifyLocales = locales
-      runCatching { WeatherNotifyChannels.install(this, MainActivity::class.java) }
+      runCatching {
+        WeatherNotifyChannels.install(
+          context = this,
+          launchActivity = MainActivity::class.java,
+          onEvent = { event -> handleNotificationEvent(event) },
+        )
+      }
     }
     if (::graph.isInitialized) {
       val code = newConfig.locales.get(0)?.country ?: java.util.Locale.getDefault().country
@@ -119,6 +132,18 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
       // ripetuti di `CACHE_WIPED` o di un altro handler `onWiped`).
       graph.backupService.schedulePostWipeRecoveryIfIdle(graph.applicationScope)
     }
+    // FW-11 (R36): campanello `sync.data` da Pampa Store -> pull incrementale rapido (Tablet <-> Telefono).
+    PampaAccount.client(this).addChangeListener { changed ->
+      if (AccountProtocol.What.SYNC_DATA in changed) {
+        runCatching {
+          // Coda di follow-up, non `request` (KEEP): un avviso arrivato a giro gia' in corso non si perde.
+          dev.pampa.fluidweather.account.FluidWeatherSyncWork.requestFollowup(
+            context = this@FluidWeatherApp,
+            delayMillis = 1_000L,
+          )
+        }
+      }
+    }
     // Condivisioni Pampa People («Condivisi con te»): aggiorna lo store in memoria con guardia account/wipe.
     PampaPeople.onReceived(this) { items ->
       mergeReceivedForecastsIfUnchanged(
@@ -136,7 +161,11 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
     // I canali esistono prima della prima notifica: Android li vuole registrati, sempre.
     lastNotifyLocales = resources.configuration.locales.toLanguageTags()
     lastWidgetConfigSignature = widgetConfigSignature(resources.configuration)
-    WeatherNotifyChannels.install(this, MainActivity::class.java)
+    WeatherNotifyChannels.install(
+      context = this,
+      launchActivity = MainActivity::class.java,
+      onEvent = { event -> handleNotificationEvent(event) },
+    )
     graph.applicationScope.launch {
       // Prima di qualunque lettura/scheduler/widget: risolve eventuali wipe interrotti, WAL di
       // ripristino provvisorio backup, WAL di rollback sync, svuotamenti cambio account o conferma
@@ -188,7 +217,8 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
           graph.savedLocationsRepository.places,
           graph.routineWindowStore.windows,
           graph.unitsStore.overrides,
-          graph.notificationSettingsStore.settings,
+          // L'adattamento a «Utile»/«Troppo frequente» resta su questo dispositivo: non e' un cambio da sincronizzare.
+          graph.notificationSettingsStore.settings.map { it.copy(tooFrequentBias = 0) }.distinctUntilChanged(),
           graph.homeLayoutStore.order,
           graph.appearanceSettingsStore.settings,
           graph.samplingSettingsStore.settings,
@@ -205,6 +235,100 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
 
   private fun widgetConfigSignature(config: android.content.res.Configuration): String =
     "${config.locales.toLanguageTags()}|${config.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK}|${config.fontScale}"
+
+  /**
+   * Gestore unificato degli eventi `engine-notify` (Ondata 2b):
+   * - `Posticipa` (`SNOOZE_30M`): silenzia le notifiche ordinarie per 30 minuti sotto `wipeGuard`;
+   * - `Segna visto` (`MARK_SEEN`): rimuove la notifica dalla tendina;
+   * - `Utile` / `Troppo frequente`: aggiorna `tooFrequentBias` (feedback loop) sotto `wipeGuard`;
+   * - `Segui la pioggia` (`FOLLOW_RAIN`): avvia esplicitamente il Live Update Android 16;
+   * - `Unfollowed` / `LiveDismissed`: ferma subito la sessione «Segui la pioggia».
+   */
+  private fun handleNotificationEvent(event: FluidNotifyEvent) {
+    if (!::graph.isInitialized) return
+    when (event) {
+      is FluidNotifyEvent.Unfollowed -> graph.rainFollowController.onUnfollowedOrDismissed(event.liveId)
+      is FluidNotifyEvent.LiveDismissed -> graph.rainFollowController.onUnfollowedOrDismissed(event.liveId)
+      is FluidNotifyEvent.Action -> {
+        val messageId = event.messageId
+        when (event.key) {
+          NotificationActionKeys.OPEN_RADAR -> {
+            runCatching { FluidNotify.get(this).cancel(messageId) }
+            runCatching {
+              val intent = android.content.Intent(
+                android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse("fluidweather://open/radar"),
+                this,
+                MainActivity::class.java,
+              ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+              startActivity(intent)
+            }
+          }
+          NotificationActionKeys.MARK_SEEN -> {
+            runCatching { FluidNotify.get(this).cancel(messageId) }
+          }
+          NotificationActionKeys.SNOOZE_30M -> {
+            runCatching { FluidNotify.get(this).cancel(messageId) }
+            graph.applicationScope.launch(Dispatchers.IO) {
+              val observed = graph.wipeGuard.snapshotGeneration()
+              val snoozeUntil = System.currentTimeMillis() + 30 * 60_000L
+              runCatching {
+                graph.wipeGuard.writeIfUnchanged(observed) {
+                  graph.notificationLedgerStore.update { it.copy(snoozedUntilMillis = snoozeUntil) }
+                }
+              }
+            }
+          }
+          NotificationActionKeys.FEEDBACK_USEFUL -> {
+            runCatching { FluidNotify.get(this).cancel(messageId) }
+            graph.applicationScope.launch(Dispatchers.IO) {
+              val observed = graph.wipeGuard.snapshotGeneration()
+              runCatching {
+                graph.wipeGuard.writeIfUnchanged(observed) {
+                  graph.notificationSettingsStore.adjustTooFrequentBias(-1)
+                }
+              }
+            }
+          }
+          NotificationActionKeys.FEEDBACK_TOO_FREQUENT -> {
+            runCatching { FluidNotify.get(this).cancel(messageId) }
+            graph.applicationScope.launch(Dispatchers.IO) {
+              val observed = graph.wipeGuard.snapshotGeneration()
+              runCatching {
+                graph.wipeGuard.writeIfUnchanged(observed) {
+                  graph.notificationSettingsStore.adjustTooFrequentBias(+1)
+                }
+              }
+            }
+          }
+          NotificationActionKeys.FOLLOW_RAIN -> {
+            runCatching { FluidNotify.get(this).cancel(messageId) }
+            graph.applicationScope.launch {
+              // Si parte da quello che l'avviso ha appena detto (l'inizio previsto nel registro), non da
+              // un numero inventato; il giro successivo del ciclo aggiorna tappe e minuti.
+              val eta = runCatching { graph.notificationLedgerStore.current().rainEpisodeEtaMillis }.getOrNull()
+              graph.rainFollowController.start(rainFollowStartSnapshot(eta, System.currentTimeMillis()))
+            }
+          }
+        }
+      }
+      else -> Unit
+    }
+  }
+
+  /** La prima tappa di «Segui la pioggia»: in arrivo se l'inizio previsto e' ancora davanti, altrimenti in corso. */
+  private fun rainFollowStartSnapshot(etaMillis: Long?, nowMillis: Long): RainFollowSnapshot {
+    val minutes = etaMillis?.let { ((it - nowMillis) / 60_000L).toInt() }?.takeIf { it > 0 }
+    return if (minutes != null) {
+      RainFollowSnapshot(
+        stage = RainFollowStage.APPROACHING,
+        etaMinutes = minutes.coerceAtMost(180),
+        progress = (1f - (minutes / 120f).coerceIn(0f, 1f)) * 0.35f,
+      )
+    } else {
+      RainFollowSnapshot(stage = RainFollowStage.RAINING, etaMinutes = null, progress = 0.5f)
+    }
+  }
 
   /**
    * Chi aggiorna non si rivede spiegare l'app che usa da mesi (fase 21): al primo avvio dopo un

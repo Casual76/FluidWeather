@@ -42,12 +42,40 @@ data class NotificationSettings(
   /** L'ora del riepilogo, scelta dall'utente: le 7:30 sono "prima di uscire". */
   val summaryHour: Int = 7,
   val summaryMinute: Int = 30,
+  /** Fascia silenziosa per le notifiche ordinarie (non blocca mai allerte ufficiali Severe/Extreme). */
+  val quietHoursEnabled: Boolean = false,
+  val quietStartHour: Int = 22,
+  val quietEndHour: Int = 7,
+  /** Budget giornaliero massimo di interruzioni ordinarie (pioggia/nowcast/momenti); 0 = illimitato. */
+  val dailyOrdinaryBudget: Int = DEFAULT_DAILY_ORDINARY_BUDGET,
+  /** Momenti contestuali in background (silenziosi nei giorni calmi). */
+  val routineMoments: Boolean = true,
+  /**
+   * Feedback adattivo utente ("Troppo frequente" incrementa 0..3 alzando soglia e prudenza;
+   * "Utile" riporta verso 0).
+   */
+  val tooFrequentBias: Int = 0,
 ) {
   fun enabled(kind: NotificationChannelKind): Boolean = when (kind) {
     NotificationChannelKind.NOWCAST_ALERT -> nowcastAlert
     NotificationChannelKind.PRECIPITATION -> precipitation
     NotificationChannelKind.OFFICIAL_ALERTS -> officialAlerts
     NotificationChannelKind.DAILY_SUMMARY -> dailySummary
+  }
+
+  /** Vero se l'ora locale [localHour] (0..23) ricade nella fascia silenziosa configurata. */
+  fun isQuietHour(localHour: Int): Boolean {
+    if (!quietHoursEnabled) return false
+    val h = localHour.coerceIn(0, 23)
+    val start = quietStartHour.coerceIn(0, 23)
+    val end = quietEndHour.coerceIn(0, 23)
+    if (start == end) return false
+    return if (start < end) h in start until end else (h >= start || h < end)
+  }
+
+  companion object {
+    const val DEFAULT_DAILY_ORDINARY_BUDGET = 2
+    const val MAX_TOO_FREQUENT_BIAS = 3
   }
 }
 
@@ -70,12 +98,51 @@ data class NotificationLedger(
   /** L'ultimo ciclo in background: quando e cosa ha fatto, per la diagnostica. */
   val lastCycleAtMillis: Long? = null,
   val lastCycleNote: String? = null,
+  /**
+   * Famiglie di allerte ufficiali gia' annunciate ([OfficialAlert.lineageKey] -> gravita' e scadenza):
+   * un `Update` della stessa famiglia con gravita' uguale o minore non suona di nuovo, un'escalation si'.
+   */
+  val officialLineages: Map<String, OfficialLineageMark> = emptyMap(),
+  /** Contatore giornaliero di interruzioni ordinarie gia' consegnate (budget max 2/giorno). */
+  val ordinarySentEpochDay: Long? = null,
+  val ordinarySentCount: Int = 0,
+  /** Stato dell'episodio pioggia con isteresi (ingresso ~70%, uscita <40% per almeno 20 minuti). */
+  val rainEpisodeActive: Boolean = false,
+  /** Da quando (UTC) le letture sono asciutte senza interruzioni, per l'uscita dall'episodio. */
+  val rainEpisodeClearSinceMillis: Long? = null,
+  val rainEpisodeEtaMillis: Long? = null,
+  /** Chiavi delle occorrenze routine gia' notificate (`routineId@startMillis`). */
+  val routineNotifiedKeys: List<String> = emptyList(),
+  /** Posticipo manuale ("Posticipa") delle notifiche ordinarie fino a questo istante UTC. */
+  val snoozedUntilMillis: Long? = null,
+  /** Temperatura massima del riepilogo del giorno precedente per il confronto "Oggi vs ieri". */
+  val lastSummaryMaxTempC: Double? = null,
+  val lastSummaryMaxTempDay: Long? = null,
+  /** Il posto (chiave dell'istantanea meteo) di quella massima: il confronto con ieri vale solo nello stesso posto. */
+  val lastSummaryPlaceKey: String? = null,
 ) {
   companion object {
     /** Oltre questi identificativi si dimenticano i piu' vecchi: le allerte scadono comunque. */
     const val MAX_OFFICIAL_IDS = 60
+    const val MAX_ROUTINE_KEYS = 40
   }
 }
+
+/**
+ * La gravita' mostrata in tendina per una famiglia di allerte e fin quando ricordarla (UTC).
+ *
+ * [notificationId] e' l'id in tendina ereditato da una versione precedente dell'app, che numerava le
+ * allerte per identificativo e non per famiglia: la famiglia continua su quella notifica invece di
+ * affiancargliene un'altra. Null = l'id della chiave della famiglia.
+ */
+data class OfficialLineageMark(val rank: Int, val untilMillis: Long, val notificationId: Int? = null)
+
+/** Un'azione interattiva della notifica (mappata su `FluidNotifyAction` da `SystemNotifier`). */
+data class NotificationActionSpec(
+  val key: String,
+  val label: String,
+  val opensApp: Boolean = false,
+)
 
 /** Una notifica pronta da consegnare: chi la consegna (sistema o banner in-app) decide come. */
 data class AppNotification(
@@ -87,6 +154,17 @@ data class AppNotification(
   val bigText: String? = null,
   /** Quanto stringe: il banner in-app la traduce in un feedback tattile, il resto la ignora. */
   val urgency: NotificationUrgency = NotificationUrgency.INFO,
+  /** Destinazione deep-link opzionale (`fluidweather://open/...`), altrimenti default del canale. */
+  val openDeepLink: String? = null,
+  /** Azioni rapide della notifica (max 3 su Android). */
+  val actions: List<NotificationActionSpec> = emptyList(),
+  /** Vero se porta testo personale (il nome di una routine): nascosto a telefono bloccato. */
+  val sensitive: Boolean = false,
+  /**
+   * Vero per aggiornare in silenzio la notifica gia' in tendina con lo stesso [id] (un'allerta che
+   * rientra da arancione a giallo): suona solo se non c'era.
+   */
+  val onlyAlertOnce: Boolean = false,
 )
 
 /**
@@ -118,6 +196,72 @@ data class OfficialAlert(
   val onsetMillis: Long?,
   val expiresMillis: Long?,
   val link: String?,
+  /** Tipo messaggio CAP 1.2 (`Alert`, `Update`, `Cancel`). */
+  val msgType: String? = null,
+  /** Identificativi CAP sostituiti o cancellati da questo avviso (`references`). */
+  val references: List<String> = emptyList(),
+  /** Geocodici ufficiali (es. `EMMA_ID`, `UGC`, `SAME`, `FIPS`). */
+  val geocodes: Map<String, String> = emptyMap(),
 ) {
+  /** Rango numerico di gravita' CAP: Extreme=4, Severe=3, Moderate=2, Minor=1, Unknown=0. */
+  fun severityRank(): Int = when (severity?.trim()?.lowercase()) {
+    "extreme", "red", "rosso" -> 4
+    "severe", "orange", "arancione" -> 3
+    "moderate", "yellow", "giallo" -> 2
+    "minor", "green", "verde" -> 1
+    else -> 0
+  }
+
+  /** Vero per allerte di sicurezza critica (`Severe`/`Extreme`) che scavalcano budget e quiet hours. */
+  val isSafetyCritical: Boolean get() = severityRank() >= 3
+
+  /**
+   * La «famiglia» dell'allerta Meteoalarm: stessa fonte, stessa area (geocodice EMMA se c'e', altrimenti il nome),
+   * stesso pericolo a prescindere dal colore, e stesso giorno d'inizio (UTC). Meteoalarm riemette ogni
+   * avviso come `Update` con un identificativo nuovo ("Yellow Wind Warning" -> "Orange Wind Warning"):
+   * l'id cambia, la famiglia no. Lo stesso pericolo per un altro giorno e' invece un avviso a se'.
+   */
+  fun lineageKey(): String {
+    // NWS porta `references` veri e, nella stessa contea, piu' avvisi distinti dello stesso tipo (due
+    // fiumi, due Flood Warning): la famiglia e' la catena dei riferimenti, non area + pericolo. Il parser
+    // mette i riferimenti dal piu' vecchio, quindi la chiave e' la radice della catena.
+    if (source != OfficialAlertSource.METEOALARM) return chainKey(references.firstOrNull() ?: id)
+    val area = clean((geocodes["EMMA_ID"] ?: areaDescription).orEmpty().lowercase())
+    val hazard = clean(event.lowercase())
+      .split(LINEAGE_SEPARATORS)
+      .filter { it.isNotBlank() && it !in LINEAGE_LEVEL_WORDS }
+      .joinToString(" ")
+      .ifEmpty { clean(event.lowercase()) }
+    val onsetDay = onsetMillis?.let { Math.floorDiv(it, 86_400_000L) }?.toString().orEmpty()
+    return "${source.name}|$area|$hazard|$onsetDay"
+  }
+
+  /**
+   * Le chiavi sotto cui la famiglia puo' essere gia' nota: [lineageKey] e, per le catene con riferimenti
+   * (NWS), una per l'allerta stessa e per ogni riferimento. Un `Update` che elenca i riferimenti in un
+   * altro ordine ritrova cosi' la famiglia gia' annunciata, purche' ne citi la radice (NWS cita di norma
+   * tutta la catena): il registro conserva la chiave della radice, non quella di ogni anello intermedio.
+   */
+  fun lineageKeyCandidates(): List<String> {
+    val own = lineageKey()
+    if (source == OfficialAlertSource.METEOALARM) return listOf(own)
+    return (listOf(own) + (references + id).filter { it.isNotBlank() }.map { chainKey(it) }).distinct()
+  }
+
+  private fun chainKey(identifier: String) = "${source.name}|${clean(identifier)}"
+
+  private companion object {
+    /** Il registro salva le famiglie in righe `chiave<TAB>...`: niente separatori ne' caratteri invisibili dentro. */
+    fun clean(text: String) = text.replace(LINEAGE_UNSAFE, " ").trim()
+
+    val LINEAGE_SEPARATORS = Regex("[\\s\\-–—:,]+")
+    val LINEAGE_UNSAFE = Regex("[\\p{Cc}\\p{Cf}|]+")
+    /** I livelli scritti nell'evento (colori Meteoalarm in inglese e italiano): cambiano con l'escalation. */
+    val LINEAGE_LEVEL_WORDS = setOf(
+      "green", "yellow", "orange", "red", "amber",
+      "verde", "gialla", "giallo", "arancione", "rossa", "rosso",
+    )
+  }
+
   fun isActive(nowMillis: Long): Boolean = expiresMillis == null || expiresMillis > nowMillis
 }

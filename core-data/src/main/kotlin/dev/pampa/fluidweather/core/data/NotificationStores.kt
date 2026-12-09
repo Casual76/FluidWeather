@@ -15,6 +15,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
 import dev.pampa.fluidweather.core.model.NotificationLedger
+import dev.pampa.fluidweather.core.model.OfficialLineageMark
 import dev.pampa.fluidweather.core.model.NotificationSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,6 +53,32 @@ class NotificationSettingsStore(
     }
   }
 
+  suspend fun setQuietHours(enabled: Boolean, startHour: Int, endHour: Int) {
+    context.notificationStore.edit {
+      it[Keys.QuietHoursEnabled] = enabled
+      it[Keys.QuietStartHour] = startHour.coerceIn(0, 23)
+      it[Keys.QuietEndHour] = endHour.coerceIn(0, 23)
+    }
+  }
+
+  suspend fun setDailyOrdinaryBudget(budget: Int) {
+    context.notificationStore.edit {
+      it[Keys.DailyOrdinaryBudget] = budget.coerceIn(0, 10)
+    }
+  }
+
+  suspend fun setRoutineMoments(enabled: Boolean) {
+    context.notificationStore.edit { it[Keys.RoutineMoments] = enabled }
+  }
+
+  /** Feedback loop utente ("Utile" -> -1, "Troppo frequente" -> +1 dentro 0..3). */
+  suspend fun adjustTooFrequentBias(delta: Int) {
+    context.notificationStore.edit { prefs ->
+      val current = prefs[Keys.TooFrequentBias] ?: 0
+      prefs[Keys.TooFrequentBias] = (current + delta).coerceIn(0, NotificationSettings.MAX_TOO_FREQUENT_BIAS)
+    }
+  }
+
   /** Scrive tutte le preferenze dei canali in una sola transazione (ripristino backup). */
   suspend fun replace(settings: NotificationSettings) {
     context.notificationStore.edit {
@@ -61,6 +88,12 @@ class NotificationSettingsStore(
       it[Keys.DailySummary] = settings.dailySummary
       it[Keys.SummaryHour] = settings.summaryHour.coerceIn(0, 23)
       it[Keys.SummaryMinute] = settings.summaryMinute.coerceIn(0, 59)
+      it[Keys.QuietHoursEnabled] = settings.quietHoursEnabled
+      it[Keys.QuietStartHour] = settings.quietStartHour.coerceIn(0, 23)
+      it[Keys.QuietEndHour] = settings.quietEndHour.coerceIn(0, 23)
+      it[Keys.DailyOrdinaryBudget] = settings.dailyOrdinaryBudget.coerceIn(0, 10)
+      it[Keys.RoutineMoments] = settings.routineMoments
+      it[Keys.TooFrequentBias] = settings.tooFrequentBias.coerceIn(0, NotificationSettings.MAX_TOO_FREQUENT_BIAS)
     }
   }
 
@@ -68,6 +101,10 @@ class NotificationSettingsStore(
   suspend fun rollback(expected: NotificationSettings, previous: NotificationSettings) {
     val expHour = expected.summaryHour.coerceIn(0, 23)
     val expMin = expected.summaryMinute.coerceIn(0, 59)
+    val expQStart = expected.quietStartHour.coerceIn(0, 23)
+    val expQEnd = expected.quietEndHour.coerceIn(0, 23)
+    val expBudget = expected.dailyOrdinaryBudget.coerceIn(0, 10)
+    val expBias = expected.tooFrequentBias.coerceIn(0, NotificationSettings.MAX_TOO_FREQUENT_BIAS)
     context.notificationStore.edit { prefs ->
       val current = decodeSettings(prefs)
       if (current.nowcastAlert == expected.nowcastAlert) prefs[Keys.NowcastAlert] = previous.nowcastAlert
@@ -77,6 +114,22 @@ class NotificationSettingsStore(
       if (current.summaryHour == expHour && current.summaryMinute == expMin) {
         prefs[Keys.SummaryHour] = previous.summaryHour.coerceIn(0, 23)
         prefs[Keys.SummaryMinute] = previous.summaryMinute.coerceIn(0, 59)
+      }
+      if (current.quietHoursEnabled == expected.quietHoursEnabled) {
+        prefs[Keys.QuietHoursEnabled] = previous.quietHoursEnabled
+      }
+      if (current.quietStartHour == expQStart && current.quietEndHour == expQEnd) {
+        prefs[Keys.QuietStartHour] = previous.quietStartHour.coerceIn(0, 23)
+        prefs[Keys.QuietEndHour] = previous.quietEndHour.coerceIn(0, 23)
+      }
+      if (current.dailyOrdinaryBudget == expBudget) {
+        prefs[Keys.DailyOrdinaryBudget] = previous.dailyOrdinaryBudget.coerceIn(0, 10)
+      }
+      if (current.routineMoments == expected.routineMoments) {
+        prefs[Keys.RoutineMoments] = previous.routineMoments
+      }
+      if (current.tooFrequentBias == expBias) {
+        prefs[Keys.TooFrequentBias] = previous.tooFrequentBias.coerceIn(0, NotificationSettings.MAX_TOO_FREQUENT_BIAS)
       }
     }
   }
@@ -117,6 +170,28 @@ class NotificationSettingsStore(
           remote.summaryMinute.coerceIn(0, 59),
           baseline?.summaryMinute?.coerceIn(0, 59),
         ),
+        quietHoursEnabled = pick(live.quietHoursEnabled, captured.quietHoursEnabled, remote.quietHoursEnabled, baseline?.quietHoursEnabled),
+        quietStartHour = pick(
+          live.quietStartHour.coerceIn(0, 23),
+          captured.quietStartHour.coerceIn(0, 23),
+          remote.quietStartHour.coerceIn(0, 23),
+          baseline?.quietStartHour?.coerceIn(0, 23),
+        ),
+        quietEndHour = pick(
+          live.quietEndHour.coerceIn(0, 23),
+          captured.quietEndHour.coerceIn(0, 23),
+          remote.quietEndHour.coerceIn(0, 23),
+          baseline?.quietEndHour?.coerceIn(0, 23),
+        ),
+        dailyOrdinaryBudget = pick(
+          live.dailyOrdinaryBudget.coerceIn(0, 10),
+          captured.dailyOrdinaryBudget.coerceIn(0, 10),
+          remote.dailyOrdinaryBudget.coerceIn(0, 10),
+          baseline?.dailyOrdinaryBudget?.coerceIn(0, 10),
+        ),
+        routineMoments = pick(live.routineMoments, captured.routineMoments, remote.routineMoments, baseline?.routineMoments),
+        // L'adattamento ai tasti «Utile»/«Troppo frequente» e' di questo dispositivo: il sync non lo porta.
+        tooFrequentBias = live.tooFrequentBias,
       )
       val changed = merged != live
       if (changed) {
@@ -127,6 +202,12 @@ class NotificationSettingsStore(
         prefs[Keys.DailySummary] = merged.dailySummary
         prefs[Keys.SummaryHour] = merged.summaryHour
         prefs[Keys.SummaryMinute] = merged.summaryMinute
+        prefs[Keys.QuietHoursEnabled] = merged.quietHoursEnabled
+        prefs[Keys.QuietStartHour] = merged.quietStartHour
+        prefs[Keys.QuietEndHour] = merged.quietEndHour
+        prefs[Keys.DailyOrdinaryBudget] = merged.dailyOrdinaryBudget
+        prefs[Keys.RoutineMoments] = merged.routineMoments
+        prefs[Keys.TooFrequentBias] = merged.tooFrequentBias
       }
       outcome = SyncMergeOutcome(
         applied = changed,
@@ -145,6 +226,12 @@ class NotificationSettingsStore(
     dailySummary = preferences[Keys.DailySummary] ?: NotificationChannelKind.DAILY_SUMMARY.defaultEnabled,
     summaryHour = preferences[Keys.SummaryHour] ?: 7,
     summaryMinute = preferences[Keys.SummaryMinute] ?: 30,
+    quietHoursEnabled = preferences[Keys.QuietHoursEnabled] ?: false,
+    quietStartHour = (preferences[Keys.QuietStartHour] ?: 22).coerceIn(0, 23),
+    quietEndHour = (preferences[Keys.QuietEndHour] ?: 7).coerceIn(0, 23),
+    dailyOrdinaryBudget = (preferences[Keys.DailyOrdinaryBudget] ?: NotificationSettings.DEFAULT_DAILY_ORDINARY_BUDGET).coerceIn(0, 10),
+    routineMoments = preferences[Keys.RoutineMoments] ?: true,
+    tooFrequentBias = (preferences[Keys.TooFrequentBias] ?: 0).coerceIn(0, NotificationSettings.MAX_TOO_FREQUENT_BIAS),
   )
 
   private object Keys {
@@ -154,6 +241,12 @@ class NotificationSettingsStore(
     val DailySummary = booleanPreferencesKey("channel_daily_summary")
     val SummaryHour = intPreferencesKey("summary_hour")
     val SummaryMinute = intPreferencesKey("summary_minute")
+    val QuietHoursEnabled = booleanPreferencesKey("quiet_hours_enabled")
+    val QuietStartHour = intPreferencesKey("quiet_start_hour")
+    val QuietEndHour = intPreferencesKey("quiet_end_hour")
+    val DailyOrdinaryBudget = intPreferencesKey("daily_ordinary_budget")
+    val RoutineMoments = booleanPreferencesKey("routine_moments")
+    val TooFrequentBias = intPreferencesKey("too_frequent_bias")
 
     fun of(kind: NotificationChannelKind) = when (kind) {
       NotificationChannelKind.NOWCAST_ALERT -> NowcastAlert
@@ -180,33 +273,78 @@ class NotificationLedgerStore(private val context: Context) {
     }
   }
 
-  private fun Preferences.toLedger() = NotificationLedger(
-    nowcastAlertAtMillis = this[Keys.NowcastAt],
-    nowcastAlertProbability = this[Keys.NowcastProbability],
-    nowcastAlertActive = this[Keys.NowcastActive] ?: false,
-    precipitationOnsetMillis = this[Keys.PrecipOnset],
-    precipitationEndMillis = this[Keys.PrecipEnd],
-    officialAlertIds = this[Keys.OfficialIds]?.split('\n')?.filter { it.isNotBlank() } ?: emptyList(),
-    summaryEpochDay = this[Keys.SummaryDay],
-    lastCycleAtMillis = this[Keys.CycleAt],
-    lastCycleNote = this[Keys.CycleNote],
-  )
-
-  private fun MutablePreferences.write(ledger: NotificationLedger) {
-    fun <T> set(key: Preferences.Key<T>, value: T?) {
-      if (value == null) remove(key) else this[key] = value
+  /** Il codec del registro sulle preferenze: separato dallo store per provarlo senza `Context`. */
+  internal companion object Codec {
+    internal fun Preferences.toLedger(): NotificationLedger {
+      // Una riga per famiglia: `chiave<TAB>gravita'<TAB>scadenza[<TAB>id ereditato]`. Le righe rovinate si saltano.
+      val lineages = this[Keys.OfficialLineages]
+        ?.split('\n')
+        ?.mapNotNull { line ->
+          val parts = line.split('\t')
+          if (parts.size !in 3..4 || parts[0].isBlank()) return@mapNotNull null
+          val rank = parts[1].toIntOrNull() ?: return@mapNotNull null
+          val until = parts[2].toLongOrNull() ?: return@mapNotNull null
+          val inherited = if (parts.size == 4) parts[3].toIntOrNull() ?: return@mapNotNull null else null
+          parts[0] to OfficialLineageMark(rank, until, inherited)
+        }?.toMap() ?: emptyMap()
+      return NotificationLedger(
+        nowcastAlertAtMillis = this[Keys.NowcastAt],
+        nowcastAlertProbability = this[Keys.NowcastProbability],
+        nowcastAlertActive = this[Keys.NowcastActive] ?: false,
+        precipitationOnsetMillis = this[Keys.PrecipOnset],
+        precipitationEndMillis = this[Keys.PrecipEnd],
+        officialAlertIds = this[Keys.OfficialIds]?.split('\n')?.filter { it.isNotBlank() } ?: emptyList(),
+        summaryEpochDay = this[Keys.SummaryDay],
+        lastCycleAtMillis = this[Keys.CycleAt],
+        lastCycleNote = this[Keys.CycleNote],
+        officialLineages = lineages,
+        ordinarySentEpochDay = this[Keys.OrdinarySentDay],
+        ordinarySentCount = this[Keys.OrdinarySentCount] ?: 0,
+        rainEpisodeActive = this[Keys.RainEpisodeActive] ?: false,
+        rainEpisodeClearSinceMillis = this[Keys.RainEpisodeClearSince],
+        rainEpisodeEtaMillis = this[Keys.RainEpisodeEta],
+        routineNotifiedKeys = this[Keys.RoutineKeys]?.split('\n')?.filter { it.isNotBlank() } ?: emptyList(),
+        snoozedUntilMillis = this[Keys.SnoozedUntil],
+        lastSummaryMaxTempC = this[Keys.LastSummaryMaxTemp],
+        lastSummaryMaxTempDay = this[Keys.LastSummaryMaxTempDay],
+        lastSummaryPlaceKey = this[Keys.LastSummaryPlaceKey],
+      )
     }
-    set(Keys.NowcastAt, ledger.nowcastAlertAtMillis)
-    set(Keys.NowcastProbability, ledger.nowcastAlertProbability)
-    this[Keys.NowcastActive] = ledger.nowcastAlertActive
-    set(Keys.PrecipOnset, ledger.precipitationOnsetMillis)
-    set(Keys.PrecipEnd, ledger.precipitationEndMillis)
-    this[Keys.OfficialIds] = ledger.officialAlertIds
-      .takeLast(NotificationLedger.MAX_OFFICIAL_IDS)
-      .joinToString("\n")
-    set(Keys.SummaryDay, ledger.summaryEpochDay)
-    set(Keys.CycleAt, ledger.lastCycleAtMillis)
-    set(Keys.CycleNote, ledger.lastCycleNote)
+
+    internal fun MutablePreferences.write(ledger: NotificationLedger) {
+      fun <T> set(key: Preferences.Key<T>, value: T?) {
+        if (value == null) remove(key) else this[key] = value
+      }
+      set(Keys.NowcastAt, ledger.nowcastAlertAtMillis)
+      set(Keys.NowcastProbability, ledger.nowcastAlertProbability)
+      this[Keys.NowcastActive] = ledger.nowcastAlertActive
+      set(Keys.PrecipOnset, ledger.precipitationOnsetMillis)
+      set(Keys.PrecipEnd, ledger.precipitationEndMillis)
+      val cappedIds = ledger.officialAlertIds.takeLast(NotificationLedger.MAX_OFFICIAL_IDS)
+      this[Keys.OfficialIds] = cappedIds.joinToString("\n")
+      this[Keys.OfficialLineages] = ledger.officialLineages.entries
+        .filter { (key, _) -> key.isNotBlank() && '\n' !in key && '\t' !in key }
+        .sortedByDescending { it.value.untilMillis }
+        .take(NotificationLedger.MAX_OFFICIAL_IDS)
+        .joinToString("\n") { (key, mark) ->
+          "$key\t${mark.rank}\t${mark.untilMillis}" + (mark.notificationId?.let { "\t$it" } ?: "")
+        }
+      set(Keys.SummaryDay, ledger.summaryEpochDay)
+      set(Keys.CycleAt, ledger.lastCycleAtMillis)
+      set(Keys.CycleNote, ledger.lastCycleNote)
+      set(Keys.OrdinarySentDay, ledger.ordinarySentEpochDay)
+      this[Keys.OrdinarySentCount] = ledger.ordinarySentCount.coerceAtLeast(0)
+      this[Keys.RainEpisodeActive] = ledger.rainEpisodeActive
+      set(Keys.RainEpisodeClearSince, ledger.rainEpisodeClearSinceMillis)
+      set(Keys.RainEpisodeEta, ledger.rainEpisodeEtaMillis)
+      this[Keys.RoutineKeys] = ledger.routineNotifiedKeys
+        .takeLast(NotificationLedger.MAX_ROUTINE_KEYS)
+        .joinToString("\n")
+      set(Keys.SnoozedUntil, ledger.snoozedUntilMillis)
+      set(Keys.LastSummaryMaxTemp, ledger.lastSummaryMaxTempC?.takeIf { it.isFinite() })
+      set(Keys.LastSummaryMaxTempDay, ledger.lastSummaryMaxTempDay)
+      set(Keys.LastSummaryPlaceKey, ledger.lastSummaryPlaceKey?.take(120))
+    }
   }
 
   private object Keys {
@@ -216,8 +354,19 @@ class NotificationLedgerStore(private val context: Context) {
     val PrecipOnset = longPreferencesKey("ledger_precip_onset")
     val PrecipEnd = longPreferencesKey("ledger_precip_end")
     val OfficialIds = stringPreferencesKey("ledger_official_ids")
+    val OfficialLineages = stringPreferencesKey("ledger_official_lineages")
     val SummaryDay = longPreferencesKey("ledger_summary_day")
     val CycleAt = longPreferencesKey("ledger_cycle_at")
     val CycleNote = stringPreferencesKey("ledger_cycle_note")
+    val OrdinarySentDay = longPreferencesKey("ledger_ordinary_sent_day")
+    val OrdinarySentCount = intPreferencesKey("ledger_ordinary_sent_count")
+    val RainEpisodeActive = booleanPreferencesKey("ledger_rain_episode_active")
+    val RainEpisodeClearSince = longPreferencesKey("ledger_rain_episode_clear_since")
+    val RainEpisodeEta = longPreferencesKey("ledger_rain_episode_eta")
+    val RoutineKeys = stringPreferencesKey("ledger_routine_keys")
+    val SnoozedUntil = longPreferencesKey("ledger_snoozed_until")
+    val LastSummaryMaxTemp = doublePreferencesKey("ledger_last_summary_max_temp")
+    val LastSummaryMaxTempDay = longPreferencesKey("ledger_last_summary_max_temp_day")
+    val LastSummaryPlaceKey = stringPreferencesKey("ledger_last_summary_place")
   }
 }

@@ -2112,6 +2112,11 @@ internal class FluidWeatherSyncService(
       samplingContinuousWhileOpen = sampling.continuousWhileOpen,
       fusionOnlyProviderId = fusionOnly,
       ariaIncludePageByDefault = ariaInclude,
+      notifQuietEnabled = notifications.quietHoursEnabled,
+      notifQuietStartHour = notifications.quietStartHour.coerceIn(0, 23),
+      notifQuietEndHour = notifications.quietEndHour.coerceIn(0, 23),
+      notifDailyBudget = notifications.dailyOrdinaryBudget.coerceIn(0, 10),
+      notifRoutineMoments = notifications.routineMoments,
     )
   }
 
@@ -2535,11 +2540,17 @@ internal class FluidWeatherSyncService(
     val writeSamplingCont = shouldWritePref(P_SAMPLING_CONT, baseline.samplingContinuousWhileOpen, cur.samplingContinuousWhileOpen, inSpacePrefs?.samplingContinuousWhileOpen)
     val writeFusionOnly = shouldWritePref(P_FUSION_ONLY, baseline.fusionOnlyProviderId, cur.fusionOnlyProviderId, inSpacePrefs?.fusionOnlyProviderId)
     val writeAriaPage = shouldWritePref(P_ARIA_PAGE, baseline.ariaIncludePageByDefault, cur.ariaIncludePageByDefault, inSpacePrefs?.ariaIncludePageByDefault)
+    val writeNotifQuiet = shouldWritePref(P_NOTIF_QUIET, baseline.notifQuietEnabled, cur.notifQuietEnabled, inSpacePrefs?.notifQuietEnabled)
+    val writeNotifQuietStart = shouldWritePref(P_NOTIF_QUIET_START, baseline.notifQuietStartHour, cur.notifQuietStartHour, inSpacePrefs?.notifQuietStartHour)
+    val writeNotifQuietEnd = shouldWritePref(P_NOTIF_QUIET_END, baseline.notifQuietEndHour, cur.notifQuietEndHour, inSpacePrefs?.notifQuietEndHour)
+    val writeNotifBudget = shouldWritePref(P_NOTIF_BUDGET, baseline.notifDailyBudget, cur.notifDailyBudget, inSpacePrefs?.notifDailyBudget)
+    val writeNotifMoments = shouldWritePref(P_NOTIF_MOMENTS, baseline.notifRoutineMoments, cur.notifRoutineMoments, inSpacePrefs?.notifRoutineMoments)
 
     val anyPrefWrite = writeUnitTemp || writeUnitWind || writeUnitPressure || writeUnitPrecip || writeUnitDist ||
       writeNotifNowcast || writeNotifPrecip || writeNotifAlerts || writeNotifSummary || writeNotifHour || writeNotifMin ||
       writeHomeLayout || writeAppearAuto || writeAppearLevel || writeAppearPower || writeAppearMotion || writeAppearWidget ||
-      writeSamplingMode || writeSamplingCont || writeFusionOnly || writeAriaPage
+      writeSamplingMode || writeSamplingCont || writeFusionOnly || writeAriaPage ||
+      writeNotifQuiet || writeNotifQuietStart || writeNotifQuietEnd || writeNotifBudget || writeNotifMoments
 
     if (!anyPrefWrite) return false
     return prefsSpace.edit(FluidWeatherSyncSpaces.PREFERENCES_RECORD_ID) {
@@ -2566,6 +2577,11 @@ internal class FluidWeatherSyncService(
       if (writeSamplingCont) bool(P_SAMPLING_CONT, cur.samplingContinuousWhileOpen)
       if (writeFusionOnly) text(P_FUSION_ONLY, cur.fusionOnlyProviderId)
       if (writeAriaPage) bool(P_ARIA_PAGE, cur.ariaIncludePageByDefault)
+      if (writeNotifQuiet) bool(P_NOTIF_QUIET, cur.notifQuietEnabled)
+      if (writeNotifQuietStart) integer(P_NOTIF_QUIET_START, cur.notifQuietStartHour.toLong())
+      if (writeNotifQuietEnd) integer(P_NOTIF_QUIET_END, cur.notifQuietEndHour.toLong())
+      if (writeNotifBudget) integer(P_NOTIF_BUDGET, cur.notifDailyBudget.toLong())
+      if (writeNotifMoments) bool(P_NOTIF_MOMENTS, cur.notifRoutineMoments)
     }
   }
 
@@ -3920,6 +3936,11 @@ internal class FluidWeatherSyncService(
     private const val P_SAMPLING_CONT = "s_cont"
     private const val P_FUSION_ONLY = "f_only"
     private const val P_ARIA_PAGE = "ia_page"
+    private const val P_NOTIF_QUIET = "n_quiet"
+    private const val P_NOTIF_QUIET_START = "n_q_start"
+    private const val P_NOTIF_QUIET_END = "n_q_end"
+    private const val P_NOTIF_BUDGET = "n_budget"
+    private const val P_NOTIF_MOMENTS = "n_moments"
 
     fun forApp(
       context: Context,
@@ -4173,6 +4194,11 @@ internal class FluidWeatherSyncService(
       dailySummary = s.notifDailySummary,
       summaryHour = s.notifSummaryHour.coerceIn(0, 23),
       summaryMinute = s.notifSummaryMinute.coerceIn(0, 59),
+      quietHoursEnabled = s.notifQuietEnabled,
+      quietStartHour = s.notifQuietStartHour.coerceIn(0, 23),
+      quietEndHour = s.notifQuietEndHour.coerceIn(0, 23),
+      dailyOrdinaryBudget = s.notifDailyBudget.coerceIn(0, 10),
+      routineMoments = s.notifRoutineMoments,
     )
 
     private fun toAppearanceSettings(s: SyncedPrefsSnapshot): AppearanceSettings = AppearanceSettings(
@@ -4251,6 +4277,11 @@ internal class FluidWeatherSyncService(
         samplingContinuousWhileOpen = doc.bool(P_SAMPLING_CONT) ?: fallback.samplingContinuousWhileOpen,
         fusionOnlyProviderId = fusionProvider,
         ariaIncludePageByDefault = doc.bool(P_ARIA_PAGE) ?: fallback.ariaIncludePageByDefault,
+        notifQuietEnabled = doc.bool(P_NOTIF_QUIET) ?: fallback.notifQuietEnabled,
+        notifQuietStartHour = doc.integer(P_NOTIF_QUIET_START)?.toInt()?.takeIf { it in 0..23 } ?: fallback.notifQuietStartHour,
+        notifQuietEndHour = doc.integer(P_NOTIF_QUIET_END)?.toInt()?.takeIf { it in 0..23 } ?: fallback.notifQuietEndHour,
+        notifDailyBudget = doc.integer(P_NOTIF_BUDGET)?.toInt()?.takeIf { it in 0..10 } ?: fallback.notifDailyBudget,
+        notifRoutineMoments = doc.bool(P_NOTIF_MOMENTS) ?: fallback.notifRoutineMoments,
       )
     }
   }

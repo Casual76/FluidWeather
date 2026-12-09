@@ -100,6 +100,12 @@ internal class PampaAppKeySealer(
     confirmSessionOrAbort(accountId)
     return when (result) {
       is AppKeyResult.Ok -> {
+        // FW-12 (R36): se lo Store dichiara l'account della chiave, respinge subito ogni mismatch.
+        if (result.accountId != null && result.accountId != accountId) {
+          throw SyncRelayException(
+            SyncFailure.Rejected(PampaAccountSyncRelay.CODE_ABORTED, "chiave app legata ad altro account"),
+          )
+        }
         expectedRoundKey()?.let { (expectedEpoch, expectedBytes) ->
           val actual = result.keys[expectedEpoch]
           if (actual == null || !MessageDigest.isEqual(actual, expectedBytes)) {

@@ -1,0 +1,301 @@
+package dev.pampa.fluidweather.core.cycle
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import dev.antigravity.fluidengine.foundation.live.FluidLiveKind
+import dev.antigravity.fluidengine.foundation.live.FluidLiveOrigin
+import dev.antigravity.fluidengine.foundation.live.FluidLiveOutcome
+import dev.antigravity.fluidengine.foundation.live.FluidLivePoint
+import dev.antigravity.fluidengine.foundation.live.FluidLiveStage
+import dev.antigravity.fluidengine.foundation.live.FluidLiveTime
+import dev.antigravity.fluidengine.foundation.live.FluidLiveUpdate
+import dev.antigravity.fluidengine.foundation.live.FluidLiveUpdateSink
+import dev.antigravity.fluidengine.notify.FluidNotify
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** Fase della sessione Live Update «Segui la pioggia» (3 tappe su Android 16 `ProgressStyle`). */
+enum class RainFollowStage {
+  APPROACHING,
+  RAINING,
+  CLEARING,
+}
+
+/** Stato puro di una sessione user-started «Segui la pioggia». */
+data class RainFollowSnapshot(
+  val stage: RainFollowStage,
+  val etaMinutes: Int?,
+  val progress: Float,
+  val locationName: String? = null,
+)
+
+/**
+ * Costruttore puro del [FluidLiveUpdate] «Segui la pioggia» (Ondata 2b / 3.4):
+ * - **rigorosamente avviato dall'utente** (`FluidLiveOrigin.Followed`): su Android 16 (API 36+)
+ *   diventa un Live Update promosso con barra a 3 tappe (`Notification.ProgressStyle`: avvicinamento,
+ *   pioggia, schiarita) e tasto automatico «Smetti di seguire» (`FluidNotifyEvent.Unfollowed`);
+ *   su Android 8–15 degrada automaticamente in una notifica pulita di avanzamento;
+ * - nessun colore pieno ne' vista custom: rispetta al 100% le linee guida Android 16 Live Updates.
+ */
+object RainFollowLiveBuilder {
+
+  const val LIVE_ID: String = "rain-follow"
+  const val OPEN_DEEP_LINK: String = "fluidweather://open/radar"
+
+  private const val STAGE_APPROACH_LEN = 35
+  private const val STAGE_RAIN_LEN = 45
+  private const val STAGE_CLEAR_LEN = 20
+
+  private const val COLOR_APPROACH = 0xFF60A5FA.toInt()
+  private const val COLOR_RAIN = 0xFF2563EB.toInt()
+  private const val COLOR_CLEAR = 0xFF34D399.toInt()
+
+  fun build(
+    snapshot: RainFollowSnapshot,
+    title: String,
+    text: String,
+    nowElapsedMillis: Long,
+  ): FluidLiveUpdate {
+    val safeProgress = snapshot.progress.coerceIn(0f, 1f)
+    val etaMin = snapshot.etaMinutes?.coerceIn(1, 180)
+    // Il chip sono minuti: «min» e' lo stesso in italiano e in inglese, e TalkBack non lo legge «metri».
+    // Niente «~»: TalkBack lo leggerebbe «tilde»; l'approssimazione la dice gia' il testo («circa»).
+    val chip = when {
+      snapshot.stage == RainFollowStage.APPROACHING && etaMin != null -> "$etaMin min"
+      snapshot.stage == RainFollowStage.RAINING && etaMin != null -> "$etaMin min"
+      else -> null
+    }
+    val time = etaMin?.let { FluidLiveTime.until(nowElapsedMillis + it * 60_000L) }
+    val fullTitle = snapshot.locationName?.takeIf { it.isNotBlank() }?.let { "$title · $it" } ?: title
+    return FluidLiveUpdate(
+      id = LIVE_ID,
+      kind = FluidLiveKind.custom("rain", promotable = true),
+      title = fullTitle,
+      text = text,
+      progress = safeProgress,
+      stages = listOf(
+        FluidLiveStage(STAGE_APPROACH_LEN, COLOR_APPROACH),
+        FluidLiveStage(STAGE_RAIN_LEN, COLOR_RAIN),
+        FluidLiveStage(STAGE_CLEAR_LEN, COLOR_CLEAR),
+      ),
+      points = listOf(
+        FluidLivePoint(STAGE_APPROACH_LEN, COLOR_RAIN),
+        FluidLivePoint(STAGE_APPROACH_LEN + STAGE_RAIN_LEN, COLOR_CLEAR),
+      ),
+      time = time,
+      chip = chip,
+      open = OPEN_DEEP_LINK,
+      origin = FluidLiveOrigin.Followed,
+    )
+  }
+}
+
+/**
+ * Dove la sessione «Segui la pioggia» sopravvive alla morte del processo: Android puo' chiudere
+ * l'app a sessione aperta, e senza memoria la notifica viva resterebbe in tendina col conto alla
+ * rovescia fermo, senza che nessuno la aggiorni o la chiuda. Con la memoria il giro successivo la
+ * ritrova, la aggiorna (stesso id: la sostituisce) o la chiude.
+ */
+interface RainFollowMemory {
+  /** L'istante (UTC) in cui l'utente ha avviato la sessione, se e' ancora aperta. */
+  fun load(): Long?
+
+  /** Salva l'avvio della sessione, o `null` per chiuderla. */
+  fun save(startedAtMillis: Long?)
+
+  /** Nessuna memoria (test e chiamanti che non la vogliono). */
+  object None : RainFollowMemory {
+    override fun load(): Long? = null
+    override fun save(startedAtMillis: Long?) = Unit
+  }
+}
+
+/** [RainFollowMemory] su `SharedPreferences` privati: un solo numero, letto al primo uso (mai in avvio). */
+class SharedPrefsRainFollowMemory(context: Context) : RainFollowMemory {
+  private val prefs by lazy { context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
+
+  override fun load(): Long? = prefs.getLong(KEY_STARTED_AT, -1L).takeIf { it > 0L }
+
+  override fun save(startedAtMillis: Long?) {
+    prefs.edit().apply {
+      if (startedAtMillis == null) remove(KEY_STARTED_AT) else putLong(KEY_STARTED_AT, startedAtMillis)
+    }.apply()
+  }
+
+  private companion object {
+    const val PREFS = "rain_follow"
+    const val KEY_STARTED_AT = "started_at"
+  }
+}
+
+/**
+ * Controller della sessione user-started «Segui la pioggia».
+ * Non parte MAI da solo in background: solo dopo [start] esplicito da UI o azione notifica,
+ * e si ferma su [stop], su `FluidNotifyEvent.Unfollowed` («Smetti di seguire»), su fine episodio,
+ * su wipe remoto (`onWipe`) o, al piu' tardi, dopo [MAX_SESSION_MILLIS].
+ */
+class RainFollowController(
+  private val sinkProvider: () -> FluidLiveUpdateSink?,
+  private val texts: NotificationTexts,
+  private val elapsedClock: () -> Long = SystemClock::elapsedRealtime,
+  private val wallClock: () -> Long = System::currentTimeMillis,
+  private val memory: RainFollowMemory = RainFollowMemory.None,
+  /**
+   * Dove gira ogni chiamata al sink. L'engine esegue `publish`/`remove` subito se chiamati dal main e
+   * in coda (`handler.post`) da un altro thread: un «Smetti di seguire» (dal main, subito) poteva
+   * passare davanti a una pubblicazione del ciclo gia' in coda, che riaccendeva la notifica a sessione
+   * chiusa. In produzione ogni chiamata va in coda sul main, accodata sotto [lock]: l'ordine in cui
+   * l'engine le esegue e' quello deciso qui.
+   */
+  private val sinkQueue: (() -> Unit) -> Unit = { it() },
+) {
+  constructor(
+    context: Context,
+    texts: NotificationTexts,
+  ) : this(
+    sinkProvider = liveSinkOf(context.applicationContext),
+    texts = texts,
+    memory = SharedPrefsRainFollowMemory(context),
+    sinkQueue = mainQueue(),
+  )
+
+  private val lock = Any()
+  private var restored = false
+  private var startedAtMillis: Long? = null
+  private val _following = MutableStateFlow(false)
+  val following: StateFlow<Boolean> = _following.asStateFlow()
+
+  /** Vero se l'utente ha avviato la sessione e non e' ancora scaduta. Una sessione scaduta si chiude qui. */
+  fun isFollowing(): Boolean = synchronized(lock) {
+    restoreLocked()
+    val since = startedAtMillis ?: return false
+    if (wallClock() - since < MAX_SESSION_MILLIS) return true
+    startedAtMillis = null
+    memory.save(null)
+    _following.value = false
+    onSink { remove(RainFollowLiveBuilder.LIVE_ID) }
+    false
+  }
+
+  /** Avviato esplicitamente dall'utente (tasto «Segui la pioggia»). */
+  fun start(snapshot: RainFollowSnapshot) {
+    synchronized(lock) {
+      restored = true
+      val now = wallClock()
+      startedAtMillis = now
+      memory.save(now)
+      _following.value = true
+      publishSnapshot(snapshot)
+    }
+  }
+
+  /**
+   * Aggiorna il Live Update SOLO se la sessione e' gia' stata avviata dall'utente. Controllo e
+   * pubblicazione stanno sotto lo stesso lucchetto di [stop]/[close]: un wipe o «Smetti di seguire»
+   * arrivati in mezzo non possono far ripubblicare una notifica che nessuno toglierebbe piu'.
+   */
+  fun updateIfFollowing(snapshot: RainFollowSnapshot) {
+    if (!isFollowing()) return
+    synchronized(lock) {
+      if (startedAtMillis == null) return
+      publishSnapshot(snapshot)
+    }
+  }
+
+  /** Chiude la sessione al termine naturale della pioggia, con un breve esito. */
+  fun finishEpisode() {
+    synchronized(lock) {
+      if (!close()) return
+      val outcome = FluidLiveOutcome.succeeded(texts.liveRainFinished())
+      onSink { finish(RainFollowLiveBuilder.LIVE_ID, outcome) }
+    }
+  }
+
+  /** Chiude la sessione in silenzio (stop manuale, wipe). Toglie la notifica anche se la memoria era gia' vuota. */
+  fun stop() {
+    synchronized(lock) {
+      close()
+      onSink { remove(RainFollowLiveBuilder.LIVE_ID) }
+    }
+  }
+
+  /**
+   * Chiamato da `FluidNotifyConfig.onEvent` su `FluidNotifyEvent.Unfollowed` o `LiveDismissed`. La
+   * rimozione esplicita, accodata dopo ogni pubblicazione gia' decisa, copre un aggiornamento del
+   * ciclo partito un attimo prima dell'evento.
+   */
+  fun onUnfollowedOrDismissed(liveId: String) {
+    if (liveId != RainFollowLiveBuilder.LIVE_ID) return
+    synchronized(lock) {
+      close()
+      onSink { remove(RainFollowLiveBuilder.LIVE_ID) }
+    }
+  }
+
+  fun onWipe() = stop()
+
+  /** Vero se c'era una sessione aperta da chiudere. */
+  private fun close(): Boolean = synchronized(lock) {
+    restoreLocked()
+    val wasOpen = startedAtMillis != null
+    startedAtMillis = null
+    memory.save(null)
+    _following.value = false
+    wasOpen
+  }
+
+  private fun restoreLocked() {
+    if (restored) return
+    restored = true
+    startedAtMillis = runCatching { memory.load() }.getOrNull()
+    _following.value = startedAtMillis != null
+  }
+
+  private fun publishSnapshot(snapshot: RainFollowSnapshot) {
+    val eta = snapshot.etaMinutes?.coerceIn(1, 180)
+    val line = when (snapshot.stage) {
+      RainFollowStage.APPROACHING -> eta?.let { texts.liveRainApproaching(it) } ?: texts.liveRainApproachingSoon()
+      RainFollowStage.RAINING -> eta?.let { texts.liveRainOngoing(it) } ?: texts.liveRainOngoingNoEta()
+      RainFollowStage.CLEARING -> texts.liveRainClearing()
+    }
+    val update = RainFollowLiveBuilder.build(
+      snapshot = snapshot,
+      title = texts.liveRainTitle(),
+      text = line,
+      nowElapsedMillis = elapsedClock(),
+    )
+    onSink { publish(update) }
+  }
+
+  /** Accoda [action] sul sink: chiamare sotto [lock], cosi' l'ordine della coda e' quello logico. */
+  private fun onSink(action: FluidLiveUpdateSink.() -> Unit) {
+    runCatching { sinkQueue { runCatching { sinkProvider()?.action() } } }
+  }
+
+  companion object {
+    /** Una pioggia si segue per ore, non per giorni: oltre questo la sessione si chiude da sola. */
+    const val MAX_SESSION_MILLIS: Long = 6 * 3_600_000L
+  }
+}
+
+/**
+ * Il sink delle attivita' vive di `engine-notify`, letto a ogni uso (l'engine puo' non essere ancora
+ * installato al primo tocco). Funzione di file e non lambda nel costruttore secondario: li' `runCatching`
+ * si risolverebbe sull'istanza non ancora costruita.
+ */
+/** La coda del main thread: anche dal main si accoda, per restare dietro alle chiamate gia' in coda. */
+private fun mainQueue(): (() -> Unit) -> Unit {
+  val handler = Handler(Looper.getMainLooper())
+  return { block -> handler.post(block) }
+}
+
+private fun liveSinkOf(appContext: Context): () -> FluidLiveUpdateSink? = {
+  try {
+    FluidNotify.get(appContext).liveUpdates
+  } catch (_: Exception) {
+    null
+  }
+}

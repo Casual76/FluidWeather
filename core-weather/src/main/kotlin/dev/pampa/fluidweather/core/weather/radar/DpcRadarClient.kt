@@ -14,12 +14,6 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.atan
-import kotlin.math.ln
-import kotlin.math.sinh
-import kotlin.math.tan
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -108,14 +102,16 @@ class DpcRadarClient(
         arr.forEach(::tryExtract)
       } else {
         tryExtract(root)
-        // Se la risposta e' un solo timestamp recente, costruisce gli ultimi fotogrammi 5-min all'indietro.
-        if (result.size == 1) {
-          val latest = result.first()
-          result.clear()
-          for (i in (MAX_PAST_FRAMES - 1) downTo 0) {
-            result += latest - i * CADENCE_MILLIS
-          }
-        }
+      }
+    }
+    // L'API reale DPC (`findLastProductByType?type=VMI`) risponde spesso con un solo elemento
+    // (`{"total":1,"lastProducts":[{"productType":"VMI","time":<ms>,"period":"PT5M"}]}`):
+    // ricostruisce sempre gli ultimi fotogrammi 5-min all'indietro quando arriva un solo timestamp.
+    if (result.size == 1) {
+      val latest = result.first()
+      result.clear()
+      for (i in (MAX_PAST_FRAMES - 1) downTo 0) {
+        result += latest - i * CADENCE_MILLIS
       }
     }
     return result

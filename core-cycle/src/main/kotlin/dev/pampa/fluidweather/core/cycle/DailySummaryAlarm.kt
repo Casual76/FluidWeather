@@ -126,6 +126,18 @@ class DailySummaryWorker(
       ensureRecovered = { runtime.ensureStorageRecovered() },
       runSummary = { runtime.backgroundCycle.run(CycleTrigger.DAILY_SUMMARY) },
       reschedule = { runtime.rescheduleDailySummary() },
+      rescheduleStorageFree = {
+        // Ondata 0 P2-1: se tutti i retry di recovery storage falliscono, riarma comunque l'allarme
+        // di domani senza toccare DataStore/Room usando l'orario gia' portato dallo scatto (o 7:30).
+        val fallbackZone = ZoneId.systemDefault()
+        val (hour, minute) = if (scheduledAtMillis > 0L) {
+          val zoned = Instant.ofEpochMilli(scheduledAtMillis).atZone(fallbackZone)
+          zoned.hour to zoned.minute
+        } else {
+          7 to 30
+        }
+        runCatching { DailySummaryAlarm.schedule(applicationContext, hour, minute, fallbackZone) }
+      },
     )
   }
 
@@ -156,6 +168,7 @@ class DailySummaryWorker(
       ensureRecovered: suspend () -> Boolean,
       runSummary: suspend () -> Unit,
       reschedule: suspend () -> Unit,
+      rescheduleStorageFree: () -> Unit = {},
     ): Result {
       val recovered = try {
         ensureRecovered()
@@ -165,7 +178,10 @@ class DailySummaryWorker(
         false
       }
       if (!recovered) {
-        return if (runAttemptCount < MAX_RETRY_ATTEMPTS) Result.retry() else Result.failure()
+        if (runAttemptCount < MAX_RETRY_ATTEMPTS) return Result.retry()
+        // Retry esauriti: riarma l'allarme senza toccare lo storage cosi' la catena non muore.
+        rescheduleStorageFree()
+        return Result.failure()
       }
       if (mode == MODE_RESCHEDULE) {
         return try {

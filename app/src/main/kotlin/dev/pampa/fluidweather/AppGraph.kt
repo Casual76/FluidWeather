@@ -259,6 +259,8 @@ class AppGraph(context: Context) {
     http = engineHttp,
     cache = UrlCache(File(context.cacheDir, "providers")),
     wipeGuard = wipeGuard,
+    // FW-10 (R36): richieste HTTP condizionali con ETag/If-Modified-Since e gestione 304 Not Modified.
+    conditionalRequests = true,
   )
   val weatherRepository = WeatherRepository(
     clients = buildWeatherClients(providerHttp),
@@ -467,6 +469,11 @@ class AppGraph(context: Context) {
   }
   val inAppAlerts = InAppAlertBus()
   val appVisibility = AppVisibility()
+  /** Sessione Live Update Android 16 «Segui la pioggia» (strictly user-started, Ondata 2b / 3.4). */
+  val rainFollowController = dev.pampa.fluidweather.core.cycle.RainFollowController(
+    context = appContext,
+    texts = notificationTexts,
+  )
   val backgroundCycle = BackgroundCycle(
     locationProvider = locationProvider,
     savedLocations = savedLocationsRepository,
@@ -515,6 +522,23 @@ class AppGraph(context: Context) {
         aiAssistant.session.askBackground(prompt, page)
       }
     },
+    deviceConditions = {
+      val cond = dev.antigravity.fluidengine.foundation.FluidDeviceConditions.current
+      if (!cond.known) {
+        null
+      } else {
+        dev.pampa.fluidweather.core.cycle.AdaptiveRefreshContext(
+          powerSave = cond.powerSave,
+          meteredOrDataSaver = cond.dataSaver || cond.lowData || (cond.metered && cond.roaming),
+          charging = cond.charging,
+        )
+      }
+    },
+    routineWindowsProvider = { routineWindowStore.current() },
+    radarReadingProvider = { lat, lon ->
+      (weatherBriefService.radarSample(lat, lon) as? dev.pampa.fluidweather.core.weather.radar.RadarSample.Ok)?.reading
+    },
+    rainFollowController = rainFollowController,
   )
 
   // Taratura iniziale (fase 15): dieci minuti in un foreground service, riferimento dai provider.
@@ -1152,6 +1176,7 @@ class AppGraph(context: Context) {
     keepProfileMarker: Boolean,
   ): Boolean {
     val effectiveProfile = backupService.beginWipeMarkerStrict(includeProfile = includePersonalProfile)
+    runCatching { rainFollowController.onWipe() }
     val shouldKeepMarker = keepMarker || (keepProfileMarker && effectiveProfile)
     if (shouldKeepMarker) {
       backupService.markRecoveryPending()

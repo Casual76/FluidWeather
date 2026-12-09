@@ -11,8 +11,10 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import dev.antigravity.fluidengine.foundation.FluidLanguage
 import dev.antigravity.fluidengine.notify.FluidNotify
+import dev.antigravity.fluidengine.notify.FluidNotifyAction
 import dev.antigravity.fluidengine.notify.FluidNotifyChannel
 import dev.antigravity.fluidengine.notify.FluidNotifyConfig
+import dev.antigravity.fluidengine.notify.FluidNotifyEvent
 import dev.antigravity.fluidengine.notify.FluidNotifyImportance
 import dev.antigravity.fluidengine.notify.FluidNotifyLabels
 import dev.antigravity.fluidengine.notify.FluidNotifyMessage
@@ -20,6 +22,16 @@ import dev.pampa.fluidweather.core.model.AppNotification
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
 import dev.pampa.fluidweather.strings.descriptionRes
 import dev.pampa.fluidweather.strings.labelRes
+
+/** Chiavi stabili delle azioni interattive sulle notifiche (arrivate a `FluidNotifyConfig.onEvent`). */
+object NotificationActionKeys {
+  const val OPEN_RADAR = "fw:open_radar"
+  const val SNOOZE_30M = "fw:snooze_30m"
+  const val MARK_SEEN = "fw:mark_seen"
+  const val FEEDBACK_USEFUL = "fw:feedback_useful"
+  const val FEEDBACK_TOO_FREQUENT = "fw:feedback_too_frequent"
+  const val FOLLOW_RAIN = "fw:follow_rain"
+}
 
 /**
  * Configurazione dei quattro canali storici di FluidWeather dentro `engine-notify` (Fluid Engine 4.0).
@@ -99,15 +111,20 @@ object WeatherNotifyChannels {
   }
 
   /**
-   * Registra (o aggiorna dopo cambio lingua) canali, icona e parole dell'engine. Idempotente:
-   * Android aggiorna nome e descrizione senza toccare l'importanza scelta dall'utente.
+   * Registra (o aggiorna dopo cambio lingua) canali, icona, parole e gestore eventi dell'engine.
+   * Idempotente: Android aggiorna nome e descrizione senza toccare l'importanza scelta dall'utente.
    */
-  fun install(context: Context, launchActivity: Class<out Activity>? = null): FluidNotify {
+  fun install(
+    context: Context,
+    launchActivity: Class<out Activity>? = null,
+    onEvent: (FluidNotifyEvent) -> Unit = {},
+  ): FluidNotify {
     val config = FluidNotifyConfig(
       channels = channels(context),
       smallIcon = R.drawable.ic_notification,
       labels = FluidNotifyLabels.of(FluidLanguage.of(context)),
       launchActivity = launchActivity,
+      onEvent = onEvent,
     )
     val notify = FluidNotify.install(context, config)
     val manager = context.getSystemService(NotificationManager::class.java)
@@ -126,8 +143,13 @@ object WeatherNotifyChannels {
       title = notification.title,
       text = body,
       thread = threadFor(notification.channel),
-      open = deepLinkFor(notification.channel),
+      open = notification.openDeepLink ?: deepLinkFor(notification.channel),
+      actions = notification.actions.take(3).map { action ->
+        FluidNotifyAction(label = action.label, key = action.key, opensApp = action.opensApp)
+      },
       urgent = true,
+      sensitive = notification.sensitive,
+      onlyAlertOnce = notification.onlyAlertOnce,
     )
   }
 }

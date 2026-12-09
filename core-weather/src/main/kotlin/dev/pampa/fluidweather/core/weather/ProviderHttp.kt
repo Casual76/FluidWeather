@@ -32,8 +32,15 @@ class ProviderHttp(
   private val cache: UrlCache,
   private val clock: () -> Long = System::currentTimeMillis,
   private val wipeGuard: DataWipeGuard? = null,
+  /**
+   * FW-10 (R36): usa `EngineHttp.get` con `If-None-Match` / `If-Modified-Since` e gestisce
+   * `304 Not Modified` senza riscaricare il corpo. Abilitato in produzione (`AppGraph`), spento
+   * di serie nei costruttori a 3/4 argomenti per compatibilita' con i test double che overridano
+   * solo `EngineHttp.readText`.
+   */
+  private val conditionalRequests: Boolean = false,
 ) {
-  constructor(http: EngineHttp, cache: UrlCache, clock: () -> Long) : this(http, cache, clock, null)
+  constructor(http: EngineHttp, cache: UrlCache, clock: () -> Long) : this(http, cache, clock, null, false)
 
   suspend fun readText(url: String, maxAgeMillis: Long, headers: Map<String, String> = emptyMap()): String =
     readTextTimed(url, maxAgeMillis, headers).value
@@ -54,10 +61,36 @@ class ProviderHttp(
   ): Downloaded<String> {
     val epoch = weatherWipeEpoch(wipeGuard)
     epoch?.checkCurrent()
-    if (useCache) cache.readTimed(url, maxAgeMillis)?.let {
+    val cachedEntry = if (useCache) cache.readEntry(url) else null
+    if (cachedEntry != null && clock() - cachedEntry.writtenAtMillis <= maxAgeMillis) {
       currentCoroutineContext().ensureActive()
       epoch?.checkCurrent()
-      return Downloaded(it.text, it.writtenAtMillis)
+      return Downloaded(cachedEntry.text, cachedEntry.writtenAtMillis)
+    }
+    if (conditionalRequests && useCache) {
+      val response = http.get(
+        url = url,
+        headers = headers,
+        ifNoneMatch = cachedEntry?.etag,
+        ifModifiedSince = cachedEntry?.lastModified,
+      )
+      currentCoroutineContext().ensureActive()
+      epoch?.checkCurrent()
+      if (response.notModified && cachedEntry != null) {
+        val refreshedAt = if (epoch == null) {
+          cache.touch(url, response.etag, response.lastModified)
+        } else {
+          epoch.write { cache.touch(url, response.etag, response.lastModified) }
+        }
+        return Downloaded(cachedEntry.text, refreshedAt)
+      }
+      val body = response.body ?: error("Risposta vuota senza copia in cache (HTTP ${response.statusCode})")
+      val downloadedAt = if (epoch == null) {
+        cache.write(url, body, response.etag, response.lastModified)
+      } else {
+        epoch.write { cache.write(url, body, response.etag, response.lastModified) }
+      }
+      return Downloaded(body, downloadedAt)
     }
     val body = http.readText(url, headers)
     currentCoroutineContext().ensureActive()

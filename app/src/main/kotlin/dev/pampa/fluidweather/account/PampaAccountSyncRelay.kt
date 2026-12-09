@@ -8,6 +8,7 @@ import dev.antigravity.fluidengine.account.AppKeyResult
 import dev.antigravity.fluidengine.account.CallResult
 import dev.antigravity.fluidengine.account.KeyPurpose
 import dev.antigravity.fluidengine.account.PampaAccount
+import dev.antigravity.fluidengine.account.RemoteWipeSyncResult
 import dev.antigravity.fluidengine.account.StoreHost
 import dev.antigravity.fluidengine.account.StoreLocator
 import dev.antigravity.fluidengine.account.TokenResult
@@ -101,6 +102,18 @@ internal interface PampaSyncAccountPort {
   suspend fun appKeys(): AppKeyResult
 }
 
+/**
+ * Gli stati definitivi che `PampaAccount.syncRemoteWipe` dell'R36 riporta come `Inconclusive`:
+ * nessuno Store trovato (`NoStore` pubblicato e nessun host) o Store troppo vecchio. Un `NoStore`
+ * con un host ancora noto e' invece una chiamata fallita: resta inconcludente (`null`, fail-closed).
+ * Era il comportamento di R35 (`refreshStateStrict` e `syncPendingRemoteWipe`), da non perdere.
+ */
+internal fun definitiveStateWithoutStore(published: AccountState, storeFound: Boolean): AccountState? = when (published) {
+  AccountState.NoStore -> if (storeFound) null else AccountState.NoStore
+  is AccountState.StoreTooOld -> published
+  else -> null
+}
+
 internal class SystemSyncAccountPort(
   private val refreshClient: suspend () -> AccountState,
   private val cachedState: () -> AccountState,
@@ -110,6 +123,7 @@ internal class SystemSyncAccountPort(
   private val transport: AccountTransport,
   private val fetchSyncToken: suspend () -> TokenResult,
   private val fetchAppKeys: suspend () -> AppKeyResult,
+  private val syncRemoteWipeLive: (suspend () -> RemoteWipeSyncResult)? = null,
 ) : PampaSyncAccountPort {
 
   constructor(context: Context) : this(
@@ -121,16 +135,33 @@ internal class SystemSyncAccountPort(
     transport = AccountTransport.system(context.applicationContext),
     fetchSyncToken = { PampaAccount.token(context.applicationContext, AUDIENCE_SYNC, setOf(SCOPE_DATA)) },
     fetchAppKeys = { PampaAccount.appKey(context.applicationContext, KeyPurpose.APP) },
+    syncRemoteWipeLive = { PampaAccount.syncRemoteWipe(context.applicationContext) },
   )
 
   /**
-   * Su R35 `PampaAccount.refresh()` lascia invariato `_state.value` senza lanciare quando il
-   * provider risponde `unavailable` o null (`PampaAccountClient.kt:201,216`). Dopo `refreshClient()`,
-   * eseguiamo quindi una lettura IPC diretta `METHOD_STATE` via [AccountTransport] sullo stesso
-   * [StoreHost] verificato per firma: solo una risposta live coerente e' considerata conclusiva;
-   * qualsiasi `unavailable` / `Failed` / mismatch ritorna `null` (fail-closed, mai cache stantia).
+   * FW-04 (R36): usa `PampaAccount.syncRemoteWipe(context)` quando disponibile (produzione):
+   * `Confirmed(state)` e' lo stato live, `PendingWipe` fallisce chiuso. `Inconclusive` va letto:
+   * l'R36 lo restituisce anche quando lo Store NON c'e' o e' troppo vecchio, stati definitivi che
+   * pubblica in [cachedState] — vedi [definitiveStateWithoutStore]. Senza questo ripiego, chi
+   * disinstalla Pampa Store dopo aver usato il sync resta davanti a una schermata vuota (il gate
+   * d'avvio aspetta per sempre una conferma che non puo' arrivare).
+   * Il percorso IPC esplicito resta per i test costruiti col costruttore primario.
    */
   override suspend fun refreshStateStrict(): AccountState? {
+    val liveSync = syncRemoteWipeLive
+    if (liveSync != null) {
+      return try {
+        when (val res = liveSync()) {
+          is RemoteWipeSyncResult.Confirmed -> res.state
+          RemoteWipeSyncResult.Inconclusive -> definitiveStateWithoutStore(cachedState(), storeFound = storeHost() != null)
+          RemoteWipeSyncResult.PendingWipe -> null
+        }
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (_: Exception) {
+        null
+      }
+    }
     val refreshed = try {
       refreshClient()
     } catch (ce: CancellationException) {
@@ -655,7 +686,12 @@ internal class PampaAccountSyncRelay(
       ?: throw SyncRelayException(SyncFailure.Rejected(CODE_ABORTED, "nessun account legato al giro"))
 
   private suspend fun requireVerifiedAccessToken(expectedAccount: String): String {
-    val token = requireAccessToken()
+    val result = requireAccessTokenOk()
+    // FW-12 (R36): controllo diretto di `TokenResult.Ok.accountId` restituito dallo Store (se presente).
+    if (result.accountId != null && result.accountId != expectedAccount) {
+      throw SyncRelayException(SyncFailure.Rejected(CODE_ABORTED, "token legato ad altro account"))
+    }
+    val token = result.token
     // Verifica stretta e fail-closed del claim JWT `sub == expectedAccount` (`account.pampa-apps.com`
     // emette sempre JWT EdDSA `at+jwt` con `sub == session.accountId`): respinge qualsiasi token
     // opaco, malformato o appartenente a un altro account anche durante transizioni A -> B -> A!
@@ -670,8 +706,8 @@ internal class PampaAccountSyncRelay(
     return token
   }
 
-  private suspend fun requireAccessToken(): String = when (val result = account.syncToken()) {
-    is TokenResult.Ok -> result.token
+  private suspend fun requireAccessTokenOk(): TokenResult.Ok = when (val result = account.syncToken()) {
+    is TokenResult.Ok -> result
     TokenResult.Offline -> throw SyncRelayException(SyncFailure.Offline, SyncNoBytesSentException("Token offline"))
     TokenResult.NotAllowed -> throw SyncRelayException(SyncFailure.Rejected(CODE_NOT_ALLOWED, "sync.data non abilitato"))
     TokenResult.SignedOut -> throw SyncRelayException(SyncFailure.Rejected(CODE_SIGNED_OUT))

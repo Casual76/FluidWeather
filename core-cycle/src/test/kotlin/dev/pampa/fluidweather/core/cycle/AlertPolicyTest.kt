@@ -185,7 +185,8 @@ class AlertPolicyTest {
     headline = "Yellow Wind Warning issued for Italy - Toscana",
     description = null,
     instruction = null,
-    areaDescription = "Toscana",
+    // Un'area per allerta: due voci con stessa area, pericolo e giorno sarebbero la stessa famiglia.
+    areaDescription = "Toscana $id",
     sender = "meteoalarm.org",
     onsetMillis = now,
     expiresMillis = now + expiresOffsetHours * 3_600_000L,

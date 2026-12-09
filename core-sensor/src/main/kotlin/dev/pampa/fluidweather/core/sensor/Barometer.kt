@@ -5,6 +5,8 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.SystemClock
+import kotlin.math.abs
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -40,7 +42,9 @@ private class AndroidPressureSensorInput(context: Context) : PressureSensorInput
     val pressureSensor = sensor ?: return false
     val registeredListener = object : SensorEventListener {
       override fun onSensorChanged(event: SensorEvent) {
-        val monoNanos = event.timestamp.takeIf { it > 0L }
+        // Scarta timestamp non conformi alla base `elapsedRealtimeNanos` (es. HAL che riporta uptime).
+        val nowElapsed = SystemClock.elapsedRealtimeNanos()
+        val monoNanos = event.timestamp.takeIf { it > 0L && abs(it - nowElapsed) <= MAX_SENSOR_CLOCK_SKEW_NANOS }
         onReading(TimedReading(System.currentTimeMillis(), event.values[0].toDouble(), monoNanos))
       }
       override fun onAccuracyChanged(changed: Sensor?, accuracy: Int) = Unit
@@ -51,6 +55,10 @@ private class AndroidPressureSensorInput(context: Context) : PressureSensorInput
   override fun unregister() {
     listener?.let(manager::unregisterListener)
     listener = null
+  }
+
+  private companion object {
+    const val MAX_SENSOR_CLOCK_SKEW_NANOS = 5_000_000_000L
   }
 }
 

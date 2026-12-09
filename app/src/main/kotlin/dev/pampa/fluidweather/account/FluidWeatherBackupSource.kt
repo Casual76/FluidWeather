@@ -214,7 +214,12 @@ interface FluidWeatherBackupGateway {
     val current = readNotificationSettings()
     val expHour = expected.summaryHour.coerceIn(0, 23)
     val expMin = expected.summaryMinute.coerceIn(0, 59)
+    val expQStart = expected.quietStartHour.coerceIn(0, 23)
+    val expQEnd = expected.quietEndHour.coerceIn(0, 23)
+    val expBudget = expected.dailyOrdinaryBudget.coerceIn(0, 10)
+    val expBias = expected.tooFrequentBias.coerceIn(0, NotificationSettings.MAX_TOO_FREQUENT_BIAS)
     val sameTime = current.summaryHour == expHour && current.summaryMinute == expMin
+    val sameQuiet = current.quietStartHour == expQStart && current.quietEndHour == expQEnd
     replaceNotificationSettings(
       NotificationSettings(
         nowcastAlert = if (current.nowcastAlert == expected.nowcastAlert) previous.nowcastAlert else current.nowcastAlert,
@@ -223,6 +228,12 @@ interface FluidWeatherBackupGateway {
         dailySummary = if (current.dailySummary == expected.dailySummary) previous.dailySummary else current.dailySummary,
         summaryHour = if (sameTime) previous.summaryHour else current.summaryHour,
         summaryMinute = if (sameTime) previous.summaryMinute else current.summaryMinute,
+        quietHoursEnabled = if (current.quietHoursEnabled == expected.quietHoursEnabled) previous.quietHoursEnabled else current.quietHoursEnabled,
+        quietStartHour = if (sameQuiet) previous.quietStartHour else current.quietStartHour,
+        quietEndHour = if (sameQuiet) previous.quietEndHour else current.quietEndHour,
+        dailyOrdinaryBudget = if (current.dailyOrdinaryBudget == expBudget) previous.dailyOrdinaryBudget else current.dailyOrdinaryBudget,
+        routineMoments = if (current.routineMoments == expected.routineMoments) previous.routineMoments else current.routineMoments,
+        tooFrequentBias = if (current.tooFrequentBias == expBias) previous.tooFrequentBias else current.tooFrequentBias,
       ),
     )
   }
@@ -472,6 +483,28 @@ interface FluidWeatherBackupGateway {
         remote.summaryMinute.coerceIn(0, 59),
         baseline?.summaryMinute?.coerceIn(0, 59),
       ),
+      quietHoursEnabled = pick(live.quietHoursEnabled, captured.quietHoursEnabled, remote.quietHoursEnabled, baseline?.quietHoursEnabled),
+      quietStartHour = pick(
+        live.quietStartHour.coerceIn(0, 23),
+        captured.quietStartHour.coerceIn(0, 23),
+        remote.quietStartHour.coerceIn(0, 23),
+        baseline?.quietStartHour?.coerceIn(0, 23),
+      ),
+      quietEndHour = pick(
+        live.quietEndHour.coerceIn(0, 23),
+        captured.quietEndHour.coerceIn(0, 23),
+        remote.quietEndHour.coerceIn(0, 23),
+        baseline?.quietEndHour?.coerceIn(0, 23),
+      ),
+      dailyOrdinaryBudget = pick(
+        live.dailyOrdinaryBudget.coerceIn(0, 10),
+        captured.dailyOrdinaryBudget.coerceIn(0, 10),
+        remote.dailyOrdinaryBudget.coerceIn(0, 10),
+        baseline?.dailyOrdinaryBudget?.coerceIn(0, 10),
+      ),
+      routineMoments = pick(live.routineMoments, captured.routineMoments, remote.routineMoments, baseline?.routineMoments),
+      // L'adattamento ai tasti «Utile»/«Troppo frequente» e' di questo dispositivo: il sync non lo porta.
+      tooFrequentBias = live.tooFrequentBias,
     )
     val changed = merged != live
     if (changed) {
@@ -1534,6 +1567,12 @@ class FluidWeatherBackupSource(
       put("dailySummary", notifications.dailySummary)
       put("summaryHour", notifications.summaryHour)
       put("summaryMinute", notifications.summaryMinute)
+      put("quietHoursEnabled", notifications.quietHoursEnabled)
+      put("quietStartHour", notifications.quietStartHour)
+      put("quietEndHour", notifications.quietEndHour)
+      put("dailyOrdinaryBudget", notifications.dailyOrdinaryBudget)
+      put("routineMoments", notifications.routineMoments)
+      put("tooFrequentBias", notifications.tooFrequentBias)
     }
     put("homeLayout", buildJsonArray { layout.forEach { add(JsonPrimitive(it)) } })
     putJsonObject("appearance") {
@@ -1580,6 +1619,12 @@ class FluidWeatherBackupSource(
         put("dailySummary", notifications.dailySummary)
         put("summaryHour", notifications.summaryHour)
         put("summaryMinute", notifications.summaryMinute)
+      put("quietHoursEnabled", notifications.quietHoursEnabled)
+      put("quietStartHour", notifications.quietStartHour)
+      put("quietEndHour", notifications.quietEndHour)
+      put("dailyOrdinaryBudget", notifications.dailyOrdinaryBudget)
+      put("routineMoments", notifications.routineMoments)
+      put("tooFrequentBias", notifications.tooFrequentBias)
       }
     }
     if (WipeDomain.HOME_LAYOUT in domains) {
@@ -1669,6 +1714,12 @@ class FluidWeatherBackupSource(
       dailySummary = if (requireNotif) notifObj.requireBool("dailySummary") else (notifObj.optionalBool("dailySummary") ?: defaultsNotif.dailySummary),
       summaryHour = hour,
       summaryMinute = minute,
+      quietHoursEnabled = notifObj.optionalBool("quietHoursEnabled") ?: defaultsNotif.quietHoursEnabled,
+      quietStartHour = (notifObj.optionalInt("quietStartHour") ?: defaultsNotif.quietStartHour).coerceIn(0, 23),
+      quietEndHour = (notifObj.optionalInt("quietEndHour") ?: defaultsNotif.quietEndHour).coerceIn(0, 23),
+      dailyOrdinaryBudget = (notifObj.optionalInt("dailyOrdinaryBudget") ?: defaultsNotif.dailyOrdinaryBudget).coerceIn(0, 10),
+      routineMoments = notifObj.optionalBool("routineMoments") ?: defaultsNotif.routineMoments,
+      tooFrequentBias = (notifObj.optionalInt("tooFrequentBias") ?: defaultsNotif.tooFrequentBias).coerceIn(0, NotificationSettings.MAX_TOO_FREQUENT_BIAS),
     )
 
     val requireLayout = WipeDomain.HOME_LAYOUT in requiredDomains

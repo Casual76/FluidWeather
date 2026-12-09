@@ -809,6 +809,99 @@ class FluidWeatherSyncServiceTest {
   }
 
   @Test
+  fun ondata2bNoisePrefsFallBackToLocalWhenMissingOrOutOfRange() {
+    // Un dispositivo ancora in 2a non scrive i campi 2b: non devono azzerare le scelte locali.
+    val current = SyncedPrefsSnapshot(
+      unitTemperature = null,
+      unitWind = null,
+      unitPressure = null,
+      unitPrecipitation = null,
+      unitDistance = null,
+      notifNowcastAlert = true,
+      notifPrecipitation = true,
+      notifOfficialAlerts = true,
+      notifDailySummary = true,
+      notifSummaryHour = 8,
+      notifSummaryMinute = 15,
+      homeLayoutOrder = emptyList(),
+      appearAutoGlass = true,
+      appearManualLevel = GlassLevel.REDUCED.name,
+      appearReduceOnPowerSave = false,
+      appearGlassMotionLight = true,
+      appearWidgetStyle = WidgetStyle.APP_THEME.name,
+      samplingMode = SamplingMode.RISPARMIO.name,
+      samplingContinuousWhileOpen = false,
+      fusionOnlyProviderId = null,
+      ariaIncludePageByDefault = true,
+      notifQuietEnabled = true,
+      notifQuietStartHour = 21,
+      notifQuietEndHour = 6,
+      notifDailyBudget = 5,
+      notifRoutineMoments = false,
+    )
+    val missing = FluidWeatherSyncService.decodePrefs(SyncDocument(fields = emptyMap()), fallback = current)
+    assertTrue(missing.notifQuietEnabled)
+    assertEquals(21, missing.notifQuietStartHour)
+    assertEquals(6, missing.notifQuietEndHour)
+    assertEquals(5, missing.notifDailyBudget)
+    assertFalse(missing.notifRoutineMoments)
+
+    val stamp = SyncHlc(1000L, 0, "future")
+    val outOfRange = FluidWeatherSyncService.decodePrefs(
+      SyncDocument(
+        fields = mapOf(
+          "n_q_start" to SyncField(SyncValue.Integer(24L), stamp),
+          "n_q_end" to SyncField(SyncValue.Integer(-1L), stamp),
+          "n_budget" to SyncField(SyncValue.Integer(99L), stamp),
+        ),
+      ),
+      fallback = current,
+    )
+    assertEquals(21, outOfRange.notifQuietStartHour)
+    assertEquals(6, outOfRange.notifQuietEndHour)
+    assertEquals(5, outOfRange.notifDailyBudget)
+  }
+
+  @Test
+  fun ondata2bNoisePrefsTravelLiveAndTooFrequentBiasStaysOnTheDevice() = runTest {
+    var now = 1_788_000_000_000L
+    val keys = AppKeyResult.Ok(1, mapOf(1 to PampaCrypto.random(32)))
+    val relay = MemorySyncRelay(now = { now })
+    val devA = TestDevice("dev_na", tempRoot, relay, accountState = signedIn("acc-1"), appKeys = keys, clockMillis = { now })
+    val devB = TestDevice("dev_nb", tempRoot, relay, accountState = signedIn("acc-1"), appKeys = keys, clockMillis = { now })
+    assertTrue(devA.service.runSync() is SyncRunOutcome.Synced)
+    assertTrue(devB.service.runSync() is SyncRunOutcome.Synced)
+
+    now += 10_000L
+    // Sul telefono si sceglie la fascia silenziosa; il tablet intanto si e' adattato a «Troppo frequente».
+    devA.gateway.notifications = devA.gateway.notifications.copy(
+      quietHoursEnabled = true,
+      quietStartHour = 23,
+      quietEndHour = 6,
+      dailyOrdinaryBudget = 4,
+      routineMoments = false,
+    )
+    devB.gateway.notifications = devB.gateway.notifications.copy(tooFrequentBias = 2)
+    assertTrue(devA.service.runSync() is SyncRunOutcome.Synced)
+    now += 1_000L
+    val outB = devB.service.runSync()
+    assertTrue(outB is SyncRunOutcome.Synced)
+    assertFalse("Il bias locale non e' una modifica concorrente: niente giro di sync in piu'", (outB as SyncRunOutcome.Synced).needsFollowupSync)
+
+    val onB = devB.gateway.notifications
+    assertTrue(onB.quietHoursEnabled)
+    assertEquals(23, onB.quietStartHour)
+    assertEquals(6, onB.quietEndHour)
+    assertEquals(4, onB.dailyOrdinaryBudget)
+    assertFalse(onB.routineMoments)
+    assertEquals("L'adattamento resta del tablet", 2, onB.tooFrequentBias)
+
+    now += 1_000L
+    assertTrue(devA.service.runSync() is SyncRunOutcome.Synced)
+    assertEquals("Il bias non viaggia", 0, devA.gateway.notifications.tooFrequentBias)
+  }
+
+  @Test
   fun concurrentOfflinePreferenceEditsMergeFieldByField() = runTest {
     var now = 1_788_000_000_000L
     val keys = AppKeyResult.Ok(1, mapOf(1 to PampaCrypto.random(32)))
