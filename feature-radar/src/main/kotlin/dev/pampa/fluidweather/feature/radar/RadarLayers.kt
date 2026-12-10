@@ -62,19 +62,6 @@ internal object RadarMapCatalog {
    */
   val STYLE: FluidMapStyle = FluidMapStyles.Essential
 
-  /**
-   * Quanto la superficie aspetta di sapere dove guardare prima di nascere sull'Italia (vedi
-   * [EngineRadarMapController]): il posto salvato arriva dal database in pochi millisecondi, la posizione del
-   * telefono puo' metterci di piu', e allora la mappa parte e poi vola.
-   */
-  const val INITIAL_CAMERA_WAIT_MILLIS: Long = 800L
-
-  /**
-   * Per quanto, dopo un volo, si riafferma la camera chiesta se il motore riporta la camera della mappa appena collegata
-   * (R36: il collegamento puo' arrivare dopo il primo volo; la richiesta all'engine e' per la R37).
-   */
-  const val CAMERA_REASSERT_MILLIS: Long = 3_000L
-
   /** I tile dei servizi del radar sono da 256 px, come quelli che Google chiedeva. */
   const val TILE_SIZE = 256
 

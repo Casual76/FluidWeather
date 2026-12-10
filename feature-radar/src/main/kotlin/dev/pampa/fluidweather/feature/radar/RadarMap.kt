@@ -3,8 +3,6 @@ package dev.pampa.fluidweather.feature.radar
 import android.graphics.PointF
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -12,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.IntState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,26 +21,28 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.map.FluidGeoPoint
 import dev.antigravity.fluidengine.map.FluidMapCamera
+import dev.antigravity.fluidengine.map.FluidMapLoadFailure
 import dev.antigravity.fluidengine.map.FluidMapProjector
 import dev.antigravity.fluidengine.map.FluidMapState
 import dev.antigravity.fluidengine.map.FluidSystemLocationEffect
 import dev.antigravity.fluidengine.map.rememberFluidMapEngine
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.pampa.fluidweather.core.weather.RadarFrames
+import dev.pampa.fluidweather.strings.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Quello che la mappa deve mostrare, deciso dalla schermata. Un valore solo, confrontabile: il
@@ -88,36 +87,35 @@ internal interface RadarMapSurfaceController {
   /** Cambia a ogni movimento della camera: i pin lo leggono nel layout senza ricomporre. */
   val cameraTick: IntState
 
-  /** Vero quando il nord non e' in alto (la mappa girata con due dita): compare il tasto che lo riporta su. */
-  val rotated: Boolean get() = false
-
   /** Dove cade un punto sulla mappa, in pixel dal suo angolo in alto a sinistra. Null senza mappa. */
   fun screenPoint(latitude: Double, longitude: Double): PointF?
 
   /** Porta la camera su un punto, con gli zoom storici del radar (vedi [RadarMapCatalog.zoom]), col nord in alto. */
   fun flyTo(latitude: Double, longitude: Double, googleZoom: Double)
-
-  /** Riporta il nord in alto. */
-  fun resetNorth() = Unit
 }
 
 /**
  * Motore di resa della mappa radar. Di serie usa [EngineRadarMapRenderer] (`engine-map`: MapLibre in `TextureView` col
- * limite dei fotogrammi dello schermo, gli strati raster FW-02, lo stile che non arriva); nelle prove JVM/Robolectric
- * viene sostituito tramite [LocalRadarMapRenderer], o si prova lui stesso col disegno di `engine-map`
- * (`LocalFluidMapEngine provides FluidSketchMapEngine()`).
+ * limite dei fotogrammi dello schermo, gli strati raster FW-02, il motivo tipato dei fallimenti e la pressione lunga
+ * FW-15); nelle prove JVM/Robolectric viene sostituito tramite [LocalRadarMapRenderer], o si prova lui stesso col
+ * disegno di `engine-map` (`LocalFluidMapEngine provides FluidSketchMapEngine()`).
  */
 internal interface RadarMapRenderer {
   @Composable
   fun rememberController(): RadarMapSurfaceController
 
+  /**
+   * La mappa. [onLoadFailed] riceve il motivo tipato di `engine-map` (R37 · FW-15: lo stile, una tessera della mappa o
+   * di uno strato del radar) e decide la schermata; [onLongPress] e' la sonda, col punto sotto il dito o, con TalkBack,
+   * al centro della parte libera.
+   */
   @Composable
   fun Surface(
     controller: RadarMapSurfaceController,
     scene: RadarMapScene,
     loadColor: Color,
     onFrameRendered: () -> Unit,
-    onFailed: () -> Unit,
+    onLoadFailed: (FluidMapLoadFailure) -> Unit,
     modifier: Modifier,
     onLongPress: (Double, Double) -> Unit = { _, _ -> },
   )
@@ -127,23 +125,29 @@ internal val LocalRadarMapRenderer = staticCompositionLocalOf<RadarMapRenderer> 
 
 /**
  * Ondata 2c-1 · La mappa del radar dietro le quinte, sopra lo stato di `engine-map` ([FluidMapState]): dove sta un punto
- * sullo schermo, vola qui, il nord in alto.
+ * sullo schermo, vola qui, il centro della parte libera.
  *
- * **La camera dell'apertura.** Il motore collega la sua mappa allo stato qualche fotogramma dopo la prima composizione, e
- * una camera chiesta in quel mezzo andrebbe persa (il collegamento riporta la camera della mappa appena nata). Per questo
- * la superficie nasce solo quando si sa dove guardare: il primo [flyTo] arrivato prima la decide ([initialTarget]); se
- * non arriva niente entro [RadarMapCatalog.INITIAL_CAMERA_WAIT_MILLIS] parte sull'Italia, come prima.
+ * **La camera dell'apertura** (R37 · FW-15). La superficie nasce appena ha le misure, sull'Italia o sul punto chiesto
+ * prima delle misure ([initialTarget]). Il motore collega la mappa vera qualche fotogramma dopo, e da R37
+ * [FluidMapState.attach] le porta l'ultima camera chiesta nel frattempo: non servono piu' l'attesa della camera prima di
+ * far nascere la superficie (era di 800 ms) ne' la riaffermazione a fine volo (era di 3 s), le mitigazioni di 2c-1.
+ * Finche' la mappa vera non e' collegata ([FluidMapState.isAttached] falso) un [flyTo] e' un salto: non c'e' niente da
+ * vedere volare, e la mappa nasce gia' sul posto. Collegata, si vola; col movimento ridotto si salta ([reducedMotion]).
+ *
+ * **Il nord resta in alto.** La rotazione con due dita e' spenta ([FluidMapState.rotateGesturesEnabled], R37), com'era a
+ * R35: ogni camera del radar ha la direzione 0 e la mappa non riparte da una camera salvata, quindi il tasto «nord in
+ * alto» non serve piu'.
  *
  * Le misure le prende la superficie ([sizePx]): la proiezione ([FluidMapProjector]) e' quella della camera di adesso,
  * con la stessa matematica di MapLibre. Vive sul thread principale, come la mappa.
  */
 internal class EngineRadarMapController(private val scope: CoroutineScope) : RadarMapSurfaceController {
 
-  /** Lo stato della mappa: null finche' la superficie non e' nata. */
+  /** Lo stato della mappa: null finche' la superficie non ha le misure. */
   var mapState: FluidMapState? by mutableStateOf(null)
     private set
 
-  /** Il punto e lo zoom (di MapLibre) chiesti prima che la superficie nascesse: la sua prima camera. */
+  /** Il punto e lo zoom (di MapLibre) chiesti prima che la superficie avesse le misure: la sua prima camera. */
   var initialTarget: Pair<FluidGeoPoint, Double>? by mutableStateOf(null)
     private set
 
@@ -157,14 +161,16 @@ internal class EngineRadarMapController(private val scope: CoroutineScope) : Rad
   var topPaddingPx: Int = 0
   var bottomPaddingPx: Int = 0
 
+  /**
+   * Il movimento ridotto del sistema o dell'app: i voli diventano salti. Con la Surface da sola lo stato della mappa non
+   * lo sa (`FluidMapState.reducedMotion` e' interno e lo scrive solo `FluidMap`), quindi lo decide il radar.
+   */
+  var reducedMotion: Boolean = false
+
   override val cameraTick: IntState = object : IntState {
     // Leggere la camera qui registra la lettura nel layout dei pin: si rimettono a ogni movimento, senza ricomporre.
     override val intValue: Int get() = mapState?.camera?.hashCode() ?: 0
   }
-
-  private val rotatedState = derivedStateOf { mapState?.camera?.isRotated == true }
-
-  override val rotated: Boolean get() = rotatedState.value
 
   private fun projector(): FluidMapProjector? {
     val state = mapState ?: return null
@@ -181,6 +187,17 @@ internal class EngineRadarMapController(private val scope: CoroutineScope) : Rad
   /** Il punto della Terra sotto il pixel [offset] della superficie. Null senza mappa. */
   fun geoAt(offset: Offset): FluidGeoPoint? = projector()?.toGeo(offset)
 
+  /**
+   * Il punto della Terra al centro della parte libera, fra i tasti in alto e la barra del tempo in basso: dove [flyTo]
+   * mette il posto scelto. Lo usa la sonda di TalkBack. Null senza mappa.
+   */
+  fun freeCenterGeo(): FluidGeoPoint? {
+    val size = sizePx
+    if (size.width <= 0 || size.height <= 0) return null
+    val y = topPaddingPx + (size.height - topPaddingPx - bottomPaddingPx) / 2f
+    return geoAt(Offset(size.width / 2f, y))
+  }
+
   override fun flyTo(latitude: Double, longitude: Double, googleZoom: Double) {
     val target = FluidGeoPoint(latitude.coerceIn(-90.0, 90.0), longitude)
     val zoom = RadarMapCatalog.zoom(googleZoom)
@@ -191,28 +208,18 @@ internal class EngineRadarMapController(private val scope: CoroutineScope) : Rad
     }
     val camera = centeredCamera(target, zoom)
     flight?.cancel()
-    flight = scope.launch {
-      state.animateTo(camera)
-      if (state.isGestureActive) return@launch
-      // R36 · Il motore puo' collegare la mappa durante il volo o subito dopo, riportando la camera della mappa appena
-      // nata (richiesta all'engine per la R37). Mitigazione: a fine volo la camera chiesta si riafferma una volta, e di
-      // nuovo se nei secondi dopo la mappa riporta un'altra camera senza che il dito l'abbia presa.
+    flight = null
+    if (!state.isAttached || reducedMotion) {
+      // R37 · FW-15: la mappa vera non c'e' ancora; il salto resta nello stato e il motore lo porta alla mappa quando la
+      // collega (FluidMapState.attach), prima di dire allo stato la camera della mappa appena nata. Col movimento ridotto
+      // si salta sempre.
       state.moveTo(camera)
-      val drift = withTimeoutOrNull(RadarMapCatalog.CAMERA_REASSERT_MILLIS) {
-        snapshotFlow { state.camera to state.isGestureActive }
-          .first { (current, gesture) -> gesture || !RadarCamera.near(current, camera) }
-      }
-      if (drift != null && !drift.second && !state.isGestureActive) state.moveTo(camera)
+      return
     }
+    flight = scope.launch { state.animateTo(camera) }
   }
 
-  override fun resetNorth() {
-    val state = mapState ?: return
-    flight?.cancel()
-    scope.launch { state.resetNorth() }
-  }
-
-  /** Il volo in corso (e la sua riaffermazione): un volo nuovo lo sostituisce. */
+  /** Il volo in corso: un volo nuovo lo sostituisce. */
   private var flight: Job? = null
 
   /** La camera con cui nasce la superficie: il punto chiesto, o l'Italia. */
@@ -221,10 +228,12 @@ internal class EngineRadarMapController(private val scope: CoroutineScope) : Rad
     return centeredCamera(target, zoom)
   }
 
-  /** Fa nascere lo stato della mappa (una volta): da qui i [flyTo] volano. */
+  /** Fa nascere lo stato della mappa (una volta), col nord bloccato in alto: da qui i [flyTo] vanno alla mappa. */
   fun mount(): FluidMapState = mapState ?: FluidMapState(initialCamera()).also {
     it.minZoom = RadarMapCatalog.MIN_ZOOM
     it.maxZoom = RadarMapCatalog.MAX_ZOOM
+    // R37 · FW-15: niente rotazione con due dita, com'era a R35 (il motore la spegne in MapLibre e nel disegno).
+    it.rotateGesturesEnabled = false
     mapState = it
   }
 
@@ -233,14 +242,17 @@ internal class EngineRadarMapController(private val scope: CoroutineScope) : Rad
 }
 
 /**
- * Ondata 2c-1 · FW-02 · Il radar sulla mappa di `engine-map`:
- * - la superficie del motore ([dev.antigravity.fluidengine.map.FluidMapEngine.Surface]) con gli strati raster di
- *   [RadarRasterLayers] (fotogrammi RainViewer o DPC, oppure OpenWeatherMap) sotto le scritte, e `onStyleLoadFailed` che
- *   porta la schermata al ripiego onesto;
+ * Ondata 2c-1 · FW-02 · R37 · FW-15 · Il radar sulla mappa di `engine-map`:
+ * - la superficie del motore ([dev.antigravity.fluidengine.map.FluidMapEngine.Surface], quella di R37) con gli strati
+ *   raster di [RadarRasterLayers] (fotogrammi RainViewer o DPC, oppure OpenWeatherMap) sotto le scritte, e il motivo
+ *   tipato dei fallimenti ([FluidMapLoadFailure]) che la schermata legge: lo stile porta al ripiego onesto, le tessere no;
  * - il limite dei fotogrammi allo schermo e la `TextureView` che il vetro rifrange sono quelli del motore
  *   (`FluidMapLibreEngine`);
- * - la pressione lunga per la sonda del radar ([radarLongPress]), il puntino della posizione
- *   ([FluidSystemLocationEffect]) e l'avviso al vetro sopra quando la mappa si muove o cambia fotogramma.
+ * - la pressione lunga per la sonda del radar e' quella del motore (`onMapLongClick`: con MapLibre il suo gesto, che non
+ *   fa anche un tocco), offerta solo con le precipitazioni; per TalkBack la mappa ha un nome e la sonda e' la sua azione
+ *   «pressione lunga», al centro della parte libera (dove sta il posto scelto);
+ * - il puntino della posizione ([FluidSystemLocationEffect]) e l'avviso al vetro sopra quando la mappa si muove o cambia
+ *   fotogramma.
  */
 internal object EngineRadarMapRenderer : RadarMapRenderer {
 
@@ -256,7 +268,7 @@ internal object EngineRadarMapRenderer : RadarMapRenderer {
     scene: RadarMapScene,
     loadColor: Color,
     onFrameRendered: () -> Unit,
-    onFailed: () -> Unit,
+    onLoadFailed: (FluidMapLoadFailure) -> Unit,
     modifier: Modifier,
     onLongPress: (Double, Double) -> Unit,
   ) {
@@ -264,41 +276,63 @@ internal object EngineRadarMapRenderer : RadarMapRenderer {
       ?: error("EngineRadarMapRenderer requires a controller created by rememberController()")
     val engine = rememberFluidMapEngine()
     val density = LocalDensity.current.density
+    val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
     val currentOnFrameRendered by rememberUpdatedState(onFrameRendered)
-    val currentOnFailed by rememberUpdatedState(onFailed)
+    val currentOnLoadFailed by rememberUpdatedState(onLoadFailed)
     val currentOnLongPress by rememberUpdatedState(onLongPress)
     SideEffect {
       map.density = density
+      map.reducedMotion = reducedMotion
       map.topPaddingPx = scene.topPaddingPx
       map.bottomPaddingPx = scene.bottomPaddingPx
     }
 
-    // La superficie nasce quando si sa dove guardare (vedi EngineRadarMapController), e solo con le misure.
-    var waited by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-      delay(RadarMapCatalog.INITIAL_CAMERA_WAIT_MILLIS)
-      waited = true
-    }
+    // R37 · FW-15: la superficie nasce appena ha le misure. Una camera chiesta prima che il motore colleghi la mappa vera
+    // non si perde piu' (FluidMapState.attach): niente attesa della camera dell'apertura.
     val state = map.mapState
-    val ready = (map.initialTarget != null || waited) && map.sizePx.width > 0 && map.sizePx.height > 0
-    LaunchedEffect(ready) { if (ready) map.mount() }
+    val measured = map.sizePx.width > 0 && map.sizePx.height > 0
+    LaunchedEffect(measured) { if (measured) map.mount() }
 
     // `playing` conta da solo: col movimento ridotto `smoothTransition` resta falso anche in riproduzione, e senza di
     // lui la pausa lascerebbe montati i fotogrammi avanti.
     val layers = remember(scene.frames, scene.frameIndex, scene.precipitation, scene.owmTemplate, scene.smoothTransition, scene.playing) {
       RadarRasterLayers.of(scene)
     }
-    val styleFailed = remember { { _: String -> currentOnFailed() } }
+    val loadFailed = remember { { failure: FluidMapLoadFailure -> currentOnLoadFailed(failure) } }
+    // La sonda c'e' solo con le precipitazioni: con un livello di OpenWeatherMap la pressione lunga resta della mappa.
+    val probe = scene.precipitation
+    val longClick = remember { { point: FluidGeoPoint -> currentOnLongPress(point.latitude, point.longitude) } }
+    val mapLabel = stringResource(R.string.radar_map_a11y)
+    val probeLabel = stringResource(R.string.radar_probe_action)
 
     Box(
       modifier
         .background(loadColor)
         .onSizeChanged { map.sizePx = it }
-        .radarLongPress { offset -> map.geoAt(offset)?.let { currentOnLongPress(it.latitude, it.longitude) } }
+        .semantics {
+          contentDescription = mapLabel
+          // TalkBack: «tocca due volte e tieni premuto» apre la sonda al centro della parte libera, dove la camera mette
+          // il posto scelto; non serve trovare un punto della mappa col dito.
+          if (probe) {
+            onLongClick(label = probeLabel) {
+              val at = map.freeCenterGeo() ?: return@onLongClick false
+              currentOnLongPress(at.latitude, at.longitude)
+              true
+            }
+          }
+        }
         .testTag(RadarTags.Map),
     ) {
       if (state != null) {
-        engine.Surface(state, RadarMapCatalog.STYLE, scene.dark, Modifier.fillMaxSize(), layers, styleFailed)
+        engine.Surface(
+          state,
+          RadarMapCatalog.STYLE,
+          scene.dark,
+          Modifier.fillMaxSize(),
+          layers,
+          loadFailed,
+          if (probe) longClick else null,
+        )
         FluidSystemLocationEffect(state, enabled = scene.location)
         RadarUserDot(state, map)
       }
@@ -339,26 +373,3 @@ private fun RadarUserDot(state: FluidMapState, map: EngineRadarMapController) {
 
 private val UserDotRadius = 7.dp
 private val UserDotRing = 2.5.dp
-
-/**
- * La pressione lunga sulla mappa, per la sonda del radar. Si ascolta nel passaggio iniziale e **senza consumare
- * niente**: i gesti della mappa (trascinare, pizzicare, ruotare) arrivano al motore come prima. Un secondo dito, un
- * movimento oltre la soglia del tocco o il dito alzato prima del tempo la annullano.
- */
-internal fun Modifier.radarLongPress(onLongPress: (Offset) -> Unit): Modifier = pointerInput(Unit) {
-  awaitEachGesture {
-    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-    val slop = viewConfiguration.touchSlop
-    val cancelled = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-      var broken = false
-      while (!broken) {
-        val event = awaitPointerEvent(PointerEventPass.Initial)
-        val pressed = event.changes.filter { it.pressed }
-        broken = pressed.size != 1 || pressed[0].id != down.id ||
-          (pressed[0].position - down.position).getDistance() > slop
-      }
-      true
-    }
-    if (cancelled == null) onLongPress(down.position)
-  }
-}

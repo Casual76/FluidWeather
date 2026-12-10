@@ -178,15 +178,6 @@ class RadarRasterLayersTest {
   }
 
   @Test
-  fun `una camera e' la stessa se differisce solo per l'arrotondamento del motore`() {
-    val a = dev.antigravity.fluidengine.map.FluidMapCamera(FluidGeoPoint(43.77, 11.25), 6.0)
-    assertTrue(RadarCamera.near(a, a.copy(center = FluidGeoPoint(43.770000001, 11.250000001), zoom = 6.0000001)))
-    assertFalse(RadarCamera.near(a, a.copy(center = FluidGeoPoint(42.5, 12.5))))
-    assertFalse(RadarCamera.near(a, a.copy(zoom = 4.0)))
-    assertFalse(RadarCamera.near(a, a.copy(bearing = 30.0)))
-  }
-
-  @Test
   fun `senza fotogrammi ne' livelli la mappa resta senza strati`() {
     assertTrue(RadarRasterLayers.of(RadarMapScene(frames = null)).isEmpty())
     assertTrue(RadarRasterLayers.of(RadarMapScene(frames = rainViewer(), precipitation = false)).isEmpty())
@@ -224,5 +215,29 @@ class RadarRasterLayersTest {
     assertEquals(target.longitude, even.center.longitude, 1e-9)
     val unmeasured = RadarCamera.centered(target, 7.0, 0, 0, 2f, topPx = 100, bottomPx = 500)
     assertEquals(target, unmeasured.center)
+  }
+
+  @Test
+  fun `una tessera persa dice che il radar e' incompleto solo per gli strati della scena in vista`() {
+    val frames = rainViewer(past = 13, nowcast = 2)
+    val scene = RadarMapScene(frames = frames, frameIndex = 3, precipitation = true, playing = false)
+    val frameId = RadarRasterLayers.frameLayerId(frames.all[9])
+    assertFalse(RadarRasterLayers.incomplete(scene, emptySet()))
+    // Un fotogramma dell'elenco che non si e' caricato del tutto, anche se ora non e' quello in vista: niente lampeggi
+    // a ogni passo della riproduzione, l'indicazione resta finche' l'elenco e' questo.
+    assertTrue(RadarRasterLayers.incomplete(scene, setOf(frameId)))
+    // Un fotogramma di un elenco di prima non conta piu'.
+    assertFalse(RadarRasterLayers.incomplete(scene, setOf("radar-frame-1")))
+    assertFalse("lo strato OWM non e' in vista", RadarRasterLayers.incomplete(scene, setOf(RadarRasterLayers.OWM_LAYER_ID)))
+
+    val owm = RadarMapScene(
+      frames = frames,
+      precipitation = false,
+      owmTemplate = "https://tile.openweathermap.org/map/temp_new/{z}/{x}/{y}.png?appid=chiave",
+    )
+    assertTrue(RadarRasterLayers.incomplete(owm, setOf(RadarRasterLayers.OWM_LAYER_ID)))
+    assertFalse("i fotogrammi non sono in vista con OWM", RadarRasterLayers.incomplete(owm, setOf(frameId)))
+    assertFalse(RadarRasterLayers.incomplete(owm.copy(owmTemplate = null), setOf(RadarRasterLayers.OWM_LAYER_ID)))
+    assertFalse(RadarRasterLayers.incomplete(scene.copy(frames = null), setOf(frameId)))
   }
 }

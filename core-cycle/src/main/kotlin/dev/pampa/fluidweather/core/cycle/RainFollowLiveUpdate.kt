@@ -144,11 +144,18 @@ class RainFollowController(
   private val wallClock: () -> Long = System::currentTimeMillis,
   private val memory: RainFollowMemory = RainFollowMemory.None,
   /**
-   * Dove gira ogni chiamata al sink. L'engine esegue `publish`/`remove` subito se chiamati dal main e
-   * in coda (`handler.post`) da un altro thread: un «Smetti di seguire» (dal main, subito) poteva
-   * passare davanti a una pubblicazione del ciclo gia' in coda, che riaccendeva la notifica a sessione
-   * chiusa. In produzione ogni chiamata va in coda sul main, accodata sotto [lock]: l'ordine in cui
-   * l'engine le esegue e' quello deciso qui.
+   * Dove gira ogni chiamata al sink. In produzione ogni chiamata va in coda sul main, accodata sotto
+   * [lock]: l'ordine in cui l'engine le esegue e' quello deciso qui.
+   *
+   * Nata per la R36, il cui `onMain` eseguiva subito una chiamata dal main e scavalcava una
+   * pubblicazione del ciclo gia' in coda da un altro thread (un «Smetti di seguire» riaccendeva la
+   * notifica a sessione chiusa; segnalato come FW-14). Dalla R37 l'engine rispetta l'ordine d'arrivo
+   * fra main e altri thread, purche' la prima chiamata sia tornata prima della seconda: qui lo e'
+   * sempre, perche' le chiamate partono sotto [lock]. La coda resta per scelta, non per ripiego:
+   * tiene l'ordine in un posto solo dell'app senza dipendere dal conteggio interno dell'engine, non
+   * fa girare il lavoro dell'engine (e il `NotificationManager`) col [lock] preso sul main mentre il
+   * ciclo lo aspetta, ed e' compatibile con la R37 (un blocco dell'app che gira sul main trova la
+   * coda dell'engine vuota e va subito, o si mette dietro a cio' che un altro thread ha gia' chiesto).
    */
   private val sinkQueue: (() -> Unit) -> Unit = { it() },
 ) {
@@ -286,7 +293,10 @@ class RainFollowController(
  * installato al primo tocco). Funzione di file e non lambda nel costruttore secondario: li' `runCatching`
  * si risolverebbe sull'istanza non ancora costruita.
  */
-/** La coda del main thread: anche dal main si accoda, per restare dietro alle chiamate gia' in coda. */
+/**
+ * La coda del main thread: anche dal main si accoda, per restare dietro alle chiamate gia' in coda.
+ * Compatibile con l'`onMain` della R37 (FW-14), che rispetta lo stesso ordine d'arrivo.
+ */
 private fun mainQueue(): (() -> Unit) -> Unit {
   val handler = Handler(Looper.getMainLooper())
   return { block -> handler.post(block) }

@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.core.cycle
 
 import androidx.work.ListenableWorker
+import dev.antigravity.fluidengine.foundation.live.FluidLiveKind
 import dev.antigravity.fluidengine.foundation.live.FluidLiveOrigin
 import dev.antigravity.fluidengine.foundation.live.FluidLiveOutcome
 import dev.antigravity.fluidengine.foundation.live.FluidLiveUpdate
@@ -610,6 +611,71 @@ class Ondata2bNotificationsAndBatteryTest {
     drainMain()
     assertFalse("La notifica non torna a sessione chiusa", visible)
     assertFalse(controller.isFollowing())
+  }
+
+  @Test
+  fun `FW-14 R37 la coda dell'app resta in ordine con l'onMain dell'engine che rispetta l'arrivo`() {
+    // L'onMain di engine-notify R37: dal main gira subito solo se nella sua coda non c'e' niente, se no si accoda dietro.
+    // Handler unico del main: ci finiscono sia i blocchi dell'app (sinkQueue) sia quelli dell'engine.
+    val mainQueue = ArrayDeque<() -> Unit>()
+    var onMain = false
+    var engineQueued = 0
+    fun engineOnMain(block: () -> Unit) {
+      if (onMain && engineQueued == 0) {
+        block()
+      } else {
+        engineQueued++
+        mainQueue.addLast {
+          engineQueued--
+          block()
+        }
+      }
+    }
+    fun drainMain() {
+      onMain = true
+      while (mainQueue.isNotEmpty()) mainQueue.removeFirst().invoke()
+      onMain = false
+    }
+    val effects = mutableListOf<String>()
+    var visible = false
+    val sink = object : FluidLiveUpdateSink {
+      override fun publish(update: FluidLiveUpdate) = engineOnMain {
+        if (update.id == RainFollowLiveBuilder.LIVE_ID) visible = true
+        effects += "publish:${update.id}"
+      }
+      override fun finish(id: String, outcome: FluidLiveOutcome) = engineOnMain {
+        if (id == RainFollowLiveBuilder.LIVE_ID) visible = false
+        effects += "finish:$id"
+      }
+      override fun remove(id: String) = engineOnMain {
+        if (id == RainFollowLiveBuilder.LIVE_ID) visible = false
+        effects += "remove:$id"
+      }
+      override val outside: StateFlow<Boolean> = MutableStateFlow(true)
+      override val sampleMillis: Long = 1_000L
+    }
+    val controller = RainFollowController({ sink }, texts, { 10_000L }, sinkQueue = { block -> mainQueue.addLast(block) })
+    val snapshot = RainFollowSnapshot(RainFollowStage.APPROACHING, 12, 0.2f, "Firenze")
+
+    onMain = true
+    controller.start(snapshot)
+    onMain = false
+    drainMain()
+    assertTrue(visible)
+
+    // Il ciclo (fuori dal main) aggiorna; un altro pezzo dell'app pubblica dal sottofondo direttamente all'engine; poi
+    // l'utente tocca «Smetti di seguire» dal main.
+    controller.updateIfFollowing(snapshot)
+    sink.publish(FluidLiveUpdate("altro", FluidLiveKind.Transfer, "Altro"))
+    onMain = true
+    controller.onUnfollowedOrDismissed(RainFollowLiveBuilder.LIVE_ID)
+    onMain = false
+    drainMain()
+
+    assertFalse("La notifica non torna a sessione chiusa", visible)
+    val ours = effects.filter { it.endsWith(RainFollowLiveBuilder.LIVE_ID) }
+    assertEquals("remove:${RainFollowLiveBuilder.LIVE_ID}", ours.last())
+    assertEquals(ours.indexOfLast { it.startsWith("publish") } + 1, ours.indexOfLast { it.startsWith("remove") })
   }
 
   @Test

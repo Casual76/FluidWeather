@@ -133,6 +133,23 @@ internal object RadarRasterLayers {
   }
 
   /**
+   * R37 · FW-15 · Vero se alla scena manca qualche tessera del radar: uno strato che `engine-map` ha detto perso
+   * ([failedLayerIds], gli id di `FluidMapLoadFailureKind.RasterLayer`) e' della scena in vista. Con le precipitazioni
+   * conta **ogni fotogramma dell'elenco**, non solo quello in vista: il motore dice una sorgente una volta sola, e in
+   * riproduzione l'indicazione non deve accendersi e spegnersi a ogni passo; un elenco nuovo ha id nuovi, e le perdite di
+   * prima non contano piu'. Con OpenWeatherMap conta il suo strato. Pura.
+   */
+  fun incomplete(scene: RadarMapScene, failedLayerIds: Set<String>): Boolean {
+    if (failedLayerIds.isEmpty()) return false
+    val frames = scene.frames
+    return when {
+      scene.precipitation -> frames != null && frames.all.any { frameLayerId(it) in failedLayerIds }
+      scene.owmTemplate != null -> OWM_LAYER_ID in failedLayerIds
+      else -> false
+    }
+  }
+
+  /**
    * Lo strato, o null se l'engine lo rifiuta (`IllegalArgumentException` dei controlli di [FluidMapRasterLayer]: un
    * indirizzo con spazi, un host vuoto). Il messaggio dell'engine non porta l'indirizzo, e qui non si registra niente:
    * l'indirizzo di OpenWeatherMap porta la chiave.

@@ -27,6 +27,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -34,6 +35,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
+import dev.antigravity.fluidengine.map.FluidMapLoadFailure
+import dev.antigravity.fluidengine.map.FluidMapLoadFailureKind
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.sensor.LocationSnapshot
@@ -94,7 +97,7 @@ class RadarScreenUiTest {
     var lastScene: RadarMapScene? = null
     var lastLoadColor: Color? = null
     var frameCallback: (() -> Unit)? = null
-    var failCallback: (() -> Unit)? = null
+    var failCallback: ((FluidMapLoadFailure) -> Unit)? = null
     var longPressCallback: ((Double, Double) -> Unit)? = null
 
     @Composable
@@ -106,7 +109,7 @@ class RadarScreenUiTest {
       scene: RadarMapScene,
       loadColor: Color,
       onFrameRendered: () -> Unit,
-      onFailed: () -> Unit,
+      onLoadFailed: (FluidMapLoadFailure) -> Unit,
       modifier: Modifier,
       onLongPress: (Double, Double) -> Unit,
     ) {
@@ -114,7 +117,7 @@ class RadarScreenUiTest {
         lastScene = scene
         lastLoadColor = loadColor
         frameCallback = onFrameRendered
-        failCallback = onFailed
+        failCallback = onLoadFailed
         longPressCallback = onLongPress
       }
       Box(modifier)
@@ -368,11 +371,65 @@ class RadarScreenUiTest {
     mountRadar(renderer = renderer, dataSource = makeDataSource())
 
     compose.onNodeWithTag(RadarTags.Unavailable).assertDoesNotExist()
-    compose.runOnUiThread { renderer.failCallback?.invoke() }
+    // R37 · FW-15: solo lo stile che non arriva porta al ripiego a tutto schermo.
+    compose.runOnUiThread { renderer.failCallback?.invoke(FluidMapLoadFailure(FluidMapLoadFailureKind.Style, "")) }
     settle()
 
     compose.onNodeWithTag(RadarTags.Unavailable).assertIsDisplayed()
     compose.onNodeWithTag(RadarTags.TimelineBar).assertDoesNotExist()
+  }
+
+  @Test
+  fun fw15UnaTesseraDelRadarCheNonArrivaLoDiceSenzaRipiegoAncheAl200PerCentoEInRtl() {
+    val renderer = FakeRadarMapRenderer()
+    val frames = sampleFrames()
+    mountRadar(
+      renderer = renderer,
+      dataSource = makeDataSource(frames = frames),
+      fontScale = 2.0f,
+      layoutDirection = LayoutDirection.Rtl,
+      viewportWidth = 360.dp,
+      viewportHeight = 720.dp,
+    )
+    compose.onNodeWithTag(RadarTags.TilesIncomplete).assertDoesNotExist()
+
+    val visible = RadarRasterLayers.frameLayerId(frames.all[frames.nowIndex])
+    compose.runOnUiThread {
+      renderer.failCallback?.invoke(FluidMapLoadFailure(FluidMapLoadFailureKind.RasterLayer, "", visible))
+    }
+    settle()
+
+    // Niente ripiego a tutto schermo: la mappa e la barra del tempo restano, e un'indicazione discreta lo dice.
+    compose.onNodeWithTag(RadarTags.Unavailable).assertDoesNotExist()
+    val timeline = compose.onNodeWithTag(RadarTags.TimelineBar).assertIsDisplayed().getUnclippedBoundsInRoot()
+    val incomplete = compose.onNodeWithTag(RadarTags.TilesIncomplete).assertIsDisplayed().getUnclippedBoundsInRoot()
+    val text = RuntimeEnvironment.getApplication().getString(R.string.radar_tiles_incomplete)
+    compose.onNodeWithTag(RadarTags.TilesIncomplete).assert(
+      SemanticsMatcher("dice che una parte del radar manca") { node ->
+        val desc = node.config.getOrElseNullable(SemanticsProperties.ContentDescription) { null }?.joinToString(" ") ?: ""
+        val words = node.config.getOrElseNullable(SemanticsProperties.Text) { null }?.joinToString(" ") { it.text } ?: ""
+        text in desc || text in words
+      },
+    )
+    assertTrue("sopra la barra del tempo: ${incomplete.bottom} <= ${timeline.top}", incomplete.bottom <= timeline.top)
+    val screen = compose.onRoot().getUnclippedBoundsInRoot()
+    assertTrue(
+      "dentro lo schermo anche al 200%: ${incomplete.left}..${incomplete.right} su ${screen.right}",
+      incomplete.left >= screen.left && incomplete.right <= screen.right,
+    )
+  }
+
+  @Test
+  fun fw15UnaTesseraDellaMappaDiBaseNonPortaAlRipiegoNeAllIndicazione() {
+    val renderer = FakeRadarMapRenderer()
+    mountRadar(renderer = renderer, dataSource = makeDataSource())
+
+    compose.runOnUiThread { renderer.failCallback?.invoke(FluidMapLoadFailure(FluidMapLoadFailureKind.Tile, "")) }
+    settle()
+
+    compose.onNodeWithTag(RadarTags.Unavailable).assertDoesNotExist()
+    compose.onNodeWithTag(RadarTags.TilesIncomplete).assertDoesNotExist()
+    compose.onNodeWithTag(RadarTags.TimelineBar).assertIsDisplayed()
   }
 
   @Test

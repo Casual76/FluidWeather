@@ -1397,7 +1397,9 @@
   <string name="home_official_alert_a11y">Official alert: %1$s. Tap for details</string>
   <!-- Ondata 2c-1 «Dati in vista»: radar su engine-map, bande P10–P90, prossime 2 ore, curva sole e luna. -->
   <string name="radar_map_retry">Try again</string>
-  <string name="radar_reset_north">Turn north up</string>
+  <string name="radar_map_a11y">Radar map</string>
+  <string name="radar_probe_action">Probe the radar at the map centre</string>
+  <string name="radar_tiles_incomplete">Part of the radar did not load</string>
   <string name="hourly_chart_band_a11y">%1$s. The shaded band is the likely range between the sources, from the 10th to the 90th percentile.</string>
   <string name="hourly_band_note">The shaded band around the line is the likely range between the sources (from the 10th to the 90th percentile). Where only one source answers, there is no band.</string>
   <string name="hourly_precip_chart_title">Rain, next 24 hours</string>

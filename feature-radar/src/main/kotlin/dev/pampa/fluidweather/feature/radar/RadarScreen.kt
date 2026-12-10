@@ -62,10 +62,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -87,6 +89,8 @@ import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.foundation.FluidWork
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.map.FluidMapGlassHost
+import dev.antigravity.fluidengine.map.FluidMapLoadFailure
+import dev.antigravity.fluidengine.map.FluidMapLoadFailureKind
 import dev.antigravity.fluidengine.map.FluidMapStyles
 import dev.antigravity.fluidengine.storage.EngineSettingsStore
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
@@ -114,6 +118,7 @@ import dev.antigravity.fluidengine.ui.fluid.fluidGlass
 import dev.antigravity.fluidengine.ui.fluid.glassBackdropSource
 import dev.antigravity.fluidengine.ui.fluid.icons.Check
 import dev.antigravity.fluidengine.ui.fluid.icons.Close
+import dev.antigravity.fluidengine.ui.fluid.icons.CloudOff
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Layers
 import dev.antigravity.fluidengine.ui.fluid.icons.Map
@@ -142,7 +147,6 @@ import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.icons.AcUnit
 import dev.pampa.fluidweather.core.ui.icons.Air
 import dev.pampa.fluidweather.core.ui.icons.BlurOn
-import dev.pampa.fluidweather.core.ui.icons.Navigation
 import dev.pampa.fluidweather.core.ui.icons.Thermostat
 import dev.pampa.fluidweather.core.ui.icons.Thunderstorm
 import dev.pampa.fluidweather.core.ui.icons.WaterDrop
@@ -241,7 +245,7 @@ internal object RadarTags {
   const val ProbeClose = "radar:probe:close"
   const val Unavailable = "radar:unavailable"
   const val Map = "radar:map"
-  const val NorthButton = "radar:north"
+  const val TilesIncomplete = "radar:tiles-incomplete"
 
   fun layerOption(layer: RadarLayer): String = "radar:layer:${layer.name.lowercase()}"
   fun pin(name: String): String = "radar:pin:$name"
@@ -336,8 +340,9 @@ fun RadarScreen(deps: RadarDependencies, onBack: () -> Unit) {
 internal fun RadarScreenContent(dataSource: RadarDataSource, onBack: () -> Unit) {
   var mapFailed by remember { mutableStateOf(false) }
   if (mapFailed) {
-    // Ondata 2c-1 · Lo stile della mappa non arriva (`onStyleLoadFailed`): senza la mappa sotto il radar non ha dove
-    // posarsi, e la schermata lo dice invece di mostrare un vuoto. «Riprova» rimonta la mappa e richiede lo stile.
+    // Ondata 2c-1 · R37 · FW-15 · Lo stile della mappa non arriva (`FluidMapLoadFailureKind.Style`): senza la mappa
+    // sotto il radar non ha dove posarsi, e la schermata lo dice invece di mostrare un vuoto. «Riprova» rimonta la mappa e
+    // richiede lo stile. Le tessere che non arrivano non portano qui (vedi RadarShell).
     RadarUnavailable(onBack = onBack, onRetry = { mapFailed = false })
     return
   }
@@ -494,6 +499,20 @@ private fun RadarShell(
     }
   }
 
+  // R37 · FW-15 · Gli strati del radar a cui e' mancata qualche tessera (`FluidMapLoadFailureKind.RasterLayer`, una volta
+  // per sorgente): la schermata lo dice con discrezione finche' quegli strati sono della scena (RadarRasterLayers.incomplete).
+  var failedLayers by remember { mutableStateOf(emptySet<String>()) }
+  val onMapLoadFailed: (FluidMapLoadFailure) -> Unit = { failure ->
+    when (failure.kind) {
+      // Lo stile: senza mappa il radar non ha dove posarsi, il ripiego a tutto schermo con «Riprova».
+      FluidMapLoadFailureKind.Style -> onMapFailed()
+      // Una tessera del radar: la mappa resta; senza dirlo, un buco nei dati sembrerebbe «qui non piove».
+      FluidMapLoadFailureKind.RasterLayer -> failure.rasterLayerId?.let { failedLayers = failedLayers + it }
+      // Una tessera della mappa di base: si vede da se', e il radar sopra resta vero. Il motore la scrive nei registri.
+      FluidMapLoadFailureKind.Tile -> Unit
+    }
+  }
+
   val haptics = rememberFluidHaptics()
   var probeState by remember { mutableStateOf<RadarProbeState?>(null) }
   var probeJob by remember { mutableStateOf<Job?>(null) }
@@ -579,6 +598,10 @@ private fun RadarShell(
     smoothTransition = playing && !reducedMotion,
     playing = playing,
   )
+  // Lo strato di OpenWeatherMap tiene lo stesso id per ogni livello: con altre tessere (un altro livello, un'altra chiave)
+  // la tessera persa di prima non conta piu', e il motore ridice una nuova perdita.
+  LaunchedEffect(scene.owmTemplate) { failedLayers = failedLayers - RadarRasterLayers.OWM_LAYER_ID }
+  val radarIncomplete = RadarRasterLayers.incomplete(scene, failedLayers)
 
   FluidMapGlassHost(
     backdrop = chromeBackdrop,
@@ -597,7 +620,7 @@ private fun RadarShell(
         scene = scene,
         loadColor = palette.ink,
         onFrameRendered = { chromeBackdrop.notifyChanged() },
-        onFailed = onMapFailed,
+        onLoadFailed = onMapLoadFailed,
         modifier = Modifier.fillMaxSize(),
         onLongPress = onMapLongPress,
       )
@@ -660,16 +683,6 @@ private fun RadarShell(
             .testTag(RadarTags.LocateButton),
         )
       }
-      // Ondata 2c-1 · La mappa di engine-map si gira con due dita: quando il nord non e' in alto, un tasto lo riporta su.
-      if (map.rotated) {
-        FluidGlassButtonGroupSeparator()
-        FluidGlassButtonGroupItem(
-          icon = FluidIcons.Navigation,
-          contentDescription = stringResource(R.string.radar_reset_north),
-          onClick = { map.resetNorth() },
-          modifier = Modifier.testTag(RadarTags.NorthButton),
-        )
-      }
     }
 
     // Colonna inferiore unica: eventuale sonda radar + legenda precipitazioni + barra del tempo + attribuzione compatta.
@@ -695,6 +708,14 @@ private fun RadarShell(
           modifier = Modifier
             .fillMaxWidth()
             .testTag(RadarTags.ProbeCard),
+        )
+      }
+      if (radarIncomplete) {
+        RadarIncompleteNote(
+          backdrop = chromeBackdrop,
+          modifier = Modifier
+            .align(Alignment.Start)
+            .testTag(RadarTags.TilesIncomplete),
         )
       }
       if (layer == RadarLayer.PRECIPITATION) {
@@ -1044,6 +1065,36 @@ private fun PinLabel(pin: RadarPin, palette: RadarPalette) {
         color = palette.accent,
       )
     }
+  }
+}
+
+/**
+ * R37 · FW-15 · L'indicazione discreta e onesta che una parte del radar non e' arrivata (una tessera di un fotogramma o
+ * dello strato di OpenWeatherMap): senza, un buco nei dati sulla mappa sembrerebbe «qui non piove». Una riga di vetro che
+ * va a capo (anche al 200%), l'icona decorativa, e TalkBack la annuncia una volta quando compare.
+ */
+@Composable
+private fun RadarIncompleteNote(backdrop: GlassBackdropState, modifier: Modifier = Modifier) {
+  val shape = ContinuousCornerShape(FluidRadius.Group)
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    modifier = modifier
+      .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+      .fluidGlass(FluidGlass.Regular, shape, backdrop)
+      .padding(horizontal = 12.dp, vertical = 8.dp),
+  ) {
+    FluidIcon(
+      FluidIcons.CloudOff,
+      contentDescription = null,
+      tint = MaterialTheme.colorScheme.onSurfaceVariant,
+      size = 16.dp,
+    )
+    Text(
+      text = stringResource(R.string.radar_tiles_incomplete),
+      style = MaterialTheme.typography.labelMedium,
+      color = MaterialTheme.colorScheme.onSurface,
+    )
   }
 }
 

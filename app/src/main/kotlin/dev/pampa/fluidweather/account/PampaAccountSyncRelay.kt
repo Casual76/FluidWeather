@@ -102,18 +102,6 @@ internal interface PampaSyncAccountPort {
   suspend fun appKeys(): AppKeyResult
 }
 
-/**
- * Gli stati definitivi che `PampaAccount.syncRemoteWipe` dell'R36 riporta come `Inconclusive`:
- * nessuno Store trovato (`NoStore` pubblicato e nessun host) o Store troppo vecchio. Un `NoStore`
- * con un host ancora noto e' invece una chiamata fallita: resta inconcludente (`null`, fail-closed).
- * Era il comportamento di R35 (`refreshStateStrict` e `syncPendingRemoteWipe`), da non perdere.
- */
-internal fun definitiveStateWithoutStore(published: AccountState, storeFound: Boolean): AccountState? = when (published) {
-  AccountState.NoStore -> if (storeFound) null else AccountState.NoStore
-  is AccountState.StoreTooOld -> published
-  else -> null
-}
-
 internal class SystemSyncAccountPort(
   private val refreshClient: suspend () -> AccountState,
   private val cachedState: () -> AccountState,
@@ -139,12 +127,16 @@ internal class SystemSyncAccountPort(
   )
 
   /**
-   * FW-04 (R36): usa `PampaAccount.syncRemoteWipe(context)` quando disponibile (produzione):
-   * `Confirmed(state)` e' lo stato live, `PendingWipe` fallisce chiuso. `Inconclusive` va letto:
-   * l'R36 lo restituisce anche quando lo Store NON c'e' o e' troppo vecchio, stati definitivi che
-   * pubblica in [cachedState] — vedi [definitiveStateWithoutStore]. Senza questo ripiego, chi
-   * disinstalla Pampa Store dopo aver usato il sync resta davanti a una schermata vuota (il gate
-   * d'avvio aspetta per sempre una conferma che non puo' arrivare).
+   * FW-04 (R36) · R37 · FW-13: usa `PampaAccount.syncRemoteWipe(context)` quando disponibile (produzione), e apre
+   * **solo** con `Confirmed(state)`. Dalla R37 l'engine conferma anche gli esiti definitivi senza Store
+   * (`Confirmed(NoStore)`, `Confirmed(StoreTooOld)`): chi disinstalla Pampa Store dopo aver usato il sync apre il
+   * cancello d'avvio. `PendingWipe` (anche un'uscita da remoto vista e non finita, con lo Store sparito) e
+   * `Inconclusive` (solo un guasto che passa, con lo Store presente) falliscono chiusi: si riprova.
+   *
+   * Il ripiego scritto per la R36 (leggere `Inconclusive` come `NoStore`/`StoreTooOld` quando lo stato pubblicato lo
+   * diceva) e' tolto: con la R37 `Inconclusive` arriva prima che l'engine guardi l'uscita da remoto rimasta a meta'
+   * (`exitPendingAt`), con lo stato pubblicato di una lettura precedente (uno `StoreTooOld` vecchio, per esempio), e
+   * leggerlo come definitivo aprirebbe il cancello sui dati da cancellare.
    * Il percorso IPC esplicito resta per i test costruiti col costruttore primario.
    */
   override suspend fun refreshStateStrict(): AccountState? {
@@ -153,8 +145,7 @@ internal class SystemSyncAccountPort(
       return try {
         when (val res = liveSync()) {
           is RemoteWipeSyncResult.Confirmed -> res.state
-          RemoteWipeSyncResult.Inconclusive -> definitiveStateWithoutStore(cachedState(), storeFound = storeHost() != null)
-          RemoteWipeSyncResult.PendingWipe -> null
+          RemoteWipeSyncResult.Inconclusive, RemoteWipeSyncResult.PendingWipe -> null
         }
       } catch (ce: CancellationException) {
         throw ce

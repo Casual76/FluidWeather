@@ -17,6 +17,23 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.performSemanticsAction
+import dev.antigravity.fluidengine.map.FluidGeoPoint
+import dev.antigravity.fluidengine.map.FluidMapCamera
+import dev.antigravity.fluidengine.map.FluidMapCameraDriver
+import dev.antigravity.fluidengine.map.FluidMapEngine
+import dev.antigravity.fluidengine.map.FluidMapLoadFailure
+import dev.antigravity.fluidengine.map.FluidMapRasterLayer
+import dev.antigravity.fluidengine.map.FluidMapSnapshotRequest
+import dev.antigravity.fluidengine.map.FluidMapState
+import dev.antigravity.fluidengine.map.FluidMapStyle
 import dev.antigravity.fluidengine.map.FluidSketchMapEngine
 import dev.antigravity.fluidengine.map.LocalFluidMapEngine
 import dev.antigravity.fluidengine.ui.fluid.FluidMotionPolicy
@@ -30,8 +47,12 @@ import dev.pampa.fluidweather.core.weather.RadarFrames
 import dev.pampa.fluidweather.core.weather.radar.RadarSample
 import dev.pampa.fluidweather.strings.R
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -44,7 +65,9 @@ import org.robolectric.annotation.Config
  * Ondata 2c-1 · FW-02 · Il radar sulla superficie vera di `engine-map`, col disegno del motore al posto di MapLibre (che
  * non si disegna in Robolectric): gli strati raster arrivano alla mappa sotto le scritte, la dissolvenza «sosta e fusione»
  * si spegne in pausa senza rifare le sorgenti, lo stile che non arriva porta al ripiego con «Riprova», la pressione lunga
- * apre la sonda e la camera dell'apertura centra il posto scelto.
+ * apre la sonda e la camera dell'apertura centra il posto scelto. R37 · FW-15: la superficie nasce subito, la camera
+ * chiesta prima del collegamento arriva alla mappa senza riaffermazioni, la rotazione e' bloccata, la pressione lunga e'
+ * del motore (e un'azione per TalkBack), e solo lo stile porta al ripiego: una tessera del radar lo dice con discrezione.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -99,17 +122,82 @@ class RadarEngineMapUiTest {
       scene: RadarMapScene,
       loadColor: Color,
       onFrameRendered: () -> Unit,
-      onFailed: () -> Unit,
+      onLoadFailed: (FluidMapLoadFailure) -> Unit,
       modifier: Modifier,
       onLongPress: (Double, Double) -> Unit,
-    ) = EngineRadarMapRenderer.Surface(controller, scene, loadColor, onFrameRendered, onFailed, modifier, onLongPress)
+    ) = EngineRadarMapRenderer.Surface(controller, scene, loadColor, onFrameRendered, onLoadFailed, modifier, onLongPress)
+  }
+
+  /**
+   * R37 · FW-15 · Il disegno dell'engine, con in vista quale superficie chiede il radar (quella di R36 col testo, o quella
+   * di R37 col motivo tipato e la pressione lunga del motore) e con quali ascolti.
+   */
+  private class RecordingEngine(val sketch: FluidSketchMapEngine = FluidSketchMapEngine()) : FluidMapEngine {
+    var longClick: ((FluidGeoPoint) -> Unit)? = null
+    var loadFailed: ((FluidMapLoadFailure) -> Unit)? = null
+    var r36Surfaces = 0
+
+    override val glassSamplesMap: Boolean get() = sketch.glassSamplesMap
+
+    @Composable
+    override fun Surface(state: FluidMapState, style: FluidMapStyle, dark: Boolean, modifier: Modifier) =
+      sketch.Surface(state, style, dark, modifier)
+
+    @Composable
+    override fun Surface(
+      state: FluidMapState,
+      style: FluidMapStyle,
+      dark: Boolean,
+      modifier: Modifier,
+      rasterLayers: List<FluidMapRasterLayer>,
+      onStyleLoadFailed: ((String) -> Unit)?,
+    ) {
+      SideEffect { r36Surfaces++ }
+      sketch.Surface(state, style, dark, modifier, rasterLayers, onStyleLoadFailed)
+    }
+
+    @Composable
+    override fun Surface(
+      state: FluidMapState,
+      style: FluidMapStyle,
+      dark: Boolean,
+      modifier: Modifier,
+      rasterLayers: List<FluidMapRasterLayer>,
+      onLoadFailed: ((FluidMapLoadFailure) -> Unit)?,
+      onMapLongClick: ((FluidGeoPoint) -> Unit)?,
+    ) {
+      SideEffect {
+        longClick = onMapLongClick
+        loadFailed = onLoadFailed
+      }
+      sketch.Surface(state, style, dark, modifier, rasterLayers, onLoadFailed, onMapLongClick)
+    }
+
+    override suspend fun snapshot(request: FluidMapSnapshotRequest): ImageBitmap? = sketch.snapshot(request)
+  }
+
+  /** R37 · FW-15 · Chi muove la mappa vera, finto: ricorda i salti e i voli e dice la camera allo stato come MapLibre. */
+  private class RecordingDriver(private val state: FluidMapState) : FluidMapCameraDriver {
+    val jumps = mutableListOf<FluidMapCamera>()
+    val flies = mutableListOf<FluidMapCamera>()
+
+    override fun jump(camera: FluidMapCamera) {
+      jumps += camera
+      state.report(camera, byGesture = false)
+    }
+
+    override suspend fun fly(camera: FluidMapCamera, durationMillis: Int) {
+      flies += camera
+      state.report(camera, byGesture = false)
+    }
   }
 
   private fun mount(
-    engine: FluidSketchMapEngine,
+    engine: FluidMapEngine,
     source: RadarDataSource,
     renderer: RadarMapRenderer = EngineRadarMapRenderer,
     reducedMotion: Boolean = false,
+    wait: Long = 300L,
   ) {
     val settings = EngineSettings(themeMode = ThemeMode.DARK)
     compose.mainClock.autoAdvance = false
@@ -130,8 +218,8 @@ class RadarEngineMapUiTest {
         }
       }
     }
-    // L'attesa della camera dell'apertura, poi la superficie.
-    settle(RadarMapCatalog.INITIAL_CAMERA_WAIT_MILLIS + 200L)
+    // R37 · FW-15: la superficie nasce appena ha le misure, senza aspettare la camera dell'apertura.
+    settle(wait)
   }
 
   @Test
@@ -198,30 +286,10 @@ class RadarEngineMapUiTest {
 
     val retry = RuntimeEnvironment.getApplication().getString(R.string.radar_map_retry)
     compose.onNodeWithText(retry).assertIsDisplayed().performClick()
-    settle(RadarMapCatalog.INITIAL_CAMERA_WAIT_MILLIS + 200L)
+    settle()
     compose.onNodeWithTag(RadarTags.Unavailable).assertDoesNotExist()
     compose.onNodeWithTag(RadarTags.TimelineBar).assertIsDisplayed()
     assertTrue(engine.rasters.layers.isNotEmpty())
-  }
-
-  @Test
-  fun laPressioneLungaSullaMappaApreLaSondaNelPuntoToccato() {
-    val engine = FluidSketchMapEngine()
-    val probes = mutableListOf<Pair<Double, Double>>()
-    mount(engine, dataSource(probes = probes))
-
-    val map = compose.onNodeWithTag(RadarTags.Map)
-    map.performTouchInput { down(center) }
-    settle(1_000L)
-    map.performTouchInput { up() }
-    settle()
-
-    compose.onNodeWithTag(RadarTags.ProbeCard).assertIsDisplayed()
-    assertEquals(1, probes.size)
-    // L'Italia dell'apertura: il punto toccato al centro della mappa sta li' attorno.
-    val (lat, lon) = probes.single()
-    assertTrue("lat=$lat", lat in 30.0..55.0)
-    assertTrue("lon=$lon", lon in 0.0..25.0)
   }
 
   @Test
@@ -272,5 +340,167 @@ class RadarEngineMapUiTest {
     assertTrue("pin in basso a $bottomPx, atteso $expectedBottomPx", abs(bottomPx - expectedBottomPx) <= 2f)
     val timeline = compose.onNodeWithTag(RadarTags.TimelineBar).getUnclippedBoundsInRoot()
     assertTrue(pin.bottom < timeline.top)
+  }
+
+  @Test
+  fun fw15LaSuperficieNasceSubitoSenzaAspettareLaCamera() {
+    val engine = FluidSketchMapEngine()
+    val renderer = CapturingRenderer()
+    mount(engine, dataSource(), renderer, wait = 300L)
+
+    assertNotNull("la mappa c'e' gia' al primo fotogramma misurato", renderer.controller!!.mapState)
+    assertTrue(engine.rasters.layers.isNotEmpty())
+  }
+
+  @Test
+  fun fw15LaCameraChiestaPrimaDelCollegamentoArrivaAllaMappaEDopoUnVoloNonSiRiafferma() {
+    val engine = FluidSketchMapEngine()
+    val renderer = CapturingRenderer()
+    mount(engine, dataSource(), renderer)
+    val controller = renderer.controller!!
+    val state = controller.mapState!!
+    assertFalse("il disegno non collega una mappa vera", state.isAttached)
+
+    // Prima del collegamento non c'e' niente da vedere volare: la camera chiesta e' subito quella dello stato, e il motore
+    // la porta alla mappa quando si collega (R37 · FW-15).
+    compose.runOnIdle { controller.flyTo(45.46, 9.19, googleZoom = 8.0) }
+    compose.runOnIdle {
+      assertEquals(9.19, state.camera.center.longitude, 1e-6)
+      assertEquals(RadarMapCatalog.zoom(8.0), state.camera.zoom, 1e-9)
+    }
+    val driver = RecordingDriver(state)
+    compose.runOnIdle { state.attach(driver) }
+    compose.runOnIdle {
+      assertTrue(state.isAttached)
+      assertEquals(9.19, driver.jumps.last().center.longitude, 1e-6)
+    }
+
+    // Con la mappa collegata si vola, e a fine volo nessuno riafferma la camera (la mitigazione di 2c-1 non serve piu').
+    val jumpsBefore = driver.jumps.size
+    compose.runOnIdle { controller.flyTo(43.77, 11.25, googleZoom = 7.0) }
+    settle(4_000L)
+    assertEquals(1, driver.flies.size)
+    assertEquals(11.25, driver.flies.single().center.longitude, 1e-6)
+    assertEquals("nessun salto di riaffermazione dopo il volo", jumpsBefore, driver.jumps.size)
+  }
+
+  @Test
+  fun fw15LaRotazioneConDueDitaEBloccataEIlNordResta() {
+    val engine = FluidSketchMapEngine()
+    val renderer = CapturingRenderer()
+    mount(engine, dataSource(), renderer)
+    val state = renderer.controller!!.mapState!!
+    // Quello che conta e' il flag: il motore lo porta a MapLibre (`UiSettings.isRotateGesturesEnabled`) al collegamento.
+    // Il gesto qui sotto e' solo una rete: con la Surface da sola il disegno R37 non ha le misure dello stato
+    // (`FluidMapState.sizePx` ha il set interno e lo scrive solo FluidMap) e non muove la mappa col dito; segnalato
+    // all'engine. La rotazione bloccata va vista dal vero sul Tab S9.
+    assertFalse("rotazione spenta, com'era a R35", state.rotateGesturesEnabled)
+
+    compose.onNodeWithTag(RadarTags.Map).performTouchInput {
+      val radius = 150f
+      down(0, center + Offset(-radius, 0f))
+      down(1, center + Offset(radius, 0f))
+      for (step in 1..6) {
+        val angle = Math.toRadians(step * 10.0)
+        val dx = (radius * cos(angle)).toFloat()
+        val dy = (radius * sin(angle)).toFloat()
+        moveTo(0, center + Offset(-dx, -dy))
+        moveTo(1, center + Offset(dx, dy))
+      }
+      up(0)
+      up(1)
+    }
+    settle()
+
+    assertEquals("il nord resta in alto: niente tasto per riportarlo su", 0.0, state.camera.bearing, 1e-6)
+  }
+
+  @Test
+  fun fw15LaPressioneLungaELaDelMotoreEApreLaSondaNelSuoPunto() {
+    val engine = RecordingEngine()
+    val probes = mutableListOf<Pair<Double, Double>>()
+    mount(engine, dataSource(probes = probes))
+
+    assertEquals("il radar usa la superficie di R37, non quella di R36", 0, engine.r36Surfaces)
+    assertTrue("la pressione lunga la dice il motore", engine.longClick != null)
+    assertTrue("il radar sente il motivo tipato dei fallimenti", engine.loadFailed != null)
+    compose.runOnIdle { engine.longClick!!.invoke(FluidGeoPoint(45.46, 9.19)) }
+    settle()
+
+    compose.onNodeWithTag(RadarTags.ProbeCard).assertIsDisplayed()
+    assertEquals(listOf(45.46 to 9.19), probes)
+  }
+
+  @Test
+  fun fw15ConTalkBackLaSondaSiApreDallAzioneDellaMappaAlCentroDellaParteLibera() {
+    val engine = FluidSketchMapEngine()
+    val probes = mutableListOf<Pair<Double, Double>>()
+    val firenze = Place(id = 10L, name = "Firenze", region = "Toscana", latitude = 43.77, longitude = 11.25)
+    mount(engine, dataSource(places = listOf(Place.gps(), firenze), selectedId = firenze.id, probes = probes))
+    val app = RuntimeEnvironment.getApplication()
+    val action = app.getString(R.string.radar_probe_action)
+    val name = app.getString(R.string.radar_map_a11y)
+
+    compose.onNodeWithTag(RadarTags.Map)
+      .assert(
+        SemanticsMatcher("la mappa ha un nome per TalkBack") { node ->
+          node.config.getOrElseNullable(SemanticsProperties.ContentDescription) { null }.orEmpty().contains(name)
+        },
+      )
+      .assert(
+        SemanticsMatcher("la sonda e' un'azione della mappa") { node ->
+          node.config.getOrElseNullable(SemanticsActions.OnLongClick) { null }?.label == action
+        },
+      )
+      .performSemanticsAction(SemanticsActions.OnLongClick)
+    settle()
+
+    compose.onNodeWithTag(RadarTags.ProbeCard).assertIsDisplayed()
+    // Il centro della parte libera e' dove la camera ha messo il posto scelto.
+    val (lat, lon) = probes.single()
+    assertEquals(43.77, lat, 0.05)
+    assertEquals(11.25, lon, 0.05)
+  }
+
+  @Test
+  fun fw15UnaTesseraCheNonArrivaNonPortaAlRipiegoEQuellaDelRadarLoDice() {
+    val engine = FluidSketchMapEngine()
+    mount(engine, dataSource())
+
+    // Una tessera della mappa di base: la mappa resta, niente ripiego e niente indicazione.
+    compose.runOnIdle {
+      assertTrue("la mappa ascolta le tessere che non arrivano", engine.failTileLoad(null))
+      Snapshot.sendApplyNotifications()
+    }
+    settle()
+    compose.onNodeWithTag(RadarTags.Unavailable).assertDoesNotExist()
+    compose.onNodeWithTag(RadarTags.TilesIncomplete).assertDoesNotExist()
+
+    // Una tessera di un fotogramma del radar: niente ripiego, ma un'indicazione discreta che il radar non e' intero.
+    compose.runOnIdle {
+      assertTrue(engine.failTileLoad(engine.rasters.layers.first().id))
+      Snapshot.sendApplyNotifications()
+    }
+    settle()
+    compose.onNodeWithTag(RadarTags.Unavailable).assertDoesNotExist()
+    compose.onNodeWithTag(RadarTags.TimelineBar).assertIsDisplayed()
+    compose.onNodeWithTag(RadarTags.TilesIncomplete).assertIsDisplayed()
+  }
+
+  @Test
+  fun conIlMovimentoRidottoLaCameraSaltaAncheConLaMappaCollegata() {
+    val engine = FluidSketchMapEngine()
+    val renderer = CapturingRenderer()
+    mount(engine, dataSource(), renderer, reducedMotion = true)
+    val controller = renderer.controller!!
+    val state = controller.mapState!!
+    val driver = RecordingDriver(state)
+    compose.runOnIdle { state.attach(driver) }
+
+    // Con la Surface da sola lo stato non sa del movimento ridotto (lo scrive solo FluidMap): lo decide il radar.
+    compose.runOnIdle { controller.flyTo(43.77, 11.25, googleZoom = 7.0) }
+    settle()
+    assertTrue("niente voli col movimento ridotto: ${driver.flies}", driver.flies.isEmpty())
+    assertEquals(11.25, driver.jumps.last().center.longitude, 1e-6)
   }
 }

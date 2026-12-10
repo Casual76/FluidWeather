@@ -46,7 +46,7 @@ private val MapTransitiveLicenses = listOf(
     author = "MapLibre contributors",
     licence = "BSD-2-Clause",
     url = "https://github.com/maplibre/maplibre-gestures-android",
-    role = "Pan, zoom and rotate on the radar map.",
+    role = "Pan and zoom on the radar map.",
   ),
   FluidLicense(
     name = "OkHttp, Okio",

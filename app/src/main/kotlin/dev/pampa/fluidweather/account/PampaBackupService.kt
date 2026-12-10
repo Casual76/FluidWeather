@@ -81,19 +81,17 @@ internal interface PampaBackupHttp {
 }
 
 /**
- * Vero se non resta un'uscita da remoto da eseguire: lo Store l'ha confermata (e nessun handler
- * `onWiped` e' partito nel frattempo), oppure lo Store non c'e' o e' troppo vecchio — stati
- * definitivi che l'R36 riporta come `Inconclusive` ([definitiveStateWithoutStore]). Come a R35.
+ * Vero se non resta un'uscita da remoto da eseguire: solo con `Confirmed` (R37 · FW-13: anche `Confirmed(NoStore)` e
+ * `Confirmed(StoreTooOld)`, gli esiti definitivi senza Store) e se nessun handler `onWiped` e' partito nel frattempo.
+ * `Inconclusive` (dalla R37 solo un guasto che passa) e `PendingWipe` restano chiusi: si riprova. Il ripiego della R36
+ * su `Inconclusive` con lo stato pubblicato e' tolto (vedi `SystemSyncAccountPort.refreshStateStrict`).
  */
 internal fun pendingRemoteWipeSettled(
   result: RemoteWipeSyncResult,
-  published: AccountState,
-  storeFound: Boolean,
   callbacksStable: Boolean,
 ): Boolean = when (result) {
   is RemoteWipeSyncResult.Confirmed -> callbacksStable
-  RemoteWipeSyncResult.Inconclusive -> definitiveStateWithoutStore(published, storeFound) != null
-  RemoteWipeSyncResult.PendingWipe -> false
+  RemoteWipeSyncResult.Inconclusive, RemoteWipeSyncResult.PendingWipe -> false
 }
 
 /** Porta verso `PampaAccount`, sostituibile nei test senza Pampa Store installato. */
@@ -127,7 +125,8 @@ internal class SystemBackupAccountPort(
 
   /**
    * FW-04 (R36): `PampaAccount.syncRemoteWipe(app)` rilegge lo stato live dallo Store e attende la
-   * pulizia durevole di un'eventuale uscita da remoto; l'esito lo legge [pendingRemoteWipeSettled].
+   * pulizia durevole di un'eventuale uscita da remoto (R37: anche una rimasta a meta' con lo Store sparito);
+   * l'esito lo legge [pendingRemoteWipeSettled].
    */
   override suspend fun syncPendingRemoteWipe(): Boolean {
     val beforeCallbacks = remoteWipeCallbacksCompleted()
@@ -140,8 +139,6 @@ internal class SystemBackupAccountPort(
     }
     return pendingRemoteWipeSettled(
       result = result,
-      published = PampaAccount.state(app).value,
-      storeFound = PampaAccount.client(app).store != null,
       callbacksStable = remoteWipeCallbacksCompleted() == beforeCallbacks,
     )
   }

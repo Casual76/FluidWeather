@@ -1397,7 +1397,9 @@
   <string name="home_official_alert_a11y">Allerta ufficiale: %1$s. Tocca per i dettagli</string>
   <!-- Ondata 2c-1 «Dati in vista»: radar su engine-map, bande P10–P90, prossime 2 ore, curva sole e luna. -->
   <string name="radar_map_retry">Riprova</string>
-  <string name="radar_reset_north">Riporta il nord in alto</string>
+  <string name="radar_map_a11y">Mappa del radar</string>
+  <string name="radar_probe_action">Sonda il radar al centro della mappa</string>
+  <string name="radar_tiles_incomplete">Una parte del radar non si è caricata</string>
   <string name="hourly_chart_band_a11y">%1$s. La fascia è l\'intervallo probabile fra le fonti, dal 10° al 90° percentile.</string>
   <string name="hourly_band_note">La fascia attorno alla linea è l\'intervallo probabile fra le fonti (dal 10° al 90° percentile). Dove risponde una fonte sola, la fascia non c\'è.</string>
   <string name="hourly_precip_chart_title">Pioggia, prossime 24 ore</string>
