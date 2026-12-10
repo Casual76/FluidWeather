@@ -22,8 +22,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performSemanticsAction
 import dev.antigravity.fluidengine.map.FluidGeoPoint
 import dev.antigravity.fluidengine.map.FluidMapCamera
@@ -89,6 +93,7 @@ class RadarEngineMapUiTest {
     places: List<Place> = emptyList(),
     selectedId: Long = Place.GPS_ID,
     probes: MutableList<Pair<Double, Double>> = mutableListOf(),
+    suspended: () -> Long = { 0L },
   ) = RadarDataSource(
     places = MutableStateFlow(places),
     selectedId = MutableStateFlow(selectedId),
@@ -101,6 +106,7 @@ class RadarEngineMapUiTest {
       probes += lat to lon
       RadarSample.Unavailable("")
     },
+    suspendedMillis = suspended,
   )
 
   private fun settle(ms: Long = 300L) {
@@ -222,6 +228,10 @@ class RadarEngineMapUiTest {
     settle(wait)
   }
 
+  /**
+   * Fase 8 · 429 · Aggiornata: all'apertura non si montano piu' quattro strati (uno dietro, quello in vista, due avanti)
+   * ma il solo fotogramma in vista; passato l'avvio graduale se ne prepara uno alla volta, nascosto.
+   */
   @Test
   fun gliStratiDelRadarArrivanoAEngineMapSottoLeScritteEInPausaRestaSoloIlFotogrammaInVista() {
     val engine = FluidSketchMapEngine()
@@ -229,27 +239,209 @@ class RadarEngineMapUiTest {
 
     val all = frames().all
     val now = all.size - 1
-    val mounted = engine.rasters.layers
-    assertEquals(
-      RadarRasterLayers.mountedFrameIndices(now, all.size, playing = true).map { RadarRasterLayers.frameLayerId(all[it]) },
-      mounted.map { it.id },
-    )
-    assertEquals(listOf(RadarRasterLayers.frameLayerId(all[now])), mounted.filter { it.opacity > 0f }.map { it.id })
-    assertTrue(mounted.all { it.fadeDurationMillis == RadarMapCatalog.BLEND_MILLIS })
+    val nowId = RadarRasterLayers.frameLayerId(all[now])
+    // All'apertura parte solo il fotogramma in vista, con le tessere RainViewer da 512 e il tetto al 7.
+    assertEquals(listOf(nowId), engine.rasters.layers.map { it.id })
+    val shown = engine.rasters.layers.single()
+    assertEquals(0.85f, shown.opacity)
+    assertEquals(512, shown.tileSize)
+    assertEquals(7, shown.maxZoom)
+    assertTrue(shown.fadeDurationMillis == RadarMapCatalog.BLEND_MILLIS)
     // Sotto le scritte della mappa: fra la base dello stile e le sue etichette.
     val stack = engine.rasters.stack
     assertEquals(FluidSketchMapEngine.BaseLayer, stack.first())
     assertEquals(FluidSketchMapEngine.LabelsLayer, stack.last())
+
+    // Passato l'avvio graduale si prepara il fotogramma di dieci minuti prima, nascosto: uno alla volta. (Il battito e'
+    // di 250 ms piu' un fotogramma: si aspetta un battito in piu'.)
+    settle(RadarFramePacer.START_DELAY_MILLIS + 300L)
+    val mounted = engine.rasters.layers
+    assertEquals(listOf(all[now - 1], all[now]).map(RadarRasterLayers::frameLayerId), mounted.map { it.id })
+    assertEquals(listOf(nowId), mounted.filter { it.opacity > 0f }.map { it.id })
+    assertEquals("ogni strato aggiunto una volta sola", 2, engine.rasters.added)
     val recreatedBefore = engine.rasters.recreated
 
     compose.onNodeWithTag(RadarTags.PlayPause).performClick()
     settle()
     // In pausa resta il solo fotogramma in vista, senza dissolvenza: gli altri smettono di scaricare tessere.
-    assertEquals(listOf(RadarRasterLayers.frameLayerId(all[now])), engine.rasters.layers.map { it.id })
+    assertEquals(listOf(nowId), engine.rasters.layers.map { it.id })
     assertTrue(engine.rasters.layers.all { it.fadeDurationMillis == 0L })
     assertTrue(engine.rasters.updatedInPlace > 0)
-    assertTrue(engine.rasters.removed >= 3)
+    assertTrue(engine.rasters.removed >= 1)
     assertEquals("la pausa non rifa' le sorgenti", recreatedBefore, engine.rasters.recreated)
+  }
+
+  @Test
+  fun faseOtto429LaRiproduzioneGiraSoloSuiFotogrammiPreparatiEUnaTesseraPersaFermaLaPreparazione() {
+    val engine = FluidSketchMapEngine()
+    mount(engine, dataSource())
+    val all = frames().all
+    val ids = all.map(RadarRasterLayers::frameLayerId)
+    val seen = LinkedHashSet<String>()
+    fun watch(ms: Long) {
+      var left = ms
+      while (left > 0) {
+        settle(100L)
+        left -= 100L
+        seen += engine.rasters.layers.map { it.id }
+        assertTrue("al piu' quattro strati: ${engine.rasters.layers.size}", engine.rasters.layers.size <= 4)
+      }
+    }
+    // Otto secondi: il giro parte dal presente e si allunga all'indietro, un fotogramma preparato alla volta.
+    watch(8_000L)
+    assertTrue("preparati: $seen", seen.size in 3..8)
+    assertTrue(ids.takeLast(3).all { it in seen })
+    assertFalse("il fotogramma piu' vecchio non e' ancora arrivato", ids.first() in seen)
+
+    // Una tessera persa (un 429, per esempio): il radar lo dice e non prepara altri fotogrammi per un minuto.
+    compose.runOnIdle {
+      assertTrue(engine.failTileLoad(engine.rasters.layers.first().id))
+      Snapshot.sendApplyNotifications()
+    }
+    settle()
+    compose.onNodeWithTag(RadarTags.TilesIncomplete).assertIsDisplayed()
+    val before = seen.toSet()
+    seen.clear()
+    watch(20_000L)
+    assertTrue("solo fotogrammi gia' preparati: ${seen - before}", before.containsAll(seen))
+    assertTrue("la riproduzione continua su quelli: $seen", seen.size >= 2)
+  }
+
+  /**
+   * Fase 8 · 429 · revisione P1-1 · Il tempo del ritmo conta la sospensione del telefono: dopo dieci minuti di sonno le
+   * tessere dei fotogrammi montati sono scadute e MapLibre le riconvalida, e il registro lo sa (prima usava solo il tempo
+   * dei fotogrammi, che col telefono in sonno si ferma, e credeva fresco tutto).
+   */
+  @Test
+  fun faseOtto429DopoIlSonnoLeTessereSiRichiedonoDiNuovoESiContano() {
+    var asleep = 0L
+    val engine = FluidSketchMapEngine()
+    val renderer = CapturingRenderer()
+    val source = dataSource(suspended = { asleep })
+    mount(engine, source, renderer)
+    settle(8_000L)
+    val tiles = RadarTileCover.tiles(renderer.controller!!.viewport!!, 512, 7)
+    val keys = frames().all.map { RadarFramePacer.frameKey(RadarTileService.RAINVIEWER, it) }
+    fun latest(): Long = keys.maxOf { key -> tiles.maxOf { source.tileLedger.requestedAt(key, it) ?: Long.MIN_VALUE } }
+    val before = latest()
+    asleep += 10 * 60_000L
+    settle(3_000L)
+    assertTrue("riconvalide dopo il risveglio: ${latest()} contro $before", latest() >= before + 10 * 60_000L)
+    assertTrue(source.tileLedger.usedPaced(RadarTileService.RAINVIEWER, latest()) <= RadarTileService.RAINVIEWER.budgetPerMinute)
+  }
+
+  /**
+   * Fase 8 · 429 · revisione P1-2 e P1-5 · Uno scrub veloce su fotogrammi non ancora caricati non li monta tutti: si monta
+   * solo quello dove il dito si ferma, nascosto; intanto si vede l'ultimo pronto e l'etichetta dice «in caricamento».
+   */
+  @Test
+  fun faseOtto429LoScrubSuFotogrammiFreddiCaricaSoloQuelloDoveIlDitoSiFerma() {
+    val engine = FluidSketchMapEngine()
+    mount(engine, dataSource())
+    settle(8_000L)
+    val all = frames().all
+    val oldest = RadarRasterLayers.frameLayerId(all[0])
+    val scrubber = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+    val widthBefore = scrubber.getUnclippedBoundsInRoot().let { it.right - it.left }
+    val addedBefore = engine.rasters.added
+    for (value in 5 downTo 0) {
+      scrubber.performSemanticsAction(SemanticsActions.SetProgress) { it(value.toFloat()) }
+      settle(50L)
+    }
+    val app = RuntimeEnvironment.getApplication()
+    val loadingShort = app.getString(R.string.radar_frame_loading_short)
+    val loadingSpoken = app.getString(R.string.radar_frame_loading, "").trim()
+    val label = compose.onNodeWithTag(RadarTags.TimeLabel)
+    label.assert(hasText(loadingShort))
+    label.assert(hasContentDescription(loadingSpoken, substring = true))
+    // Revisione 3 · L'etichetta ha larghezza fissa: lo scrubber non si allarga ne' si stringe sotto il dito.
+    assertEquals(widthBefore, scrubber.getUnclippedBoundsInRoot().let { it.right - it.left })
+    val visible = engine.rasters.layers.single { it.opacity > 0f }.id
+    assertTrue("si vede ancora l'ultimo pronto: $visible", visible != oldest)
+
+    settle(RadarFramePacer.SCRUB_QUIET_MILLIS + 100L)
+    assertTrue("il fotogramma scelto si carica nascosto", engine.rasters.layers.any { it.id == oldest && it.opacity == 0f })
+    assertEquals("solo quello dove il dito si e' fermato", addedBefore + 1, engine.rasters.added)
+
+    settle(RadarFramePacer.SETTLE_MILLIS + 300L)
+    assertEquals(oldest, engine.rasters.layers.single { it.opacity > 0f }.id)
+    label.assert(!hasText(loadingShort))
+    label.assert(!hasContentDescription(loadingSpoken, substring = true))
+    // Arrivato, TalkBack lo sente con garbo (in pausa l'etichetta e' una regione viva «polite»).
+    label.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    assertEquals(widthBefore, scrubber.getUnclippedBoundsInRoot().let { it.right - it.left })
+  }
+
+  /** Revisione 3 · Il fotogramma in vista con una tessera persa e' «non disponibile», non «in caricamento». */
+  @Test
+  fun faseOtto429IlFotogrammaInVistaConUnaTesseraPersaENonDisponibile() {
+    val engine = FluidSketchMapEngine()
+    mount(engine, dataSource())
+    settle(8_000L)
+    compose.onNodeWithTag(RadarTags.PlayPause).performClick()
+    settle()
+    val shown = engine.rasters.layers.single { it.opacity > 0f }.id
+    compose.runOnIdle {
+      assertTrue(engine.failTileLoad(shown))
+      Snapshot.sendApplyNotifications()
+    }
+    settle(500L)
+    val app = RuntimeEnvironment.getApplication()
+    val unavailable = app.getString(R.string.radar_frame_unavailable_short)
+    compose.onNodeWithTag(RadarTags.TimeLabel).assert(hasText(unavailable))
+    compose.onNodeWithTag(RadarTags.TilesIncomplete).assertIsDisplayed()
+    // TalkBack sulla barra del tempo sente lo stesso, col tempo del fotogramma: non l'ora, come se li' non piovesse.
+    val spoken = app.getString(R.string.radar_frame_unavailable, "").trim()
+    compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress)).assert(
+      SemanticsMatcher("valore a voce con «$spoken»") {
+        it.config.getOrNull(SemanticsProperties.StateDescription)?.contains(spoken) == true
+      },
+    )
+  }
+
+  /** Fase 8 · 429 · revisione P1-2 · Mentre la camera si muove resta montato solo il fotogramma in vista. */
+  @Test
+  fun faseOtto429ConLaCameraInMotoRestaMontatoSoloIlFotogrammaInVista() {
+    val engine = FluidSketchMapEngine()
+    val renderer = CapturingRenderer()
+    mount(engine, dataSource(), renderer)
+    settle(8_000L)
+    assertTrue(engine.rasters.layers.size > 1)
+    compose.runOnIdle {
+      renderer.controller!!.flyTo(45.46, 9.19, googleZoom = 7.0)
+      // Scritta fuori da Compose: sul telefono la notifica il GlobalSnapshotManager, con l'orologio fermo si notifica a mano.
+      Snapshot.sendApplyNotifications()
+    }
+    settle(100L)
+    assertEquals(1, engine.rasters.layers.size)
+    settle(RadarFramePacer.CAMERA_SETTLE_MILLIS + 1_000L)
+    assertTrue("ferma la camera, si torna a preparare", engine.rasters.layers.size > 1)
+  }
+
+  /**
+   * Fase 8 · 429 · revisione P1-3 e P1-6 · Una tessera persa su un fotogramma nascosto accende la nota; smontato, il
+   * fotogramma si dimentica e, passata la pausa, si riprepara con un nome nuovo (la porta dell'engine ridice un nome
+   * nuovo); pronto di nuovo, la nota si spegne.
+   */
+  @Test
+  fun faseOtto429UnaTesseraPersaSiRipagaColNomeNuovoELaNotaSiSpegne() {
+    val engine = FluidSketchMapEngine()
+    mount(engine, dataSource())
+    settle(8_000L)
+    val hidden = engine.rasters.layers.first { it.opacity == 0f }.id
+    compose.runOnIdle {
+      assertTrue(engine.failTileLoad(hidden))
+      Snapshot.sendApplyNotifications()
+    }
+    settle()
+    compose.onNodeWithTag(RadarTags.TilesIncomplete).assertIsDisplayed()
+    val seen = LinkedHashSet<String>()
+    repeat(150) {
+      settle(500L)
+      seen += engine.rasters.layers.map { it.id }
+    }
+    assertTrue("ripreparato col nome nuovo: $seen", "$hidden-r1" in seen)
+    compose.onNodeWithTag(RadarTags.TilesIncomplete).assertDoesNotExist()
   }
 
   @Test
@@ -258,7 +450,9 @@ class RadarEngineMapUiTest {
     mount(engine, dataSource(), reducedMotion = true)
     val all = frames().all
     val now = all.size - 1
-    // In riproduzione col movimento ridotto: taglio netto (niente dissolvenza), ma i fotogrammi avanti sono montati.
+    // In riproduzione col movimento ridotto: taglio netto (niente dissolvenza); passato l'avvio graduale c'e' anche il
+    // fotogramma in preparazione (Fase 8 · 429: all'apertura c'e' solo quello in vista).
+    settle(RadarFramePacer.START_DELAY_MILLIS + 300L)
     assertTrue(engine.rasters.layers.all { it.fadeDurationMillis == 0L })
     assertTrue(engine.rasters.layers.size > 1)
 

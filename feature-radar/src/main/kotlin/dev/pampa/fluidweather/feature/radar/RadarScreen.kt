@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.feature.radar
 
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -43,7 +45,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,6 +87,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.fluidengine.foundation.AccentMode
@@ -169,12 +175,14 @@ import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 /** Tutto quello che il radar tocca; lo costruisce :app dal suo grafo. */
@@ -202,6 +210,17 @@ internal class RadarDataSource(
   val loadPointWeather: suspend (List<Pair<Double, Double>>) -> List<PointNow>,
   val probePoint: suspend (Double, Double) -> RadarSample = { _, _ -> RadarSample.Unavailable("") },
   val loadTimelineProfile: suspend (Double, Double, RadarFrames) -> List<Float?> = { _, _, _ -> emptyList() },
+  /**
+   * Fase 8 · 429 · Il registro delle tessere chieste (il budget al minuto e la cache di MapLibre viste da fuori). Il
+   * radar vero usa quello del processo ([RadarTileLedger.Shared]); ogni prova ne ha uno suo.
+   */
+  val tileLedger: RadarTileLedger = RadarTileLedger(),
+  /**
+   * Fase 8 · 429 · revisione · Quanto il telefono e' stato sospeso dall'accensione (`elapsedRealtime − uptimeMillis`): il
+   * tempo del ritmo e' quello dei fotogrammi piu' questo, cioe' `elapsedRealtime`, che non si ferma col telefono in sonno
+   * (la cache di MapLibre scade lo stesso). Le prove lo cambiano per simulare il sonno.
+   */
+  val suspendedMillis: () -> Long = { SystemClock.elapsedRealtime() - SystemClock.uptimeMillis() },
 ) {
   companion object {
     fun from(deps: RadarDependencies): RadarDataSource = RadarDataSource(
@@ -222,6 +241,7 @@ internal class RadarDataSource(
           deps.radarSampler?.timelineProfile(lat, lon, all).orEmpty()
         }
       },
+      tileLedger = RadarTileLedger.Shared,
     )
   }
 }
@@ -237,6 +257,7 @@ internal object RadarTags {
   const val ActiveLayerBadge = "radar:active_layer_badge"
   const val TimelineBar = "radar:timeline"
   const val IntensityChart = "radar:intensity"
+  const val FrameReadiness = "radar:frame-readiness"
   const val PlayPause = "radar:play_pause"
   const val TimeLabel = "radar:time_label"
   const val AttributionChip = "radar:attribution"
@@ -312,6 +333,9 @@ internal data class RadarPalette(
 
 private const val RadarAttributionMaxFontScale = 1.3f
 private const val RadarLargeFontScaleThreshold = 1.4f
+
+/** Fase 8 · 429 · revisione 3 · La larghezza fissa dell'etichetta del tempo accanto allo scrubber. */
+private val RadarTimelineLabelWidth = 112.dp
 private const val RainViewerUrl = "https://www.rainviewer.com/"
 private const val OpenWeatherMapUrl = "https://openweathermap.org/"
 private const val DefaultOsmUrl = "https://www.openstreetmap.org/copyright"
@@ -438,24 +462,50 @@ private fun RadarShell(
       null
     }
   }
-  var frameIndex by remember { mutableIntStateOf(0) }
-  var playing by remember { mutableStateOf(true) }
-  LaunchedEffect(frames) { frames?.let { frameIndex = it.nowIndex } }
-  LaunchedEffect(playing, frames) {
-    val available = frames ?: return@LaunchedEffect
-    val count = available.all.size
-    if (count <= 1) return@LaunchedEffect
-    while (playing) {
-      delay(RadarTimeline.frameDelayMillis(frameIndex, count))
-      frameIndex = (frameIndex + 1) % count
-    }
-  }
+  // Fase 8 · 429 · La riproduzione (RadarPlayback) col ritmo dei fotogrammi (RadarFramePacer): all'apertura solo quello in
+  // vista, poi l'ultima ora un fotogramma alla volta nel budget del servizio; la riproduzione gira sui fotogrammi
+  // mostrabili; nello scrub un fotogramma freddo si carica col dito fermo, e intanto si vede l'ultimo pronto.
+  val playback = remember(dataSource) { RadarPlayback(RadarFramePacer(dataSource.tileLedger)) }
+  DisposableEffect(playback) { onDispose { playback.dispose() } }
+  val owmPacer = remember(dataSource) { RadarOwmPacer(dataSource.tileLedger) }
+  // Il tempo del ritmo: quello dei fotogrammi di Compose (si ferma con la schermata nascosta, come i battiti) piu' la
+  // sospensione del telefono (elapsedRealtime − uptimeMillis): e' `elapsedRealtime` al fotogramma. Le scadenze della cache
+  // di MapLibre corrono anche col telefono in sonno.
+  val clock: suspend () -> Long = { withFrameMillis { it } + dataSource.suspendedMillis() }
+  // Un gesto (scrub, play, pausa, livello, pagina) sveglia subito il battito, anche quando a riposo dorme un secondo.
+  val kick = remember { Channel<Unit>(Channel.CONFLATED) }
+  // Revisione 3 · Finche' la riproduzione non ha caricato l'elenco, la scena e la barra mostrano il presente: mai il
+  // fotogramma 0 (il piu' vecchio) montato per un istante fuori conto.
+  val loaded = frames != null && playback.frames == frames
+  val frameIndex = if (loaded) playback.selected else frames?.nowIndex ?: 0
+  val playing = playback.playing
   var layer by remember { mutableStateOf(RadarLayer.PRECIPITATION) }
+  // Revisione 3 · Il livello e le precipitazioni della riproduzione cambiano insieme, nello stesso fotogramma: il rientro
+  // dalle mappe di OpenWeatherMap non monta un fotogramma freddo, l'andata non lascia una scena senza niente.
+  val chooseLayer: (RadarLayer) -> Unit = { chosen ->
+    layer = chosen
+    playback.setPrecipitation(chosen == RadarLayer.PRECIPITATION, playback.pacer.lastNow)
+    kick.trySend(Unit)
+  }
   // Se la chiave OWM viene tolta (impostazioni, ripristino backup o wipe) si torna subito al radar libero.
   LaunchedEffect(owmKey) {
-    if (!layer.available(owmKey != null)) {
-      layer = RadarLayer.PRECIPITATION
+    if (!layer.available(owmKey != null)) chooseLayer(RadarLayer.PRECIPITATION)
+  }
+  // Revisione 3 · Nascosta la pagina (dall'onPause, l'ultimo momento in cui Compose disegna ancora: all'onStop la scena non
+  // si ricompone piu'), restano montati solo il fotogramma in vista: al ritorno MapLibre non riconvalida quattro strati.
+  DisposableEffect(lifecycle, playback) {
+    val observer = LifecycleEventObserver { _, event ->
+      when (event) {
+        Lifecycle.Event.ON_PAUSE -> playback.setVisible(false)
+        Lifecycle.Event.ON_RESUME -> {
+          playback.setVisible(true)
+          kick.trySend(Unit)
+        }
+        else -> Unit
+      }
     }
+    lifecycle.addObserver(observer)
+    onDispose { lifecycle.removeObserver(observer) }
   }
 
   // La camera si ricentra quando cambia la localita' scelta nella home, lasciando liberi i gesti manuali.
@@ -506,8 +556,12 @@ private fun RadarShell(
     when (failure.kind) {
       // Lo stile: senza mappa il radar non ha dove posarsi, il ripiego a tutto schermo con «Riprova».
       FluidMapLoadFailureKind.Style -> onMapFailed()
-      // Una tessera del radar: la mappa resta; senza dirlo, un buco nei dati sembrerebbe «qui non piove».
-      FluidMapLoadFailureKind.RasterLayer -> failure.rasterLayerId?.let { failedLayers = failedLayers + it }
+      // Una tessera del radar: la mappa resta; senza dirlo, un buco nei dati sembrerebbe «qui non piove». Fase 8 · 429: per
+      // un minuto niente richieste a ritmo, e il fotogramma con il buco si ripaga col nome nuovo (RadarPlayback.failed).
+      FluidMapLoadFailureKind.RasterLayer -> failure.rasterLayerId?.let { id ->
+        failedLayers = failedLayers + id
+        playback.failed(id, playback.pacer.lastNow)
+      }
       // Una tessera della mappa di base: si vede da se', e il radar sopra resta vero. Il motore la scrive nei registri.
       FluidMapLoadFailureKind.Tile -> Unit
     }
@@ -586,22 +640,72 @@ private fun RadarShell(
 
   val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
   val owmLayer = layer.owmLayer
+  val precipitation = playback.precipitation
+  LaunchedEffect(frames) { frames?.let { playback.load(it, clock()) } }
+  LaunchedEffect(reducedMotion) { playback.fading = !reducedMotion }
+  // Fase 8 · 429 · revisione · OpenWeatherMap nel budget: un cambio di livello (o di chiave) rimonta lo strato con tutte le
+  // sue tessere. Revisione 3: se il budget ha posto il cambio e' atomico (dal livello di prima a quello nuovo nello stesso
+  // fotogramma); se no niente strato finche' c'e' posto, e il badge dice «in caricamento».
+  val owmWanted = if (owmLayer != null && owmKey != null) RadarMapCatalog.owmTemplate(owmLayer, owmKey) else null
+  var owmShown by remember { mutableStateOf<String?>(null) }
+  val owmAllowedAtOnce = remember(owmWanted) {
+    owmWanted != null && owmLayer != null && owmPacer.mountable(owmLayer, map.viewport, playback.pacer.lastNow)
+  }
+  LaunchedEffect(owmWanted) {
+    if (owmWanted == null || owmLayer == null) {
+      owmShown = null
+      return@LaunchedEffect
+    }
+    if (!owmAllowedAtOnce) {
+      while (!owmPacer.mountable(owmLayer, map.viewport, clock())) delay(RadarFramePacer.BEAT_MILLIS)
+    }
+    owmShown = owmWanted
+  }
+  val owmScene = if (owmWanted != null && (owmShown == owmWanted || owmAllowedAtOnce)) owmWanted else null
+  val owmWaiting = owmWanted != null && owmScene == null
   val scene = RadarMapScene(
     dark = palette.dark,
     frames = frames,
-    frameIndex = frameIndex,
-    precipitation = layer == RadarLayer.PRECIPITATION,
-    owmTemplate = if (owmLayer != null && owmKey != null) RadarMapCatalog.owmTemplate(owmLayer, owmKey) else null,
+    frameIndex = if (loaded) playback.shown else frames?.nowIndex ?: 0,
+    precipitation = precipitation,
+    owmTemplate = if (precipitation) null else owmScene,
     location = hasLocationPermission,
     topPaddingPx = defaultTopPaddingPx,
     bottomPaddingPx = navigationBottomPx + timelineSectionHeightPx,
     smoothTransition = playing && !reducedMotion,
     playing = playing,
+    previousFrameIndex = playback.previous.takeIf { loaded },
+    aheadFrameIndex = playback.ahead.takeIf { loaded },
+    preparingFrameIndex = playback.preparing.takeIf { loaded },
+    pendingFrameIndex = playback.pending.takeIf { loaded },
+    cameraMoving = playback.cameraMoving || playback.hidden,
+    layerGenerations = playback.generations,
   )
+  val owmSceneLayer by rememberUpdatedState(if (scene.owmTemplate != null) owmLayer else null)
   // Lo strato di OpenWeatherMap tiene lo stesso id per ogni livello: con altre tessere (un altro livello, un'altra chiave)
   // la tessera persa di prima non conta piu', e il motore ridice una nuova perdita.
   LaunchedEffect(scene.owmTemplate) { failedLayers = failedLayers - RadarRasterLayers.OWM_LAYER_ID }
   val radarIncomplete = RadarRasterLayers.incomplete(scene, failedLayers)
+
+  // Fase 8 · 429 · Il ritmo sente cio' che la mappa chiede (gli strati montati, la vista) appena cambia; il battito, al piu'
+  // ogni 250 ms e all'istante del passo, fa il passo, sceglie cosa preparare e spegne la nota dei fotogrammi ripreparati.
+  LaunchedEffect(playback, map) {
+    snapshotFlow { playback.mounted() to map.viewport }.collect { (_, viewport) -> playback.observe(clock(), viewport) }
+  }
+  LaunchedEffect(owmPacer, map) {
+    snapshotFlow { owmSceneLayer to map.viewport }
+      .collect { (shownLayer, viewport) -> owmPacer.observe(clock(), shownLayer, viewport) }
+  }
+  LaunchedEffect(playback, map) {
+    while (true) {
+      val now = clock()
+      playback.beat(now, map.viewport)
+      val still = playback.stillFailing(failedLayers, now)
+      if (still != failedLayers) failedLayers = still
+      // A riposo (in pausa, tutto con l'immagine) un battito al secondo; un gesto lo sveglia prima.
+      withTimeoutOrNull(playback.wakeInMillis(now).coerceIn(16L, RadarFramePacer.REST_MILLIS)) { kick.receive() }
+    }
+  }
 
   FluidMapGlassHost(
     backdrop = chromeBackdrop,
@@ -726,7 +830,9 @@ private fun RadarShell(
             .testTag(RadarTags.Legend),
         )
       } else {
-        val activeLayerName = stringResource(layer.labelRes)
+        // Fase 8 · 429 · revisione: un livello di OpenWeatherMap che aspetta posto nel budget lo dice.
+        val layerLabel = stringResource(layer.labelRes)
+        val activeLayerName = if (owmWaiting) stringResource(R.string.radar_frame_loading, layerLabel) else layerLabel
         val activeLayerHeading = stringResource(R.string.radar_layers_title)
         FluidGlassBadge(
           text = activeLayerName,
@@ -750,12 +856,26 @@ private fun RadarShell(
           index = frameIndex,
           playing = playing,
           frameIntensities = frameIntensities,
+          availableFrames = if (precipitation && loaded) playback.cachedFrames else null,
+          loading = loaded && playback.loading,
+          unavailable = loaded && playback.unavailable,
+          canPlay = loaded && playback.canPlay,
           backdrop = chromeBackdrop,
-          onTogglePlay = { playing = !playing },
-          onScrubStart = { playing = false },
+          onTogglePlay = {
+            scope.launch {
+              if (playback.playing) playback.pause() else playback.play(clock())
+              kick.trySend(Unit)
+            }
+          },
+          onScrubStart = {
+            playback.pause()
+            kick.trySend(Unit)
+          },
           onScrub = { chosen ->
-            playing = false
-            frameIndex = chosen
+            scope.launch {
+              playback.scrub(chosen, clock())
+              kick.trySend(Unit)
+            }
           },
           modifier = Modifier
             .fillMaxWidth()
@@ -778,7 +898,7 @@ private fun RadarShell(
       hasOwmKey = owmKey != null,
       origin = { layersOrigin },
       onSelect = { chosen ->
-        layer = chosen
+        chooseLayer(chosen)
         layersOpen = false
       },
       onDismiss = { layersOpen = false },
@@ -1350,17 +1470,48 @@ private fun RadarTimelineBar(
   onScrub: (Int) -> Unit,
   backdrop: GlassBackdropState,
   modifier: Modifier = Modifier,
+  availableFrames: Set<Int>? = null,
+  loading: Boolean = false,
+  unavailable: Boolean = false,
+  canPlay: Boolean = true,
 ) {
   val count = frames?.all?.size ?: 0
   val nowIndex = frames?.nowIndex ?: 0
+  // Fase 8 · 429 · revisione: un fotogramma senza immagine lo dice, nell'etichetta e a TalkBack, invece di sembrare
+  // «qui non piove». Revisione 3: l'etichetta ha larghezza fissa e mostra la forma breve («in caricamento», «non
+  // disponibile»); TalkBack sente quella lunga, col tempo del fotogramma.
   val labels = (0 until count).map { frame ->
-    timelineLabel(RadarTimeline.offset(frames!!.all[frame].timeMillis, frames.past.last().timeMillis))
+    val time = timelineLabel(RadarTimeline.offset(frames!!.all[frame].timeMillis, frames.past.last().timeMillis))
+    time to stringResource(R.string.radar_frame_loading, time)
   }
   val loadingLabel = stringResource(R.string.radar_loading)
-  val label = if (frames == null || count == 0) {
-    loadingLabel
-  } else {
-    labels.getOrElse(index.coerceIn(0, count - 1)) { loadingLabel }
+  val current = labels.getOrNull(index.coerceIn(0, (count - 1).coerceAtLeast(0)))
+  val unavailableSpoken = current?.let { stringResource(R.string.radar_frame_unavailable, it.first) }
+  fun spoken(value: Int): String {
+    val (time, waiting) = labels.getOrNull(value) ?: return loadingLabel
+    // Il fotogramma in vista rotto si dice «non disponibile», come l'etichetta; uno che arriva, «in caricamento».
+    if (value == index && unavailable && unavailableSpoken != null) return unavailableSpoken
+    return if (availableFrames != null && value !in availableFrames) waiting else time
+  }
+  val loadingShort = stringResource(R.string.radar_frame_loading_short)
+  val unavailableShort = stringResource(R.string.radar_frame_unavailable_short)
+  val label = when {
+    frames == null || count == 0 || current == null -> loadingLabel
+    unavailable -> unavailableShort
+    loading -> loadingShort
+    else -> current.first
+  }
+  val labelSpoken = when {
+    frames == null || count == 0 || current == null -> loadingLabel
+    unavailable -> unavailableSpoken ?: unavailableShort
+    loading -> current.second
+    else -> current.first
+  }
+  // In pausa l'etichetta e' una regione viva garbata: quando il fotogramma scelto arriva, TalkBack lo dice senza
+  // interrompere. In riproduzione no: cambierebbe ogni 450 ms.
+  val labelSemantics = Modifier.semantics {
+    contentDescription = labelSpoken
+    if (!playing) liveRegion = LiveRegionMode.Polite
   }
   val largeFont = LocalDensity.current.fontScale >= RadarLargeFontScaleThreshold
   val showIntensityBars = count > 1 && frameIntensities.size == count && frameIntensities.any { (it ?: 0f) > 0f }
@@ -1370,7 +1521,8 @@ private fun RadarTimelineBar(
       icon = if (playing) FluidIcons.Filled.Pause else FluidIcons.Filled.PlayArrow,
       contentDescription = if (playing) stringResource(R.string.radar_pause) else stringResource(R.string.radar_play),
       onClick = onTogglePlay,
-      enabled = frames != null,
+      // Revisione 3 · Una fonte senza cache (il DPC) non ha un giro da far partire.
+      enabled = frames != null && canPlay,
       modifier = Modifier.testTag(RadarTags.PlayPause),
     )
   }
@@ -1388,9 +1540,21 @@ private fun RadarTimelineBar(
         onScrubStart = onScrubStart,
         onScrub = { value -> onScrub(value.roundToInt()) },
         contentDescription = stringResource(R.string.radar_timeline_a11y),
-        valueDescription = { value, _ -> labels.getOrNull(value.roundToInt()) ?: loadingLabel },
+        valueDescription = { value, _ -> spoken(value.roundToInt()) },
         keyStep = 1f,
         backdrop = backdrop,
+      )
+      // Sempre presente, anche vuota (con OpenWeatherMap o prima dei fotogrammi): l'altezza della barra non cambia, e la
+      // camera dell'apertura resta centrata fra i tasti e la barra.
+      RadarFrameReadiness(
+        count = if (availableFrames != null && count > 1) count else 0,
+        ready = availableFrames.orEmpty(),
+        activeIndex = index,
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 8.dp)
+          .height(3.dp)
+          .testTag(RadarTags.FrameReadiness),
       )
       if (showIntensityBars) {
         RadarIntensityMiniChart(
@@ -1431,6 +1595,7 @@ private fun RadarTimelineBar(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
               .weight(1f)
+              .then(labelSemantics)
               .testTag(RadarTags.TimeLabel),
           )
         }
@@ -1454,11 +1619,48 @@ private fun RadarTimelineBar(
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier
-            .widthIn(min = 72.dp, max = 112.dp)
+            // Revisione 3 · Larghezza fissa: lo scrubber accanto non si allarga ne' si stringe sotto il dito quando
+            // l'etichetta cambia (adesso, -1 h 40 min, in caricamento).
+            .width(RadarTimelineLabelWidth)
             .padding(end = 4.dp)
+            .then(labelSemantics)
             .testTag(RadarTags.TimeLabel),
         )
       }
+    }
+  }
+}
+
+/**
+ * Fase 8 · 429 · revisione · Una tacca per fotogramma sotto la barra del tempo: piena se e' arrivato, attenuata se no
+ * (l'ultima ora arriva da sola, la seconda su richiesta). Decorativa per TalkBack: il valore della barra dice gia'
+ * «in caricamento» sul fotogramma che non c'e' ancora.
+ */
+@Composable
+private fun RadarFrameReadiness(
+  count: Int,
+  ready: Set<Int>,
+  activeIndex: Int,
+  modifier: Modifier = Modifier,
+) {
+  val ink = MaterialTheme.colorScheme.onSurface
+  Canvas(modifier) {
+    if (count <= 0 || size.width <= 0f || size.height <= 0f) return@Canvas
+    val gap = 2.dp.toPx()
+    val width = ((size.width - gap * (count - 1)) / count).coerceAtLeast(1.dp.toPx())
+    val radius = CornerRadius(size.height / 2f, size.height / 2f)
+    for (index in 0 until count) {
+      val alpha = when {
+        index !in ready -> 0.12f
+        index == activeIndex -> 0.7f
+        else -> 0.35f
+      }
+      drawRoundRect(
+        color = ink.copy(alpha = alpha),
+        topLeft = Offset(index * (width + gap), 0f),
+        size = Size(width, size.height),
+        cornerRadius = radius,
+      )
     }
   }
 }

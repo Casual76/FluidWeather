@@ -1400,6 +1400,12 @@
   <string name="radar_map_a11y">Radar map</string>
   <string name="radar_probe_action">Probe the radar at the map centre</string>
   <string name="radar_tiles_incomplete">Part of the radar did not load</string>
+  <!-- Fase 8 · 429: il fotogramma scelto non e' ancora arrivato (etichetta del tempo, TalkBack, livello OpenWeatherMap in attesa). -->
+  <string name="radar_frame_loading">%1$s · loading</string>
+  <!-- Fase 8 · 429 · revisione 3: la forma breve sta nella larghezza fissa dell'etichetta; la lunga e' per TalkBack. -->
+  <string name="radar_frame_loading_short">loading</string>
+  <string name="radar_frame_unavailable">%1$s · unavailable</string>
+  <string name="radar_frame_unavailable_short">unavailable</string>
   <string name="hourly_chart_band_a11y">%1$s. The shaded band is the likely range between the sources, from the 10th to the 90th percentile.</string>
   <string name="hourly_band_note">The shaded band around the line is the likely range between the sources (from the 10th to the 90th percentile). Where only one source answers, there is no band.</string>
   <string name="hourly_precip_chart_title">Rain, next 24 hours</string>

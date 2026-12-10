@@ -95,6 +95,7 @@ class RadarScreenUiTest {
   private class FakeRadarMapRenderer : RadarMapRenderer {
     val controller = FakeRadarMapController()
     var lastScene: RadarMapScene? = null
+    val scenes = mutableListOf<RadarMapScene>()
     var lastLoadColor: Color? = null
     var frameCallback: (() -> Unit)? = null
     var failCallback: ((FluidMapLoadFailure) -> Unit)? = null
@@ -115,6 +116,7 @@ class RadarScreenUiTest {
     ) {
       SideEffect {
         lastScene = scene
+        scenes += scene
         lastLoadColor = loadColor
         frameCallback = onFrameRendered
         failCallback = onLoadFailed
@@ -241,6 +243,39 @@ class RadarScreenUiTest {
     assertTrue(renderer.lastScene!!.precipitation)
     assertNull(renderer.lastScene!!.owmTemplate)
     compose.onNodeWithTag(RadarTags.Legend).assertIsDisplayed()
+  }
+
+  /**
+   * Fase 8 · 429 · revisione 3 · Prima che la riproduzione carichi l'elenco, la scena non monta il fotogramma 0 (il piu'
+   * vecchio): mostra il presente, come dopo.
+   */
+  @Test
+  fun faseOtto429PrimaDelCaricamentoLaScenaMostraIlPresenteENonIlFotogrammaPiuVecchio() {
+    val renderer = FakeRadarMapRenderer()
+    mountRadar(renderer = renderer, dataSource = makeDataSource(frames = sampleFrames()))
+    val withFrames = renderer.scenes.filter { it.frames != null && it.precipitation }
+    assertTrue(withFrames.isNotEmpty())
+    assertTrue("scene: ${withFrames.map { it.frameIndex }}", withFrames.all { it.frameIndex == 3 })
+  }
+
+  /**
+   * Fase 8 · 429 · revisione 3 · Cambiare livello di OpenWeatherMap con posto nel budget e' atomico: mai una scena senza
+   * sovrapposizione fra un livello e l'altro (ne' entrando dalle precipitazioni).
+   */
+  @Test
+  fun faseOtto429IlCambioDiLivelloOpenWeatherMapNonLasciaUnaScenaVuota() {
+    val renderer = FakeRadarMapRenderer()
+    val owmKey = MutableStateFlow<String?>("test-owm-key")
+    mountRadar(renderer = renderer, dataSource = makeDataSource(owmKey = owmKey))
+    for (choice in listOf(RadarLayer.TEMPERATURE, RadarLayer.WIND)) {
+      compose.onNodeWithTag(RadarTags.LayersButton).performClick()
+      settle()
+      compose.onNodeWithTag(RadarTags.layerOption(choice)).assertIsEnabled().performClick()
+      settle(600L)
+    }
+    assertTrue(renderer.lastScene!!.owmTemplate!!.contains("wind_new"))
+    val empty = renderer.scenes.filter { !it.precipitation && it.owmTemplate == null }
+    assertTrue("scene senza sovrapposizione: ${empty.size}", empty.isEmpty())
   }
 
   @Test

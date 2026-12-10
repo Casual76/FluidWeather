@@ -62,8 +62,27 @@ internal object RadarMapCatalog {
    */
   val STYLE: FluidMapStyle = FluidMapStyles.Essential
 
-  /** I tile dei servizi del radar sono da 256 px, come quelli che Google chiedeva. */
-  const val TILE_SIZE = 256
+  /**
+   * Fase 8 · 429 · Le tessere radar di RainViewer da 512 px: la documentazione le offre accanto alle 256 («`{size}` -
+   * image size, can be 256 or 512», rainviewer.com/api/weather-maps-api.html) e ne servono da meta' a meno di un terzo
+   * (sul tablet 13 invece di 26 per fotogramma sulla localita', 7 invece di 26 sull'Italia). Prima erano da 256, come
+   * quelle che Google chiedeva.
+   */
+  const val RAINVIEWER_TILE_SIZE = 512
+
+  /**
+   * Il WMS del DPC (GeoWebCache) accetta solo le tessere della sua griglia EPSG:900913 da 256 px: a 512 risponde 400
+   * (provato il 2026-12-10).
+   */
+  const val DPC_TILE_SIZE = 256
+
+  /**
+   * OpenWeatherMap serve solo immagini da 256 px; Fase 8 · 429 · revisione: la sorgente le dichiara da 512, cosi' MapLibre
+   * chiede le tessere di un livello in meno e le stende sul doppio. Ne servono da meta' a un quarto (sul tablet 13 invece
+   * di 26 sulla localita'), al prezzo di meta' nitidezza: temperatura e vento sono campi lisci di modello, a griglia di
+   * decine di chilometri, e alle scale del radar la differenza non si legge (non ci sono scritte ne' linee nelle tessere).
+   */
+  const val OWM_TILE_SIZE = 512
 
   /**
    * Fin dove RainViewer disegna davvero. Il codice di prima chiedeva fino al 12: dal vivo

@@ -1400,6 +1400,12 @@
   <string name="radar_map_a11y">Mappa del radar</string>
   <string name="radar_probe_action">Sonda il radar al centro della mappa</string>
   <string name="radar_tiles_incomplete">Una parte del radar non si è caricata</string>
+  <!-- Fase 8 · 429: il fotogramma scelto non e' ancora arrivato (etichetta del tempo, TalkBack, livello OpenWeatherMap in attesa). -->
+  <string name="radar_frame_loading">%1$s · in caricamento</string>
+  <!-- Fase 8 · 429 · revisione 3: la forma breve sta nella larghezza fissa dell'etichetta; la lunga e' per TalkBack. -->
+  <string name="radar_frame_loading_short">in caricamento</string>
+  <string name="radar_frame_unavailable">%1$s · non disponibile</string>
+  <string name="radar_frame_unavailable_short">non disponibile</string>
   <string name="hourly_chart_band_a11y">%1$s. La fascia è l\'intervallo probabile fra le fonti, dal 10° al 90° percentile.</string>
   <string name="hourly_band_note">La fascia attorno alla linea è l\'intervallo probabile fra le fonti (dal 10° al 90° percentile). Dove risponde una fonte sola, la fascia non c\'è.</string>
   <string name="hourly_precip_chart_title">Pioggia, prossime 24 ore</string>

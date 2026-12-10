@@ -40,26 +40,41 @@ class RadarRasterLayersTest {
     tileScheme = RadarTileScheme.DPC_WMS,
   )
 
+  /**
+   * Fase 8 · 429 · Aggiornata: la finestra non e' piu' fissa (uno dietro e due avanti, montati subito). Il ritmo
+   * ([RadarFramePacer]) sceglie il prossimo fotogramma pronto e quello da preparare; qui si monta solo quello che dice.
+   */
   @Test
-  fun `la finestra monta il fotogramma in vista, uno dietro e due avanti, in giro e senza doppioni`() {
-    assertEquals(listOf(4, 5, 6, 7), RadarRasterLayers.mountedFrameIndices(shown = 5, count = 13, playing = true))
-    // All'inizio il fotogramma dietro e' l'ultimo; alla fine i due avanti ricominciano dal primo.
-    assertEquals(listOf(0, 1, 2, 12), RadarRasterLayers.mountedFrameIndices(shown = 0, count = 13, playing = true))
-    assertEquals(listOf(0, 1, 11, 12), RadarRasterLayers.mountedFrameIndices(shown = 12, count = 13, playing = true))
-    // Pochi fotogrammi: ognuno una volta sola.
-    assertEquals(listOf(0, 1, 2), RadarRasterLayers.mountedFrameIndices(shown = 1, count = 3, playing = true))
-    assertEquals(listOf(0), RadarRasterLayers.mountedFrameIndices(shown = 0, count = 1, playing = true))
+  fun `in riproduzione si montano quello in vista, quello appena lasciato, il prossimo pronto e quello in preparazione`() {
+    // All'apertura, senza altro di pronto: solo il fotogramma in vista.
+    assertEquals(listOf(5), RadarRasterLayers.mountedFrameIndices(shown = 5, count = 13, playing = true))
+    assertEquals(
+      listOf(4, 5, 6, 9),
+      RadarRasterLayers.mountedFrameIndices(shown = 5, count = 13, playing = true, previous = 4, ahead = 6, preparing = 9),
+    )
+    // Dopo l'ultimo si ricomincia dal primo della corsa pronta: quello appena lasciato e' l'ultimo, non il precedente.
+    assertEquals(
+      listOf(9, 10, 12),
+      RadarRasterLayers.mountedFrameIndices(shown = 9, count = 13, playing = true, previous = 12, ahead = 10),
+    )
+    // Doppioni e indici fuori elenco si tolgono; l'indice in vista si ferma ai bordi invece di lanciare.
+    assertEquals(
+      listOf(11, 12),
+      RadarRasterLayers.mountedFrameIndices(shown = 40, count = 13, playing = true, previous = 11, ahead = 12, preparing = 99),
+    )
+    assertEquals(listOf(0), RadarRasterLayers.mountedFrameIndices(shown = 0, count = 1, playing = true, ahead = 0))
     assertEquals(emptyList<Int>(), RadarRasterLayers.mountedFrameIndices(shown = 0, count = 0, playing = true))
-    // Un indice fuori dall'elenco si ferma ai bordi invece di lanciare.
-    assertEquals(listOf(0, 1, 11, 12), RadarRasterLayers.mountedFrameIndices(shown = 40, count = 13, playing = true))
   }
 
   @Test
   fun `a ogni passo della riproduzione si aggiunge uno strato e se ne toglie uno, gli altri restano`() {
     val count = 13
+    fun mounted(shown: Int) = RadarRasterLayers.mountedFrameIndices(
+      shown, count, playing = true, previous = Math.floorMod(shown - 1, count), ahead = (shown + 1) % count,
+    ).toSet()
     for (shown in 0 until count) {
-      val before = RadarRasterLayers.mountedFrameIndices(shown, count, playing = true).toSet()
-      val after = RadarRasterLayers.mountedFrameIndices((shown + 1) % count, count, playing = true).toSet()
+      val before = mounted(shown)
+      val after = mounted((shown + 1) % count)
       assertEquals("passo $shown", 1, (after - before).size)
       assertEquals("passo $shown", 1, (before - after).size)
       // Il fotogramma che sta per arrivare e' gia' montato prima del passo.
@@ -68,16 +83,86 @@ class RadarRasterLayersTest {
   }
 
   @Test
+  fun `le tessere RainViewer sono da 512 col tetto al 7, quelle del DPC e di OpenWeatherMap da 256`() {
+    val frames = rainViewer()
+    val layer = RadarRasterLayers.of(RadarMapScene(frames = frames, frameIndex = 5)).single()
+    assertEquals(512, layer.tileSize)
+    assertEquals(RadarFrames.MAX_ZOOM, layer.maxZoom)
+    assertEquals(7, layer.maxZoom)
+    assertTrue(layer.tiles.single(), "/512/{z}/{x}/{y}/" in layer.tiles.single())
+    assertEquals(listOf(frames.tileTemplate(frames.all[5], size = 512)), layer.tiles)
+
+    // Il WMS del DPC (GeoWebCache) serve solo la sua griglia da 256: 512 risponde 400.
+    val wms = RadarRasterLayers.of(RadarMapScene(frames = dpc(), frameIndex = 3)).single()
+    assertEquals(256, wms.tileSize)
+    assertTrue(wms.tiles.single(), "WIDTH=256&HEIGHT=256" in wms.tiles.single())
+    assertEquals(RadarRasterLayers.DPC_MAX_ZOOM, wms.maxZoom)
+
+    // OpenWeatherMap serve solo immagini da 256: Fase 8 · 429 · revisione, si dichiarano da 512 (MapLibre le stende sul
+    // doppio, i campi lisci di temperatura e vento non perdono niente di leggibile) e ne servono da meta' a un quarto.
+    val owm = RadarRasterLayers.of(
+      RadarMapScene(precipitation = false, owmTemplate = RadarMapCatalog.owmTemplate("temp_new", "k")),
+    ).single()
+    assertEquals(512, owm.tileSize)
+    assertEquals(RadarMapCatalog.OWM_MAX_ZOOM.toInt(), owm.maxZoom)
+  }
+
+  @Test
+  fun `in pausa si monta anche il fotogramma scelto che si sta caricando, e con la camera in moto solo quello in vista`() {
+    assertEquals(listOf(5, 9), RadarRasterLayers.mountedFrameIndices(shown = 5, count = 13, playing = false, pending = 9))
+    assertEquals(
+      listOf(5),
+      RadarRasterLayers.mountedFrameIndices(
+        shown = 5, count = 13, playing = true, previous = 4, ahead = 6, preparing = 7, pending = 9, moving = true,
+      ),
+    )
+    val frames = rainViewer()
+    val scene = RadarMapScene(
+      frames = frames, frameIndex = 5, playing = false, pendingFrameIndex = 0,
+    )
+    assertEquals(listOf(0, 5), RadarRasterLayers.mountedFrameIndices(scene))
+    val layers = RadarRasterLayers.of(scene)
+    // Quello in caricamento e' nascosto: si vede l'ultimo pronto.
+    assertEquals(listOf(0f, 0.85f), layers.map { it.opacity })
+    assertEquals(listOf(5), RadarRasterLayers.mountedFrameIndices(scene.copy(cameraMoving = true)))
+  }
+
+  @Test
+  fun `un fotogramma ripreparato dopo una tessera persa ha un nome nuovo, e la nota lo riconosce`() {
+    val frames = rainViewer()
+    val frame = frames.all[9]
+    assertEquals("radar-frame-${frame.timeMillis}", RadarRasterLayers.frameLayerId(frame))
+    assertEquals("radar-frame-${frame.timeMillis}-r2", RadarRasterLayers.frameLayerId(frame, generation = 2))
+    val scene = RadarMapScene(
+      frames = frames, frameIndex = 9, layerGenerations = mapOf(frame.timeMillis to 1),
+    )
+    assertEquals(listOf("radar-frame-${frame.timeMillis}-r1"), RadarRasterLayers.of(scene).map { it.id })
+    assertEquals(9, RadarRasterLayers.frameIndexOf(frames, "radar-frame-${frame.timeMillis}-r1"))
+    assertEquals(1, RadarRasterLayers.generationOf("radar-frame-${frame.timeMillis}-r1"))
+    assertEquals(0, RadarRasterLayers.generationOf("radar-frame-${frame.timeMillis}"))
+    assertTrue(RadarRasterLayers.incomplete(scene, setOf("radar-frame-${frame.timeMillis}-r1")))
+    assertTrue(RadarRasterLayers.incomplete(scene, setOf("radar-frame-${frame.timeMillis}")))
+    assertFalse(RadarRasterLayers.incomplete(scene, setOf("radar-frame-${frame.timeMillis}9")))
+    assertEquals(null, RadarRasterLayers.frameIndexOf(frames, RadarRasterLayers.OWM_LAYER_ID))
+  }
+
+  @Test
   fun `in riproduzione un solo fotogramma in vista con la dissolvenza da 110 ms, sotto le scritte, coi crediti RainViewer`() {
     val frames = rainViewer()
-    val layers = RadarRasterLayers.of(RadarMapScene(frames = frames, frameIndex = 5, playing = true, smoothTransition = true))
+    val layers = RadarRasterLayers.of(
+      RadarMapScene(
+        frames = frames, frameIndex = 5, playing = true, smoothTransition = true,
+        previousFrameIndex = 4, aheadFrameIndex = 6, preparingFrameIndex = 7,
+      ),
+    )
     assertEquals(listOf(4, 5, 6, 7).map { RadarRasterLayers.frameLayerId(frames.all[it]) }, layers.map { it.id })
     assertEquals(listOf(0f, 0.85f, 0f, 0f), layers.map { it.opacity })
     assertTrue(layers.all { it.fadeDurationMillis == RadarMapCatalog.BLEND_MILLIS })
     assertTrue(layers.all { it.placement == FluidMapRasterPlacement.BelowLabels })
     assertTrue(layers.all { it.attribution == RainViewerClient.ATTRIBUTION })
-    assertTrue(layers.all { it.maxZoom == RadarFrames.MAX_ZOOM && it.tileSize == 256 })
-    assertEquals(listOf(frames.tileTemplate(frames.all[5])), layers[1].tiles)
+    // Fase 8 · 429: tessere da 512 (da meta' a meno di un terzo delle richieste), sempre col tetto al 7 di RainViewer.
+    assertTrue(layers.all { it.maxZoom == RadarFrames.MAX_ZOOM && it.tileSize == 512 })
+    assertEquals(listOf(frames.tileTemplate(frames.all[5], size = 512)), layers[1].tiles)
   }
 
   @Test
@@ -97,9 +182,18 @@ class RadarRasterLayersTest {
       past = first.past.drop(1) + RadarFrame(base + 13 * 600_000L, "/v2/radar/p13"),
       nowcast = emptyList(),
     )
-    val before = RadarRasterLayers.of(RadarMapScene(frames = first, frameIndex = 6, playing = true))
+    val before = RadarRasterLayers.of(
+      RadarMapScene(
+        frames = first, frameIndex = 6, playing = true, smoothTransition = true, previousFrameIndex = 5, aheadFrameIndex = 7,
+      ),
+    )
     // Lo stesso istante in vista dopo la ricarica: l'indice e' scivolato di uno.
-    val after = RadarRasterLayers.of(RadarMapScene(frames = reloaded, frameIndex = 5, playing = true))
+    val after = RadarRasterLayers.of(
+      RadarMapScene(
+        frames = reloaded, frameIndex = 5, playing = true, smoothTransition = true, previousFrameIndex = 4, aheadFrameIndex = 6,
+      ),
+    )
+    assertEquals(3, after.size)
     assertEquals(before.map { it.id }, after.map { it.id })
     assertEquals(before.map { it.tiles }, after.map { it.tiles })
   }
@@ -107,7 +201,12 @@ class RadarRasterLayersTest {
   @Test
   fun `i fotogrammi del DPC usano il WMS col riquadro lasciato a MapLibre e i crediti della Protezione Civile`() {
     val frames = dpc()
-    val layers = RadarRasterLayers.of(RadarMapScene(frames = frames, frameIndex = 11, playing = true, smoothTransition = true))
+    val layers = RadarRasterLayers.of(
+      RadarMapScene(
+        frames = frames, frameIndex = 11, playing = true, smoothTransition = true,
+        previousFrameIndex = 10, aheadFrameIndex = 0, preparingFrameIndex = 9,
+      ),
+    )
     assertEquals(4, layers.size)
     val shown = layers.single { it.opacity > 0f }
     val tiles = shown.tiles.single()
@@ -138,6 +237,11 @@ class RadarRasterLayersTest {
   fun `in pausa e nello scrub resta montato solo il fotogramma in vista`() {
     assertEquals(listOf(5), RadarRasterLayers.mountedFrameIndices(shown = 5, count = 13, playing = false))
     assertEquals(listOf(12), RadarRasterLayers.mountedFrameIndices(shown = 40, count = 13, playing = false))
+    // Anche se il ritmo avesse ancora un fotogramma avanti o in preparazione: in pausa non si scarica altro.
+    assertEquals(
+      listOf(5),
+      RadarRasterLayers.mountedFrameIndices(shown = 5, count = 13, playing = false, previous = 4, ahead = 6, preparing = 7),
+    )
     val frames = rainViewer()
     val paused = RadarRasterLayers.of(RadarMapScene(frames = frames, frameIndex = 5, playing = false, smoothTransition = false))
     assertEquals(listOf(RadarRasterLayers.frameLayerId(frames.all[5])), paused.map { it.id })
@@ -146,12 +250,23 @@ class RadarRasterLayersTest {
   }
 
   @Test
-  fun `in riproduzione senza dissolvenza si preparano i due successivi ma non si tiene quello dietro`() {
-    assertEquals(listOf(5, 6, 7), RadarRasterLayers.mountedFrameIndices(shown = 5, count = 13, playing = true, fading = false))
-    assertEquals(listOf(0, 1, 12), RadarRasterLayers.mountedFrameIndices(shown = 12, count = 13, playing = true, fading = false))
+  fun `in riproduzione senza dissolvenza si tengono il prossimo e quello in preparazione ma non quello dietro`() {
+    assertEquals(
+      listOf(5, 6, 7),
+      RadarRasterLayers.mountedFrameIndices(shown = 5, count = 13, playing = true, fading = false, previous = 4, ahead = 6, preparing = 7),
+    )
+    assertEquals(
+      listOf(0, 12),
+      RadarRasterLayers.mountedFrameIndices(shown = 12, count = 13, playing = true, fading = false, previous = 11, ahead = 0),
+    )
     // Movimento ridotto: si riproduce senza dissolvenza.
     val frames = rainViewer()
-    val reduced = RadarRasterLayers.of(RadarMapScene(frames = frames, frameIndex = 5, playing = true, smoothTransition = false))
+    val reduced = RadarRasterLayers.of(
+      RadarMapScene(
+        frames = frames, frameIndex = 5, playing = true, smoothTransition = false,
+        previousFrameIndex = 4, aheadFrameIndex = 6, preparingFrameIndex = 7,
+      ),
+    )
     assertEquals(listOf(5, 6, 7).map { RadarRasterLayers.frameLayerId(frames.all[it]) }, reduced.map { it.id })
     assertTrue(reduced.all { it.fadeDurationMillis == 0L })
   }

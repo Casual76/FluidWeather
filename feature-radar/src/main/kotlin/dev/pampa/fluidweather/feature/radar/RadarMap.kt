@@ -69,11 +69,27 @@ internal data class RadarMapScene(
    * vista (vedi [RadarRasterLayers.mountedFrameIndices]).
    */
   val playing: Boolean = false,
+  /**
+   * Fase 8 · 429 · In riproduzione, gli altri fotogrammi montati che sceglie [RadarFramePacer]: quello appena lasciato
+   * (resta solo con la dissolvenza), il prossimo pronto, quello in preparazione. Null: nessuno.
+   */
+  val previousFrameIndex: Int? = null,
+  val aheadFrameIndex: Int? = null,
+  val preparingFrameIndex: Int? = null,
+  /**
+   * Fase 8 · 429 · revisione · Il fotogramma scelto dalla persona che si sta caricando, nascosto (nello scrub la mappa
+   * mostra intanto l'ultimo pronto, [frameIndex]); con la camera in moto ([cameraMoving]) resta solo [frameIndex]; i nomi
+   * nuovi dei fotogrammi ripreparati dopo una tessera persa ([layerGenerations], per istante del fotogramma).
+   */
+  val pendingFrameIndex: Int? = null,
+  val cameraMoving: Boolean = false,
+  val layerGenerations: Map<Long, Int> = emptyMap(),
 ) {
   /** [owmTemplate] porta la chiave OWM: la scena non la stampa mai (log, eccezioni, strumenti di debug). */
   override fun toString(): String =
     "RadarMapScene(frameIndex=$frameIndex, precipitation=$precipitation, owm=${owmTemplate != null}, " +
-      "smoothTransition=$smoothTransition, playing=$playing)"
+      "smoothTransition=$smoothTransition, playing=$playing, previous=$previousFrameIndex, ahead=$aheadFrameIndex, " +
+      "preparing=$preparingFrameIndex, pending=$pendingFrameIndex, cameraMoving=$cameraMoving)"
 }
 
 /**
@@ -92,6 +108,13 @@ internal interface RadarMapSurfaceController {
 
   /** Porta la camera su un punto, con gli zoom storici del radar (vedi [RadarMapCatalog.zoom]), col nord in alto. */
   fun flyTo(latitude: Double, longitude: Double, googleZoom: Double)
+
+  /**
+   * Fase 8 · 429 · Cosa guarda la mappa adesso (centro, zoom di MapLibre, misure in dp), per contare le tessere che chiede
+   * ([RadarTileCover]). Null finche' la mappa vera non ha le misure: il radar resta sul fotogramma in vista. Di serie
+   * [RadarViewport.NoTiles]: una superficie che non chiede tessere (quella finta delle prove).
+   */
+  val viewport: RadarViewport? get() = RadarViewport.NoTiles
 }
 
 /**
@@ -198,6 +221,22 @@ internal class EngineRadarMapController(private val scope: CoroutineScope) : Rad
     return geoAt(Offset(size.width / 2f, y))
   }
 
+  /** Fase 8 · 429 · La camera di adesso e le misure in dp; null senza stato della mappa o senza misure. */
+  override val viewport: RadarViewport?
+    get() {
+      val state = mapState ?: return null
+      val size = sizePx
+      if (size.width <= 0 || size.height <= 0 || density <= 0f) return null
+      val camera = state.camera
+      return RadarViewport(
+        latitude = camera.center.latitude,
+        longitude = camera.center.longitude,
+        zoom = camera.zoom,
+        widthDp = size.width / density.toDouble(),
+        heightDp = size.height / density.toDouble(),
+      )
+    }
+
   override fun flyTo(latitude: Double, longitude: Double, googleZoom: Double) {
     val target = FluidGeoPoint(latitude.coerceIn(-90.0, 90.0), longitude)
     val zoom = RadarMapCatalog.zoom(googleZoom)
@@ -294,8 +333,12 @@ internal object EngineRadarMapRenderer : RadarMapRenderer {
     LaunchedEffect(measured) { if (measured) map.mount() }
 
     // `playing` conta da solo: col movimento ridotto `smoothTransition` resta falso anche in riproduzione, e senza di
-    // lui la pausa lascerebbe montati i fotogrammi avanti.
-    val layers = remember(scene.frames, scene.frameIndex, scene.precipitation, scene.owmTemplate, scene.smoothTransition, scene.playing) {
+    // lui la pausa lascerebbe montati i fotogrammi avanti. Fase 8 · 429: la finestra la decide il ritmo dei fotogrammi.
+    val layers = remember(
+      scene.frames, scene.frameIndex, scene.precipitation, scene.owmTemplate, scene.smoothTransition, scene.playing,
+      scene.previousFrameIndex, scene.aheadFrameIndex, scene.preparingFrameIndex, scene.pendingFrameIndex,
+      scene.cameraMoving, scene.layerGenerations,
+    ) {
       RadarRasterLayers.of(scene)
     }
     val loadFailed = remember { { failure: FluidMapLoadFailure -> currentOnLoadFailed(failure) } }
