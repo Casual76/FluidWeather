@@ -42,6 +42,9 @@ Ordine ottimizzato per procedere senza attese mentre `[Fluid engine v4]` prepara
 - [x] **D-05 (Radar & `engine-map`):** Richiesta `FW-02` (hook layer raster su `engine-map`) e unificazione `RadarMap` su `FluidMap`.
 - [x] **D-06 (Widget Glance):** Preview launcher reali + `FluidWidgetShowcase` + stile «Cielo dipinto» (default) e opzione «Tema app».
 - [x] **D-07 (Nowcast v2 vs v3):** Lasciare `AppGraph.kt:260` invariato (v2) durante la migrazione engine.
+- [x] **D-08 (2026-12-10, norma della temperatura):** non in 2c-4a; pacchetto a parte **dopo la Fase 8** (`temperature_2m` nella richiesta storica già esistente, nuovo formato della climatologia locale, review rete/privacy).
+- [x] **D-09 (2026-12-10, agente Fase 8 sul PC):** Claude Opus 5.5 su `claudeAgent_claude_tertiary` (direttiva modelli dell'8–9/12: niente Sol), al posto di GPT-6.2 Sol del brief originale.
+- [x] **D-10 (2026-12-10, quando la Fase 8):** dopo l'adozione della **R37** (FW-13/14/15): prima si tolgono i ripieghi lato app (camera e rotazione del radar, pressione lunga, `onLoadFailed`), poi la finestra sul Tab S9 si prenota da `[Fluid engine v4]`.
 
 ---
 
