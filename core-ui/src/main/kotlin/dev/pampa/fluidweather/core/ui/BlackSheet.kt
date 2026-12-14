@@ -161,9 +161,9 @@ fun BlackSheetNote(text: String) {
 }
 
 /**
- * Il guscio condiviso su [FluidGlassSheet]: gestisce detent, aptica di apertura/chiusura,
- * testata col titolo e chiusura (`FluidIcons.Close`), palette scura coerente anche se chiamato
- * da un contesto in tema chiaro, e un host locale di ripiego per chiamate isolate (es. test).
+ * Il guscio condiviso su [FluidGlassSheet]: gestisce detent, aptica di apertura (silenzioso alla
+ * chiusura), testata col titolo e chiusura (`FluidIcons.Close`), palette scura coerente anche se
+ * chiamato da un contesto in tema chiaro, e un host locale di ripiego per chiamate isolate (es. test).
  */
 @Composable
 private fun BlackSheetChrome(
@@ -179,10 +179,7 @@ private fun BlackSheetChrome(
   LaunchedEffect(visible) {
     if (visible) haptics.play(FluidHapticEvent.Open)
   }
-  val dismiss = {
-    haptics.play(FluidHapticEvent.Close)
-    onDismiss()
-  }
+  val dismiss = onDismiss
   val header: @Composable (() -> Unit) -> Unit = { close ->
     Row(
       verticalAlignment = Alignment.CenterVertically,
@@ -199,7 +196,7 @@ private fun BlackSheetChrome(
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f),
       )
-      FluidGlassIconButton(onClick = close) {
+      FluidGlassIconButton(onClick = close, haptic = null) {
         FluidIcon(
           imageVector = FluidIcons.Close,
           contentDescription = stringResource(R.string.common_close),

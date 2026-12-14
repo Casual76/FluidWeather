@@ -42,6 +42,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
@@ -585,6 +586,7 @@ private fun HomeShell(
     // quando un'altra schermata di navigazione copre la Home o il budget scena e' statico.
     ProvideWeatherIconClock(active = !coveredByPage && sceneBudget.quality != SceneQuality.STATIC) {
     CompositionLocalProvider(
+      LocalContentColor provides MaterialTheme.colorScheme.onSurface,
       LocalFluidCanvasBackdrop provides liveCanvasBackdrop,
       LocalGlassBackdrop provides liveCanvasBackdrop,
       LocalWeatherGlassLevel provides glassLevel,

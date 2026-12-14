@@ -405,12 +405,14 @@ internal fun RadarScreenContent(dataSource: RadarDataSource, onBack: () -> Unit)
     systemBars = false,
   ) {
     val palette = RadarPalette.fromTheme(MaterialTheme.colorScheme, dark = dark, amoled = amoled)
-    RadarShell(
-      dataSource = dataSource,
-      palette = palette,
-      onBack = onBack,
-      onMapFailed = { mapFailed = true },
-    )
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+      RadarShell(
+        dataSource = dataSource,
+        palette = palette,
+        onBack = onBack,
+        onMapFailed = { mapFailed = true },
+      )
+    }
   }
 }
 

@@ -25,6 +25,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.semantics.Role
@@ -169,6 +170,7 @@ fun OnboardingScreen(deps: OnboardingDependencies, onFinished: () -> Unit) {
       )
       ProvideWeatherIconClock {
         CompositionLocalProvider(
+          LocalContentColor provides MaterialTheme.colorScheme.onSurface,
           LocalFluidCanvasBackdrop provides skyBackdrop.takeIf { glassTier != GlassLevel.OFF },
           LocalGlassBackdrop provides skyBackdrop.takeIf { glassTier != GlassLevel.OFF },
           LocalWeatherGlassLevel provides glassTier,

@@ -9,11 +9,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -48,6 +50,10 @@ import dev.antigravity.fluidengine.ui.fluid.LocalGlassBackdrop
 import dev.antigravity.fluidengine.ui.fluid.glassBackdropSource
 import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
 import dev.antigravity.fluidengine.ui.fluidphysics.rememberFluidMorphMenuState
+import dev.antigravity.fluidengine.ui.haptics.FluidHapticEngine
+import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
+import dev.antigravity.fluidengine.ui.haptics.FluidHaptics
+import dev.antigravity.fluidengine.ui.haptics.LocalFluidHaptics
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.ObservedCondition
@@ -55,14 +61,18 @@ import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.ui.AnimatedObservedConditionIcon
 import dev.pampa.fluidweather.core.ui.AnimatedTwilightIcon
 import dev.pampa.fluidweather.core.ui.AnimatedWeatherIcon
+import dev.pampa.fluidweather.core.ui.BlackSheet
 import dev.pampa.fluidweather.core.ui.Charts
 import dev.pampa.fluidweather.core.ui.GlassTile
 import dev.pampa.fluidweather.core.ui.HomeWidget
 import dev.pampa.fluidweather.core.ui.ProvideWeatherIconClock
+import dev.pampa.fluidweather.strings.R
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.robolectric.RuntimeEnvironment
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -209,6 +219,79 @@ class HomeVisualPolishUiTest {
     compose.onNodeWithTag("gauge_nan").assertIsDisplayed()
     compose.onNodeWithTag("gauge_inf").assertIsDisplayed()
     compose.onNodeWithTag("gauge_ok").assertIsDisplayed()
+  }
+
+  @Test
+  fun homeFloatingBarUsesLightInkOnDarkGlassEvenInsideLightParentTheme() {
+    var observedInk = Color.Black
+    compose.setContent {
+      FluidTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT), systemBars = false) {
+        CompositionLocalProvider(LocalContentColor provides Color.Black) {
+          FluidTheme(settings = EngineSettings(themeMode = ThemeMode.DARK), systemBars = false) {
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+              observedInk = LocalContentColor.current
+              val backdrop = rememberGlassBackdrop()
+              val menuState = rememberFluidMorphMenuState()
+              Box(Modifier.width(360.dp)) {
+                HomeFloatingBar(
+                  locationName = "Bologna",
+                  isGps = true,
+                  backdrop = backdrop,
+                  menuState = menuState,
+                  locationExpanded = false,
+                  onLocationBounds = {},
+                  onLocationTap = {},
+                  onLocationSwipe = {},
+                  onOpenRadar = {},
+                  onOpenReport = {},
+                  onOpenBenchmark = {},
+                  onOpenSettings = {},
+                  assistant = null,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+
+    compose.onNodeWithText("Bologna").assertIsDisplayed()
+    assertTrue("Dark-side Home bar ink must be bright white-ish, got $observedInk", observedInk.luminance() > 0.75f)
+  }
+
+  @Test
+  fun blackSheetPlaysOpenHapticAndStaysSilentOnClose() {
+    val events = mutableListOf<FluidHapticEvent>()
+    val fakeHaptics = object : FluidHaptics {
+      override val engine: FluidHapticEngine = FluidHapticEngine.Off
+      override fun play(event: FluidHapticEvent) { events += event }
+    }
+    var dismissed = false
+    compose.setContent {
+      FluidTheme(settings = EngineSettings(themeMode = ThemeMode.DARK), systemBars = false) {
+        CompositionLocalProvider(LocalFluidHaptics provides fakeHaptics) {
+          BlackSheet(
+            title = "Orario",
+            visible = true,
+            onDismiss = { dismissed = true },
+          ) {
+            Text("Contenuto foglio")
+          }
+        }
+      }
+    }
+
+    compose.waitForIdle()
+    assertTrue("Opening BlackSheet must still play FluidHapticEvent.Open", FluidHapticEvent.Open in events)
+    events.clear()
+
+    val closeDesc = RuntimeEnvironment.getApplication().getString(R.string.common_close)
+    compose.onNodeWithContentDescription(closeDesc).assertIsDisplayed().performClick()
+    compose.waitForIdle()
+
+    assertTrue("Clicking close must invoke onDismiss", dismissed)
+    assertFalse("Closing BlackSheet must not play FluidHapticEvent.Close", FluidHapticEvent.Close in events)
+    assertFalse("Closing BlackSheet via close button must not play FluidHapticEvent.Tap", FluidHapticEvent.Tap in events)
   }
 
   @Test
