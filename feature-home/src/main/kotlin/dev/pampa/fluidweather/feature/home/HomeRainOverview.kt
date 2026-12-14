@@ -4,10 +4,17 @@ import dev.pampa.fluidweather.core.weather.NextHoursTimeline
 import dev.pampa.fluidweather.core.weather.RainForecastKind
 import dev.pampa.fluidweather.core.weather.RainForecastPresentation
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Icon
-import dev.antigravity.fluidengine.ui.fluid.icons.Cloud
+import dev.antigravity.fluidengine.ui.fluid.FluidIcon
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Warning
 import dev.pampa.fluidweather.core.ui.icons.WaterDrop
@@ -20,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalConfiguration
@@ -27,16 +35,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassButton
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassSize
 import dev.antigravity.fluidengine.ui.fluid.FluidHairline
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidCanvasBackdrop
 import dev.pampa.fluidweather.core.model.*
+import dev.pampa.fluidweather.core.ui.AnimatedWeatherIcon
 import dev.pampa.fluidweather.core.ui.GlassTile
+import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.strings.*
 import dev.pampa.fluidweather.strings.R
@@ -117,14 +131,37 @@ fun HomeRainOverview(
             modifier = Modifier.clearAndSetSemantics { contentDescription = description })
         }
       }
+      val isConflictOrUncertain = headline in setOf(RainHeadline.CONFLICT, RainHeadline.UNCERTAIN) ||
+        (forecastLeads && forecast.kind == RainForecastKind.UNCERTAIN)
+      val isWetHeadline = headline in setOf(RainHeadline.MODEL_WET, RainHeadline.RADAR_WET, RainHeadline.WET) ||
+        (forecastLeads && forecast.kind == RainForecastKind.WET)
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (headline in setOf(RainHeadline.CONFLICT, RainHeadline.UNCERTAIN) ||
-          (forecastLeads && forecast.kind == RainForecastKind.UNCERTAIN)) FluidIcons.Warning
-          else if (headline in setOf(RainHeadline.MODEL_WET, RainHeadline.RADAR_WET, RainHeadline.WET) ||
-            (forecastLeads && forecast.kind == RainForecastKind.WET)) FluidIcons.WaterDrop else FluidIcons.Cloud,
-          contentDescription = null, tint = colors.onSurface, modifier = Modifier.size(24.dp))
-        Text(headlineText, style = MaterialTheme.typography.titleMedium, color = colors.onSurface,
-          modifier = Modifier.weight(1f).semantics { heading() }.testTag("home_rain_headline"))
+        if (isConflictOrUncertain) {
+          FluidIcon(
+            imageVector = FluidIcons.Warning,
+            contentDescription = null,
+            tint = WeatherColors.Warning,
+            size = 24.dp,
+          )
+        } else {
+          val iconKind = if (isWetHeadline) {
+            current?.kind?.takeIf {
+              it in setOf(WeatherKind.DRIZZLE, WeatherKind.RAIN, WeatherKind.HEAVY_RAIN, WeatherKind.SLEET, WeatherKind.SNOW, WeatherKind.HEAVY_SNOW, WeatherKind.THUNDERSTORM)
+            } ?: WeatherKind.RAIN
+          } else {
+            current?.kind ?: WeatherKind.PARTLY_CLOUDY
+          }
+          AnimatedWeatherIcon(
+            kind = iconKind,
+            size = 28.dp,
+          )
+        }
+        Text(
+          headlineText,
+          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+          color = colors.onSurface,
+          modifier = Modifier.weight(1f).semantics { heading() }.testTag("home_rain_headline"),
+        )
       }
       if (forecastLeads) Text(stringResource(R.string.glance_rain_now_unknown),
         style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
@@ -145,22 +182,51 @@ fun HomeRainOverview(
         RainTimeline(brief, now, zone.zoneId, forecast)
       }
     }
-    // These actions sit on the weather glass. Use its foreground ink; a brand-blue label
-    // can disappear over a bright cloud even though the app's dark-theme palette is valid.
+    // These actions sit on the weather glass. Use nested Liquid Glass on the sky canvas so nothing
+    // drops an opaque rectangle inside the rain card; keep white foreground ink for plain actions.
+    val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
+    val canvas = LocalFluidCanvasBackdrop.current
     MaterialTheme(colorScheme = colors.copy(primary = colors.onSurface)) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      if (onOpenSummary != null) FluidButton(text = stringResource(R.string.weather_summary_ui_title),
-        onClick = onOpenSummary, style = FluidButtonStyle.Plain, grip = FluidPressGrip.YieldsToScroll,
-        modifier = Modifier.heightIn(min = 48.dp).testTag("home_summary_open"))
-      if (evidence.isNotEmpty() || limits.isNotEmpty()) {
-        val expandedLabel = stringResource(if (sourcesExpanded) R.string.home_rain_sources_expanded else R.string.home_rain_sources_collapsed)
-        FluidButton(text = stringResource(R.string.glance_rain_details), onClick = { sourcesExpanded = !sourcesExpanded },
-          style = FluidButtonStyle.Plain, grip = FluidPressGrip.YieldsToScroll,
-          modifier = Modifier.heightIn(min = 48.dp).testTag("home_rain_sources_toggle").semantics { stateDescription = expandedLabel })
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+      ) {
+        if (onOpenSummary != null) {
+          if (canvas != null) {
+            FluidGlassButton(
+              text = stringResource(R.string.weather_summary_ui_title),
+              onClick = onOpenSummary,
+              backdrop = canvas,
+              size = FluidGlassSize.Compact,
+              grip = FluidPressGrip.YieldsToScroll,
+              modifier = Modifier.testTag("home_summary_open"),
+            )
+          } else {
+            FluidButton(
+              text = stringResource(R.string.weather_summary_ui_title),
+              onClick = onOpenSummary,
+              style = FluidButtonStyle.Tinted,
+              grip = FluidPressGrip.YieldsToScroll,
+              modifier = Modifier.heightIn(min = 48.dp).testTag("home_summary_open"),
+            )
+          }
+        }
+        if (evidence.isNotEmpty() || limits.isNotEmpty()) {
+          val expandedLabel = stringResource(if (sourcesExpanded) R.string.home_rain_sources_expanded else R.string.home_rain_sources_collapsed)
+          FluidButton(text = stringResource(R.string.glance_rain_details), onClick = { sourcesExpanded = !sourcesExpanded },
+            style = FluidButtonStyle.Plain, grip = FluidPressGrip.YieldsToScroll,
+            modifier = Modifier.heightIn(min = 48.dp).testTag("home_rain_sources_toggle").semantics { stateDescription = expandedLabel })
+        }
       }
     }
+    AnimatedVisibility(
+      visible = sourcesExpanded,
+      enter = if (reducedMotion) EnterTransition.None else fadeIn() + expandVertically(),
+      exit = if (reducedMotion) ExitTransition.None else fadeOut() + shrinkVertically(),
+    ) {
+      RainSourceDetails(brief, evidence, limits, now, zone, locale)
     }
-    if (sourcesExpanded) RainSourceDetails(brief, evidence, limits, now, zone, locale)
   }
 }
 
@@ -213,11 +279,25 @@ private fun RainTimeline(brief: WeatherBrief?, now: Long, zone: ZoneId,
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(1.dp.toPx(), 4.dp.toPx())))
           period.state == PrecipitationState.WET && amount != null && amountScale != null -> {
             val barHeight = ((amount / amountScale).toFloat() * (size.height - 5.dp.toPx())).coerceAtLeast(3.dp.toPx())
-            drawRoundRect(colors.onSurface, Offset(start, baseline - barHeight),
-              Size((finish - start).coerceAtLeast(0f), barHeight), CornerRadius(2.dp.toPx()))
+            val topY = baseline - barHeight
+            drawRoundRect(
+              brush = Brush.verticalGradient(
+                colors = listOf(WeatherColors.RainLight, WeatherColors.Rain, WeatherColors.RainHeavy),
+                startY = topY,
+                endY = baseline,
+              ),
+              topLeft = Offset(start, topY),
+              size = Size((finish - start).coerceAtLeast(0f), barHeight),
+              cornerRadius = CornerRadius(3.dp.toPx()),
+            )
           }
-          else -> drawLine(if (period.state == PrecipitationState.DRY) colors.onSurface else colors.onSurfaceVariant,
-            Offset(start, baseline), Offset(finish, baseline), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
+          else -> drawLine(
+            if (period.state == PrecipitationState.DRY) WeatherColors.Positive.copy(alpha = 0.72f) else WeatherColors.Warning.copy(alpha = 0.72f),
+            Offset(start, baseline),
+            Offset(finish, baseline),
+            strokeWidth = 3.dp.toPx(),
+            cap = StrokeCap.Round,
+          )
         }
       }
     }

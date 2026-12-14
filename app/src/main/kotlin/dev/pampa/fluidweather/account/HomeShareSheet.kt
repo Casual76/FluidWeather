@@ -7,9 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,10 +37,6 @@ import dev.antigravity.fluidengine.account.ui.rememberPampaPeopleRow
 import dev.antigravity.fluidengine.ui.fluid.FluidNotification
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationTone
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidNotificationHostState
-import dev.antigravity.fluidengine.ui.fluid.icons.Bedtime
-import dev.antigravity.fluidengine.ui.fluid.icons.Cloud
-import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
-import dev.antigravity.fluidengine.ui.fluid.icons.WbSunny
 import dev.antigravity.fluidengine.ui.fluid.output.FluidShareImageFormat
 import dev.antigravity.fluidengine.ui.fluid.output.FluidShareImageFrame
 import dev.antigravity.fluidengine.ui.fluid.output.rememberFluidShareImageRenderer
@@ -52,14 +46,8 @@ import dev.pampa.fluidweather.core.data.DataWipeGuard
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.ui.AnimatedWeatherIcon
 import dev.pampa.fluidweather.core.ui.WeatherColors
-import dev.pampa.fluidweather.core.ui.icons.AcUnit
-import dev.pampa.fluidweather.core.ui.icons.Dehaze
-import dev.pampa.fluidweather.core.ui.icons.Grain
-import dev.pampa.fluidweather.core.ui.icons.Help
-import dev.pampa.fluidweather.core.ui.icons.PartlyCloudyDay
-import dev.pampa.fluidweather.core.ui.icons.Thunderstorm
-import dev.pampa.fluidweather.core.ui.icons.WaterDrop
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.feature.home.HomeUiState
 import dev.pampa.fluidweather.feedback.FeedbackStorageBarrier
@@ -392,11 +380,11 @@ private fun ForecastSharePostcard(
           color = MaterialTheme.colorScheme.onSurface,
         )
         Spacer(Modifier.width(14.dp))
-        Icon(
-          imageVector = shareKindIcon(kind, night),
-          contentDescription = null,
-          tint = shareKindTint(kind),
-          modifier = Modifier.size(40.dp),
+        AnimatedWeatherIcon(
+          kind = kind,
+          size = 46.dp,
+          night = night,
+          animated = false,
         )
       }
       Text(
@@ -433,24 +421,4 @@ private fun ForecastSharePostcard(
       )
     }
   }
-}
-
-private fun shareKindIcon(kind: WeatherKind?, night: Boolean) = when (kind) {
-  WeatherKind.CLEAR, WeatherKind.MOSTLY_CLEAR -> if (night) FluidIcons.Bedtime else FluidIcons.WbSunny
-  WeatherKind.PARTLY_CLOUDY -> FluidIcons.PartlyCloudyDay
-  WeatherKind.CLOUDY -> FluidIcons.Cloud
-  WeatherKind.FOG -> FluidIcons.Dehaze
-  WeatherKind.DRIZZLE, WeatherKind.SLEET -> FluidIcons.Grain
-  WeatherKind.RAIN, WeatherKind.HEAVY_RAIN -> FluidIcons.WaterDrop
-  WeatherKind.SNOW, WeatherKind.HEAVY_SNOW -> FluidIcons.AcUnit
-  WeatherKind.THUNDERSTORM -> FluidIcons.Thunderstorm
-  WeatherKind.UNKNOWN, null -> FluidIcons.Help
-}
-
-private fun shareKindTint(kind: WeatherKind?) = when (kind) {
-  WeatherKind.CLEAR, WeatherKind.MOSTLY_CLEAR -> WeatherColors.Sun
-  WeatherKind.RAIN, WeatherKind.HEAVY_RAIN, WeatherKind.DRIZZLE -> WeatherColors.Rain
-  WeatherKind.SNOW, WeatherKind.HEAVY_SNOW -> WeatherColors.Snow
-  WeatherKind.THUNDERSTORM -> WeatherColors.Storm
-  else -> WeatherColors.Cloud
 }

@@ -157,7 +157,7 @@
   <string name="calib_done_text">Barometro tarato.</string>
   <string name="calib_no_barometer">Questo dispositivo non ha il barometro.</string>
   <string name="calib_no_readings">Nessuna lettura dal barometro.</string>
-  <string name="calib_no_reference">Riferimento dei provider assente (rete?): la raffica è in archivio, riprova la stima.</string>
+  <string name="calib_no_reference">Manca la pressione di riferimento per la tua posizione. Letture salvate. Verifica il permesso di posizione e la connessione, poi riprova la stima.</string>
   <string name="calib_running_text">%1$s di %2$s — puoi usare il telefono normalmente</string>
   <string name="calib_running_title">Taratura del barometro in corso</string>
   <string name="calib_start_failed">Impossibile avviare la taratura: %1$s</string>
@@ -806,7 +806,7 @@
   <string name="precip_windows_note">Le finestre sono il verdetto del barometro del telefono: indipendente dai provider, e per questo interessante quando non è d\'accordo.</string>
   <string name="pressure_altitude_source">dal GPS, media del periodo</string>
   <string name="pressure_altitude_used">Quota usata per la riduzione</string>
-  <string name="pressure_bias_note">Bias del sensore non ancora stimato: la taratura iniziale (prima raffica confrontata con la stazione più vicina) arriva con la presentazione. Finché non c\'è, per il nowcast conta la tendenza, e un offset costante non la tocca. Lo scarto fra barometro e provider è già visibile nella pagina Dettagli.</string>
+  <string name="pressure_bias_note">La taratura confronta le letture del sensore con la pressione di riferimento per la tua posizione. Uno scarto costante cambia il livello della pressione, non la tendenza.</string>
   <string name="pressure_change">Cambio di tempo in vista: 1,6 hPa in tre ore è la soglia di Zambretti.</string>
   <string name="pressure_clean_msl">Pulita e ridotta al mare</string>
   <string name="pressure_computing">Calcolo sull\'archivio, o troppo pochi punti nel periodo.</string>
@@ -814,7 +814,8 @@
   <string name="pressure_last_raw">Ultima lettura grezza</string>
   <string name="pressure_level">Livello</string>
   <string name="pressure_meters">%1$s m</string>
-  <string name="pressure_msl_caption">al livello del mare, pulita e de-tidalizzata</string>
+  <string name="pressure_msl_caption">al livello del mare, con correzione di marea</string>
+  <string name="pressure_no_tide_caption">pressione filtrata, senza correzione di marea</string>
   <string name="pressure_no_series">Nessuna serie barometrica pulita: il campionamento sta ancora accumulando.</string>
   <string name="pressure_normal">Dentro la normale variabilità: meno di 1,6 hPa in tre ore.</string>
   <string name="pressure_not_enough_12h">Non ci sono abbastanza punti nelle ultime 12 ore.</string>
@@ -843,7 +844,7 @@
   <string name="pressure_tide_push">Spinta adesso</string>
   <string name="pressure_tide_subtracted">sottratta dal segnale</string>
   <string name="pressure_trend">Tendenza</string>
-  <string name="pressure_uncertainty">Incertezza</string>
+  <string name="pressure_uncertainty">Incertezza del filtro</string>
   <string name="prov_back_to_fusion">Torna alla fusione</string>
   <string name="prov_constellation">La costellazione</string>
   <string name="prov_full_fusion">Fusione completa</string>

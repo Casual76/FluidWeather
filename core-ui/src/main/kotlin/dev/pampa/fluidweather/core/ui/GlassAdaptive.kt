@@ -4,7 +4,35 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.os.PowerManager
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.staticCompositionLocalOf
+import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
 import dev.pampa.fluidweather.core.model.GlassLevel
+
+/**
+ * Canale leggero per le schermate fuori da `FluidScreen` (Home, Radar, Onboarding) che vogliono
+ * pubblicare il proprio fondale di vetro verso l'host radice (`FluidNotificationHost`, `TutorialSurface`,
+ * `FluidGlassModalHost` in `MainActivity`), cosi' anche banner e avvisi radice rifrangono dal vivo.
+ */
+val LocalScreenBackdropSink = staticCompositionLocalOf<((Any, GlassBackdropState?) -> Unit)?> { null }
+
+/**
+ * Livello effettivo di vetro della schermata corrente (`FULL`, `REDUCED`, `OFF`), usato dalle
+ * tessere per adattare risoluzione di cattura e cadenza di ricampionamento alla fascia del
+ * dispositivo e al risparmio energetico.
+ */
+val LocalWeatherGlassLevel = staticCompositionLocalOf { GlassLevel.FULL }
+
+/** Registra [backdrop] finche' questa schermata e' attiva e visibile. */
+@Composable
+fun PublishScreenBackdrop(key: Any, backdrop: GlassBackdropState?, active: Boolean = true) {
+  val sink = LocalScreenBackdropSink.current ?: return
+  DisposableEffect(sink, key, backdrop, active) {
+    sink(key, if (active) backdrop else null)
+    onDispose { sink(key, null) }
+  }
+}
 
 /**
  * La misura del dispositivo per la modalita' automatica del vetro. Euristica di primo avvio,

@@ -2,7 +2,6 @@ package dev.pampa.fluidweather.feature.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -12,13 +11,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,8 +31,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
+import dev.antigravity.fluidengine.ui.fluid.FluidIcon
+import dev.antigravity.fluidengine.ui.fluid.FluidPressFeedback
+import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
+import dev.antigravity.fluidengine.ui.fluid.GlassTint
+import dev.antigravity.fluidengine.ui.fluid.GlassTintMode
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidCanvasBackdrop
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidSurfaceSide
+import dev.antigravity.fluidengine.ui.fluid.LocalGlassBackdrop
+import dev.antigravity.fluidengine.ui.fluid.fluidPressable
+import dev.antigravity.fluidengine.ui.fluid.forSystemContrast
+import dev.antigravity.fluidengine.ui.fluid.glassControlSurface
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.WbSunny
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidPressState
 import dev.pampa.fluidweather.core.model.ApparentTemperature
 import dev.pampa.fluidweather.core.model.AqiBand
 import dev.pampa.fluidweather.core.model.DataAge
@@ -269,77 +280,109 @@ object HomeDecisionChips {
 internal fun HomeDecisionChipRow(
   chips: List<DecisionChipSpec>,
   onOpenWidget: (HomeWidget) -> Unit,
+  zone: ZoneId = ZoneId.systemDefault(),
   modifier: Modifier = Modifier,
 ) {
   if (chips.isEmpty()) return
   val units = rememberUnitFormatter()
-  val zone = remember { ZoneId.systemDefault() }
-  FlowRow(
-    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-    verticalArrangement = Arrangement.spacedBy(2.dp),
-    modifier = modifier.fillMaxWidth(),
-  ) {
-    chips.forEach { spec ->
-      val accent = when (spec.tone) {
-        DecisionChipTone.RAIN -> WeatherColors.RainLight
-        DecisionChipTone.POSITIVE -> WeatherColors.Positive
-        DecisionChipTone.WARNING -> WeatherColors.Warning
-        DecisionChipTone.DANGER -> WeatherColors.Danger
-      }
-      val icon: ImageVector = when (spec) {
-        is DecisionChipSpec.UmbrellaFrom, DecisionChipSpec.RainNow -> FluidIcons.WaterDrop
-        is DecisionChipSpec.DryWindow, is DecisionChipSpec.HighUv -> FluidIcons.WbSunny
-        is DecisionChipSpec.JacketFeels, is DecisionChipSpec.HeatFeels -> FluidIcons.Thermostat
-        is DecisionChipSpec.WindGusts, is DecisionChipSpec.PoorAir -> FluidIcons.Air
-      }
-      val label = when (spec) {
-        is DecisionChipSpec.UmbrellaFrom -> stringResource(R.string.chip_umbrella_from, TimeFormats.time(spec.atMillis, zone))
-        DecisionChipSpec.RainNow -> stringResource(R.string.chip_rain_now)
-        is DecisionChipSpec.DryWindow -> stringResource(
-          R.string.chip_dry_window,
-          TimeFormats.time(spec.startMillis, zone),
-          TimeFormats.time(spec.endMillis, zone),
-        )
-        is DecisionChipSpec.JacketFeels -> stringResource(R.string.chip_jacket_feels, units.degrees(spec.apparentC))
-        is DecisionChipSpec.HeatFeels -> stringResource(R.string.chip_heat_feels, units.degrees(spec.apparentC))
-        is DecisionChipSpec.WindGusts -> stringResource(R.string.chip_wind_gusts, units.wind(spec.gustKmh))
-        is DecisionChipSpec.HighUv -> stringResource(
-          R.string.chip_uv_high,
-          TimeFormats.hour(spec.startMillis, zone),
-          TimeFormats.hour(spec.endMillis, zone),
-        )
-        is DecisionChipSpec.PoorAir -> stringResource(R.string.chip_aqi_poor, spec.eaqi)
-      }
-      Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-          .minimumInteractiveComponentSize()
-          .clip(FluidCapsuleShape)
-          .clickable(role = Role.Button) { onOpenWidget(spec.targetWidget) }
-          .testTag(spec.tag),
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
+  val backdrop = LocalFluidCanvasBackdrop.current ?: LocalGlassBackdrop.current
+  CompositionLocalProvider(LocalFluidSurfaceSide provides true) {
+    FlowRow(
+      horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+      modifier = modifier.fillMaxWidth(),
+    ) {
+      chips.forEach { spec ->
+        key(spec.tag) {
+        val accent = when (spec.tone) {
+          DecisionChipTone.RAIN -> WeatherColors.RainLight
+          DecisionChipTone.POSITIVE -> WeatherColors.Positive
+          DecisionChipTone.WARNING -> WeatherColors.Warning
+          DecisionChipTone.DANGER -> WeatherColors.Danger
+        }
+        val icon: ImageVector = when (spec) {
+          is DecisionChipSpec.UmbrellaFrom, DecisionChipSpec.RainNow -> FluidIcons.WaterDrop
+          is DecisionChipSpec.DryWindow, is DecisionChipSpec.HighUv -> FluidIcons.WbSunny
+          is DecisionChipSpec.JacketFeels, is DecisionChipSpec.HeatFeels -> FluidIcons.Thermostat
+          is DecisionChipSpec.WindGusts, is DecisionChipSpec.PoorAir -> FluidIcons.Air
+        }
+        val label = when (spec) {
+          is DecisionChipSpec.UmbrellaFrom -> stringResource(R.string.chip_umbrella_from, TimeFormats.time(spec.atMillis, zone))
+          DecisionChipSpec.RainNow -> stringResource(R.string.chip_rain_now)
+          is DecisionChipSpec.DryWindow -> stringResource(
+            R.string.chip_dry_window,
+            TimeFormats.time(spec.startMillis, zone),
+            TimeFormats.time(spec.endMillis, zone),
+          )
+          is DecisionChipSpec.JacketFeels -> stringResource(R.string.chip_jacket_feels, units.degrees(spec.apparentC))
+          is DecisionChipSpec.HeatFeels -> stringResource(R.string.chip_heat_feels, units.degrees(spec.apparentC))
+          is DecisionChipSpec.WindGusts -> stringResource(R.string.chip_wind_gusts, units.wind(spec.gustKmh))
+          is DecisionChipSpec.HighUv -> stringResource(
+            R.string.chip_uv_high,
+            TimeFormats.hour(spec.startMillis, zone),
+            TimeFormats.hour(spec.endMillis, zone),
+          )
+          is DecisionChipSpec.PoorAir -> stringResource(R.string.chip_aqi_poor, spec.eaqi)
+        }
+        val press = rememberFluidPressState(FluidPressFeedback.Expand)
+        val chipTint = remember(accent) {
+          GlassTint(
+            overlay = accent.copy(alpha = 0.28f),
+            fallback = Color(0xFF151923).copy(alpha = 0.88f),
+            hairline = accent.copy(alpha = 0.50f),
+            mode = GlassTintMode.Colored,
+          )
+        }.forSystemContrast()
+        val pillSurface = if (backdrop != null) {
+          Modifier.glassControlSurface(
+            backdrop = backdrop,
+            shape = FluidCapsuleShape,
+            tint = chipTint,
+            interactive = true,
+            pressState = press,
+          )
+        } else {
+          Modifier
+            .clip(FluidCapsuleShape)
+            .background(Color(0xFF151923).copy(alpha = 0.85f), FluidCapsuleShape)
+            .border(1.dp, accent.copy(alpha = 0.52f), FluidCapsuleShape)
+        }
+        Box(
+          contentAlignment = Alignment.Center,
           modifier = Modifier
-            .heightIn(min = 36.dp)
-            .background(Color.Black.copy(alpha = 0.28f), FluidCapsuleShape)
-            .border(1.dp, accent.copy(alpha = 0.48f), FluidCapsuleShape)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .minimumInteractiveComponentSize()
+            .fluidPressable(
+              onClick = { onOpenWidget(spec.targetWidget) },
+              role = Role.Button,
+              focusShape = FluidCapsuleShape,
+              pressState = if (backdrop != null) press else null,
+              grip = FluidPressGrip.YieldsToScroll,
+            )
+            .testTag(spec.tag),
         ) {
-          Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = accent,
-            modifier = Modifier.size(15.dp),
-          )
-          Spacer(Modifier.width(6.dp))
-          Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-            color = Color.White,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-          )
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+              .heightIn(min = 38.dp)
+              .then(pillSurface)
+              .padding(horizontal = 14.dp, vertical = 7.dp),
+          ) {
+            FluidIcon(
+              imageVector = icon,
+              contentDescription = null,
+              tint = accent,
+              size = 16.dp,
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+              text = label,
+              style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+              color = Color.White,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
         }
       }
     }

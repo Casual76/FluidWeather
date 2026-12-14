@@ -10,5 +10,5 @@
   <string name="glance_rain_now_unknown">Ora non disponibile</string>
   <string name="glance_rain_gaps">Dati assenti</string>
   <string name="glance_rain_details">Dettagli</string>
-  <string name="glance_rain_current">%1$s ? %2$s</string>
+  <string name="glance_rain_current">%1$s · %2$s</string>
 </resources>

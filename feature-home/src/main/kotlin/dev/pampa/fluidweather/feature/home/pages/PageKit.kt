@@ -1,5 +1,13 @@
 package dev.pampa.fluidweather.feature.home.pages
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
@@ -20,14 +28,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.material3.Icon
+import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
 import dev.antigravity.fluidengine.ui.fluid.FluidChip
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabs
+import dev.antigravity.fluidengine.ui.fluid.FluidIcon
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.icons.ExpandLess
 import dev.antigravity.fluidengine.ui.fluid.icons.ExpandMore
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -99,6 +110,7 @@ internal fun PageDisclosure(
   content: @Composable ColumnScope.() -> Unit,
 ) {
   var expanded by rememberSaveable { mutableStateOf(false) }
+  val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
   val description = stringResource(if (expanded) R.string.quality_expanded else R.string.quality_collapsed)
   FluidListGroup(modifier = modifier.padding(vertical = 8.dp)) {
     FluidListRow(
@@ -107,13 +119,19 @@ internal fun PageDisclosure(
       onClick = { expanded = !expanded },
       disclosure = false,
       modifier = Modifier.semantics { stateDescription = description },
-      badge = { Icon(if (expanded) FluidIcons.ExpandLess else FluidIcons.ExpandMore, contentDescription = null) },
+      badge = { FluidIcon(if (expanded) FluidIcons.ExpandLess else FluidIcons.ExpandMore, contentDescription = null, size = 20.dp) },
     )
-    if (expanded) Column(
-      Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-      content = content,
-    )
+    AnimatedVisibility(
+      visible = expanded,
+      enter = if (reducedMotion) EnterTransition.None else fadeIn() + expandVertically(),
+      exit = if (reducedMotion) ExitTransition.None else fadeOut() + shrinkVertically(),
+    ) {
+      Column(
+        Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        content = content,
+      )
+    }
   }
 }
 
@@ -124,7 +142,7 @@ internal fun StatRow(label: String, value: String, detail: String? = null) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       Text(label, style = MaterialTheme.typography.bodyMedium, color = Dim, modifier = Modifier.weight(1f))
       Spacer(Modifier.width(8.dp))
-      Text(value, style = MaterialTheme.typography.titleSmall, color = White)
+      Text(value, style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"), color = White)
     }
     if (detail != null) {
       Text(detail, style = MaterialTheme.typography.bodySmall, color = Faint)
@@ -137,7 +155,12 @@ internal fun StatRow(label: String, value: String, detail: String? = null) {
 internal fun BigStat(value: String, unit: String? = null, caption: String? = null, color: Color = White) {
   Column {
     Row(verticalAlignment = Alignment.Bottom) {
-      Text(value, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Light, color = color)
+      Text(
+        value,
+        style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"),
+        fontWeight = FontWeight.Light,
+        color = color,
+      )
       if (unit != null) {
         Spacer(Modifier.width(6.dp))
         Text(unit, style = MaterialTheme.typography.titleSmall, color = Dim, modifier = Modifier.padding(bottom = 8.dp))
@@ -147,16 +170,32 @@ internal fun BigStat(value: String, unit: String? = null, caption: String? = nul
   }
 }
 
-/** Una griglia a due colonne di coppie etichetta / valore. */
+private val StatCellShape = ContinuousCornerShape(12.dp)
+
+/** Una griglia a due colonne di schede compatte etichetta / valore dentro i fogli dettaglio. */
 @Composable
 internal fun StatGrid(items: List<Pair<String, String>>) {
-  Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     items.chunked(2).forEach { pair ->
-      Row(Modifier.fillMaxWidth()) {
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         pair.forEach { (label, value) ->
-          Column(Modifier.weight(1f)) {
+          Column(
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier
+              .weight(1f)
+              .clip(StatCellShape)
+              .background(White.copy(alpha = 0.06f))
+              .padding(horizontal = 12.dp, vertical = 10.dp),
+          ) {
             Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = Faint)
-            Text(value, style = MaterialTheme.typography.titleMedium, color = White)
+            Text(
+              value,
+              style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = "tnum",
+              ),
+              color = White,
+            )
           }
         }
         if (pair.size == 1) Spacer(Modifier.weight(1f))

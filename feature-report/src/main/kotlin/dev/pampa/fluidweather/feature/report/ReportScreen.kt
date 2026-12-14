@@ -13,10 +13,8 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,12 +46,14 @@ import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidHairline
 import dev.antigravity.fluidengine.ui.fluid.FluidMotion
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidRadius
 import dev.antigravity.fluidengine.ui.fluid.FluidSheetDetent
 import dev.antigravity.fluidengine.ui.fluid.FluidSweepHost
 import dev.antigravity.fluidengine.ui.fluid.FluidSweepPalette
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.fluidPressable
 import dev.antigravity.fluidengine.ui.fluid.fluidSweepOrigin
 import dev.antigravity.fluidengine.ui.fluid.icons.Cloud
@@ -67,9 +67,11 @@ import dev.pampa.fluidweather.core.data.ObservationRepository
 import dev.pampa.fluidweather.core.model.Observation
 import dev.pampa.fluidweather.core.model.ObservedCondition
 import dev.pampa.fluidweather.core.sensor.LocationProvider
+import dev.pampa.fluidweather.core.ui.AnimatedObservedConditionIcon
 import dev.pampa.fluidweather.core.ui.BlackSheet
 import dev.pampa.fluidweather.core.ui.BlackSheetNote
 import dev.pampa.fluidweather.core.ui.BlackSheetSectionTitle
+import dev.pampa.fluidweather.core.ui.ProvideWeatherIconClock
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
 import dev.pampa.fluidweather.core.ui.icons.AcUnit
@@ -98,7 +100,6 @@ class ReportDependencies(
 private val White = Color.White
 private val Dim = Color.White.copy(alpha = 0.7f)
 private val Faint = Color.White.copy(alpha = 0.5f)
-private val Blue = Color(0xFF8FC7F0)
 private val ConditionShape = ContinuousCornerShape(FluidRadius.Group)
 private const val SubmitOriginKey = "report_submit"
 
@@ -176,6 +177,7 @@ private fun ReportContent(deps: ReportDependencies) {
     }
   }
 
+  ProvideWeatherIconClock {
   FluidSweepHost(
     controller = sweep,
     enablePageLean = false,
@@ -187,7 +189,7 @@ private fun ReportContent(deps: ReportDependencies) {
       if (done != null) {
         BlackSheetSectionTitle(stringResource(R.string.report_done))
         Row(verticalAlignment = Alignment.CenterVertically) {
-          Icon(conditionIcon(done.condition), contentDescription = null, tint = Blue, modifier = Modifier.size(40.dp))
+          AnimatedObservedConditionIcon(done.condition, size = 48.dp)
           Spacer(Modifier.width(14.dp))
           Column {
             Text(stringResource(done.condition.labelRes()), style = MaterialTheme.typography.titleLarge, color = White)
@@ -315,14 +317,15 @@ private fun ReportContent(deps: ReportDependencies) {
 
       if (recent.isNotEmpty()) {
         BlackSheetSectionTitle(stringResource(R.string.report_recent))
-        recent.forEach { observation ->
+        recent.forEachIndexed { index, observation ->
+          if (index > 0) FluidHairline()
           Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
               .fillMaxWidth()
-              .padding(vertical = 6.dp),
+              .padding(vertical = 8.dp),
           ) {
-            Icon(conditionIcon(observation.condition), contentDescription = null, tint = Dim, modifier = Modifier.size(20.dp))
+            AnimatedObservedConditionIcon(observation.condition, size = 24.dp, animated = false)
             Spacer(Modifier.width(10.dp))
             Text(stringResource(observation.condition.labelRes()), style = MaterialTheme.typography.bodyMedium, color = White, modifier = Modifier.weight(1f))
             Text(
@@ -335,6 +338,7 @@ private fun ReportContent(deps: ReportDependencies) {
       }
     }
   }
+  }
 }
 
 @Composable
@@ -346,15 +350,22 @@ private fun ConditionTile(
   modifier: Modifier = Modifier,
 ) {
   val presence = remember { Animatable(0f) }
-  LaunchedEffect(visible) {
-    if (visible) presence.animateTo(1f, FluidMotion.tuned(dampingRatio = 0.7f, stiffness = FluidMotion.ResponseSnappy))
+  val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
+  LaunchedEffect(visible, reducedMotion) {
+    if (visible) {
+      if (reducedMotion) {
+        presence.snapTo(1f)
+      } else {
+        presence.animateTo(1f, FluidMotion.tuned(dampingRatio = 0.7f, stiffness = FluidMotion.ResponseSnappy))
+      }
+    }
   }
-  val background = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f) else White.copy(alpha = 0.08f)
-  val borderColor = MaterialTheme.colorScheme.primary
+  val background = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f) else White.copy(alpha = 0.07f)
+  val borderColor = if (selected) MaterialTheme.colorScheme.primary else White.copy(alpha = 0.10f)
   Column(
     horizontalAlignment = Alignment.CenterHorizontally,
     modifier = modifier
-      .defaultMinSize(minHeight = 76.dp)
+      .defaultMinSize(minHeight = 84.dp)
       .graphicsLayer {
         val p = presence.value
         alpha = p
@@ -362,23 +373,21 @@ private fun ConditionTile(
         scaleY = 0.85f + 0.15f * p
       }
       .semantics { this.selected = selected }
-      .fluidPressable(onClick = onClick, role = Role.RadioButton, grip = FluidPressGrip.YieldsToScroll)
+      .fluidPressable(onClick = onClick, role = Role.RadioButton, focusShape = ConditionShape, grip = FluidPressGrip.YieldsToScroll)
       .clip(ConditionShape)
       .background(background, ConditionShape)
-      .then(if (selected) Modifier.border(1.5.dp, borderColor, ConditionShape) else Modifier)
-      .padding(vertical = 14.dp, horizontal = 6.dp),
+      .border(if (selected) 1.5.dp else 0.75.dp, borderColor, ConditionShape)
+      .padding(vertical = 12.dp, horizontal = 6.dp),
   ) {
-    Icon(
-      conditionIcon(condition),
-      contentDescription = null,
-      tint = if (selected) White else Dim,
-      modifier = Modifier.size(28.dp),
+    AnimatedObservedConditionIcon(
+      condition = condition,
+      size = 34.dp,
     )
     Spacer(Modifier.height(6.dp))
     Text(
       stringResource(condition.labelRes()),
-      style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
-      color = if (selected) White else Dim,
+      style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
+      color = if (selected) White else White.copy(alpha = 0.85f),
       textAlign = TextAlign.Center,
       maxLines = 2,
       overflow = TextOverflow.Ellipsis,

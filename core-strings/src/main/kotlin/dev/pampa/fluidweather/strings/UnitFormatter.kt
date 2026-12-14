@@ -9,6 +9,18 @@ import dev.pampa.fluidweather.core.model.UnitMath
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WindUnit
 import java.util.Locale
+import kotlin.math.pow
+
+internal fun pressureSigmaValue(sigmaHpa: Double, unit: PressureUnit, decimals: Int, locale: Locale): String {
+  val digits = UnitMath.pressureDecimals(unit, decimals)
+  val value = UnitMath.pressure(sigmaHpa, unit)
+  val resolution = 10.0.pow(-digits)
+  return if (value > 0 && value < resolution / 2) {
+    "<" + String.format(locale, "%.${digits}f", resolution)
+  } else {
+    "±" + String.format(locale, "%.${digits}f", value)
+  }
+}
 
 /**
  * Il solo posto in cui un numero metrico diventa un testo con la sua unita'. Riceve gradi,
@@ -89,7 +101,7 @@ class UnitFormatter(
 
   /** "±0,3 hPa": l'incertezza. */
   fun pressureSigma(sigmaHpa: Double, decimals: Int = 1): String =
-    "±" + num(UnitMath.pressure(sigmaHpa, units.pressure), UnitMath.pressureDecimals(units.pressure, decimals)) + " " + pressureSymbol()
+    pressureSigmaValue(sigmaHpa, units.pressure, decimals, locale) + " " + pressureSymbol()
 
   /** Una tendenza oraria col segno: "−1,2 hPa/h". */
   fun pressureRate(hPaPerHour: Double, decimals: Int = 1): String = pressureDeltaValue(hPaPerHour, decimals) + " " + pressureRateSymbol()

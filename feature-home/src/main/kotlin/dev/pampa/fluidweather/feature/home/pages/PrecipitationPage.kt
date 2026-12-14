@@ -1,5 +1,12 @@
 package dev.pampa.fluidweather.feature.home.pages
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -10,23 +17,29 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidChip
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.theme.FluidCard
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.WeatherZones
+import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.feature.home.*
 import dev.pampa.fluidweather.strings.R
@@ -125,15 +138,28 @@ internal fun PrecipitationForecastSamples(state: HomeUiState, compact: Boolean =
 
   val hoursDescription = stringResource(if (hoursExpanded) R.string.precip_quality_expanded else R.string.precip_quality_collapsed)
   val sourcesDescription = stringResource(if (sourcesExpanded) R.string.precip_quality_expanded else R.string.precip_quality_collapsed)
+  val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
   FluidButton(stringResource(if (hoursExpanded) R.string.precip_quality_hide_hours else R.string.precip_quality_show_hours),
     { hoursExpanded = !hoursExpanded }, style = FluidButtonStyle.Plain, grip = FluidPressGrip.YieldsToScroll,
     modifier = Modifier.testTag("precip_hours_toggle").semantics { stateDescription = hoursDescription })
-  if (hoursExpanded) HourTable(slots, zone)
+  AnimatedVisibility(
+    visible = hoursExpanded,
+    enter = if (reducedMotion) EnterTransition.None else fadeIn() + expandVertically(),
+    exit = if (reducedMotion) ExitTransition.None else fadeOut() + shrinkVertically(),
+  ) {
+    Column { HourTable(slots, zone) }
+  }
 
   FluidButton(stringResource(R.string.precip_quality_sources), { sourcesExpanded = !sourcesExpanded },
     style = FluidButtonStyle.Plain, grip = FluidPressGrip.YieldsToScroll,
     modifier = Modifier.testTag("precip_sources_toggle").semantics { stateDescription = sourcesDescription })
-  if (sourcesExpanded) ForecastSources(state, zone)
+  AnimatedVisibility(
+    visible = sourcesExpanded,
+    enter = if (reducedMotion) EnterTransition.None else fadeIn() + expandVertically(),
+    exit = if (reducedMotion) ExitTransition.None else fadeOut() + shrinkVertically(),
+  ) {
+    ForecastSources(state, zone)
+  }
 }
 
 private fun probability(value: Double?): String = precipitationProbability(value)
@@ -174,31 +200,41 @@ private fun ProbabilityChart(slots: List<ForecastRainSlot>, zone: ZoneId, compac
   Column(Modifier.fillMaxWidth()) {
     if (!compact) Text(stringResource(R.string.precip_quality_scale), style = MaterialTheme.typography.labelSmall,
       color = colors.onSurfaceVariant)
-    Canvas(Modifier.fillMaxWidth().height(if (compact) 64.dp else 96.dp)
+    Canvas(Modifier.fillMaxWidth().height(if (compact) 68.dp else 104.dp)
       .testTag("precip_probability_chart").semantics { contentDescription = labels.joinToString("; ") }) {
-      val baseline = size.height - 5.dp.toPx()
-      val top = 5.dp.toPx()
+      val baseline = size.height - 6.dp.toPx()
+      val top = 6.dp.toPx()
       val span = (slots.last().at - slots.first().at + ForecastRainSamples.HOUR).toFloat()
       val cell = ForecastRainSamples.HOUR / span * size.width
       for (fraction in listOf(0f, 0.5f, 1f)) {
         val y = baseline - (baseline - top) * fraction
-        drawLine(colors.outlineVariant, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+        drawLine(colors.onSurface.copy(alpha = if (fraction == 0f) 0.18f else 0.08f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
       }
       slots.forEach { slot ->
         val x = (slot.at - slots.first().at) / span * size.width + cell * 0.2f
-        val width = cell * 0.6f
+        val width = (cell * 0.6f).coerceAtLeast(3.dp.toPx())
         val p = slot.probability
         when {
           p == null -> {
             val center = x + width / 2
             val half = 3.dp.toPx()
-            drawLine(colors.onSurfaceVariant, Offset(center - half, baseline - half), Offset(center + half, baseline + half), 2.dp.toPx())
-            drawLine(colors.onSurfaceVariant, Offset(center - half, baseline + half), Offset(center + half, baseline - half), 2.dp.toPx())
+            drawLine(colors.onSurfaceVariant, Offset(center - half, baseline - half), Offset(center + half, baseline + half), 1.8.dp.toPx(), StrokeCap.Round)
+            drawLine(colors.onSurfaceVariant, Offset(center - half, baseline + half), Offset(center + half, baseline - half), 1.8.dp.toPx(), StrokeCap.Round)
           }
-          p == 0.0 -> drawCircle(colors.primary, 2.dp.toPx(), Offset(x + width / 2, baseline))
+          p == 0.0 -> drawCircle(WeatherColors.RainLight.copy(alpha = 0.65f), 2.2.dp.toPx(), Offset(x + width / 2, baseline))
           else -> {
-            val height = ((baseline - top) * p.toFloat() / 100f).coerceAtLeast(3.dp.toPx())
-            drawRect(colors.primary, Offset(x, baseline - height), Size(width, height))
+            val height = ((baseline - top) * p.toFloat() / 100f).coerceAtLeast(4.dp.toPx())
+            val barTop = baseline - height
+            drawRoundRect(
+              brush = Brush.verticalGradient(
+                colors = listOf(WeatherColors.RainLight, WeatherColors.Rain, WeatherColors.RainHeavy),
+                startY = barTop,
+                endY = baseline,
+              ),
+              topLeft = Offset(x, barTop),
+              size = Size(width, height),
+              cornerRadius = CornerRadius(minOf(width / 2f, 5.dp.toPx())),
+            )
           }
         }
       }
@@ -206,15 +242,16 @@ private fun ProbabilityChart(slots: List<ForecastRainSlot>, zone: ZoneId, compac
     if (!compact) Row(Modifier.fillMaxWidth()) {
       slots.forEachIndexed { index, slot ->
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-          Text(probability(slot.probability), style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.testTag("precip_bar_value_$index"), color = colors.onSurface)
-          Text(TimeFormats.hour(slot.at, zone, locale), style = MaterialTheme.typography.labelSmall,
-            color = colors.onSurfaceVariant)
+          Text(probability(slot.probability), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
+            modifier = Modifier.testTag("precip_bar_value_$index"), color = colors.onSurface, maxLines = 1)
+          Text(TimeFormats.hour(slot.at, zone, locale), style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            color = colors.onSurfaceVariant, maxLines = 1)
         }
       }
     } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
       listOf(slots.first().at, slots.last().at).distinct().forEach {
-        Text(TimeFormats.time(it, zone, locale), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+        Text(TimeFormats.hour(it, zone, locale), style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+          color = colors.onSurfaceVariant, maxLines = 1, softWrap = false)
       }
     }
   }

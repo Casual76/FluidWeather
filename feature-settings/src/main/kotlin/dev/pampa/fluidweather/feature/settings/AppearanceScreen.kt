@@ -1,7 +1,15 @@
 package dev.pampa.fluidweather.feature.settings
 
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
@@ -151,34 +159,40 @@ fun AppearanceScreen(deps: AppearanceDependencies, onBack: () -> Unit) {
           selected = activeAccentMode == AccentMode.CUSTOM_PRESET,
           onSelect = { updateEngine { it.copy(accentMode = AccentMode.CUSTOM_PRESET) } },
         )
-        if (activeAccentMode == AccentMode.CUSTOM_PRESET) {
-          FluidListDivider()
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier
-              .selectableGroup()
-              .padding(start = 7.dp, end = 16.dp, top = 6.dp, bottom = 8.dp),
-          ) {
-            WeatherAccent.palettes.forEach { preset ->
-              val label = if (preset.name == WeatherAccent.Amethyst.name) {
-                stringResource(R.string.accent_amethyst)
-              } else {
-                preset.label
+        AnimatedVisibility(
+          visible = activeAccentMode == AccentMode.CUSTOM_PRESET,
+          enter = if (LocalFluidMotionPolicy.current.reducedMotion) EnterTransition.None else fadeIn() + expandVertically(),
+          exit = if (LocalFluidMotionPolicy.current.reducedMotion) ExitTransition.None else fadeOut() + shrinkVertically(),
+        ) {
+          Column {
+            FluidListDivider()
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+              modifier = Modifier
+                .selectableGroup()
+                .padding(start = 7.dp, end = 16.dp, top = 6.dp, bottom = 8.dp),
+            ) {
+              WeatherAccent.palettes.forEach { preset ->
+                val label = if (preset.name == WeatherAccent.Amethyst.name) {
+                  stringResource(R.string.accent_amethyst)
+                } else {
+                  preset.label
+                }
+                FluidColorDot(
+                  color = preset.resolve(isDark),
+                  selected = engine.customAccentName.equals(preset.name, ignoreCase = true),
+                  onClick = {
+                    updateEngine {
+                      it.copy(
+                        accentMode = AccentMode.CUSTOM_PRESET,
+                        customAccentName = preset.name,
+                      )
+                    }
+                  },
+                  label = label,
+                )
               }
-              FluidColorDot(
-                color = preset.resolve(isDark),
-                selected = engine.customAccentName.equals(preset.name, ignoreCase = true),
-                onClick = {
-                  updateEngine {
-                    it.copy(
-                      accentMode = AccentMode.CUSTOM_PRESET,
-                      customAccentName = preset.name,
-                    )
-                  }
-                },
-                label = label,
-              )
             }
           }
         }

@@ -2,18 +2,25 @@ package dev.pampa.fluidweather.feature.home.pages
 
 import android.content.res.Resources
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
+import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
+import dev.antigravity.fluidengine.ui.fluid.FluidIcon
 import dev.antigravity.fluidengine.ui.fluid.FluidRadius
 import dev.antigravity.fluidengine.ui.fluid.FluidChartBand
 import dev.antigravity.fluidengine.ui.fluid.FluidChartRangeHighlight
@@ -29,10 +36,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import dev.pampa.fluidweather.core.model.FusionVariables
@@ -148,7 +157,7 @@ internal class HourlyModel(
                 timestampMillis = hour.timestampMillis,
                 hour = fmtHour(hour.timestampMillis),
                 kind = hour.kind,
-                night = isNightAt(hour.timestampMillis, state.latitude, state.longitude),
+                night = isNightAt(hour.timestampMillis, state.latitude, state.longitude, celestialZone(state)),
                 temperature = value(FusionVariables.TEMPERATURE)?.let { units.degrees(it) } ?: "—",
                 probability = precipitationProbability(pop),
                 precipitation = precipitationSampleValue(mm, units),
@@ -251,9 +260,11 @@ internal fun LazyListScope.hourlyPage(model: HourlyModel?, onSkyHour: (Long?) ->
   model.days.forEach { day ->
     item(key = "hourly-day-${day.label}") {
       PageSection(day.label)
-      HeaderRow()
+      if (LocalDensity.current.fontScale <= HourlyCompactMaxFontScale) HeaderRow()
     }
-    items(day.rows, key = { it.timestampMillis }) { HourRow(it) }
+    itemsIndexed(day.rows, key = { _, row -> row.timestampMillis }) { index, row ->
+      HourRow(row, alternate = index % 2 == 1)
+    }
   }
   item(key = "hourly-note") {
     PageDisclosure {
@@ -279,19 +290,26 @@ private fun SourceAgreementChip(agreement: SourceAgreement) {
         stringResource(R.string.hourly_agreement_spread_a11y, agreement.sources, degrees.toString())
     }
   }
-  Text(
-    text = text,
-    style = MaterialTheme.typography.labelLarge,
-    color = White,
+  val dotColor = if (agreement is SourceAgreement.Agree) WeatherColors.Positive else WeatherColors.Warning
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(7.dp),
     modifier = Modifier
-      .padding(bottom = 6.dp)
+      .padding(bottom = 8.dp)
       // Angoli fissi e non la capsula: col testo al 200% il chip va su due righe e la capsula taglierebbe le lettere.
       .clip(ContinuousCornerShape(FluidRadius.Control))
-      .background(White.copy(alpha = 0.14f))
-      .padding(horizontal = 10.dp, vertical = 4.dp)
+      .background(dotColor.copy(alpha = 0.14f))
+      .padding(horizontal = 10.dp, vertical = 5.dp)
       .testTag("hourly_source_agreement")
       .clearAndSetSemantics { contentDescription = description },
-  )
+  ) {
+    Box(Modifier.size(7.dp).clip(FluidCapsuleShape).background(dotColor))
+    Text(
+      text = text,
+      style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+      color = White,
+    )
+  }
 }
 
 private class HourlyModelCache {
@@ -343,50 +361,145 @@ internal fun rememberHourlyModel(state: HomeUiState): HourlyModel? {
   }
 }
 
+private const val HourlyCompactMaxFontScale = 1.15f
+
 @Composable
 private fun HeaderRow() {
   val units = rememberUnitFormatter()
-  Row(Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
-    Text(stringResource(R.string.hourly_col_hour), style = MaterialTheme.typography.labelSmall, color = Faint, modifier = Modifier.width(34.dp))
-    Spacer(Modifier.width(26.dp))
-    Text(units.temperatureSymbol(), style = MaterialTheme.typography.labelSmall, color = Faint, modifier = Modifier.width(44.dp))
-    Text(stringResource(R.string.hourly_col_rain), style = MaterialTheme.typography.labelSmall, color = Faint, modifier = Modifier.width(52.dp))
-    Text(units.precipitationSymbol(), style = MaterialTheme.typography.labelSmall, color = Faint, modifier = Modifier.width(44.dp))
-    Text(stringResource(R.string.hourly_col_wind), style = MaterialTheme.typography.labelSmall, color = Faint, modifier = Modifier.weight(1f))
-    Text(stringResource(R.string.hourly_humidity_short), style = MaterialTheme.typography.labelSmall, color = Faint, modifier = Modifier.width(40.dp))
+  Row(
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+  ) {
+    Text(stringResource(R.string.hourly_col_hour), style = MaterialTheme.typography.labelSmall, color = Faint, maxLines = 1, modifier = Modifier.width(42.dp))
+    Spacer(Modifier.width(20.dp))
+    Text(units.temperatureSymbol(), style = MaterialTheme.typography.labelSmall, color = Faint, maxLines = 1, modifier = Modifier.width(42.dp))
+    Text(stringResource(R.string.hourly_col_rain), style = MaterialTheme.typography.labelSmall, color = Faint, maxLines = 1, modifier = Modifier.width(38.dp))
+    Text(units.precipitationSymbol(), style = MaterialTheme.typography.labelSmall, color = Faint, maxLines = 1, modifier = Modifier.width(42.dp))
+    Text(stringResource(R.string.hourly_col_wind), style = MaterialTheme.typography.labelSmall, color = Faint, maxLines = 1, modifier = Modifier.weight(1f).widthIn(min = 66.dp))
+    Text(stringResource(R.string.hourly_humidity_short), style = MaterialTheme.typography.labelSmall, color = Faint, maxLines = 1, modifier = Modifier.width(34.dp))
   }
 }
 
+private val HourlyRowShape = ContinuousCornerShape(10.dp)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HourRow(row: HourlyRow) {
-  Row(
-    verticalAlignment = Alignment.CenterVertically,
-    modifier = Modifier
-      .fillMaxWidth()
-      .padding(vertical = 4.dp),
-  ) {
-    Text(row.hour, style = MaterialTheme.typography.bodySmall, color = Dim, modifier = Modifier.width(34.dp))
-    WeatherKindIcon(row.kind, size = 18.dp, night = row.night)
-    Spacer(Modifier.width(8.dp))
-    Text(row.temperature, style = MaterialTheme.typography.titleSmall, color = White, modifier = Modifier.width(44.dp))
-    Text(row.probability, style = MaterialTheme.typography.bodySmall, color = PageBlue,
-      modifier = Modifier.width(52.dp).testTag("hourly_probability_${row.timestampMillis}"))
-    Text(row.precipitation, style = MaterialTheme.typography.bodySmall, color = Dim,
-      modifier = Modifier.width(44.dp).testTag("hourly_amount_${row.timestampMillis}"))
-    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-      Text(row.wind, style = MaterialTheme.typography.bodySmall, color = Dim)
-      if (row.windDirectionDeg != null) {
-        Spacer(Modifier.width(4.dp))
-        Icon(
-          imageVector = FluidIcons.Navigation,
-          contentDescription = row.windDescription,
-          tint = Faint,
-          modifier = Modifier
-            .size(12.dp)
-            .rotate((row.windDirectionDeg + 180).toFloat()),
+private fun HourRow(row: HourlyRow, alternate: Boolean) {
+  val rowBg = if (alternate) White.copy(alpha = 0.04f) else androidx.compose.ui.graphics.Color.Transparent
+  val compact = LocalDensity.current.fontScale <= HourlyCompactMaxFontScale
+  if (compact) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(HourlyRowShape)
+        .background(rowBg)
+        .padding(horizontal = 4.dp, vertical = 6.dp),
+    ) {
+      Text(
+        row.hour,
+        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+        color = Dim,
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier.width(42.dp),
+      )
+      WeatherKindIcon(row.kind, size = 20.dp, night = row.night)
+      Text(
+        row.temperature,
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+        color = White,
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier.width(42.dp),
+      )
+      Text(
+        row.probability,
+        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+        color = PageBlue,
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier.width(38.dp).testTag("hourly_probability_${row.timestampMillis}"),
+      )
+      Text(
+        row.precipitation,
+        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+        color = Dim,
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier.width(42.dp).testTag("hourly_amount_${row.timestampMillis}"),
+      )
+      Row(Modifier.weight(1f).widthIn(min = 66.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+          row.wind,
+          style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+          color = Dim,
+          maxLines = 1,
+          softWrap = false,
         )
+        if (row.windDirectionDeg != null) {
+          Spacer(Modifier.width(3.dp))
+          FluidIcon(
+            imageVector = FluidIcons.Navigation,
+            contentDescription = row.windDescription,
+            tint = Faint,
+            size = 12.dp,
+            modifier = Modifier.rotate((row.windDirectionDeg + 180).toFloat()),
+          )
+        }
+      }
+      Text(
+        row.humidity,
+        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+        color = Dim,
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier.width(34.dp),
+      )
+    }
+  } else {
+    // Al 140%..200% di fontScale: layout su due righe ariose per evitare collisioni e orari spezzati (ESITI #6).
+    Column(
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(HourlyRowShape)
+        .background(rowBg)
+        .padding(horizontal = 8.dp, vertical = 8.dp),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Text(row.hour, style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"), color = Dim)
+        WeatherKindIcon(row.kind, size = 22.dp, night = row.night)
+        Text(row.temperature, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"), color = White)
+      }
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Text(row.probability, style = MaterialTheme.typography.bodySmall, color = PageBlue,
+          modifier = Modifier.testTag("hourly_probability_${row.timestampMillis}"))
+        Text(row.precipitation, style = MaterialTheme.typography.bodySmall, color = Dim,
+          modifier = Modifier.testTag("hourly_amount_${row.timestampMillis}"))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Text(row.wind, style = MaterialTheme.typography.bodySmall, color = Dim)
+          if (row.windDirectionDeg != null) {
+            Spacer(Modifier.width(4.dp))
+            FluidIcon(
+              imageVector = FluidIcons.Navigation,
+              contentDescription = row.windDescription,
+              tint = Faint,
+              size = 14.dp,
+              modifier = Modifier.rotate((row.windDirectionDeg + 180).toFloat()),
+            )
+          }
+        }
+        Text(row.humidity, style = MaterialTheme.typography.bodySmall, color = Dim)
       }
     }
-    Text(row.humidity, style = MaterialTheme.typography.bodySmall, color = Dim, modifier = Modifier.width(40.dp))
   }
 }

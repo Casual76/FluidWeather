@@ -75,6 +75,8 @@ data class PendingPrediction(
   val issuedAtMillis: Long,
   val latitude: Double? = null,
   val longitude: Double? = null,
+  val placeKey: String = "legacy",
+  val semanticsVersion: String = "legacy",
 ) {
   val horizonHours: Int
     get() = ((targetTimestampMillis - issuedAtMillis) / 3_600_000L).toInt()

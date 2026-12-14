@@ -1,8 +1,12 @@
 package dev.pampa.fluidweather.feature.benchmark
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,15 +31,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabs
+import dev.antigravity.fluidengine.ui.fluid.FluidHairline
+import dev.antigravity.fluidengine.ui.fluid.FluidIcon
+import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
+import dev.antigravity.fluidengine.ui.fluid.FluidProgressBar
 import dev.antigravity.fluidengine.ui.fluid.FluidSheetDetent
+import dev.antigravity.fluidengine.ui.fluid.FluidSpinner
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
+import dev.antigravity.fluidengine.ui.fluid.fluidPressable
+import dev.antigravity.fluidengine.ui.fluid.icons.ExpandLess
+import dev.antigravity.fluidengine.ui.fluid.icons.ExpandMore
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.tutorial.fluidTutorialAnchor
 import dev.pampa.fluidweather.core.data.FusionSettingsStore
 import dev.pampa.fluidweather.core.model.FusionVariables
@@ -47,6 +62,7 @@ import dev.pampa.fluidweather.core.ui.BlackSheetSectionTitle
 import dev.pampa.fluidweather.core.ui.Charts
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
+import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.weather.Benchmark
 import dev.pampa.fluidweather.core.weather.BenchmarkReport
 import dev.pampa.fluidweather.core.weather.ProviderRegistry
@@ -81,9 +97,9 @@ class BenchmarkDependencies(
 private val White = Color.White
 private val Dim = Color.White.copy(alpha = 0.7f)
 private val Faint = Color.White.copy(alpha = 0.5f)
-private val Blue = Color(0xFF8FC7F0)
-private val Amber = Color(0xFFF0C060)
-private val Green = Color(0xFF6FD58C)
+private val Blue = WeatherColors.RainLight
+private val Amber = WeatherColors.Warning
+private val Green = WeatherColors.Positive
 
 /**
  * La vetrina del motore (fase 13), foglio nero a tutta altezza: la classifica dei provider
@@ -151,7 +167,14 @@ private fun BenchmarkContent(deps: BenchmarkDependencies) {
 
   val loaded = state
   if (loaded == null) {
-    BlackSheetNote(stringResource(R.string.bench_loading))
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      modifier = Modifier.padding(vertical = 16.dp),
+    ) {
+      FluidSpinner(size = 20.dp)
+      BlackSheetNote(stringResource(R.string.bench_loading))
+    }
     return
   }
   val ready = loaded.report
@@ -197,21 +220,29 @@ private fun BenchmarkContent(deps: BenchmarkDependencies) {
     BlackSheetNote(stringResource(R.string.bench_ranking_empty))
   } else {
     var expanded by remember { mutableStateOf<String?>(null) }
+    val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
     ready.ranking.forEachIndexed { index, rank ->
       val isExpanded = expanded == rank.providerId
+      val rowStateDesc = stringResource(if (isExpanded) R.string.quality_expanded else R.string.quality_collapsed)
       Column(
         Modifier
           .fillMaxWidth()
-          .clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-          ) { expanded = if (isExpanded) null else rank.providerId }
-          .padding(vertical = 8.dp),
+          .semantics { stateDescription = rowStateDesc }
+          .fluidPressable(
+            onClick = { expanded = if (isExpanded) null else rank.providerId },
+            pressedScale = 0.99f,
+            role = Role.Button,
+            grip = FluidPressGrip.YieldsToScroll,
+          )
+          .padding(vertical = 10.dp),
       ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
           Text(
             "${index + 1}",
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMedium.copy(
+              fontWeight = FontWeight.SemiBold,
+              fontFeatureSettings = "tnum",
+            ),
             color = if (index == 0) Amber else Faint,
             modifier = Modifier.width(28.dp),
           )
@@ -229,33 +260,46 @@ private fun BenchmarkContent(deps: BenchmarkDependencies) {
           }
           Text(
             "${(rank.share * 100).toInt()}%",
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
             color = White,
           )
-        }
-        Spacer(Modifier.height(4.dp))
-        ShareBar(rank.share)
-        if (isExpanded) {
-          Spacer(Modifier.height(8.dp))
-          rank.maeByVariable.forEach { (variable, score) ->
-            StatRow(
-              variableLabel(variable),
-              stringResource(R.string.bench_mae, fmtMae(variable, score.decayedMae)),
-              if (score.learned) stringResource(R.string.bench_count_weighs, score.count) else stringResource(R.string.bench_count_below, score.count),
-            )
-          }
-          Spacer(Modifier.height(6.dp))
-          val isOverride = rank.providerId == onlyProvider
-          FluidButton(
-            text = if (isOverride) stringResource(R.string.prov_back_to_fusion) else stringResource(R.string.bench_use_only),
-            style = FluidButtonStyle.Tinted,
-            onClick = {
-              scope.launch { deps.fusionSettings.setOnlyProvider(if (isOverride) null else rank.providerId) }
-            },
+          Spacer(Modifier.width(6.dp))
+          FluidIcon(
+            imageVector = if (isExpanded) FluidIcons.ExpandLess else FluidIcons.ExpandMore,
+            contentDescription = null,
+            tint = Faint,
+            size = 16.dp,
           )
         }
+        Spacer(Modifier.height(6.dp))
+        ShareBar(rank.share)
+        AnimatedVisibility(
+          visible = isExpanded,
+          enter = if (reducedMotion) EnterTransition.None else fadeIn() + expandVertically(),
+          exit = if (reducedMotion) ExitTransition.None else fadeOut() + shrinkVertically(),
+        ) {
+          Column(Modifier.padding(top = 8.dp)) {
+            rank.maeByVariable.forEach { (variable, score) ->
+              StatRow(
+                variableLabel(variable),
+                stringResource(R.string.bench_mae, fmtMae(variable, score.decayedMae)),
+                if (score.learned) stringResource(R.string.bench_count_weighs, score.count) else stringResource(R.string.bench_count_below, score.count),
+              )
+            }
+            Spacer(Modifier.height(6.dp))
+            val isOverride = rank.providerId == onlyProvider
+            FluidButton(
+              text = if (isOverride) stringResource(R.string.prov_back_to_fusion) else stringResource(R.string.bench_use_only),
+              style = FluidButtonStyle.Tinted,
+              grip = FluidPressGrip.YieldsToScroll,
+              onClick = {
+                scope.launch { deps.fusionSettings.setOnlyProvider(if (isOverride) null else rank.providerId) }
+              },
+            )
+          }
+        }
       }
-      Divider()
+      if (index < ready.ranking.lastIndex) Divider()
     }
     BlackSheetNote(
       stringResource(R.string.bench_weight_note),
@@ -302,8 +346,8 @@ private fun BenchmarkContent(deps: BenchmarkDependencies) {
       BlackSheetNote(stringResource(R.string.bench_curve_two_days))
     } else {
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(stringResource(R.string.bench_max, fmtMae(variables[variableIndex], series.maxOf { it.mae })), style = MaterialTheme.typography.labelSmall, color = Faint)
-        Text(stringResource(R.string.bench_min, fmtMae(variables[variableIndex], series.minOf { it.mae })), style = MaterialTheme.typography.labelSmall, color = Faint)
+        Text(stringResource(R.string.bench_max, fmtMae(variables[safeVariableIndex], series.maxOf { it.mae })), style = MaterialTheme.typography.labelSmall, color = Faint)
+        Text(stringResource(R.string.bench_min, fmtMae(variables[safeVariableIndex], series.minOf { it.mae })), style = MaterialTheme.typography.labelSmall, color = Faint)
       }
       Charts.SmoothLine(
         values = series.map { it.mae },
@@ -433,29 +477,16 @@ private fun RainRow(row: RainRowScore) {
 
 @Composable
 private fun ShareBar(share: Double) {
-  Box(
-    Modifier
-      .fillMaxWidth()
-      .height(6.dp)
-      .background(White.copy(alpha = 0.10f), ContinuousCornerShape(3.dp)),
-  ) {
-    Box(
-      Modifier
-        .fillMaxWidth(share.toFloat().coerceIn(0.02f, 1f))
-        .height(6.dp)
-        .background(Blue, ContinuousCornerShape(3.dp)),
-    )
-  }
+  FluidProgressBar(
+    progress = { share.toFloat().coerceIn(0.02f, 1f) },
+    color = Blue,
+    modifier = Modifier.fillMaxWidth(),
+  )
 }
 
 @Composable
 private fun Divider() {
-  Box(
-    Modifier
-      .fillMaxWidth()
-      .height(1.dp)
-      .background(White.copy(alpha = 0.08f)),
-  )
+  FluidHairline()
 }
 
 @Composable

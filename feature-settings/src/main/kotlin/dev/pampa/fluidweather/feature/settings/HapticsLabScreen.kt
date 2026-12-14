@@ -9,10 +9,11 @@ import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.storage.EngineSettingsStore
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -282,16 +283,22 @@ fun HapticsLabScreen(deps: HapticsLabDependencies, onBack: () -> Unit) {
 private fun PlayPill(onPlay: () -> Unit) {
   Box(
     modifier = Modifier
-      .height(32.dp)
-      .background(MaterialTheme.colorScheme.primaryContainer, FluidCapsuleShape)
-      .fluidPressable(onClick = onPlay, role = Role.Button, haptic = null)
-      .padding(horizontal = 16.dp),
+      .minimumInteractiveComponentSize()
+      .fluidPressable(onClick = onPlay, role = Role.Button, haptic = null),
     contentAlignment = Alignment.Center,
   ) {
-    Text(
-      text = stringResource(R.string.hapt_play),
-      style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-      color = MaterialTheme.colorScheme.onPrimaryContainer,
-    )
+    Box(
+      modifier = Modifier
+        .heightIn(min = 36.dp)
+        .background(MaterialTheme.colorScheme.primaryContainer, FluidCapsuleShape)
+        .padding(horizontal = 16.dp, vertical = 6.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        text = stringResource(R.string.hapt_play),
+        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+        color = MaterialTheme.colorScheme.onPrimaryContainer,
+      )
+    }
   }
 }

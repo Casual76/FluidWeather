@@ -98,8 +98,8 @@ internal fun HomeDetailPane(
       tint = DetailPaneTint,
       shape = DetailPaneShape,
       role = GlassRole.Content,
-      // R1 · Una cattura sola: sotto una pellicola nera al 78% il cielo che si muove non si vede, e ricampionare il 60%
-      // dello schermo ogni 100 ms costava come nove tessere.
+      // Il pannello di destra porta un velo nero al 78%: campionare una sola volta risparmia
+      // fino a nove replay GPU per fotogramma senza perdita visiva percepibile.
       sampleOnce = true,
     )
   } else {

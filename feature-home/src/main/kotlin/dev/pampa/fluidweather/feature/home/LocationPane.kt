@@ -1,6 +1,5 @@
 package dev.pampa.fluidweather.feature.home
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,15 +25,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassBadge
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPortal
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPresentation
 import dev.antigravity.fluidengine.ui.fluid.FluidHairline
+import dev.antigravity.fluidengine.ui.fluid.FluidIcon
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidTextField
 import dev.antigravity.fluidengine.ui.fluid.fluidPressable
@@ -108,11 +105,11 @@ internal fun LocationPane(
         onValueChange = { query = it },
         placeholder = stringResource(R.string.loc_search_hint),
         leading = {
-          Icon(
+          FluidIcon(
             FluidIcons.Search,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-            modifier = Modifier.size(18.dp),
+            size = 18.dp,
           )
         },
         modifier = Modifier
@@ -227,11 +224,11 @@ private fun PlaceRow(
         .padding(start = 16.dp, end = if (hasTrailingAction) 4.dp else 16.dp, top = 6.dp, bottom = 6.dp),
     ) {
       if (place.isGps) {
-        Icon(
+        FluidIcon(
           FluidIcons.MyLocation,
           contentDescription = null,
           tint = onSurface.copy(alpha = 0.7f),
-          modifier = Modifier.size(18.dp),
+          size = 18.dp,
         )
         Spacer(Modifier.width(12.dp))
       }
@@ -245,18 +242,10 @@ private fun PlaceRow(
           )
           if (isPampaPlace) {
             Spacer(Modifier.width(6.dp))
-            Box(
-              modifier = Modifier
-                .clip(FluidCapsuleShape)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
-                .padding(horizontal = 7.dp, vertical = 2.dp),
-            ) {
-              Text(
-                text = stringResource(R.string.loc_pampa_badge),
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.primary,
-              )
-            }
+            FluidGlassBadge(
+              text = stringResource(R.string.loc_pampa_badge),
+              color = MaterialTheme.colorScheme.primary,
+            )
           }
         }
         if (place.region != null) {
@@ -268,11 +257,11 @@ private fun PlaceRow(
         }
       }
       if (selected) {
-        Icon(
+        FluidIcon(
           FluidIcons.Check,
           contentDescription = stringResource(R.string.common_selected),
           tint = MaterialTheme.colorScheme.primary,
-          modifier = Modifier.size(18.dp),
+          size = 18.dp,
         )
       }
       if (onShareToPampa != null) {
@@ -282,11 +271,11 @@ private fun PlaceRow(
             .fluidPressable(onClick = onShareToPampa, role = Role.Button, grip = FluidPressGrip.YieldsToScroll),
           contentAlignment = Alignment.Center,
         ) {
-          Icon(
+          FluidIcon(
             FluidIcons.CloudUpload,
             contentDescription = stringResource(R.string.loc_pampa_save_action),
             tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-            modifier = Modifier.size(18.dp),
+            size = 18.dp,
           )
         }
       }
@@ -297,11 +286,11 @@ private fun PlaceRow(
             .fluidPressable(onClick = onRemove, role = Role.Button, grip = FluidPressGrip.YieldsToScroll),
           contentAlignment = Alignment.Center,
         ) {
-          Icon(
+          FluidIcon(
             FluidIcons.Close,
             contentDescription = stringResource(R.string.common_remove),
             tint = onSurface.copy(alpha = 0.6f),
-            modifier = Modifier.size(18.dp),
+            size = 18.dp,
           )
         }
       }
@@ -340,11 +329,11 @@ private fun SharedPlaceRow(
         .fluidPressable(onClick = onClick, role = Role.Button, grip = FluidPressGrip.YieldsToScroll)
         .padding(horizontal = 16.dp, vertical = 6.dp),
     ) {
-      Icon(
+      FluidIcon(
         icon,
         contentDescription = null,
         tint = onSurface.copy(alpha = 0.7f),
-        modifier = Modifier.size(18.dp),
+        size = 18.dp,
       )
       Spacer(Modifier.width(12.dp))
       Column(Modifier.weight(1f)) {
@@ -357,11 +346,11 @@ private fun SharedPlaceRow(
           )
         }
       }
-      Icon(
+      FluidIcon(
         FluidIcons.Add,
         contentDescription = null,
         tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(18.dp),
+        size = 18.dp,
       )
     }
     FluidHairline(startInset = 16.dp)
@@ -380,11 +369,11 @@ private fun SharedPlacesConnectRow(onClick: () -> Unit) {
         .fluidPressable(onClick = onClick, role = Role.Button, grip = FluidPressGrip.YieldsToScroll)
         .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-      Icon(
+      FluidIcon(
         FluidIcons.Home,
         contentDescription = null,
         tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(18.dp),
+        size = 18.dp,
       )
       Spacer(Modifier.width(12.dp))
       Column(Modifier.weight(1f)) {

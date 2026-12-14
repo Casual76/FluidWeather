@@ -48,6 +48,7 @@ import dev.pampa.fluidweather.core.sensor.CalibrationController
 import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.ui.WeatherAccent
 import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.strings.WeatherGlanceSummary
 import dev.pampa.fluidweather.core.weather.AirQualityClient
 import dev.pampa.fluidweather.core.weather.GeocodingClient
 import dev.pampa.fluidweather.core.weather.NowcastUseCase
@@ -201,6 +202,30 @@ data class HomeUiState(
   /** Ondata 2c-4a · Il fuso dell'istantanea (quello dei provider), per i giorni locali delle schede del Laboratorio. */
   val snapshotZoneId: String? = null,
 )
+
+internal data class HomeHeaderWeather(val temperatureC: Double?, val kind: WeatherKind?)
+
+internal fun HomeUiState.forPlace(placeId: Long, nowMillis: Long): HomeUiState {
+  val brief = weatherBrief ?: return this
+  val assessment = brief.precipitation
+  if (assessment.place?.id != placeId || assessment.coordinates != homePoint(latitude, longitude)) {
+    return copy(weatherBrief = null, radarReading = null)
+  }
+  if (brief.current != null && WeatherGlanceSummary.current(brief, nowMillis) == null) {
+    return copy(weatherBrief = brief.copy(current = null))
+  }
+  return this
+}
+
+internal fun HomeUiState.headerWeather(nowMillis: Long): HomeHeaderWeather {
+  val current = weatherBrief?.current
+  if (current?.temperatureC != null && current.kind != null) return HomeHeaderWeather(current.temperatureC, current.kind)
+  val hour = fusedHours.nearestHour(nowMillis)?.first
+  return HomeHeaderWeather(
+    current?.temperatureC ?: if (hour == null) temperatureC else hour.values[FusionVariables.TEMPERATURE]?.value,
+    current?.kind ?: if (hour == null) kind else hour.kind,
+  )
+}
 
 /** Quanto si aspetta al massimo un fix per un giro silenzioso: la ripresa non deve inchiodarsi. */
 private const val SILENT_FIX_TIMEOUT_MILLIS = 5_000L

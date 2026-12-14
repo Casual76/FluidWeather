@@ -1,14 +1,11 @@
 package dev.pampa.fluidweather.feature.assistant
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,14 +28,15 @@ import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistEntry
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistTexts
 import dev.antigravity.fluidengine.aiui.aria.FluidAriaMark
 import dev.antigravity.fluidengine.aiui.aria.FluidAriaState
-import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
-import dev.antigravity.fluidengine.ui.fluid.FluidRadius
+import dev.antigravity.fluidengine.ui.fluid.FluidIcon
 import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
 import dev.antigravity.fluidengine.ui.fluid.icons.Check
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.pampa.fluidweather.core.ai.AiAssistant
+import dev.pampa.fluidweather.core.ui.GlassTile
+import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.strings.R
 
 /**
@@ -74,57 +72,59 @@ fun AiOnboardingPage(assistant: AiAssistant, onNext: () -> Unit) {
   Text(stringResource(R.string.onb_ai_text), style = MaterialTheme.typography.bodyLarge, color = Color.White.copy(alpha = 0.9f))
   Spacer(Modifier.height(22.dp))
 
-  Column(
-    modifier = Modifier
-      .fillMaxWidth()
-      .background(Color.White.copy(alpha = 0.12f), ContinuousCornerShape(FluidRadius.Card))
-      .padding(16.dp),
-    verticalArrangement = Arrangement.spacedBy(10.dp),
+  GlassTile(
+    accent = if (entry.enabled) WeatherColors.Positive else null,
+    modifier = Modifier.fillMaxWidth(),
   ) {
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    Column(
+      modifier = Modifier.fillMaxWidth(),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      if (entry.enabled) {
-        Icon(FluidIcons.Check, contentDescription = null, tint = white)
-        Text(stringResource(R.string.aria_onb_ready), style = MaterialTheme.typography.titleSmall, color = white)
-      } else {
-        Text(
-          text = entry.note ?: stringResource(R.string.aria_status_checking),
-          style = MaterialTheme.typography.titleSmall,
-          color = white,
-        )
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        if (entry.enabled) {
+          FluidIcon(FluidIcons.Check, contentDescription = null, tint = WeatherColors.Positive, size = 20.dp)
+          Text(stringResource(R.string.aria_onb_ready), style = MaterialTheme.typography.titleSmall, color = white)
+        } else {
+          Text(
+            text = entry.note ?: stringResource(R.string.aria_status_checking),
+            style = MaterialTheme.typography.titleSmall,
+            color = white,
+          )
+        }
       }
-    }
 
-    val action = entry.action
-    val actionLabel = entry.actionLabel
-    if (!entry.enabled && action != null && actionLabel != null) {
-      FluidButton(
-        text = actionLabel,
-        style = FluidButtonStyle.Tinted,
-        fillWidth = true,
-        onClick = {
-          when (action) {
-            AiAssistEntry.ActionInstall, AiAssistEntry.ActionUpdate -> {
-              val intent = assistant.assistClient.installIntent()
-              if (intent != null) {
-                runCatching { context.startActivity(intent) }
-                  .onFailure { inlineInstallHint = AiAssistTexts.installHint(language.tag) }
-              } else {
-                inlineInstallHint = AiAssistTexts.installHint(language.tag)
+      val action = entry.action
+      val actionLabel = entry.actionLabel
+      if (!entry.enabled && action != null && actionLabel != null) {
+        FluidButton(
+          text = actionLabel,
+          style = FluidButtonStyle.Tinted,
+          fillWidth = true,
+          onClick = {
+            when (action) {
+              AiAssistEntry.ActionInstall, AiAssistEntry.ActionUpdate -> {
+                val intent = assistant.assistClient.installIntent()
+                if (intent != null) {
+                  runCatching { context.startActivity(intent) }
+                    .onFailure { inlineInstallHint = AiAssistTexts.installHint(language.tag) }
+                } else {
+                  inlineInstallHint = AiAssistTexts.installHint(language.tag)
+                }
+              }
+              AiAssistEntry.ActionOpen -> {
+                assistant.assistClient.openIntent()?.let { runCatching { context.startActivity(it) } }
               }
             }
-            AiAssistEntry.ActionOpen -> {
-              assistant.assistClient.openIntent()?.let { runCatching { context.startActivity(it) } }
-            }
-          }
-        },
-      )
-    }
+          },
+        )
+      }
 
-    inlineInstallHint?.let { hint ->
-      Text(text = hint, style = MaterialTheme.typography.bodySmall, color = dim)
+      inlineInstallHint?.let { hint ->
+        Text(text = hint, style = MaterialTheme.typography.bodySmall, color = dim)
+      }
     }
   }
 

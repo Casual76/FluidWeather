@@ -44,6 +44,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHost
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHostState
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationTone
 import dev.antigravity.fluidengine.ui.fluid.FluidSelectHost
+import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidChromeController
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidNotificationHostState
@@ -60,6 +61,7 @@ import dev.pampa.fluidweather.core.model.NotificationChannelKind
 import dev.pampa.fluidweather.core.model.NotificationUrgency
 import dev.pampa.fluidweather.core.ui.AppDeepLink
 import dev.pampa.fluidweather.core.ui.AppRequest
+import dev.pampa.fluidweather.core.ui.LocalScreenBackdropSink
 import dev.pampa.fluidweather.core.ui.LocalTutorialController
 import dev.pampa.fluidweather.core.ui.TutorialSurface
 import dev.pampa.fluidweather.feature.settings.AppUpdatePrompt
@@ -273,6 +275,20 @@ class MainActivity : ComponentActivity() {
           // (`FluidConfirmationDialog`), menu `toolbar { }` e `FluidSelect` rifrangono dal vivo.
           // La Home continua a fornire il proprio host scuro sopra `WeatherScene`.
           val chromeController = rememberFluidChromeController()
+          val screenBackdrops = remember { LinkedHashMap<Any, GlassBackdropState>() }
+          val fallbackScreenBackdrop = remember { mutableStateOf<GlassBackdropState?>(null) }
+          val publishScreenBackdrop: (Any, GlassBackdropState?) -> Unit = remember {
+            { key, backdrop ->
+              if (backdrop != null) {
+                screenBackdrops.remove(key)
+                screenBackdrops[key] = backdrop
+              } else {
+                screenBackdrops.remove(key)
+              }
+              fallbackScreenBackdrop.value = screenBackdrops.values.lastOrNull()
+            }
+          }
+          val rootBackdrop = chromeController.activeBackdrop.value ?: fallbackScreenBackdrop.value
           val rootModalHost = rememberFluidGlassModalHostState()
           val selectHost = rememberFluidSelectHostState()
           // Con l'app in primo piano un'allerta e' un banner di vetro in cima, non una notifica
@@ -282,6 +298,7 @@ class MainActivity : ComponentActivity() {
           CrashNoticeEffect(graph, notificationHost)
           CompositionLocalProvider(
             LocalFluidChromeController provides chromeController,
+            LocalScreenBackdropSink provides publishScreenBackdrop,
             LocalFluidGlassModalHostState provides rootModalHost,
             LocalFluidNotificationHostState provides notificationHost,
             LocalTutorialController provides graph.tutorialController,
@@ -330,7 +347,7 @@ class MainActivity : ComponentActivity() {
                   // blocca la pagina, e posizionati sotto modali/banner cosi' una tendina non puo' mai
                   // coprire avvisi di aggiornamento o allerte meteo.
                   Box(Modifier.fillMaxSize().fluidGlassModalObscured()) {
-                    TutorialSurface(backdrop = chromeController.activeBackdrop.value) {
+                    TutorialSurface(backdrop = rootBackdrop) {
                       FluidSelectHost(state = selectHost, modifier = Modifier.fillMaxSize()) {
                         FluidWeatherNavHost(
                           graph = graph,
@@ -344,11 +361,12 @@ class MainActivity : ComponentActivity() {
                   // 2. Host dei modali di vetro radice sopra pagina e selettori.
                   FluidGlassModalHost(
                     state = rootModalHost,
-                    backdrop = chromeController.activeBackdrop.value,
+                    backdrop = rootBackdrop,
                   )
-                  // 3. Banner di notifica in-app sempre in cima.
+                  // 3. Banner di notifica in-app sempre in cima, con vetro vivo anche sopra Home e Radar.
                   FluidNotificationHost(
                     state = notificationHost,
+                    backdrop = rootBackdrop,
                     modifier = Modifier.align(Alignment.TopCenter),
                   )
                   // Il controllo degli aggiornamenti all'apertura: una versione nuova sul canale

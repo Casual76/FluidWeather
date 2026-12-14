@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -26,18 +25,21 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
-import dev.antigravity.fluidengine.ui.fluid.fluidPressable
+import dev.antigravity.fluidengine.ui.fluid.FluidIcon
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidCanvasBackdrop
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidSurfaceSide
+import dev.antigravity.fluidengine.ui.fluid.LocalGlassBackdrop
+import dev.antigravity.fluidengine.ui.fluid.glassBackdropSource
 import dev.antigravity.fluidengine.ui.fluid.icons.Check
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -61,13 +63,10 @@ import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.PampaAccount
 import dev.antigravity.fluidengine.foundation.AccentMode
 import dev.antigravity.fluidengine.foundation.ThemeMode
-import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
-import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
-import dev.antigravity.fluidengine.ui.fluid.FluidRadius
 import dev.antigravity.fluidengine.ui.fluid.FluidPagerDots
 import dev.antigravity.fluidengine.ui.fluid.FluidSwitch
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
@@ -81,10 +80,16 @@ import dev.pampa.fluidweather.core.model.AppearanceSettings
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.GlassLevel
 import dev.pampa.fluidweather.core.model.SamplingMode
+import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.sensor.ActivityRecognizer
 import dev.pampa.fluidweather.core.sensor.CalibrationController
 import dev.pampa.fluidweather.core.sensor.SamplingScheduler
+import dev.pampa.fluidweather.core.ui.AnimatedWeatherIcon
+import dev.pampa.fluidweather.core.ui.GlassTile
 import dev.pampa.fluidweather.core.ui.LocalWeatherEngineSettings
+import dev.pampa.fluidweather.core.ui.LocalWeatherGlassLevel
+import dev.pampa.fluidweather.core.ui.ProvideWeatherIconClock
+import dev.pampa.fluidweather.core.ui.PublishScreenBackdrop
 import dev.pampa.fluidweather.core.ui.SkyState
 import dev.pampa.fluidweather.core.ui.WeatherAccent
 import dev.pampa.fluidweather.core.ui.WeatherScene
@@ -144,24 +149,40 @@ fun OnboardingScreen(deps: OnboardingDependencies, onFinished: () -> Unit) {
         themeMode = ThemeMode.DARK,
         accentMode = AccentMode.BRAND,
         dynamicColorEnabled = false,
+        textScale = 1f,
       )
     },
     brand = WeatherAccent.presetFor(null, phase),
     systemBars = false,
   ) {
+    val skyBackdrop = rememberGlassBackdrop()
+    val glassTier = remember { deviceGlassTier(context) }
+    PublishScreenBackdrop(key = "onboarding", backdrop = skyBackdrop.takeIf { glassTier != GlassLevel.OFF }, active = true)
     Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0E))) {
       WeatherScene(
-        state = SkyState(phase, null, null),
-        quality = remember { deviceGlassTier(context).toSceneQuality() },
-        modifier = Modifier.fillMaxSize(),
+        state = SkyState(phase, WeatherKind.PARTLY_CLOUDY, 35.0),
+        quality = remember(glassTier) { glassTier.toSceneQuality() },
+        liveSky = true,
+        modifier = Modifier
+          .fillMaxSize()
+          .glassBackdropSource(skyBackdrop),
       )
-      OnboardingPages(deps, onFinished)
+      ProvideWeatherIconClock {
+        CompositionLocalProvider(
+          LocalFluidCanvasBackdrop provides skyBackdrop.takeIf { glassTier != GlassLevel.OFF },
+          LocalGlassBackdrop provides skyBackdrop.takeIf { glassTier != GlassLevel.OFF },
+          LocalWeatherGlassLevel provides glassTier,
+          LocalFluidSurfaceSide provides true,
+        ) {
+          OnboardingPages(deps, phase, onFinished)
+        }
+      }
     }
   }
 }
 
 @Composable
-private fun OnboardingPages(deps: OnboardingDependencies, onFinished: () -> Unit) {
+private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFinished: () -> Unit) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val pages = remember(deps.barometerAvailable) { pagesFor(deps.barometerAvailable) }
@@ -251,35 +272,44 @@ private fun OnboardingPages(deps: OnboardingDependencies, onFinished: () -> Unit
         verticalArrangement = Arrangement.Center,
       ) {
         when (pages[index]) {
-          OnboardingPage.WELCOME -> Page(
-            eyebrow = "FluidWeather",
-            title = stringResource(R.string.onb_welcome_title),
-            body = if (deps.barometerAvailable) {
-              stringResource(R.string.onb_welcome_text)
-            } else {
-              stringResource(R.string.onb_welcome_text_no_sensor)
-            },
-          ) {
-            FluidButton(text = stringResource(R.string.common_next), onClick = { next() }, fillWidth = true)
-            val candidate = availableBackup?.takeIf { it.accountId == currentAccountKey }
-            if (candidate != null && deps.backup != null && restoredAccountKey != candidate.accountId) {
-              Spacer(Modifier.height(10.dp))
-              FluidButton(
-                text = if (restoringBackup) "…" else stringResource(R.string.onb_restore_backup, formatBackupDate(candidate.backup.createdAt)),
-                style = FluidButtonStyle.Tinted,
-                enabled = !restoringBackup,
-                onClick = {
-                  val liveKey = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
-                  if (liveKey == candidate.accountId) {
-                    pendingRestore = candidate
-                  }
-                },
-                fillWidth = true,
-              )
-            }
-            visibleRestoreMessage?.let { msg ->
-              Spacer(Modifier.height(10.dp))
-              Text(msg, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
+          OnboardingPage.WELCOME -> {
+            AnimatedWeatherIcon(
+              kind = WeatherKind.PARTLY_CLOUDY,
+              size = 64.dp,
+              night = phase == DayPhase.NIGHT,
+              modifier = Modifier.padding(bottom = 14.dp),
+            )
+            Page(
+              eyebrow = "FluidWeather",
+              title = stringResource(R.string.onb_welcome_title),
+              body = if (deps.barometerAvailable) {
+                stringResource(R.string.onb_welcome_text)
+              } else {
+                stringResource(R.string.onb_welcome_text_no_sensor)
+              },
+            ) {
+              FluidButton(text = stringResource(R.string.common_next), onClick = { next() }, fillWidth = true)
+              val candidate = availableBackup?.takeIf { it.accountId == currentAccountKey }
+              if (candidate != null && deps.backup != null && restoredAccountKey != candidate.accountId) {
+                Spacer(Modifier.height(10.dp))
+                FluidButton(
+                  text = stringResource(R.string.onb_restore_backup, formatBackupDate(candidate.backup.createdAt)),
+                  style = FluidButtonStyle.Tinted,
+                  loading = restoringBackup,
+                  enabled = !restoringBackup,
+                  onClick = {
+                    val liveKey = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
+                    if (liveKey == candidate.accountId) {
+                      pendingRestore = candidate
+                    }
+                  },
+                  fillWidth = true,
+                )
+              }
+              visibleRestoreMessage?.let { msg ->
+                Spacer(Modifier.height(10.dp))
+                Text(msg, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
+              }
             }
           }
           OnboardingPage.LOCATION -> Page(
@@ -493,7 +523,7 @@ private fun Page(eyebrow: String, title: String, body: String, actions: @Composa
 private fun PermissionActions(granted: Boolean, grantLabel: String, onGrant: () -> Unit, onNext: () -> Unit) {
   if (granted) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp)) {
-      Icon(FluidIcons.Check, contentDescription = null, tint = Color.White)
+      FluidIcon(FluidIcons.Check, contentDescription = null, tint = Color.White, size = 20.dp)
       Spacer(Modifier.width(8.dp))
       Text(stringResource(R.string.onb_granted), style = MaterialTheme.typography.bodyMedium, color = Color.White)
     }
@@ -529,31 +559,29 @@ private fun GlassChoice(
 
 @Composable
 private fun ChoiceRow(title: String, subtitle: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
-  val shape = ContinuousCornerShape(FluidRadius.Card)
-  Row(
-    verticalAlignment = Alignment.CenterVertically,
+  GlassTile(
+    onClick = onClick,
+    role = Role.RadioButton,
+    enabled = enabled,
+    accent = if (selected && enabled) MaterialTheme.colorScheme.primary else null,
+    highlighted = selected && enabled,
     modifier = Modifier
-      .fillMaxWidth()
-      .padding(vertical = 3.dp)
-      .semantics { this.selected = selected }
-      .fluidPressable(
-        onClick = onClick,
-        enabled = enabled,
-        role = Role.RadioButton,
-        grip = FluidPressGrip.YieldsToScroll,
-      )
-      .clip(shape)
-      .background(
-        Color.White.copy(alpha = if (selected) 0.22f else 0.10f),
-        shape,
-      )
-      .padding(horizontal = 14.dp, vertical = 10.dp),
+      .padding(vertical = 4.dp)
+      .semantics { this.selected = selected },
   ) {
-    Column(Modifier.weight(1f)) {
-      Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White.copy(alpha = if (enabled) 1f else 0.5f))
-      Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = if (enabled) 0.75f else 0.4f))
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(Modifier.weight(1f)) {
+        Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White.copy(alpha = if (enabled) 1f else 0.5f))
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = if (enabled) 0.78f else 0.4f))
+      }
+      if (selected) {
+        Spacer(Modifier.width(8.dp))
+        FluidIcon(FluidIcons.Check, contentDescription = stringResource(R.string.common_chosen), tint = Color.White, size = 20.dp)
+      }
     }
-    if (selected) Icon(FluidIcons.Check, contentDescription = stringResource(R.string.common_chosen), tint = Color.White)
   }
 }
 

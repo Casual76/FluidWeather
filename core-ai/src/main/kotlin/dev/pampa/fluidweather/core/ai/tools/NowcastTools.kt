@@ -109,7 +109,7 @@ class BarometerStateTool(private val resolver: PlaceResolver) : WeatherTool() {
       }
       val latest = cleaning?.latest
       if (latest != null) {
-        line("livello del mare (filtro di Kalman)", "${u.pressure(latest.levelHpa, 1)} ± ${u.pressureSigma(latest.levelSigmaHpa)}")
+        line("livello del mare (filtro di Kalman)", "${u.pressure(latest.levelHpa, 1)} (incertezza ${u.pressureSigma(latest.levelSigmaHpa)})")
         line("tendenza (Kalman)", "${u.pressureRate(latest.trendHpaPerHour)} ± ${u.pressureRate(latest.trendSigmaHpaPerHour)}")
       }
       cleaning?.filtered?.let { filtered ->

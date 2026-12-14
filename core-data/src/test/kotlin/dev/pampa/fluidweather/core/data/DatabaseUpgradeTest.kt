@@ -1,0 +1,117 @@
+package dev.pampa.fluidweather.core.data
+
+import android.database.sqlite.SQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE)
+class DatabaseUpgradeTest {
+  private val context get() = RuntimeEnvironment.getApplication()
+  private val name = "upgrade.db"
+
+  @After fun cleanup() {
+    context.deleteDatabase(name)
+  }
+
+  private fun seed(schemaName: String, extra: (SQLiteDatabase) -> Unit = {}) {
+    val resource = "${FluidWeatherDatabase::class.java.name}/$schemaName.json"
+    val schema = checkNotNull(javaClass.classLoader!!.getResourceAsStream(resource)).bufferedReader().use {
+      JSONObject(it.readText()).getJSONObject("database")
+    }
+    val file = context.getDatabasePath(name)
+    file.parentFile!!.mkdirs()
+    SQLiteDatabase.openOrCreateDatabase(file, null).use { database ->
+      val tables = schema.getJSONArray("entities")
+      for (index in 0 until tables.length()) {
+        val entity = tables.getJSONObject(index)
+        fun create(definition: JSONObject) {
+          database.execSQL(definition.getString("createSql").replace("\${TABLE_NAME}", entity.getString("tableName")))
+        }
+        create(entity)
+        val indices = entity.optJSONArray("indices") ?: continue
+        for (position in 0 until indices.length()) create(indices.getJSONObject(position))
+      }
+      val setup = schema.getJSONArray("setupQueries")
+      for (index in 0 until setup.length()) database.execSQL(setup.getString(index))
+      database.version = schema.getInt("version")
+      database.execSQL("INSERT INTO pressure_samples (timestampMillis, pressureHpa, source, activity) VALUES (10, 1001.5, 'PERIODIC', 'STILL')")
+      database.execSQL("INSERT INTO saved_locations (name, latitude, longitude, sortOrder, zoneId) VALUES ('Bologna', 44.5, 11.3, 0, 'Europe/Rome')")
+      database.execSQL("INSERT INTO pending_predictions (providerId, variable, targetTimestampMillis, predictedValue, issuedAtMillis) VALUES ('model', 'temp', 20, 7, 10)")
+      database.execSQL("INSERT INTO forecast_verifications (providerId, variable, horizonBucket, absoluteError, verifiedAtMillis) VALUES ('model', 'temp', 'SHORT', 1, 10)")
+      extra(database)
+    }
+  }
+
+  private fun verifyUpgrade(checks: (SupportSQLiteDatabase) -> Unit) {
+    repeat(2) {
+      val room = FluidWeatherDatabase.buildForName(context, name)
+      try {
+        val database = room.openHelper.writableDatabase
+        assertEquals(10, database.version)
+        assertEquals("Bologna", database.single("SELECT name FROM saved_locations WHERE zoneId = 'Europe/Rome'"))
+        assertEquals("1001.5", database.single("SELECT pressureHpa FROM pressure_samples"))
+        assertEquals("1", database.single("SELECT count(*) FROM pending_predictions WHERE placeKey = 'legacy'"))
+        checks(database)
+      } finally {
+        room.close()
+      }
+    }
+  }
+
+  private fun SupportSQLiteDatabase.single(sql: String): String? = query(sql).use {
+    assertEquals(1, it.count)
+    check(it.moveToFirst())
+    it.getString(0)
+  }
+
+  @Test fun publishedBetaKeepsBothPlacesAndVerificationProvenance() {
+    seed("9-beta1") { database ->
+      database.execSQL("INSERT INTO pending_predictions VALUES ('model','temp',20,8,10,44.5,11.3,'Bologna','peer-analysis-v2')")
+      database.execSQL("UPDATE forecast_verifications SET latitude = 44.5, longitude = 11.3, semanticsVersion = 'peer-analysis-v2'")
+    }
+    verifyUpgrade { database ->
+      assertEquals("2", database.single("SELECT count(*) FROM pending_predictions"))
+      assertEquals(8.0, database.single("SELECT predictedValue FROM pending_predictions WHERE placeKey = 'Bologna'")!!.toDouble(), 0.0)
+      assertEquals("peer-analysis-v2", database.single("SELECT semanticsVersion FROM forecast_verifications WHERE latitude = 44.5 AND longitude = 11.3"))
+      assertEquals(null, database.single("SELECT elapsedRealtimeNanos FROM pressure_samples"))
+    }
+    val room = FluidWeatherDatabase.buildForName(context, name)
+    try {
+      runBlocking {
+        val store = RoomVerificationStore(room.verificationDao())
+        val pending = store.duePending(20)
+        store.removePending(pending.filter { it.placeKey == "legacy" })
+        val remaining = store.duePending(20).single()
+        assertEquals("Bologna", remaining.placeKey)
+        assertEquals("peer-analysis-v2", remaining.semanticsVersion)
+      }
+    } finally {
+      room.close()
+    }
+  }
+
+  @Test fun migrationBranchKeepsSensorTelemetry() {
+    seed("9") { database -> database.execSQL("UPDATE pressure_samples SET elapsedRealtimeNanos = 123456, bootCount = 4") }
+    verifyUpgrade { database ->
+      assertEquals("123456", database.single("SELECT elapsedRealtimeNanos FROM pressure_samples WHERE bootCount = 4"))
+      assertEquals("legacy", database.single("SELECT semanticsVersion FROM forecast_verifications"))
+    }
+  }
+
+  @Test fun stableVersionFollowsBothSteps() {
+    seed("8")
+    verifyUpgrade { database ->
+      assertEquals(null, database.single("SELECT bootCount FROM pressure_samples"))
+      assertEquals("legacy", database.single("SELECT semanticsVersion FROM forecast_verifications"))
+    }
+  }
+}

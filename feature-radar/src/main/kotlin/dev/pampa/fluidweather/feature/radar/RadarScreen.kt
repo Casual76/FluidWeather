@@ -1,6 +1,14 @@
 package dev.pampa.fluidweather.feature.radar
 
 import android.os.SystemClock
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -146,6 +154,7 @@ import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.sensor.LocationSnapshot
 import dev.pampa.fluidweather.core.ui.LocalWeatherEngineSettings
+import dev.pampa.fluidweather.core.ui.PublishScreenBackdrop
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
 import dev.pampa.fluidweather.core.ui.WeatherAccent
@@ -707,6 +716,8 @@ private fun RadarShell(
     }
   }
 
+  PublishScreenBackdrop(key = "radar", backdrop = chromeBackdrop, active = true)
+
   FluidMapGlassHost(
     backdrop = chromeBackdrop,
     modifier = Modifier
@@ -800,21 +811,33 @@ private fun RadarShell(
         .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
       val currentProbe = probeState
-      if (currentProbe != null) {
-        RadarProbeCard(
-          probe = currentProbe,
-          backdrop = chromeBackdrop,
-          onDismiss = {
-            probeJob?.cancel()
-            probeJob = null
-            probeState = null
-          },
-          modifier = Modifier
-            .fillMaxWidth()
-            .testTag(RadarTags.ProbeCard),
-        )
+      val lastProbeRef = remember { arrayOfNulls<RadarProbeState>(1) }
+      val renderedProbe = currentProbe?.also { lastProbeRef[0] = it } ?: lastProbeRef[0]
+      AnimatedVisibility(
+        visible = currentProbe != null,
+        enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(160)) + expandVertically(animationSpec = tween(180), expandFrom = Alignment.Bottom),
+        exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(140)) + shrinkVertically(animationSpec = tween(160), shrinkTowards = Alignment.Bottom),
+      ) {
+        renderedProbe?.let { probe ->
+          RadarProbeCard(
+            probe = probe,
+            backdrop = chromeBackdrop,
+            onDismiss = {
+              probeJob?.cancel()
+              probeJob = null
+              probeState = null
+            },
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag(RadarTags.ProbeCard),
+          )
+        }
       }
-      if (radarIncomplete) {
+      AnimatedVisibility(
+        visible = radarIncomplete,
+        enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(160)) + expandVertically(animationSpec = tween(180), expandFrom = Alignment.Bottom),
+        exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(140)) + shrinkVertically(animationSpec = tween(160), shrinkTowards = Alignment.Bottom),
+      ) {
         RadarIncompleteNote(
           backdrop = chromeBackdrop,
           modifier = Modifier

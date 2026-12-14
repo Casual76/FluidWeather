@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,8 +22,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.antigravity.fluidengine.ui.fluid.FluidIcon
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidCanvasBackdrop
+import dev.antigravity.fluidengine.ui.fluid.icons.ChevronRight
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Science
 import dev.pampa.fluidweather.core.model.ActivityOutlook
@@ -34,6 +38,7 @@ import dev.pampa.fluidweather.core.model.TemperatureTrend
 import dev.pampa.fluidweather.core.model.WellbeingLevel
 import dev.pampa.fluidweather.core.model.WellbeingReport
 import dev.pampa.fluidweather.core.ui.GlassTile
+import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.core.weather.SourceDiary
 import dev.pampa.fluidweather.strings.R
@@ -79,7 +84,7 @@ private fun HomeLabHeader() {
     verticalAlignment = Alignment.CenterVertically,
     modifier = Modifier.fillMaxWidth().padding(top = 8.dp).semantics { heading() },
   ) {
-    Icon(FluidIcons.Science, contentDescription = null, tint = foreground.copy(alpha = 0.8f), modifier = Modifier.size(18.dp))
+    FluidIcon(FluidIcons.Science, contentDescription = null, tint = WeatherColors.Storm, size = 18.dp)
     Spacer(Modifier.size(8.dp))
     Text(stringResource(R.string.lab_home_section), style = MaterialTheme.typography.titleMedium, color = foreground)
   }
@@ -88,21 +93,40 @@ private fun HomeLabHeader() {
 @Composable
 private fun HomeLabCard(page: HomeLabPage, model: HomeLabModel, selected: Boolean?, onClick: () -> Unit) {
   val title = stringResource(page.titleRes)
+  val iconTint = when (page) {
+    HomeLabPage.ACTIVITIES -> WeatherColors.Positive
+    HomeLabPage.YESTERDAY -> WeatherColors.SunSoft
+    HomeLabPage.WELLBEING -> WeatherColors.RainLight
+    HomeLabPage.DIARY -> WeatherColors.Storm
+  }
   GlassTile(
     onClick = onClick,
     onClickLabel = stringResource(R.string.a11y_open_widget, title),
+    highlighted = selected == true,
     modifier = Modifier
       .heightIn(min = 96.dp)
       .testTag("home_lab_${page.id}")
       .then(if (selected != null) Modifier.semantics { this.selected = selected } else Modifier),
   ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      Icon(page.icon(), contentDescription = null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f), modifier = Modifier.size(16.dp))
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+      FluidIcon(page.icon(), contentDescription = null, tint = iconTint, size = 16.dp)
       Spacer(Modifier.size(6.dp))
       Text(
         text = title.uppercase(),
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+        style = MaterialTheme.typography.labelMedium.copy(
+          fontWeight = FontWeight.SemiBold,
+          letterSpacing = 0.6.sp,
+        ),
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+      )
+      FluidIcon(
+        FluidIcons.ChevronRight,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.40f),
+        size = 15.dp,
       )
     }
     Spacer(Modifier.size(8.dp))

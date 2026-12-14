@@ -38,6 +38,7 @@ import dev.pampa.fluidweather.strings.R
 import androidx.compose.ui.res.stringResource
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.strings.labelRes
+import dev.pampa.fluidweather.strings.pressureCaptionRes
 
 private val PeriodHours = listOf(12, 24, 72, 168)
 
@@ -89,7 +90,7 @@ internal fun PressurePage(state: HomeUiState, deps: HomeDependencies) {
     PageNote(stringResource(R.string.pressure_no_series))
     state.latestRawPressureHpa?.let { StatRow(stringResource(R.string.pressure_last_raw), units.pressure(it, 1)) }
   } else {
-    BigStat(units.pressureValue(latest.levelHpa, 1), units.pressureSymbol(), stringResource(R.string.pressure_msl_caption))
+    BigStat(units.pressureValue(latest.levelHpa, 1), units.pressureSymbol(), stringResource(state.cleaning.tide.source.pressureCaptionRes()))
     Spacer(Modifier.height(8.dp))
     val threeHoursAgo = state.cleaning.filtered
       .minByOrNull { abs(it.timestampMillis - (latest.timestampMillis - 3 * 3_600_000L)) }

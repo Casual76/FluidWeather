@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.feature.home
 
 import dev.pampa.fluidweather.core.model.*
+import dev.pampa.fluidweather.core.ui.forRendering
 import dev.pampa.fluidweather.core.weather.*
 import dev.pampa.fluidweather.core.weather.radar.RadarSample
 import kotlinx.coroutines.*
@@ -22,6 +23,114 @@ class HomeBriefControllerTest {
       current = ProviderCurrent(noon, 10.0, WeatherKind.CLOUDY, mm, 900_000L, noon, true)))
   private fun model(p: Place, g: GeoPoint?, s: WeatherSnapshot?, now: Long = noon) =
     evaluator.evaluate(p, g, s, null, now)
+
+  private fun headerState() = HomeUiState(
+    latitude = point.latitude, longitude = point.longitude,
+    temperatureC = 7.0, kind = WeatherKind.CLEAR,
+    weatherBrief = model(place, point, snapshot()),
+  )
+
+  @Test fun `a wet GPS brief cannot leak into the sky or Aria after moving`() {
+    val gps = Place.gps()
+    val wet = model(gps, point, snapshot().copy(placeKey = WeatherSnapshot.GPS_KEY))
+    val before = headerState().copy(weatherBrief = wet)
+    val local = before.forPlace(gps.id, noon)
+    assertEquals(WeatherKind.RAIN, local.skyState(local.headerWeather(noon), null).forRendering().kind)
+    assertSame(wet, local.ariaContext(gps.id, "GPS", local.headerWeather(noon), null).brief)
+    val moved = before.copy(latitude = 45.0).forPlace(gps.id, noon)
+    val header = moved.headerWeather(noon)
+    assertEquals(WeatherKind.CLEAR, moved.skyState(header, null).forRendering().kind)
+    assertNull(moved.ariaContext(gps.id, "GPS", header, null).brief)
+    assertNull(before.forPlace(place.id, noon).weatherBrief)
+  }
+
+  @Test fun `fallback uses the hour closest to display time without changing sensor inputs`() {
+    fun hour(at: Long, degrees: Double, kind: WeatherKind) = FusedHour(
+      at, mapOf(FusionVariables.TEMPERATURE to FusedValue(degrees, emptyList())), kind,
+    )
+    val state = headerState().copy(fusedHours = listOf(
+      hour(noon, 7.0, WeatherKind.CLEAR), hour(noon + 3_600_000, 14.0, WeatherKind.RAIN),
+    ))
+    assertEquals(HomeHeaderWeather(14.0, WeatherKind.RAIN), state.forPlace(place.id, noon + 1_800_001).headerWeather(noon + 1_800_001))
+    assertEquals(7.0, state.temperatureC!!, 0.0)
+  }
+
+  @Test fun `immediate current expires while the radar request is still in flight`() = runTest {
+    val clock = { noon + 1_799_500L + testScheduler.currentTime }
+    val values = mutableListOf<WeatherBrief?>()
+    val controller = HomeBriefController({ location, coordinates, source ->
+      delay(2_500)
+      model(location, coordinates, source, clock()).copy(revision = "radar")
+    }, clock, StandardTestDispatcher(testScheduler))
+    val job = backgroundScope.launch {
+      controller.consume(HomeBriefInput(place, point, snapshot()), { snapshot() }, values::add)
+    }
+    runCurrent()
+    assertNotNull(values.single()!!.current)
+    advanceTimeBy(500)
+    runCurrent()
+    assertNull(values.last()!!.current)
+    assertEquals(values.first()!!.precipitation, values.last()!!.precipitation)
+    advanceTimeBy(2_000)
+    runCurrent()
+    assertEquals("radar", values.last()!!.revision)
+    assertNull(values.last()!!.current)
+    job.cancel()
+  }
+
+  @Test fun `brief consumer wakes at current evidence expiry before the next minute`() = runTest {
+    val start = noon + 1_790_000L
+    val clock = { start + testScheduler.currentTime }
+    val times = mutableListOf<Long>()
+    val controller = HomeBriefController({ location, coordinates, source -> model(location, coordinates, source, clock()) },
+      clock, StandardTestDispatcher(testScheduler))
+    val job = backgroundScope.launch {
+      controller.consume(HomeBriefInput(place, point, snapshot()), { snapshot() }) { times += clock() }
+    }
+    runCurrent()
+    advanceTimeBy(9_999L)
+    runCurrent()
+    assertEquals(start, times.last())
+    advanceTimeBy(1L)
+    runCurrent()
+    assertEquals(start + 10_000L, times.last())
+    job.cancel()
+  }
+
+  @Test fun `both Home headers prefer current conditions over the nearest forecast hour`() {
+    val state = headerState()
+    assertEquals(HomeHeaderWeather(10.0, WeatherKind.CLOUDY), state.forPlace(place.id, noon).headerWeather(noon))
+    assertEquals(7.0, state.temperatureC!!, 0.0)
+    assertEquals(WeatherKind.CLEAR, state.kind)
+  }
+
+  @Test fun `current conditions can populate the header without any fused value`() {
+    val state = headerState().copy(temperatureC = null, kind = null)
+    assertEquals(HomeHeaderWeather(10.0, WeatherKind.CLOUDY), state.forPlace(place.id, noon).headerWeather(noon))
+    assertEquals(HomeHeaderWeather(null, null), state.copy(weatherBrief = null).forPlace(place.id, noon).headerWeather(noon))
+  }
+
+  @Test fun `header falls back field by field when current conditions are partial`() {
+    val state = headerState()
+    val brief = state.weatherBrief!!
+    val current = brief.current!!
+    val kindOnly = state.copy(weatherBrief = brief.copy(current = current.copy(temperatureC = null)))
+    val temperatureOnly = state.copy(weatherBrief = brief.copy(current = current.copy(kind = null)))
+    assertEquals(HomeHeaderWeather(7.0, WeatherKind.CLOUDY), kindOnly.forPlace(place.id, noon).headerWeather(noon))
+    assertEquals(HomeHeaderWeather(10.0, WeatherKind.CLEAR), temperatureOnly.forPlace(place.id, noon).headerWeather(noon))
+  }
+
+  @Test fun `header rejects expired future and foreign current conditions even after a GPS move`() {
+    val state = headerState()
+    val forecast = HomeHeaderWeather(7.0, WeatherKind.CLEAR)
+    assertEquals(forecast, state.forPlace(place.id, noon + 1_800_000L).headerWeather(noon + 1_800_000L))
+    assertEquals(forecast, state.forPlace(place.id, noon - 1).headerWeather(noon - 1))
+    assertEquals(forecast, state.forPlace(place.id + 1, noon).headerWeather(noon))
+    val gps = state.copy(weatherBrief = model(Place.gps(), point, snapshot().copy(placeKey = WeatherSnapshot.GPS_KEY)))
+    assertEquals(HomeHeaderWeather(10.0, WeatherKind.CLOUDY), gps.forPlace(Place.GPS_ID, noon).headerWeather(noon))
+    assertEquals(forecast, gps.copy(latitude = 45.0).forPlace(Place.GPS_ID, noon).headerWeather(noon))
+    assertEquals(forecast, gps.copy(latitude = null).forPlace(Place.GPS_ID, noon).headerWeather(noon))
+  }
 
   @Test fun `known local snapshot zone reaches presentation without using another places zone`() = runTest {
     for ((source, expected) in listOf(

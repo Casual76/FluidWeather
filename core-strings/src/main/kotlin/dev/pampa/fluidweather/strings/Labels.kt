@@ -16,6 +16,7 @@ import dev.pampa.fluidweather.nowcast.cleaning.RejectionReason
 import dev.pampa.fluidweather.nowcast.features.ContextTier
 import dev.pampa.fluidweather.nowcast.learning.PlattStatus
 import dev.pampa.fluidweather.nowcast.learning.PlattVariant
+import dev.pampa.fluidweather.nowcast.tide.TideSource
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 
 /*
@@ -40,6 +41,12 @@ fun CalibrationOutcome.messageRes(): Int? = when (this) {
   CalibrationOutcome.NO_REFERENCE -> R.string.calib_no_reference
   CalibrationOutcome.TOO_FEW -> R.string.calib_too_few
   CalibrationOutcome.TOO_MUCH_MOVEMENT -> R.string.calib_too_much_movement
+}
+
+@StringRes
+fun TideSource.pressureCaptionRes(): Int = when (this) {
+  TideSource.NONE -> R.string.pressure_no_tide_caption
+  TideSource.CLIMATOLOGICAL, TideSource.FITTED -> R.string.pressure_msl_caption
 }
 
 @StringRes

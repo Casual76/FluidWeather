@@ -7,6 +7,13 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,6 +38,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Settings as SettingsIcon
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
@@ -194,18 +202,24 @@ fun NotificationsSettingsScreen(
             }
           },
         )
-        if (settings.quietHoursEnabled) {
-          FluidListDivider()
-          QuietHoursSelects(
-            startHour = settings.quietStartHour,
-            endHour = settings.quietEndHour,
-            onChange = { start, end ->
-              scope.launch {
-                deps.settingsStore.setQuietHours(true, start, end)
-                deps.onSettingsChanged()
-              }
-            },
-          )
+        AnimatedVisibility(
+          visible = settings.quietHoursEnabled,
+          enter = if (LocalFluidMotionPolicy.current.reducedMotion) EnterTransition.None else fadeIn() + expandVertically(),
+          exit = if (LocalFluidMotionPolicy.current.reducedMotion) ExitTransition.None else fadeOut() + shrinkVertically(),
+        ) {
+          Column {
+            FluidListDivider()
+            QuietHoursSelects(
+              startHour = settings.quietStartHour,
+              endHour = settings.quietEndHour,
+              onChange = { start, end ->
+                scope.launch {
+                  deps.settingsStore.setQuietHours(true, start, end)
+                  deps.onSettingsChanged()
+                }
+              },
+            )
+          }
         }
         FluidListDivider()
         DailyBudgetSelect(

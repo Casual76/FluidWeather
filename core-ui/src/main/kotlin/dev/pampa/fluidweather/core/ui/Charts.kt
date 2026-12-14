@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
@@ -158,12 +159,16 @@ object Charts {
           null
         }
         val fillBrush = if (fill) {
-          Brush.verticalGradient(colors = listOf(color.copy(alpha = 0.30f), color.copy(alpha = 0f)))
+          Brush.verticalGradient(
+            colors = listOf(color.copy(alpha = 0.36f), color.copy(alpha = 0.08f), color.copy(alpha = 0f)),
+          )
         } else {
           null
         }
+        val glowStroke = Stroke(width = strokeWidth.toPx() * 2.5f, cap = StrokeCap.Round)
         val stroke = Stroke(width = strokeWidth.toPx(), cap = StrokeCap.Round)
         val markerCenter = markerIndex?.takeIf { it in values.indices }?.let { Offset(xs[it], ys[it]) }
+        val haloRadius = 7.dp.toPx()
         val outerRadius = 4.dp.toPx()
         val innerRadius = 2.dp.toPx()
 
@@ -171,8 +176,10 @@ object Charts {
           if (fillPath != null && fillBrush != null) {
             drawPath(fillPath, brush = fillBrush)
           }
+          drawPath(path, color = color.copy(alpha = 0.24f), style = glowStroke)
           drawPath(path, color = color, style = stroke)
           if (markerCenter != null) {
+            drawCircle(color = color.copy(alpha = 0.28f), radius = haloRadius, center = markerCenter)
             drawCircle(color = color, radius = outerRadius, center = markerCenter)
             drawCircle(color = Color.White, radius = innerRadius, center = markerCenter)
           }
@@ -242,16 +249,22 @@ object Charts {
         cap = StrokeCap.Round,
       )
       if (nowValue != null) {
+        val center = Offset(xOf(nowValue), size.height / 2)
+        drawCircle(
+          color = Color.Black.copy(alpha = 0.35f),
+          radius = radius * 1.15f,
+          center = center,
+        )
         drawCircle(
           color = Color.White,
-          radius = radius * 0.72f,
-          center = Offset(xOf(nowValue), size.height / 2),
+          radius = radius * 0.80f,
+          center = center,
         )
       }
     }
   }
 
-  /** L'arco del sole: la giornata come semicerchio, il sole dove sta adesso. */
+  /** L'arco del sole: la giornata come semicerchio luminoso, con arco percorso dorato e sole vivo. */
   @Composable
   fun SunArc(
     dayProgress: Float?,
@@ -260,60 +273,193 @@ object Charts {
     sunColor: Color,
   ) {
     Canvas(modifier) {
-      val stroke = Stroke(width = 4f, cap = StrokeCap.Round)
-      // La geometria si ricava da ENTRAMBE le dimensioni: il raggio piu' grande che sta nella
-      // tessera, con l'alone del sole dentro. Ricavarlo dalla sola larghezza faceva uscire la
-      // cupola dal bordo alto (visto sul telefono, 2026-09-02).
-      val glowRadius = 26f
-      val inset = glowRadius + 2f
-      val baseline = size.height - inset * 0.5f
+      val strokePx = 2.5.dp.toPx()
+      val glowRadius = 22.dp.toPx()
+      val inset = 12.dp.toPx()
+      val baseline = size.height - 6.dp.toPx()
       val radius = minOf(size.width / 2f - inset, baseline - inset)
       if (radius <= 0f) return@Canvas
       val center = Offset(size.width / 2f, baseline)
-      // L'orizzonte: la linea da cui il sole nasce e in cui torna.
+
+      // Orizzonte delicato con sfumatura laterale
       drawLine(
-        color = arcColor.copy(alpha = 0.16f),
+        brush = Brush.horizontalGradient(
+          colors = listOf(
+            Color.Transparent,
+            arcColor.copy(alpha = 0.24f),
+            arcColor.copy(alpha = 0.24f),
+            Color.Transparent,
+          ),
+        ),
         start = Offset(0f, baseline),
         end = Offset(size.width, baseline),
-        strokeWidth = 2f,
+        strokeWidth = 1.25.dp.toPx(),
       )
-      val path = Path()
-      var first = true
+
+      // Arco completo (parte futura tratteggiata/delicata)
+      val fullPath = Path()
       var degrees = 180f
       while (degrees <= 360f) {
-        val radians = degrees * PI.toFloat() / 180f
-        val point = Offset(center.x + radius * cos(radians), center.y + radius * sin(radians))
-        if (first) {
-          path.moveTo(point.x, point.y)
-          first = false
-        } else {
-          path.lineTo(point.x, point.y)
-        }
-        degrees += 4f
+        val rad = degrees * PI.toFloat() / 180f
+        val pt = Offset(center.x + radius * cos(rad), center.y + radius * sin(rad))
+        if (degrees == 180f) fullPath.moveTo(pt.x, pt.y) else fullPath.lineTo(pt.x, pt.y)
+        degrees += 3f
       }
-      drawPath(path, color = arcColor.copy(alpha = 0.45f), style = stroke)
+      drawPath(
+        path = fullPath,
+        color = arcColor.copy(alpha = 0.26f),
+        style = Stroke(
+          width = strokePx,
+          cap = StrokeCap.Round,
+          pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())),
+        ),
+      )
+
+      // Segni luminosi di alba e tramonto sull'orizzonte
+      drawCircle(color = WeatherColors.Twilight.copy(alpha = 0.72f), radius = 2.8.dp.toPx(), center = Offset(center.x - radius, baseline))
+      drawCircle(color = WeatherColors.Twilight.copy(alpha = 0.72f), radius = 2.8.dp.toPx(), center = Offset(center.x + radius, baseline))
 
       if (dayProgress != null) {
-        val angle = (180f + 180f * dayProgress.coerceIn(0f, 1f)) * PI.toFloat() / 180f
-        val sun = Offset(center.x + radius * cos(angle), center.y + radius * sin(angle))
+        val clamped = dayProgress.coerceIn(0f, 1f)
+        val endDeg = 180f + 180f * clamped
+        val elapsedPath = Path()
+        val fillPath = Path()
+        var d = 180f
+        while (d <= endDeg) {
+          val rad = d * PI.toFloat() / 180f
+          val pt = Offset(center.x + radius * cos(rad), center.y + radius * sin(rad))
+          if (d == 180f) {
+            elapsedPath.moveTo(pt.x, pt.y)
+            fillPath.moveTo(pt.x, baseline)
+            fillPath.lineTo(pt.x, pt.y)
+          } else {
+            elapsedPath.lineTo(pt.x, pt.y)
+            fillPath.lineTo(pt.x, pt.y)
+          }
+          d += 3f
+        }
+        val sunRad = endDeg * PI.toFloat() / 180f
+        val sun = Offset(center.x + radius * cos(sunRad), center.y + radius * sin(sunRad))
+        elapsedPath.lineTo(sun.x, sun.y)
+        fillPath.lineTo(sun.x, sun.y)
+        fillPath.lineTo(sun.x, baseline)
+        fillPath.close()
+
+        // Luce dorata diffusa sotto la parte di giornata gia' percorsa
+        drawPath(
+          path = fillPath,
+          brush = Brush.verticalGradient(
+            colors = listOf(sunColor.copy(alpha = 0.24f), WeatherColors.Twilight.copy(alpha = 0.03f)),
+            startY = baseline - radius,
+            endY = baseline,
+          ),
+        )
+        drawPath(
+          path = elapsedPath,
+          brush = Brush.horizontalGradient(
+            colors = listOf(WeatherColors.Twilight, sunColor),
+            startX = center.x - radius,
+            endX = center.x + radius,
+          ),
+          style = Stroke(width = strokePx * 1.15f, cap = StrokeCap.Round),
+        )
+
+        // Corona + disco solare luminoso
         drawCircle(
           brush = Brush.radialGradient(
-            listOf(sunColor, sunColor.copy(alpha = 0f)),
+            listOf(sunColor.copy(alpha = 0.55f), sunColor.copy(alpha = 0.12f), Color.Transparent),
             center = sun,
             radius = glowRadius,
           ),
           radius = glowRadius,
           center = sun,
         )
-        drawCircle(color = sunColor, radius = 9f, center = sun)
+        drawCircle(color = sunColor, radius = 5.5.dp.toPx(), center = sun)
+        drawCircle(color = Color(0xFFFFF8D6), radius = 3.dp.toPx(), center = sun)
       }
     }
   }
 
   /**
+   * Quadrante barometrico compatto (970..1040 hPa): arco a gradiente atmosferico con tacche
+   * essenziali e cursore luminoso della pressione corrente.
+   */
+  @Composable
+  fun PressureGauge(
+    pressureHpa: Double,
+    modifier: Modifier = Modifier,
+    minHpa: Double = 975.0,
+    maxHpa: Double = 1045.0,
+    accentColor: Color = WeatherColors.RainLight,
+  ) {
+    Canvas(modifier) {
+      val span = maxHpa - minHpa
+      val strokePx = 4.dp.toPx()
+      val pad = 8.dp.toPx()
+      val radius = minOf(size.width / 2f - pad, size.height - pad * 1.3f)
+      if (radius <= 0f) return@Canvas
+      val center = Offset(size.width / 2f, size.height - pad * 0.65f)
+
+      // Arco di fondo con tacche sottili
+      val trackPath = Path()
+      var deg = 180f
+      while (deg <= 360f) {
+        val rad = deg * PI.toFloat() / 180f
+        val p = Offset(center.x + radius * cos(rad), center.y + radius * sin(rad))
+        if (deg == 180f) trackPath.moveTo(p.x, p.y) else trackPath.lineTo(p.x, p.y)
+        deg += 4f
+      }
+      drawPath(
+        path = trackPath,
+        brush = Brush.horizontalGradient(
+          colors = listOf(
+            WeatherColors.Rain.copy(alpha = 0.42f),
+            WeatherColors.Positive.copy(alpha = 0.42f),
+            WeatherColors.Twilight.copy(alpha = 0.48f),
+          ),
+          startX = center.x - radius,
+          endX = center.x + radius,
+        ),
+        style = Stroke(width = strokePx, cap = StrokeCap.Round),
+      )
+
+      // 7 tacche di riferimento lungo il quadrante (incluso il centro 1010/1013 hPa)
+      for (i in 0..6) {
+        val tickDeg = 180f + i * 30f
+        val rad = tickDeg * PI.toFloat() / 180f
+        val innerR = radius - strokePx * 1.45f
+        val outerR = radius - strokePx * 0.65f
+        drawLine(
+          color = Color.White.copy(alpha = if (i == 3) 0.55f else 0.25f),
+          start = Offset(center.x + innerR * cos(rad), center.y + innerR * sin(rad)),
+          end = Offset(center.x + outerR * cos(rad), center.y + outerR * sin(rad)),
+          strokeWidth = (if (i == 3) 1.6.dp else 1.dp).toPx(),
+          cap = StrokeCap.Round,
+        )
+      }
+
+      // Cursore luminoso sulla pressione attuale (solo se finita e intervallo valido)
+      if (!pressureHpa.isFinite() || !span.isFinite() || span <= 0.0) return@Canvas
+      val fraction = ((pressureHpa - minHpa) / span).toFloat().coerceIn(0f, 1f)
+      val markerRad = (180f + 180f * fraction) * PI.toFloat() / 180f
+      val marker = Offset(center.x + radius * cos(markerRad), center.y + radius * sin(markerRad))
+      drawCircle(
+        brush = Brush.radialGradient(
+          colors = listOf(accentColor.copy(alpha = 0.55f), Color.Transparent),
+          center = marker,
+          radius = 10.dp.toPx(),
+        ),
+        radius = 10.dp.toPx(),
+        center = marker,
+      )
+      drawCircle(color = accentColor, radius = 4.2.dp.toPx(), center = marker)
+      drawCircle(color = Color.White, radius = 2.1.dp.toPx(), center = marker)
+    }
+  }
+
+  /**
    * La luna della pagina: la stessa fotografia e la stessa ombra di fase del cielo, cosi' le due
-   * lune sono la stessa. Prima era un cerchio color avorio con due archi di ombra: non sembrava
-   * troppo lunare, e aveva ragione chi lo diceva.
+   * lune sono la stessa, con un delicato alone lunare intorno al disco.
    *
    * [moonColor] resta per compatibilita' con chi lo passa: la fotografia ha i suoi colori.
    */
@@ -327,23 +473,38 @@ object Charts {
   ) {
     val moon = ImageBitmap.imageResource(R.drawable.moon_nearside)
     Canvas(modifier) {
-      val radius = minOf(size.width, size.height) / 2f
+      val radius = minOf(size.width, size.height) / 2f * 0.90f
       val center = Offset(size.width / 2f, size.height / 2f)
+      val illum = illuminatedFraction.coerceIn(0.0, 1.0).toFloat()
+      if (illum > 0.04f) {
+        drawCircle(
+          brush = Brush.radialGradient(
+            colors = listOf(
+              WeatherColors.Moon.copy(alpha = 0.22f * illum),
+              Color.Transparent,
+            ),
+            center = center,
+            radius = radius * 1.24f,
+          ),
+          radius = radius * 1.24f,
+          center = center,
+        )
+      }
       MoonPainter.disc(
         scope = this,
         image = moon,
         center = center,
         radius = radius,
-        illuminated = illuminatedFraction.coerceIn(0.0, 1.0).toFloat(),
+        illuminated = illum,
         waxing = waxing,
         shadow = shadowColor,
       )
       // Un filo di bordo per staccare dal cielo della tessera.
       drawCircle(
-        color = Color.White.copy(alpha = 0.12f),
+        color = Color.White.copy(alpha = 0.16f),
         radius = radius,
         center = center,
-        style = Stroke(width = 2f),
+        style = Stroke(width = 1.5.dp.toPx()),
       )
     }
   }

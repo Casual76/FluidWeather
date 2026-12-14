@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -43,6 +44,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidScrubber
 import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
 import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
 import dev.pampa.fluidweather.core.model.DataAge
+import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.TimeFormats
@@ -188,44 +190,88 @@ internal fun NextHoursRainTimeline(
     Canvas(
       Modifier
         .fillMaxWidth()
-        .height(40.dp)
+        .height(44.dp)
         .testTag("home_next_hours_bars")
         .clearAndSetSemantics { },
     ) {
       val n = steps.size
       val slot = size.width / n
       fun left(i: Int): Float = if (rtl) size.width - (i + 1) * slot else i * slot
-      val baseline = size.height - 2.dp.toPx()
-      // La finestra asciutta: un velo dietro le sue barre.
+      val baseline = size.height - 3.dp.toPx()
+      // La finestra asciutta: un velo smeraldo morbido + bordo superiore luminoso dietro le sue barre.
       if (window != null) {
         val start = minOf(left(window.firstIndex), left(window.lastIndex))
         val end = maxOf(left(window.firstIndex), left(window.lastIndex)) + slot
-        drawRoundRect(ink.copy(alpha = 0.12f), Offset(start, 0f), Size(end - start, size.height), CornerRadius(4.dp.toPx()))
+        drawRoundRect(
+          color = WeatherColors.Positive.copy(alpha = 0.16f),
+          topLeft = Offset(start, 2.dp.toPx()),
+          size = Size(end - start, size.height - 2.dp.toPx()),
+          cornerRadius = CornerRadius(6.dp.toPx()),
+        )
+        drawLine(
+          color = WeatherColors.Positive.copy(alpha = 0.72f),
+          start = Offset(start + 3.dp.toPx(), 2.dp.toPx()),
+          end = Offset(end - 3.dp.toPx(), 2.dp.toPx()),
+          strokeWidth = 2.dp.toPx(),
+          cap = StrokeCap.Round,
+        )
       }
-      val inset = minOf(1.dp.toPx(), slot / 4f)
-      val usable = size.height - 6.dp.toPx()
+      val inset = minOf(1.2.dp.toPx(), slot / 4f)
+      val usable = size.height - 9.dp.toPx()
       steps.forEachIndexed { i, step ->
         val x = left(i) + inset
-        val width = (slot - 2 * inset).coerceAtLeast(1f)
+        val width = (slot - 2 * inset).coerceAtLeast(1.5f)
+        val isSelected = i == index
         when (step.state) {
           NextHoursState.DRY -> drawLine(
-            faint, Offset(x, baseline), Offset(x + width, baseline), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Butt,
+            color = if (isSelected) WeatherColors.Positive else WeatherColors.Positive.copy(alpha = 0.45f),
+            start = Offset(x, baseline),
+            end = Offset(x + width, baseline),
+            strokeWidth = (if (isSelected) 3.dp else 2.dp).toPx(),
+            cap = StrokeCap.Round,
           )
           else -> {
-            val height = (step.probabilityPercent / 100.0).toFloat() * usable
-            val color = if (step.state == NextHoursState.WET) ink else faint
+            val height = ((step.probabilityPercent / 100.0).toFloat() * usable).coerceAtLeast(3.5.dp.toPx())
+            val topY = baseline - height
+            val barAlpha = if (isSelected) 1f else 0.78f
+            val brush = if (step.state == NextHoursState.WET) {
+              Brush.verticalGradient(
+                colors = listOf(
+                  WeatherColors.RainLight.copy(alpha = barAlpha),
+                  WeatherColors.Rain.copy(alpha = barAlpha),
+                  WeatherColors.RainHeavy.copy(alpha = barAlpha),
+                ),
+                startY = topY,
+                endY = baseline,
+              )
+            } else {
+              Brush.verticalGradient(
+                colors = listOf(
+                  WeatherColors.Warning.copy(alpha = barAlpha * 0.90f),
+                  WeatherColors.Warning.copy(alpha = barAlpha * 0.50f),
+                ),
+                startY = topY,
+                endY = baseline,
+              )
+            }
             drawRoundRect(
-              color.copy(alpha = if (i == index) 1f else 0.78f),
-              Offset(x, baseline - height.coerceAtLeast(3.dp.toPx())),
-              Size(width, height.coerceAtLeast(3.dp.toPx())),
-              CornerRadius(1.5.dp.toPx()),
+              brush = brush,
+              topLeft = Offset(x, topY),
+              size = Size(width, height),
+              cornerRadius = CornerRadius(minOf(width / 2f, 2.5.dp.toPx())),
             )
           }
         }
       }
-      // Il passo scelto: una riga sottile sopra la sua barra.
+      // Il passo scelto: guida verticale luminosa e pallino indicatore in cima.
       val cx = left(index) + slot / 2f
-      drawLine(ink, Offset(cx, 0f), Offset(cx, 4.dp.toPx()), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+      drawLine(
+        color = ink.copy(alpha = 0.35f),
+        start = Offset(cx, 5.dp.toPx()),
+        end = Offset(cx, baseline),
+        strokeWidth = 1.dp.toPx(),
+      )
+      drawCircle(color = ink, radius = 2.5.dp.toPx(), center = Offset(cx, 3.dp.toPx()))
     }
     FluidScrubber(
       position = { index.toFloat() },

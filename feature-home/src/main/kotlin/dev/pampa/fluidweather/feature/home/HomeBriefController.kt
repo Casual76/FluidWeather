@@ -9,11 +9,14 @@ import dev.pampa.fluidweather.core.weather.RoutineWindowEvaluator
 import java.time.ZoneId
 import dev.pampa.fluidweather.core.weather.LocalPrecipitationEvaluator
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
+import dev.pampa.fluidweather.strings.WeatherGlanceSummary
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal data class HomeBriefInput(val place: Place, val point: GeoPoint?, val snapshot: WeatherSnapshot?, val windows: List<RoutineWindow> = emptyList())
@@ -73,7 +76,19 @@ internal class HomeBriefController(
       currentCoroutineContext().ensureActive()
       if (generation() != observed) { emit(null); return }
       emit(immediate)
-      val result = withContext(dispatcher) { sharedBrief(displayPlace, input.point, snapshot) }
+      val result = coroutineScope {
+        val expiry = WeatherGlanceSummary.currentExpiryMillis(immediate)?.let { cutoff ->
+          launch {
+            delay(cutoff - clock())
+            if (generation() == observed) emit(immediate.copy(current = null))
+          }
+        }
+        try {
+          withContext(dispatcher) { sharedBrief(displayPlace, input.point, snapshot) }
+        } finally {
+          expiry?.cancel()
+        }
+      }
       currentCoroutineContext().ensureActive()
       if (generation() != observed) { emit(null); return }
       // The store can change during radar work without emitting (equal fetch timestamp).
@@ -91,7 +106,8 @@ internal class HomeBriefController(
       emit(enriched)
       // Reconsume at an ETA boundary too: a passed estimate must never stay future-facing.
       val now = clock()
-      val nextTransition = listOfNotNull(result.precipitation.arrivalAtMillis, result.precipitation.endAtMillis)
+      val currentExpiry = WeatherGlanceSummary.currentExpiryMillis(result)
+      val nextTransition = listOfNotNull(result.precipitation.arrivalAtMillis, result.precipitation.endAtMillis, currentExpiry)
         .filter { it > now }.minOrNull()
       delay(minOf((cycleStarted + 60_000L - now), nextTransition?.minus(now) ?: 60_000L).coerceAtLeast(1L))
       val latest = latestSnapshot()

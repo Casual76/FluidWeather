@@ -19,14 +19,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import dev.antigravity.fluidengine.ui.fluid.FluidIcon
+import dev.antigravity.fluidengine.ui.fluid.FluidPressFeedback
+import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Insights
+import dev.antigravity.fluidengine.ui.fluid.icons.LocationOn
 import dev.antigravity.fluidengine.ui.fluid.icons.Menu
+import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
 import dev.antigravity.fluidengine.ui.fluid.icons.Settings
 import dev.antigravity.fluidengine.ui.fluid.icons.Share
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidPressState
 import dev.pampa.fluidweather.core.ui.icons.Radar
 import dev.pampa.fluidweather.core.ui.icons.RateReview
 import androidx.compose.runtime.Composable
@@ -43,8 +49,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
@@ -127,6 +131,8 @@ internal fun HomeFloatingBar(
   accountMenuAction: (() -> FluidContextAction)? = null,
   /** «Invia previsione» (`FluidShareSheet` + `PampaPeople`): null se disabilitato. */
   onShareForecast: (() -> Unit)? = null,
+  /** Vero quando la localita' attiva e' il GPS corrente: mostra il glifo di posizione nella pillola. */
+  isGps: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   // Le voci del menu' si leggono qui, nel composable: la lambda che le costruisce non lo e'.
@@ -192,6 +198,7 @@ internal fun HomeFloatingBar(
 
     LocationPill(
       name = locationName ?: stringResource(R.string.place_my_location),
+      isGps = isGps,
       backdrop = backdrop,
       expanded = locationExpanded,
       enabled = !ariaActive,
@@ -215,30 +222,21 @@ internal fun HomeFloatingBar(
       )
     }
 
-    var menuBounds by remember { mutableStateOf<Rect?>(null) }
-    Box(
-      Modifier
-        .onGloballyPositioned { menuBounds = it.boundsInRoot() }
-        .then(siblingModifier),
-    ) {
-      // Il modifier esterno precede l'altezza fissa dell'engine (44 dp): un vincolo fisso di 54 dp
-      // vince, e il vetro copre tutta la capsula.
-      FluidMorphMenuButton(
-        state = menuState,
-        actions = menuActions,
-        enabled = !ariaActive,
-        onClick = {
-          menuBounds?.let { bounds ->
-            menuState.open(bounds, null, FluidIcons.Menu, menuActions())
-          }
-        },
-        icon = FluidIcons.Menu,
-        backdrop = backdrop,
-        modifier = Modifier
-          .size(HomeBarHeight)
-          .fluidTutorialAnchor("home_menu"),
-      )
-    }
+    // Engine 4.0 R37: `opensOnTap = true` lascia che il tasto stesso si trasformi nel menu liquido
+    // sia al tocco singolo sia al tenuto-premuto con trascinamento diretto sulle voci.
+    FluidMorphMenuButton(
+      state = menuState,
+      actions = menuActions,
+      enabled = !ariaActive,
+      opensOnTap = true,
+      onClick = {},
+      icon = FluidIcons.Menu,
+      backdrop = backdrop,
+      modifier = Modifier
+        .then(siblingModifier)
+        .size(HomeBarHeight)
+        .fluidTutorialAnchor("home_menu"),
+    )
   }
 }
 
@@ -272,11 +270,11 @@ private fun BarIconButton(
     if (content != null) {
       content()
     } else {
-      Icon(
+      FluidIcon(
         imageVector = icon,
         contentDescription = contentDescription,
-        tint = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.size(BarIconSize),
+        tint = LocalContentColor.current,
+        size = BarIconSize,
       )
     }
   }
@@ -298,6 +296,7 @@ private const val LABEL_FOLLOW = 0.35f
 @Composable
 private fun LocationPill(
   name: String,
+  isGps: Boolean,
   backdrop: GlassBackdropState,
   expanded: Boolean,
   enabled: Boolean = true,
@@ -309,6 +308,8 @@ private fun LocationPill(
   val haptics = rememberFluidHaptics()
   val scope = rememberCoroutineScope()
   val drag = remember { Animatable(0f) }
+  // La pressione condivisa collega il tocco al rigonfiamento e al bagliore della lente 4.0.
+  val press = rememberFluidPressState(FluidPressFeedback.Expand)
   // La direzione dell'ultimo swipe: il nome nuovo entra dal lato da cui il dito e' partito.
   var forward by remember { mutableStateOf(true) }
   // `pointerInput(enabled)` mantiene sempre l'ultima lambda `onSwipe` tramite `rememberUpdatedState`
@@ -352,16 +353,29 @@ private fun LocationPill(
           onDragCancel = { scope.launch { drag.animateTo(0f) } },
         )
       }
-      .glassControlSurface(backdrop = backdrop, shape = FluidCapsuleShape)
-      // Niente feedback qui: il pannello di vetro che si apre dice Open da solo, e due
+      .glassControlSurface(
+        backdrop = backdrop,
+        shape = FluidCapsuleShape,
+        interactive = enabled,
+        pressState = press,
+      )
+      // Niente feedback aptico qui: il pannello di vetro che si apre dice Open da solo, e due
       // aperture per un tocco solo si sentono come un difetto.
-      .fluidPressable(onClick = onTap, enabled = enabled, pressedScale = 1f, role = Role.Button, haptic = null)
+      .fluidPressable(
+        onClick = onTap,
+        enabled = enabled,
+        role = Role.Button,
+        haptic = null,
+        focusShape = FluidCapsuleShape,
+        pressState = press,
+        grip = FluidPressGrip.YieldsToScroll,
+      )
       .height(HomeBarHeight)
-      .padding(horizontal = 18.dp),
+      .padding(horizontal = 16.dp),
     contentAlignment = Alignment.Center,
   ) {
     AnimatedContent(
-      targetState = name,
+      targetState = name to isGps,
       transitionSpec = {
         val sign = if (forward) 1 else -1
         val enter = slideInHorizontally(
@@ -379,15 +393,26 @@ private fun LocationPill(
         enter.togetherWith(exit)
       },
       label = "localita",
-    ) { label ->
-      Text(
-        text = label,
-        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-        color = MaterialTheme.colorScheme.onSurface,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
+    ) { (label, gps) ->
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier.graphicsLayer { translationX = drag.value * LABEL_FOLLOW },
-      )
+      ) {
+        FluidIcon(
+          imageVector = if (gps) FluidIcons.MyLocation else FluidIcons.LocationOn,
+          contentDescription = null,
+          tint = LocalContentColor.current.copy(alpha = 0.78f),
+          size = 16.dp,
+        )
+        Text(
+          text = label,
+          style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+          color = LocalContentColor.current,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
     }
   }
 }

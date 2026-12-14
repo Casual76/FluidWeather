@@ -8,9 +8,16 @@ import androidx.compose.ui.Modifier
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.ui.LiveSkyTimeline
 import dev.pampa.fluidweather.core.ui.SceneBudget
+import dev.pampa.fluidweather.core.ui.SkyAtmosphere
 import dev.pampa.fluidweather.core.ui.SkyState
 import dev.pampa.fluidweather.core.ui.WeatherScene
 import dev.pampa.fluidweather.feature.home.pages.celestialZone
+
+internal fun HomeUiState.skyState(headerWeather: HomeHeaderWeather, atmosphere: SkyAtmosphere?) = SkyState(
+  phase, headerWeather.kind, cloudCover, latitude, longitude,
+  precipitation = weatherBrief?.precipitation?.state, assessmentKnown = true,
+  atmosphere = atmosphere,
+)
 
 /**
  * Ondata 2c-2 · Il cielo della Home, col cielo vivo e «Il cielo nel tempo».
@@ -25,6 +32,7 @@ import dev.pampa.fluidweather.feature.home.pages.celestialZone
 @Composable
 internal fun HomeSkyScene(
   state: HomeUiState,
+  headerWeather: HomeHeaderWeather,
   deps: HomeDependencies,
   place: Place,
   sceneBudget: SceneBudget,
@@ -35,7 +43,9 @@ internal fun HomeSkyScene(
   skyHour: State<Long?>,
   modifier: Modifier = Modifier,
 ) {
-  val running = !covered && gridState.firstVisibleItemIndex == 0
+  // Il cielo vivo resta animato dietro le tessere di vetro anche scorrendo la Home; si ferma solo
+  // quando la schermata e' coperta da un foglio opaco o da un'altra pagina di navigazione.
+  val running = !covered
   val zone = celestialZone(state)
   // La chiave all'ora: fra due giri dei provider l'ora piu' vicina cambia una volta l'ora, non a ogni composizione.
   val windHour = System.currentTimeMillis() / 3_600_000L
@@ -47,11 +57,7 @@ internal fun HomeSkyScene(
     hour?.let { LiveSkyTimeline.at(it, state.fusedHours, state.latitude, state.longitude, zone) }
   }
   WeatherScene(
-    state = SkyState(
-      state.phase, state.weatherBrief?.current?.kind ?: state.kind, state.cloudCover, state.latitude, state.longitude,
-      precipitation = state.weatherBrief?.precipitation?.state, assessmentKnown = true,
-      atmosphere = homeSkyAtmosphere(state, deps, place, active = running),
-    ),
+    state = state.skyState(headerWeather, homeSkyAtmosphere(state, deps, place, active = running)),
     quality = sceneBudget.quality,
     running = running,
     frameIntervalMillis = sceneBudget.frameIntervalMillis,

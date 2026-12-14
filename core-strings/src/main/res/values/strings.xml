@@ -157,7 +157,7 @@
   <string name="calib_done_text">Barometer calibrated.</string>
   <string name="calib_no_barometer">This device has no barometer.</string>
   <string name="calib_no_readings">No reading from the barometer.</string>
-  <string name="calib_no_reference">Provider reference missing (network?): the burst is on record, retry the estimate.</string>
+  <string name="calib_no_reference">No reference pressure for your location. Readings saved. Check location access and your connection, then retry the estimate.</string>
   <string name="calib_running_text">%1$s of %2$s — you can use the phone normally</string>
   <string name="calib_running_title">Barometer calibration in progress</string>
   <string name="calib_start_failed">Could not start the calibration: %1$s</string>
@@ -806,7 +806,7 @@
   <string name="precip_windows_note">The windows are the phone barometer\'s verdict: independent of the providers, and interesting precisely when it disagrees.</string>
   <string name="pressure_altitude_source">from GPS, period average</string>
   <string name="pressure_altitude_used">Altitude used for the reduction</string>
-  <string name="pressure_bias_note">Sensor bias not estimated yet: the initial calibration (first burst compared with the nearest station) comes with the introduction. Until then the nowcast relies on the trend, which a constant offset does not touch. The gap between barometer and providers is already visible on the Details page.</string>
+  <string name="pressure_bias_note">Calibration compares sensor readings with reference pressure for your location. A constant offset changes the pressure level, not its trend.</string>
   <string name="pressure_change">Weather change ahead: 1.6 hPa in three hours is Zambretti\'s threshold.</string>
   <string name="pressure_clean_msl">Cleaned and reduced to sea level</string>
   <string name="pressure_computing">Computing on the archive, or too few points in the period.</string>
@@ -815,6 +815,7 @@
   <string name="pressure_level">Level</string>
   <string name="pressure_meters">%1$s m</string>
   <string name="pressure_msl_caption">at sea level, cleaned and de-tided</string>
+  <string name="pressure_no_tide_caption">filtered pressure, no tide correction</string>
   <string name="pressure_no_series">No clean barometric series: sampling is still accumulating.</string>
   <string name="pressure_normal">Within normal variability: less than 1.6 hPa in three hours.</string>
   <string name="pressure_not_enough_12h">Not enough points in the last 12 hours.</string>
@@ -843,7 +844,7 @@
   <string name="pressure_tide_push">Push right now</string>
   <string name="pressure_tide_subtracted">subtracted from the signal</string>
   <string name="pressure_trend">Trend</string>
-  <string name="pressure_uncertainty">Uncertainty</string>
+  <string name="pressure_uncertainty">Filter uncertainty</string>
   <string name="prov_back_to_fusion">Back to fusion</string>
   <string name="prov_constellation">The constellation</string>
   <string name="prov_full_fusion">Full fusion</string>

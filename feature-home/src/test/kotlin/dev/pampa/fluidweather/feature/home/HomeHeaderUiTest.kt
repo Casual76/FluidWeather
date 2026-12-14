@@ -1,0 +1,71 @@
+package dev.pampa.fluidweather.feature.home
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.foundation.ThemeMode
+import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
+import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.pampa.fluidweather.core.model.UnitPreferences
+import dev.pampa.fluidweather.core.ui.LocalUnits
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], qualifiers = "w360dp-h800dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class HomeHeaderUiTest {
+  @get:Rule val compose = createComposeRule()
+
+  @Test fun lightRtlAtDoubleFontScale() = verifyHeaders(ThemeMode.LIGHT, LayoutDirection.Rtl)
+  @Test fun darkLtrAtDoubleFontScale() = verifyHeaders(ThemeMode.DARK, LayoutDirection.Ltr)
+
+  private fun verifyHeaders(theme: ThemeMode, direction: LayoutDirection) {
+    compose.setContent {
+      FluidTheme(settings = EngineSettings(themeMode = theme), systemBars = false) {
+        CompositionLocalProvider(
+          LocalUnits provides UnitPreferences.forCountry("US"),
+          LocalLayoutDirection provides direction,
+          LocalDensity provides Density(LocalDensity.current.density, 2f),
+        ) {
+          val state = HomeUiState(locationName = "Bologna", loading = false, temperatureC = 7.0)
+          val header = HomeHeaderWeather(40.0, null)
+          val collapse = remember { HeaderCollapseState() }
+          Column(Modifier.width(360.dp)) {
+            Box(Modifier.padding(horizontal = 14.dp)) {
+              HomeWeatherHero(state, header, rememberLazyGridState(), collapse)
+            }
+            CompactHeader(state.locationName, header.temperatureC, rememberLazyGridState(1), collapse,
+              rememberGlassBackdrop(), onTap = {}, hidden = false)
+          }
+        }
+      }
+    }
+    val hero = compose.onNodeWithContentDescription("104°").assertIsDisplayed()
+    compose.onNodeWithText("Bologna  ·  104°", useUnmergedTree = true).assertIsDisplayed()
+    val bounds = hero.getUnclippedBoundsInRoot()
+    val width = bounds.right - bounds.left
+    assertTrue("No margin for the numeral: $bounds", width < 332.dp && width > 0.dp)
+  }
+}

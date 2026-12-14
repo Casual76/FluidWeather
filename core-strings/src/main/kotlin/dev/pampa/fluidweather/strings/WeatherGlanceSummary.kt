@@ -8,6 +8,9 @@ import java.util.Locale
 
 /** Compact presentation only. All consumption gates are the existing summary policy. */
 object WeatherGlanceSummary {
+  fun currentExpiryMillis(brief: WeatherBrief): Long? =
+    brief.current?.evidence?.minOfOrNull { WeatherSummaryPolicy.cutoff(it, current = true) }
+
   fun current(brief: WeatherBrief?, now: Long): CurrentWeatherSummary? = brief?.current?.takeIf {
     it.evidence.isNotEmpty() && it.evidence.all { e -> WeatherSummaryPolicy.usable(e, now, current = true) }
   }

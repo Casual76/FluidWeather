@@ -2,7 +2,6 @@ package dev.pampa.fluidweather.feature.home
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,6 +16,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
+import dev.antigravity.fluidengine.ui.fluid.FluidIcon
+import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.strings.R
 
 /** Short visual value with the full metric name available to assistive technology. */
@@ -24,9 +25,8 @@ import dev.pampa.fluidweather.strings.R
 internal fun RainGlanceMetric(icon: ImageVector, value: String, description: String, tag: String) {
   Row(Modifier.testTag(tag).clearAndSetSemantics { contentDescription = description },
     horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface,
-      modifier = Modifier.size(18.dp))
-    Text(value, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+    FluidIcon(icon, contentDescription = null, tint = WeatherColors.RainLight, size = 16.dp)
+    Text(value, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurface)
   }
 }
 

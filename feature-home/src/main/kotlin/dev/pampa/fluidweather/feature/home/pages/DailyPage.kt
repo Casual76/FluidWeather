@@ -1,16 +1,23 @@
 package dev.pampa.fluidweather.feature.home.pages
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,35 +27,51 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.antigravity.fluidengine.ui.fluid.FluidHairline
+import dev.antigravity.fluidengine.ui.fluid.FluidIcon
+import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
+import dev.antigravity.fluidengine.ui.fluid.fluidPressable
+import dev.antigravity.fluidengine.ui.fluid.icons.ExpandLess
+import dev.antigravity.fluidengine.ui.fluid.icons.ExpandMore
+import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.antigravity.fluidengine.ui.fluid.icons.WbSunny
 import dev.pampa.fluidweather.core.model.DailyAggregate
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.ui.Charts
+import dev.pampa.fluidweather.core.ui.WeatherColors
+import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.feature.home.HomeUiState
 import dev.pampa.fluidweather.feature.home.WeatherKindIcon
 import dev.pampa.fluidweather.feature.home.isNightAt
+import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.strings.TimeFormats
+import dev.pampa.fluidweather.strings.labelRes
+import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import dev.pampa.fluidweather.strings.R
-import androidx.compose.ui.res.stringResource
-import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
-import dev.pampa.fluidweather.strings.labelRes
 
 /**
  * Giorno per giorno, fino all'orizzonte del servizio piu' lungo: condizione prevalente di
  * giorno, escursione sulla barra del periodo, pioggia, vento, alba e tramonto. Un tocco sul
- * giorno apre le sue ore.
+ * giorno apre le sue ore con transizione morbida.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DailyPage(state: HomeUiState) {
   val now = System.currentTimeMillis()
-  val today = localDate(now)
-  val zone = remember { ZoneId.systemDefault() }
+  val zone = celestialZone(state)
+  val today = remember(now / 60_000L, zone) { Instant.ofEpochMilli(now).atZone(zone).toLocalDate() }
   // L'aggregato condiviso (fase 19): la stessa aritmetica della home la legge anche l'assistente.
-  val days = remember(state.fusedHours, state.latitude, state.longitude) {
+  val days = remember(state.fusedHours, state.latitude, state.longitude, zone, today) {
     DailyAggregate.of(state.fusedHours, zone, state.latitude, state.longitude, today, 10)
   }
   if (days.isEmpty()) {
@@ -59,12 +82,14 @@ internal fun DailyPage(state: HomeUiState) {
   val periodMax = days.maxOf { it.maxC }
   var expanded by remember { mutableStateOf<LocalDate?>(null) }
   val units = rememberUnitFormatter()
-  val dayFormatter = DateTimeFormatter.ofPattern("EEE d", Locale.getDefault())
+  val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
+  val locale = Locale.getDefault()
+  val dayFormatter = remember(locale) { DateTimeFormatter.ofPattern("EEE d", locale) }
 
   PageNote(stringResource(R.string.daily_hint))
   Spacer(Modifier.height(6.dp))
 
-  days.forEach { day ->
+  days.forEachIndexed { index, day ->
     val date = day.date
     val hours = day.hours
     val kind = day.kind
@@ -73,103 +98,160 @@ internal fun DailyPage(state: HomeUiState) {
     val popMax = day.precipitationProbabilityMaxPercent
     val mm = day.precipitationMm
     val windMax = day.windMaxKmh
+    val isExpanded = expanded == date
+    val rowStateDesc = stringResource(if (isExpanded) R.string.quality_expanded else R.string.quality_collapsed)
 
     Column(
       Modifier
         .fillMaxWidth()
-        .clickable(
-          interactionSource = remember { MutableInteractionSource() },
-          indication = null,
-        ) { expanded = if (expanded == date) null else date }
+        .semantics { stateDescription = rowStateDesc }
+        .fluidPressable(
+          onClick = { expanded = if (isExpanded) null else date },
+          pressedScale = 0.99f,
+          role = Role.Button,
+          grip = FluidPressGrip.YieldsToScroll,
+        )
         .padding(vertical = 10.dp),
     ) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
         Text(
-          if (date == today) stringResource(R.string.common_today) else dayFormatter.format(date).replaceFirstChar { it.uppercase() },
-          style = MaterialTheme.typography.titleSmall,
+          if (date == today) stringResource(R.string.common_today) else dayFormatter.format(date).replaceFirstChar { it.titlecase(locale) },
+          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
           color = White,
-          modifier = Modifier.width(64.dp),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.widthIn(min = 58.dp),
         )
-        WeatherKindIcon(kind, size = 20.dp)
-        Spacer(Modifier.width(8.dp))
+        WeatherKindIcon(kind, size = 24.dp)
         Text(
           kind?.labelRes()?.let { stringResource(it) } ?: "",
           style = MaterialTheme.typography.bodySmall,
           color = Dim,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f),
         )
-        Text(units.degrees(dayMin), style = MaterialTheme.typography.labelMedium, color = Faint, modifier = Modifier.width(30.dp))
+        Text(
+          units.degrees(dayMin),
+          style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+          color = Faint,
+          maxLines = 1,
+          modifier = Modifier.widthIn(min = 28.dp),
+        )
         Charts.RangeBar(
           periodMin = periodMin,
           periodMax = periodMax,
           dayMin = dayMin,
           dayMax = dayMax,
           nowValue = if (date == today) state.temperatureC else null,
-          trackColor = White.copy(alpha = 0.15f),
+          trackColor = White.copy(alpha = 0.16f),
           barBrushColors = listOf(PageBlue, PageAmber),
           modifier = Modifier
-            .width(96.dp)
+            .width(84.dp)
             .height(6.dp),
         )
         Text(
           units.degrees(dayMax),
-          style = MaterialTheme.typography.labelMedium,
+          style = MaterialTheme.typography.labelMedium.copy(
+            fontWeight = FontWeight.SemiBold,
+            fontFeatureSettings = "tnum",
+          ),
           color = White,
-          modifier = Modifier
-            .width(34.dp)
-            .padding(start = 6.dp),
+          maxLines = 1,
+          modifier = Modifier.widthIn(min = 28.dp),
+        )
+        FluidIcon(
+          imageVector = if (isExpanded) FluidIcons.ExpandLess else FluidIcons.ExpandMore,
+          contentDescription = null,
+          tint = Faint,
+          size = 16.dp,
         )
       }
-      Text(
-        buildString {
-          if (popMax != null) append(stringResource(R.string.daily_rain, popMax.toInt()))
-          if (mm >= 0.1) append(stringResource(R.string.daily_mm_suffix, units.precipitation(mm)))
-          if (windMax != null) append(stringResource(R.string.daily_wind_suffix, units.wind(windMax)))
-          val sunrise = day.sunriseMillis
-          val sunset = day.sunsetMillis
-          if (sunrise != null && sunset != null) {
-            append(" · ☀ ${fmtTime(sunrise)}–${fmtTime(sunset)}")
-          }
-        },
-        style = MaterialTheme.typography.labelSmall,
-        color = Faint,
-        modifier = Modifier.padding(top = 3.dp),
-      )
-      if (expanded == date) {
-        Spacer(Modifier.height(6.dp))
-        hours.forEach { hour ->
-          Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
-            Text(fmtHour(hour.timestampMillis), style = MaterialTheme.typography.bodySmall, color = Dim, modifier = Modifier.width(34.dp))
-            WeatherKindIcon(hour.kind, size = 14.dp, night = isNightAt(hour.timestampMillis, state.latitude, state.longitude))
-            Spacer(Modifier.width(8.dp))
+      val summaryMeta = buildString {
+        if (popMax != null) append(stringResource(R.string.daily_rain, popMax.toInt()))
+        if (mm >= 0.1) append(stringResource(R.string.daily_mm_suffix, units.precipitation(mm)))
+        if (windMax != null) append(stringResource(R.string.daily_wind_suffix, units.wind(windMax)))
+      }
+      val sunrise = day.sunriseMillis
+      val sunset = day.sunsetMillis
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(top = 4.dp),
+      ) {
+        if (summaryMeta.isNotEmpty()) {
+          Text(summaryMeta, style = MaterialTheme.typography.labelSmall, color = Faint)
+        }
+        if (sunrise != null && sunset != null) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            FluidIcon(FluidIcons.WbSunny, contentDescription = null, tint = WeatherColors.Sun, size = 12.dp)
             Text(
-              hour.values[FusionVariables.TEMPERATURE]?.value?.let { units.degrees(it) } ?: "—",
-              style = MaterialTheme.typography.bodySmall,
-              color = White,
-              modifier = Modifier.width(40.dp),
-            )
-            val pop = hour.values[FusionVariables.PRECIP_PROBABILITY]?.value
-            Text(
-              if (pop != null && pop >= 5) "${pop.toInt()}%" else "",
-              style = MaterialTheme.typography.bodySmall,
-              color = PageBlue,
-              modifier = Modifier.width(48.dp),
-            )
-            val hourMm = hour.values[FusionVariables.PRECIPITATION]?.value
-            Text(
-              if (hourMm != null && hourMm >= 0.05) units.precipitation(hourMm) else "",
-              style = MaterialTheme.typography.bodySmall,
-              color = Dim,
+              "${TimeFormats.time(sunrise, zone)}–${TimeFormats.time(sunset, zone)}",
+              style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+              color = Faint,
             )
           }
         }
       }
+      AnimatedVisibility(
+        visible = isExpanded,
+        enter = if (reducedMotion) EnterTransition.None else fadeIn() + expandVertically(),
+        exit = if (reducedMotion) ExitTransition.None else fadeOut() + shrinkVertically(),
+      ) {
+        Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          hours.forEach { hour ->
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+            ) {
+              Text(
+                TimeFormats.hour(hour.timestampMillis, zone),
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = Dim,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.widthIn(min = 44.dp),
+              )
+              WeatherKindIcon(
+                hour.kind,
+                size = 18.dp,
+                night = isNightAt(hour.timestampMillis, state.latitude, state.longitude, zone),
+              )
+              Text(
+                hour.values[FusionVariables.TEMPERATURE]?.value?.let { units.degrees(it) } ?: "—",
+                style = MaterialTheme.typography.bodySmall.copy(
+                  fontWeight = FontWeight.Medium,
+                  fontFeatureSettings = "tnum",
+                ),
+                color = White,
+                maxLines = 1,
+                modifier = Modifier.widthIn(min = 38.dp),
+              )
+              val pop = hour.values[FusionVariables.PRECIP_PROBABILITY]?.value
+              Text(
+                if (pop != null && pop >= 5) "${pop.toInt()}%" else "",
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = PageBlue,
+                maxLines = 1,
+                modifier = Modifier.widthIn(min = 44.dp),
+              )
+              val hourMm = hour.values[FusionVariables.PRECIPITATION]?.value
+              Text(
+                if (hourMm != null && hourMm >= 0.05) units.precipitation(hourMm) else "",
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = Dim,
+                maxLines = 1,
+              )
+            }
+          }
+        }
+      }
     }
-    Box(
-      Modifier
-        .fillMaxWidth()
-        .height(1.dp)
-        .background(White.copy(alpha = 0.08f)),
-    )
+    if (index < days.lastIndex) FluidHairline()
   }
 }
