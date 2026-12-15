@@ -9,7 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -117,6 +117,7 @@ class RadarEngineMapUiTest {
   /** Il renderer vero, con il controller in vista per le prove sulla camera. */
   private class CapturingRenderer : RadarMapRenderer {
     var controller: EngineRadarMapController? = null
+    var rendered = 0
 
     @Composable
     override fun rememberController(): RadarMapSurfaceController =
@@ -131,7 +132,10 @@ class RadarEngineMapUiTest {
       onLoadFailed: (FluidMapLoadFailure) -> Unit,
       modifier: Modifier,
       onLongPress: (Double, Double) -> Unit,
-    ) = EngineRadarMapRenderer.Surface(controller, scene, loadColor, onFrameRendered, onLoadFailed, modifier, onLongPress)
+    ) = EngineRadarMapRenderer.Surface(controller, scene, loadColor, {
+      rendered++
+      onFrameRendered()
+    }, onLoadFailed, modifier, onLongPress)
   }
 
   /**
@@ -518,7 +522,8 @@ class RadarEngineMapUiTest {
 
     // La mappa nasce gia' su Firenze, allo zoom della localita': nessun volo dall'Italia che il motore perderebbe.
     val controller = renderer.controller!!
-    val camera = controller.mapState!!.camera
+    val state = controller.mapState
+    val camera = state.camera
     assertEquals(11.25, camera.center.longitude, 1e-9)
     assertEquals(RadarMapCatalog.zoom(7.0), camera.zoom, 0.0)
     val map = compose.onNodeWithTag(RadarTags.Map).getUnclippedBoundsInRoot()
@@ -528,8 +533,11 @@ class RadarEngineMapUiTest {
     assertTrue("pin al centro orizzontale: $centerX su $mapCenterX", abs(centerX.value - mapCenterX.value) <= 2f)
     // In verticale sta al centro della fascia libera fra i tasti in alto e la barra del tempo in basso.
     val density = compose.density
-    val expectedBottomPx = controller.topPaddingPx +
-      (controller.sizePx.height - controller.topPaddingPx - controller.bottomPaddingPx) / 2f
+    assertEquals(72f, state.topObscured.value, 0.5f)
+    assertTrue(state.bottomObscured > 0.dp)
+    val expectedBottomPx = with(density) {
+      (state.sizePx.height + state.topObscured.toPx() - state.bottomObscured.toPx()) / 2f
+    }
     val bottomPx = with(density) { pin.bottom.toPx() }
     assertTrue("pin in basso a $bottomPx, atteso $expectedBottomPx", abs(bottomPx - expectedBottomPx) <= 2f)
     val timeline = compose.onNodeWithTag(RadarTags.TimelineBar).getUnclippedBoundsInRoot()
@@ -542,7 +550,7 @@ class RadarEngineMapUiTest {
     val renderer = CapturingRenderer()
     mount(engine, dataSource(), renderer, wait = 300L)
 
-    assertNotNull("la mappa c'e' gia' al primo fotogramma misurato", renderer.controller!!.mapState)
+    assertNotNull("la mappa ha la proiezione alla prima misura", renderer.controller!!.mapState.projector())
     assertTrue(engine.rasters.layers.isNotEmpty())
   }
 
@@ -552,7 +560,7 @@ class RadarEngineMapUiTest {
     val renderer = CapturingRenderer()
     mount(engine, dataSource(), renderer)
     val controller = renderer.controller!!
-    val state = controller.mapState!!
+    val state = controller.mapState
     assertFalse("il disegno non collega una mappa vera", state.isAttached)
 
     // Prima del collegamento non c'e' niente da vedere volare: la camera chiesta e' subito quella dello stato, e il motore
@@ -579,15 +587,53 @@ class RadarEngineMapUiTest {
   }
 
   @Test
+  fun fw17IlVetroSenteUnRidisegnoAncheACameraEStratiFermi() {
+    val renderer = CapturingRenderer()
+    mount(FluidSketchMapEngine(), dataSource(), renderer)
+    val state = renderer.controller!!.mapState
+    val before = renderer.rendered
+    compose.runOnIdle {
+      state.reportRendered()
+      Snapshot.sendApplyNotifications()
+    }
+    settle(100L)
+    assertTrue("il vetro riceve il fotogramma", renderer.rendered > before)
+  }
+
+  @Test
+  fun fw17LaSondaSegueIlDitoDopoUnTrascinamentoVero() {
+    val probes = mutableListOf<Pair<Double, Double>>()
+    val renderer = CapturingRenderer()
+    mount(FluidSketchMapEngine(), dataSource(probes = probes), renderer)
+    val state = renderer.controller!!.mapState
+    val map = compose.onNodeWithTag(RadarTags.Map)
+    val before = state.camera
+    map.performTouchInput {
+      down(center)
+      moveBy(Offset(80f, 0f))
+      advanceEventTime(200)
+      up()
+    }
+    settle()
+    assertTrue("il trascinamento muove la camera", state.camera.center.longitude < before.center.longitude)
+    assertTrue(probes.isEmpty())
+    val point = Offset(state.sizePx.width * 0.4f, state.sizePx.height * 0.45f)
+    val expected = requireNotNull(state.projector()).toGeo(point)
+    map.performTouchInput { down(point) }
+    settle(1_000L)
+    map.performTouchInput { up() }
+    settle()
+    val (lat, lon) = probes.single()
+    assertEquals(expected.latitude, lat, 1e-5)
+    assertEquals(expected.longitude, lon, 1e-5)
+  }
+
+  @Test
   fun fw15LaRotazioneConDueDitaEBloccataEIlNordResta() {
     val engine = FluidSketchMapEngine()
     val renderer = CapturingRenderer()
     mount(engine, dataSource(), renderer)
-    val state = renderer.controller!!.mapState!!
-    // Quello che conta e' il flag: il motore lo porta a MapLibre (`UiSettings.isRotateGesturesEnabled`) al collegamento.
-    // Il gesto qui sotto e' solo una rete: con la Surface da sola il disegno R37 non ha le misure dello stato
-    // (`FluidMapState.sizePx` ha il set interno e lo scrive solo FluidMap) e non muove la mappa col dito; segnalato
-    // all'engine. La rotazione bloccata va vista dal vero sul Tab S9.
+    val state = renderer.controller!!.mapState
     assertFalse("rotazione spenta, com'era a R35", state.rotateGesturesEnabled)
 
     compose.onNodeWithTag(RadarTags.Map).performTouchInput {
@@ -687,11 +733,11 @@ class RadarEngineMapUiTest {
     val renderer = CapturingRenderer()
     mount(engine, dataSource(), renderer, reducedMotion = true)
     val controller = renderer.controller!!
-    val state = controller.mapState!!
+    val state = controller.mapState
     val driver = RecordingDriver(state)
     compose.runOnIdle { state.attach(driver) }
 
-    // Con la Surface da sola lo stato non sa del movimento ridotto (lo scrive solo FluidMap): lo decide il radar.
+    // La Surface comunica il movimento ridotto a show, anche con una mappa collegata.
     compose.runOnIdle { controller.flyTo(43.77, 11.25, googleZoom = 7.0) }
     settle()
     assertTrue("niente voli col movimento ridotto: ${driver.flies}", driver.flies.isEmpty())

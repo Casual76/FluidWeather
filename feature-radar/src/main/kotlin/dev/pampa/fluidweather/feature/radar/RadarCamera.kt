@@ -4,11 +4,12 @@ import androidx.compose.ui.geometry.Offset
 import dev.antigravity.fluidengine.map.FluidGeoPoint
 import dev.antigravity.fluidengine.map.FluidMapCamera
 import dev.antigravity.fluidengine.map.FluidMapProjector
+import dev.antigravity.fluidengine.map.FluidMapState
 
 /**
- * Ondata 2c-1 · La camera del radar su `engine-map`: dove guarda all'apertura e come centra un punto fra i tasti in alto e
- * la barra del tempo in basso. MapLibre lo faceva col `padding` della camera; la camera di `engine-map`
- * ([FluidMapCamera]) non ha padding, quindi il centro si sposta di meta' della differenza fra le due fasce. Pura.
+ * FW-15 · FluidMapState.show centra i voli fra le due fasce. All'apertura e prima di attach serve
+ * un salto immediato anche con le animazioni attive. moveTo non applica i margini e shiftedForSheet
+ * e' interno all'engine, quindi per questi salti e per la sonda di TalkBack calcoliamo lo scarto.
  */
 internal object RadarCamera {
 
@@ -18,24 +19,18 @@ internal object RadarCamera {
   /** Lo zoom «Google» dell'apertura (vedi [RadarMapCatalog.zoom]). */
   const val INITIAL_GOOGLE_ZOOM: Double = 5.0
 
-  /**
-   * La camera che mette [target] al centro della parte che si vede, fra [topPx] e [bottomPx] di una superficie di
-   * [widthPx] per [heightPx] pixel, a [zoom] (di MapLibre) e col nord in alto. Senza misure (la superficie non c'e'
-   * ancora) [target] sta al centro della camera.
-   */
-  fun centered(
-    target: FluidGeoPoint,
-    zoom: Double,
-    widthPx: Int,
-    heightPx: Int,
-    density: Float,
-    topPx: Int,
-    bottomPx: Int,
-  ): FluidMapCamera {
-    val camera = FluidMapCamera(target, zoom)
-    if (widthPx <= 0 || heightPx <= 0 || density <= 0f) return camera
-    val projector = FluidMapProjector(camera, widthPx.toFloat(), heightPx.toFloat(), density)
-    // Trascinare la mappa di meta' della differenza fra le due fasce porta il punto al centro della parte libera.
-    return projector.panned(Offset(0f, (topPx - bottomPx) / 2f))
+  fun centerShiftPx(state: FluidMapState): Float {
+    val top = state.topObscured.value
+    val bottom = state.bottomObscured.value
+    if (top + bottom >= state.sizePx.height / state.density) return 0f
+    return (top - bottom) * state.density / 2f
+  }
+
+  fun centered(state: FluidMapState, target: FluidMapCamera): FluidMapCamera {
+    val size = state.sizePx
+    val shift = centerShiftPx(state)
+    if (size.width <= 0 || shift == 0f) return target
+    return FluidMapProjector(target, size.width.toFloat(), size.height.toFloat(), state.density)
+      .panned(Offset(0f, shift))
   }
 }

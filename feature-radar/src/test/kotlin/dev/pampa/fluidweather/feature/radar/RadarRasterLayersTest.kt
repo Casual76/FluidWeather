@@ -1,6 +1,10 @@
 package dev.pampa.fluidweather.feature.radar
 
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.map.FluidGeoPoint
+import dev.antigravity.fluidengine.map.FluidMapCamera
+import dev.antigravity.fluidengine.map.FluidMapState
 import dev.antigravity.fluidengine.map.FluidMapProjector
 import dev.antigravity.fluidengine.map.FluidMapRasterPlacement
 import dev.pampa.fluidweather.core.weather.RadarFrame
@@ -313,7 +317,11 @@ class RadarRasterLayersTest {
     val density = 2.75f
     val top = 200
     val bottom = 700
-    val camera = RadarCamera.centered(target, zoom = 6.0, widthPx = width, heightPx = height, density = density, topPx = top, bottomPx = bottom)
+    val state = FluidMapState(FluidMapCamera(target, 6.0))
+    state.reportViewport(IntSize(width, height), density)
+    state.topObscured = (top / density).dp
+    state.bottomObscured = (bottom / density).dp
+    val camera = RadarCamera.centered(state, state.camera)
     val at = FluidMapProjector(camera, width.toFloat(), height.toFloat(), density).toScreen(target)
     val expectedY = top + (height - top - bottom) / 2f
     assertTrue("x=${at.x}", abs(at.x - width / 2f) < 0.5f)
@@ -325,10 +333,16 @@ class RadarRasterLayersTest {
   @Test
   fun `senza fasce o senza misure la camera guarda il punto`() {
     val target = FluidGeoPoint(45.46, 9.19)
-    val even = RadarCamera.centered(target, 7.0, 1000, 2000, 2f, topPx = 300, bottomPx = 300)
+    val state = FluidMapState(FluidMapCamera(target, 7.0))
+    state.topObscured = 150.dp
+    state.bottomObscured = 150.dp
+    state.reportViewport(IntSize(1000, 2000), 2f)
+    val even = RadarCamera.centered(state, state.camera)
     assertEquals(target.latitude, even.center.latitude, 1e-9)
     assertEquals(target.longitude, even.center.longitude, 1e-9)
-    val unmeasured = RadarCamera.centered(target, 7.0, 0, 0, 2f, topPx = 100, bottomPx = 500)
+    state.reportViewport(IntSize.Zero, 2f)
+    state.bottomObscured = 250.dp
+    val unmeasured = RadarCamera.centered(state, state.camera)
     assertEquals(target, unmeasured.center)
   }
 

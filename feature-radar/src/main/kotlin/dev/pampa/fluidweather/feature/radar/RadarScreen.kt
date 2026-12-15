@@ -644,8 +644,7 @@ private fun RadarShell(
   var creditsOrigin by remember { mutableStateOf<Rect?>(null) }
 
   val density = LocalDensity.current
-  val defaultTopPaddingPx = with(density) { 72.dp.roundToPx() }
-  val navigationBottomPx = with(density) { WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().roundToPx() }
+  val navigationBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
   val defaultBottomPaddingPx = with(density) { 104.dp.roundToPx() }
   var timelineSectionHeightPx by remember { mutableIntStateOf(defaultBottomPaddingPx) }
 
@@ -681,8 +680,8 @@ private fun RadarShell(
     precipitation = precipitation,
     owmTemplate = if (precipitation) null else owmScene,
     location = hasLocationPermission,
-    topPaddingPx = defaultTopPaddingPx,
-    bottomPaddingPx = navigationBottomPx + timelineSectionHeightPx,
+    topObscured = 72.dp,
+    bottomObscured = navigationBottom + with(density) { timelineSectionHeightPx.toDp() },
     smoothTransition = playing && !reducedMotion,
     playing = playing,
     previousFrameIndex = playback.previous.takeIf { loaded },

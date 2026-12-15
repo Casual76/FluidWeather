@@ -29,6 +29,10 @@ import kotlin.math.tan
  * (https://www.rainviewer.com/api/transition-faq.html); le intestazioni di tilecache.rainviewer.com dicevano il 10/12/2026
  * `x-ratelimit-limit: 500`, `x-ratelimit-window: 60`, `x-ratelimit-burst-limit: 300`. Si sta sotto il limite pubblicato.
  *
+ * FW-18 (R38) limita le richieste HTTP di MapLibre per host, con una raffica iniziale. Qui si decide prima
+ * quali strati montare, riservando parte del minuto scorrevole allo scrub e alla camera. Anche il recupero
+ * di una sorgente scatta alla prima tessera riuscita, che puo' essere diversa da quella persa.
+ *
  * Le leve, tutte qui o in [RadarRasterLayers]:
  * - **tessere da 512** per RainViewer (la documentazione le offre accanto alle 256): 13 per fotogramma invece di 26 sulla
  *   localita', 7 invece di 26 sull'Italia;
