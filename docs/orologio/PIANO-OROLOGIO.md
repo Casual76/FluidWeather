@@ -1,7 +1,7 @@
 # Piano · Fluid Weather sull'orologio (Galaxy Watch 7)
 
 **Data:** 2026-12-15 · **Branch:** `t3/fluid-engine-r35-migration` @ `15d3c87` · **Engine:** R37 `c88891c6`
-**Stato:** bozza da approvare. Nessuna riga di codice dell'orologio prima delle risposte di Alessio.
+**Stato:** approvato da Alessio il 2026-12-15 con le decisioni D-W1..D-W4 (sezione 7).
 
 ---
 
@@ -13,7 +13,7 @@
 2. **L'orologio mostra quello che mostra il telefono, con i dati presi tutti dal telefono:** tempo attuale,
    prossime ore, nowcast, prossimi giorni, temperatura percepita, allerte meteo.
 3. **Il barometro dell'orologio non si usa.** La pressione la raccoglie solo il telefono.
-4. **Sul quadrante: la complicazione, non la Tile a tutta pagina** (da confermare, domanda D-W1).
+4. **Sul quadrante: la complicazione, non la Tile a tutta pagina** (confermato, D-W1).
 5. **Prima si corregge un difetto del telefono:** le allerte meteo non funzionano (PampAI riceve un errore).
 
 ## 2. Cosa c'è oggi (audit)
@@ -75,7 +75,7 @@ evento «aggiorna» ◄───────────────────
 - Lato telefono, in `:app` (pacchetto `wear`): il compositore, il pubblicatore, il servizio che riceve
   l'evento «aggiorna», la riga «Orologio» nelle Impostazioni.
 
-**Cosa viaggia (istantanea v1):** nome del posto (mai le coordinate), unità del telefono, ora di generazione
+**Cosa viaggia (istantanea v1):** un posto solo, **la posizione GPS del telefono** (D-W3: l'istantanea `gps` che il ciclo in background tiene già, la stessa del barometro e del widget); il nome della località (mai le coordinate), unità del telefono, ora di generazione
 e di scadenza; *adesso* (temperatura, percepita, condizione giorno/notte, minima e massima, vento, umidità);
 *prossime 12 ore* (ora, condizione, temperatura, probabilità di pioggia); *nowcast* (probabilità di pioggia a
 1/2/3 ore, inizio o fine previsti, fonte: barometro o osservazione); *prossimi 7 giorni*; *allerte attive* (al
@@ -97,7 +97,7 @@ gli stati dell'orologio (`withdraw`). La pagina «Dati e privacy» lo dichiara. 
 | **W2** | **Telefono: pubblicazione.** `engine-wear-sync` + `play-services-wearable` in `:app`; pubblicatore agganciato ai trigger dei widget (giro, passo del barometro, allerte, unità, posto); deduplica e tetto; ritiro su cancellazioni; servizio Phone per «aggiorna»; riga «Orologio» nelle Impostazioni (installata o no via `CapabilityClient`, tasto che apre lo Store, nascosto finché non arriva il link). | Test unitari e Robolectric; nessun cambiamento visibile se non c'è un orologio | GPT-6.3 Astra (xhigh) | Claude Opus 5.5 + Gemini 4 Neon |
 | **W3** | **Adozione engine R38/R39** (quando l'engine la pubblica): le novità per l'orologio (righe con interruttore, dialoghi di conferma e di successo, stato e posizione iniziale delle liste, righe su più righe, token per lo schermo tondo, complicazioni che non restano vuote, scatti nelle prove, riconciliazione) e i pacchetti in coda (FW-15 punti 4–6, FW-16, FW-17, FW-18). | Regressione completa verde sui 18 moduli | GPT-6.3 Astra (high) | Claude Opus 5.5 |
 | **W4** | **App orologio** `:wear`: schermate *Adesso* (con percepita e allerta in evidenza), *Prossime ore*, *Nowcast*, *Prossimi giorni*, *Allerte*; stati vuoto («Apri Fluid Weather sul telefono»), vecchio («Non aggiornato alle 14:20»), in attesa; tasto Aggiorna con ricevuta; always-on, ghiera, TalkBack, testo grande, IT/EN; scatti di prova a 192 e 225 dp. | `:wear:assembleDebug` e test verdi; scatti rivisti | GPT-6.3 Astra (xhigh) | Claude Opus 5.5 + Gemini 4 Neon |
-| **W5** | **Complicazioni** (e Tile solo se scelta in D-W1): `FluidStatusComplicationService` per chiave, `FluidWearListenerService` Watch che chiede il ridisegno, tocco che apre l'app, anteprima, «—» con dato vecchio. | Test Robolectric sui dati delle complicazioni | GPT-6.3 Astra (high) | Claude Opus 5.5 |
+| **W5** | **Complicazioni** (nessuna Tile, D-W1): *temperatura con icona* (testo breve), *pioggia nelle prossime ore* (intervallo 0–100%), *allerta attiva* (gravità ed evento, «Nessuna allerta» se non c'è); `FluidStatusComplicationService` per chiave, `FluidWearListenerService` Watch che chiede il ridisegno, tocco che apre l'app, anteprima, «—» con dato vecchio. | Test Robolectric sui dati delle complicazioni | GPT-6.3 Astra (high) | Claude Opus 5.5 |
 | **W6** | **Prove sul Galaxy Watch 7 + S25** (finestra dall'engine, operatore Claude primario sul PC): installazione tramite Store, dati che arrivano ad app chiusa, complicazione sul quadrante, Bluetooth spento e riacceso, telefono riavviato, cambio unità e posto, allerta presente, «Cancella tutti i dati» che svuota il polso, consumo. Solo lettura sul resto, nessuna pubblicazione. | Esiti scritti in `docs/orologio/ESITI.md`, video se utili | Claude primario (operatore) | — |
 
 **Ordine:** W0 subito. W1 e W2 non dipendono dall'interfaccia dell'orologio e partono su R37. W3 quando esce
@@ -111,7 +111,7 @@ la R39 (se esce prima di W4, altrimenti W4 parte su R37 e si adegua dopo). W4 �
   stesse regole di oggi (ultimo per chiave, scarto dei più vecchi, archivio su file letto ad app chiusa, ritiro con
   `withdraw`). In alternativa, un genere «documento» accanto a stato ed evento. Se la «riconciliazione dei dati» della
   R39 copre già questo, ci basta saperlo.
-- **FW-20 · Icona nelle complicazioni** (se D-W2 la conferma). Testo breve e intervallo con un'immagine monocromatica
+- **FW-20 · Icona nelle complicazioni** (confermata da D-W2). Testo breve e intervallo con un'immagine monocromatica
   (`MONOCHROMATIC_IMAGE`) e i tipi `SMALL_IMAGE`/`MONOCHROMATIC_IMAGE` in `FluidComplications`, con l'icona scelta
   dall'app per chiave (la condizione meteo). Il quadrante la tinge da sé.
 - **Dallo Store (già annunciato dall'engine):** link diretto e schema del manifest per l'APK dell'orologio.
@@ -125,9 +125,17 @@ la R39 (se esce prima di W4, altrimenti W4 parte su R37 e si adegua dopo). W4 �
 - **Complicazione corta:** 7 caratteri al massimo («-12°» ci sta, «-12 °C» no): si scrive il numero col solo grado.
 - **Allerte con testo di terzi:** sul polso si mostrano così come sono, accorciate e con la fonte in chiaro.
 
-## 7. Domande per Alessio
+## 7. Decisioni di Alessio (2026-12-15)
 
-Fatte in chat a scelta multipla (D-W1 … D-W4). Le scelte che non chiedo e che seguo se non dici altro:
+- [x] **D-W1 · Quadrante:** solo la complicazione. Nessuna Tile.
+- [x] **D-W2 · Complicazioni:** *temperatura con icona* (serve FW-20), *pioggia nelle prossime ore* (anello con la
+  probabilità), *allerta attiva*. Niente riga lunga.
+- [x] **D-W3 · Posto:** sempre la **posizione GPS** del telefono, qualunque località si guardi sul telefono. Senza una
+  posizione recente l'orologio dice «Posizione non disponibile» con l'ora dell'ultimo dato; non mostra un'altra località.
+- [x] **D-W4 · Struttura:** un solo elenco scorrevole con la ghiera (`FluidWearList`): Adesso in alto, poi pioggia
+  (nowcast), prossime ore, prossimi giorni, allerte.
+
+Scelte che seguo senza chiedere (dette ad Alessio nel piano):
 - le **notifiche** delle allerte arrivano già al polso dal telefono (le inoltra Android): nessuna notifica in più
   dall'app dell'orologio;
 - **unità e lingua** seguono il telefono;
