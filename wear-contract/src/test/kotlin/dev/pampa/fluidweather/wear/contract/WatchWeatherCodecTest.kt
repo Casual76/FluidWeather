@@ -22,6 +22,16 @@ class WatchWeatherCodecTest {
   private fun bytes(value: WatchWeather) = WatchWeatherCodec.encode(value)
   private fun read(bytes: ByteArray) = (WatchWeatherCodec.decode(bytes) as WatchWeatherCodec.Ok).value
 
+  @Test fun dateRipetuteConservanoIlPrimoGiornoAncheInLettura() {
+    val first = location.days.single()
+    val tomorrow = first.copy(date = first.date.plusDays(1))
+    val repeated = listOf(first, first.copy(minC = -42.0), tomorrow)
+    assertEquals(listOf(first, tomorrow), weather.copy(location = location.copy(days = repeated)).limited().location!!.days)
+    val raw = bytes(weather.copy(location = location.copy(days = listOf(first, tomorrow)))).decodeToString()
+      .replace(tomorrow.date.toString(), first.date.toString())
+    assertEquals(listOf(first), read(raw.encodeToByteArray()).location!!.days)
+  }
+
   @Test fun andataERitornoAncheSenzaPosizione() {
     assertEquals(weather, read(bytes(weather)))
     val absent = weather.copy(location = null, fetchedAtMillis = null, staleAfterMillis = null)
@@ -126,7 +136,7 @@ class WatchWeatherCodecTest {
         name = text,
         current = WatchCurrent(n, n, WeatherKind.PARTLY_CLOUDY, false, n, n, n, n),
         hours = List(30) { WatchHour(Long.MIN_VALUE + it, WeatherKind.PARTLY_CLOUDY, false, n, n) },
-        days = List(10) { WatchDay(LocalDate.MIN, WeatherKind.PARTLY_CLOUDY, n, n, n) },
+        days = List(10) { WatchDay(LocalDate.MIN.plusDays(it.toLong()), WeatherKind.PARTLY_CLOUDY, n, n, n) },
         alerts = List(8) { long },
       )
       val original = weather.copy(location = full)
@@ -263,7 +273,7 @@ class WatchWeatherCodecTest {
       alertsCheckedAtMillis = min, alertsValidUntilMillis = min + 1,
       current = WatchCurrent(n, n, WeatherKind.PARTLY_CLOUDY, false, n, n, n, n, min),
       hours = List(15) { WatchHour(min + it, WeatherKind.PARTLY_CLOUDY, false, n, n) },
-      days = List(7) { WatchDay(LocalDate.MIN, WeatherKind.PARTLY_CLOUDY, n, n, n) },
+      days = List(7) { WatchDay(LocalDate.MIN.plusDays(it.toLong()), WeatherKind.PARTLY_CLOUDY, n, n, n) },
       nowcast = WatchNowcast(min, 100, 100, 100, false, min, min),
     )
     val value = WatchWeather(min, min, weather.units, text.take(64), place, min)
