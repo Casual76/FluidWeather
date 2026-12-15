@@ -11,6 +11,9 @@ import kotlinx.serialization.json.JsonObject
 import org.w3c.dom.Element
 import org.xml.sax.InputSource
 
+/** Senza paese non si sa nemmeno se ci sia un servizio per il punto. */
+enum class AlertCoverage { COVERED, UNKNOWN, NOT_COVERED }
+
 /**
  * Risultato della risoluzione CAP 1.2: allerte attive ordinate per gravita', ID cancellati e
  * famiglie ([OfficialAlert.lineageKey]) cancellate, da cui il ciclo ritira la notifica gia' in tendina.
@@ -19,6 +22,7 @@ data class CapResolution(
   val active: List<OfficialAlert>,
   val cancelledIds: Set<String> = emptySet(),
   val cancelledLineages: Set<String> = emptySet(),
+  val coverage: AlertCoverage = AlertCoverage.COVERED,
 )
 
 /**
@@ -58,8 +62,9 @@ class OfficialAlertsClient(
     countryCode: String?,
     areaCandidates: List<String>,
   ): CapResolution = when {
-    countryCode == null -> CapResolution(emptyList())
+    countryCode.isNullOrBlank() -> CapResolution(emptyList(), coverage = AlertCoverage.UNKNOWN)
     countryCode.equals("US", ignoreCase = true) -> CapLifecycleResolver.resolve(nws(latitude, longitude), clock())
+    MeteoalarmFeeds.slugFor(countryCode) == null -> CapResolution(emptyList(), coverage = AlertCoverage.NOT_COVERED)
     else -> CapLifecycleResolver.resolve(meteoalarm(countryCode, areaCandidates, latitude, longitude), clock())
   }
 

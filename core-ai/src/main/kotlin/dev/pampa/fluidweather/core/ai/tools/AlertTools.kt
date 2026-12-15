@@ -9,7 +9,8 @@ import dev.antigravity.fluidengine.ai.tools.ToolText
 import dev.pampa.fluidweather.core.ai.data.WeatherPlaceResolver
 import dev.antigravity.fluidengine.ai.tools.Args.str
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
-import dev.pampa.fluidweather.core.model.OfficialAlert
+import dev.pampa.fluidweather.core.weather.AlertCoverage
+import dev.pampa.fluidweather.core.weather.CapResolution
 import dev.pampa.fluidweather.strings.labelRes
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -18,7 +19,7 @@ import kotlinx.serialization.json.JsonObject
 /** Le allerte ufficiali (NWS negli USA, Meteoalarm in Europa) per il posto, senza reinterpretarle. */
 class OfficialAlertsTool internal constructor(
   private val resolver: WeatherPlaceResolver,
-  private val fetchAlerts: suspend (Double, Double, ToolContext) -> Pair<String?, List<OfficialAlert>>,
+  private val fetchAlerts: suspend (Double, Double, ToolContext) -> Pair<String?, CapResolution>,
 ) : WeatherTool() {
   constructor(resolver: WeatherPlaceResolver) : this(
     resolver = resolver,
@@ -30,7 +31,9 @@ class OfficialAlertsTool internal constructor(
       } catch (_: Exception) {
         null
       }
-      context?.countryCode to ctx.sources.officialAlerts.forPoint(lat, lon, context?.countryCode, context?.areaCandidates ?: emptyList())
+      context?.countryCode to ctx.sources.officialAlerts.forPointResolved(
+        lat, lon, context?.countryCode, context?.areaCandidates.orEmpty(),
+      )
     },
   )
 
@@ -42,16 +45,19 @@ class OfficialAlertsTool internal constructor(
   override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
     val place = resolver.resolveFromArgs(args, ctx.selected)
       ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
-    val (countryCode, alerts) = try {
+    val (countryCode, resolution) = try {
       fetchAlerts(place.latitude, place.longitude, ctx)
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: Exception) {
       return ToolOutput.error(ToolFailure.ALERTS_UNAVAILABLE.text(ctx))
     }
-    val active = alerts.filter { it.isActive(ctx.nowMillis) }
+    if (countryCode.isNullOrBlank() || resolution.coverage != AlertCoverage.COVERED) {
+      return ToolOutput.error(ToolFailure.ALERTS_UNAVAILABLE.text(ctx))
+    }
+    val active = resolution.active.filter { it.isActive(ctx.nowMillis) }
     if (active.isEmpty()) {
-      val msg = "nessuna allerta ufficiale attiva per ${place.label}" + (countryCode?.let { " (paese $it)" } ?: "")
+      val msg = "nessuna allerta ufficiale attiva per ${place.label} (paese $countryCode)"
       return ToolOutput(
         text = msg,
         result = ToolResultDetails(outcome = ToolOutcome.COMPLETED),

@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.core.ai.tools
 
 import org.robolectric.RuntimeEnvironment
+import dev.pampa.fluidweather.core.weather.CapResolution
 import dev.antigravity.fluidengine.ai.tools.ToolExecution
 import dev.antigravity.fluidengine.ai.tools.ToolOutcome
 import dev.pampa.fluidweather.core.ai.data.ResolvedPlace
@@ -230,7 +231,7 @@ class WeatherToolsEndToEndCardsTest {
         link = null,
       ),
     )
-    val tool = OfficialAlertsTool(resolver()) { _, _, _ -> "IT" to alerts }
+    val tool = OfficialAlertsTool(resolver()) { _, _, _ -> "IT" to CapResolution(alerts) }
     val out = tool.run(JsonObject(emptyMap()), ctx(), ToolExecution("alert-1"))
     assertEquals(ToolOutcome.COMPLETED, out.result?.outcome)
     assertNull("Cached alerts must not fabricate observedAtMillis", out.result?.freshness)

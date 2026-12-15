@@ -1,5 +1,7 @@
 package dev.pampa.fluidweather.core.ai.tools
 
+import dev.pampa.fluidweather.core.weather.AlertCoverage
+import dev.pampa.fluidweather.core.weather.CapResolution
 import dev.antigravity.fluidengine.ai.tools.ToolCard
 import dev.antigravity.fluidengine.ai.tools.ToolExecution
 import dev.antigravity.fluidengine.ai.tools.ToolOutcome
@@ -195,7 +197,7 @@ class AriaToolsR36Test {
       description = null, instruction = null, areaDescription = "Toscana", sender = null, onsetMillis = noon - HOUR,
       expiresMillis = noon + 6 * HOUR, link = null,
     )
-    val alerts = OfficialAlertsTool(resolver) { _, _, _ -> "IT" to listOf(alert) }
+    val alerts = OfficialAlertsTool(resolver) { _, _, _ -> "IT" to CapResolution(listOf(alert)) }
     assertEquals("fluidweather://open/home?placeId=1", valid(run(alerts, JsonObject(emptyMap())), "alert").open)
   }
 
@@ -601,6 +603,19 @@ class AriaToolsR36Test {
     assertNull(run(stale, buildJsonObject { put("ore", 2) }).result?.card)
   }
 
+  @Test fun `un servizio assente o irraggiungibile non conferma il cessato pericolo`() = runTest {
+    for ((country, coverage) in listOf(null to AlertCoverage.UNKNOWN, "ZZ" to AlertCoverage.NOT_COVERED, "IT" to null)) {
+      val tool = OfficialAlertsTool(Resolver()) { _, _, _ ->
+        country to CapResolution(emptyList(), coverage = coverage ?: error("feed non raggiungibile"))
+      }
+      val out = run(tool, JsonObject(emptyMap()))
+      assertEquals(ToolOutcome.ERROR, out.result?.outcome)
+      assertFalse(out.text.contains("nessuna allerta"))
+    }
+    val ok = OfficialAlertsTool(Resolver()) { _, _, _ -> "IT" to CapResolution(emptyList()) }
+    assertTrue(run(ok, JsonObject(emptyMap())).text.contains("nessuna allerta ufficiale attiva"))
+  }
+
   @Test fun `le allerte segnalano il testo di terzi, e solo quando ci sono`() = runTest {
     val alert = OfficialAlert(
       id = "cap-2", source = OfficialAlertSource.METEOALARM, event = "Vento", severity = "Yellow", headline = null,
@@ -612,9 +627,9 @@ class AriaToolsR36Test {
       ToolContext({ error("no") }, { base.units }, { base.resources }, base.locale, base.zone, base.nowMillis, base.selected,
         base.actionsEnabled, base.actions, base.clock, onThirdPartyText = { marks++ })
     }
-    OfficialAlertsTool(Resolver()) { _, _, _ -> "IT" to listOf(alert) }.run(JsonObject(emptyMap()), context, ToolExecution("a"))
+    OfficialAlertsTool(Resolver()) { _, _, _ -> "IT" to CapResolution(listOf(alert)) }.run(JsonObject(emptyMap()), context, ToolExecution("a"))
     assertEquals(1, marks)
-    OfficialAlertsTool(Resolver()) { _, _, _ -> "IT" to emptyList() }.run(JsonObject(emptyMap()), context, ToolExecution("b"))
+    OfficialAlertsTool(Resolver()) { _, _, _ -> "IT" to CapResolution(emptyList()) }.run(JsonObject(emptyMap()), context, ToolExecution("b"))
     assertEquals(1, marks)
   }
 

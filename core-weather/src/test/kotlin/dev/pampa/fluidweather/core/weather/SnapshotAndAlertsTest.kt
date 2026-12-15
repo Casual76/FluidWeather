@@ -540,6 +540,10 @@ class SnapshotAndAlertsTest {
     assertTrue(client.forPoint(43.8, 11.2, "IT", listOf("Toscana")).isEmpty())
     assertTrue(client.forPoint(43.8, 11.2, null, listOf("Toscana")).isEmpty())
     assertTrue(client.forPoint(43.8, 11.2, "ZZ", listOf("Nowhere")).isEmpty())
+    suspend fun coverage(country: String?) = client.forPointResolved(43.8, 11.2, country, listOf("Toscana")).coverage
+    assertEquals(AlertCoverage.UNKNOWN, coverage(null))
+    assertEquals(AlertCoverage.NOT_COVERED, coverage("ZZ"))
+    assertEquals(AlertCoverage.COVERED, coverage("it"))
     assertEquals("italy", MeteoalarmFeeds.slugFor("it"))
     assertNull(MeteoalarmFeeds.slugFor("US"))
   }
