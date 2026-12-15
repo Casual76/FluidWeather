@@ -156,9 +156,11 @@ class PampaEcosystemIntegrationTest {
       CallResult.Ok(json)
     }
 
+    var elapsedMillis = 10_000L
     val client = PampaAccountClient(
       locate = { if (hasStore) host else null },
       transport = transport,
+      elapsed = { elapsedMillis },
     )
 
     // 1. NoStore
@@ -193,11 +195,17 @@ class PampaEcosystemIntegrationTest {
     remoteExitAt = 1_760_500_000_000L
     client.refresh()
     assertEquals(1, wipeCalls.get())
-    // Retries because first attempt failed.
+    // FW-13 (R38): refresh waits a second after the first failed handler.
+    elapsedMillis += 999L
+    client.refresh()
+    assertEquals(1, wipeCalls.get())
+    elapsedMillis += 1L
     client.refresh()
     assertEquals(2, wipeCalls.get())
-    // Once succeeded, same remoteExitAt does not re-trigger.
+    // After success even a refresh beyond the longest backoff cannot repeat the same wipe.
+    elapsedMillis += 60_000L
     client.refresh()
     assertEquals(2, wipeCalls.get())
+    client.close()
   }
 }
