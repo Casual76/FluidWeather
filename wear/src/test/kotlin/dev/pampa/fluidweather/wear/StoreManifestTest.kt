@@ -34,6 +34,14 @@ class StoreManifestTest {
     assertEquals("SINGLE", System.getProperty("wear.outputs"))
   }
 
+  @Test fun publisherCanReadThePhoneVersionAndWatchUsesTheSameSource() {
+    val script = File("../app/build.gradle").readText()
+    val code = Regex("""(?m)^\s*versionCode\s+(\d+)\s*$""").find(script)!!.groupValues[1].toInt()
+    val name = Regex("""(?m)^\s*versionName\s+['"]([^'"]+)['"]\s*$""").find(script)!!.groupValues[1]
+    assertEquals(code + 50, root.android("versionCode").toInt())
+    assertEquals(name, root.android("versionName"))
+  }
+
   @Test fun companionOnly() {
     val watch = root.nodes("uses-feature").single { it.name() == "android.hardware.type.watch" }
     assertNotEquals("false", watch.android("required"))

@@ -22,8 +22,8 @@ android {
     minSdk engine.minSdk
     targetSdk engine.compileSdk
     testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-    versionCode appVersions.versionCode
-    versionName appVersions.versionName
+    versionCode 26
+    versionName '2.2.0-beta.2-local'
     buildConfigField 'String', 'MANIFEST_URL', "\"${manifestUrl}\""
     // La 1.1.0 promuove l'app a stable (decisione 2026-09-03): chi la installa segue stable
     // finche' non sceglie altro in Informazioni. Il canale e' compilato dentro l'APK, quindi

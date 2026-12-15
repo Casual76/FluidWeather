@@ -8,6 +8,10 @@ apply from: "${rootDir}/engine/versions.gradle"
 apply from: "${rootDir}/versions-app.gradle"
 apply from: "${rootDir}/gradle/pampa-signing.gradle"
 
+// Il publisher dello Store legge i due valori letterali in app/build.gradle.
+evaluationDependsOn(':app')
+def phoneConfig = project(':app').android.defaultConfig
+
 android {
   namespace 'dev.pampa.fluidweather.wear'
   compileSdk engine.compileSdk
@@ -16,8 +20,8 @@ android {
     applicationId 'dev.pampa.fluidweather'
     minSdk 33
     targetSdk engine.compileSdk
-    versionCode appVersions.versionCode + 50
-    versionName appVersions.versionName
+    versionCode phoneConfig.versionCode + 50
+    versionName phoneConfig.versionName
   }
 
   buildTypes {
@@ -27,6 +31,9 @@ android {
     release {
       minifyEnabled true
       shrinkResources true
+      ndk {
+        abiFilters 'arm64-v8a', 'armeabi-v7a'
+      }
       proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
     }
   }
@@ -54,14 +61,38 @@ android {
   }
 }
 
+// Controlla tutti i segmenti PT_LOAD anche per gli ELF a 32 bit. Le ABI Android sono little endian.
+def checkElf = { String name, byte[] bytes ->
+  def elf = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+  if (elf.getInt(0) != 0x464c457f || (elf.get(4) != 1 && elf.get(4) != 2) || elf.get(5) != 1) {
+    throw new GradleException("Libreria ELF non valida: ${name}")
+  }
+  def elf64 = elf.get(4) == 2
+  def first = elf64 ? Math.toIntExact(elf.getLong(32)) : elf.getInt(28)
+  def stride = elf.getShort(elf64 ? 54 : 42)
+  def count = elf.getShort(elf64 ? 56 : 44)
+  def loads = 0
+  for (int i = 0; i < count; i++) {
+    int pos = first + i * stride
+    if (elf.getInt(pos) != 1) continue
+    loads++
+    def alignment = elf64 ? elf.getLong(pos + 48) : elf.getInt(pos + 28)
+    if (alignment < 16384 || alignment % 16384 != 0) {
+      throw new GradleException("Segmento ELF non allineato a 16 KiB: ${name}")
+    }
+  }
+  if (!loads) throw new GradleException("Segmenti PT_LOAD assenti: ${name}")
+}
+
 androidComponents.onVariants(androidComponents.selector().all()) { variant ->
   def merged = variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.MERGED_MANIFEST.INSTANCE)
   tasks.withType(Test).configureEach {
     if (name == "test${variant.name.capitalize()}UnitTest") {
       inputs.file(merged)
+      inputs.file(rootProject.file('app/build.gradle'))
       systemProperty 'merged.manifest', merged.get().asFile.absolutePath
-      systemProperty 'wear.phoneCode', appVersions.versionCode
-      systemProperty 'wear.phoneName', appVersions.versionName
+      systemProperty 'wear.phoneCode', phoneConfig.versionCode
+      systemProperty 'wear.phoneName', phoneConfig.versionName
       systemProperty 'wear.sdk', engine.compileSdk
       systemProperty 'wear.variant', variant.name
       systemProperty 'wear.outputs', variant.outputs.collect { it.outputType.name() }.join(',')
@@ -73,9 +104,11 @@ androidComponents.onVariants(androidComponents.selector().all()) { variant ->
   // Store v1.1. SingleArtifact.APK è l'uscita di package, già firmata nelle build con firma.
   def variantName = variant.name.capitalize()
   def packages = variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK.INSTANCE)
+  def toolSuffix = System.getProperty('os.name').startsWith('Windows') ? '.exe' : ''
+  def zipalign = new File(android.sdkDirectory, "build-tools/${android.buildToolsVersion}/zipalign${toolSuffix}")
   def verifyApk = tasks.register("verify${variantName}WearApk") {
     group = 'verification'
-    description = "Verifica dimensione e ABI dell'APK Wear ${variant.name} per il Pampa Store"
+    description = "Verifica dimensione, allineamento e ABI dell'APK Wear ${variant.name} per il Pampa Store"
     inputs.dir(packages)
     doLast {
       def apks = packages.get().asFile.listFiles().findAll { it.isFile() && it.name.endsWith('.apk') }
@@ -90,12 +123,18 @@ androidComponents.onVariants(androidComponents.selector().all()) { variant ->
         zip.entries().each { entry ->
           if (entry.name.startsWith('lib/') && entry.name.endsWith('.so')) {
             abis.add(entry.name.split('/')[1])
+            zip.getInputStream(entry).withCloseable { stream -> checkElf(entry.name, stream.bytes) }
           }
         }
       }
       def supported = ['armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64']
       if (!supported.containsAll(abis) || (!abis.empty && Collections.disjoint(abis, ['arm64-v8a', 'x86_64']))) {
         throw new GradleException("ABI non ammesse dal Pampa Store o senza supporto a 64 bit: ${abis}")
+      }
+      if (!abis.empty) {
+        providers.exec {
+          commandLine zipalign.absolutePath, '-c', '-P', '16', '4', apk.absolutePath
+        }.result.get().assertNormalExitValue()
       }
       logger.lifecycle("Pampa Store v1.1 · ${apk.name} · ${bytes} byte · abis=${abis}")
     }
