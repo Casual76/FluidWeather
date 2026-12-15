@@ -86,7 +86,10 @@ class WatchDataLayerTest {
 
   @Test fun laRigaSenzaOrologioNonOccupaSpazio() {
     assertNull(watchSubtitle(WatchStatus.NONE))
-    assertEquals(R.string.settings_watch_missing, watchSubtitle(WatchStatus.MISSING))
+    assertNull(watchSubtitle(WatchStatus.MISSING))
+    assertNull(watchSubtitle(WatchStatus.NONE, storeEnabled = true))
+    assertEquals(R.string.settings_watch_missing, watchSubtitle(WatchStatus.MISSING, storeEnabled = true))
+    assertEquals(R.string.settings_watch_installed, watchSubtitle(WatchStatus.INSTALLED, storeEnabled = true))
     assertEquals(R.string.settings_watch_installed, watchSubtitle(WatchStatus.INSTALLED))
   }
 
