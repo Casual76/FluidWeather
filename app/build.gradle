@@ -52,6 +52,14 @@ android {
       }
       proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
     }
+    // W6 usa i due APK ottimizzati con lo stesso identificativo e la firma debug della VM.
+    staging {
+      initWith release
+      matchingFallbacks = ['release']
+      debuggable false
+      applicationIdSuffix '.debug'
+      signingConfig signingConfigs.debug
+    }
   }
 
   // Solo le due lingue dell'app: le risorse di altre lingue portate dalle librerie non entrano.
