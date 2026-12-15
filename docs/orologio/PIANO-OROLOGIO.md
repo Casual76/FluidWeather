@@ -95,15 +95,21 @@ gli stati dell'orologio (`withdraw`). La pagina «Dati e privacy» lo dichiara. 
 | **W0** | **Allerte sul telefono.** Causa vera (analisi in corso), test rosso→verde, correzione; verifica anche del banner in Home e della scheda `weather/alert` per PampAI. Se serve una prova sul telefono: log `adb logcat` sull'S25 (finestra dall'engine). | PampAI riceve allerte o «nessuna allerta attiva», mai un errore; test verdi su tutti i moduli | GPT-6.3 Astra (xhigh) | Claude Opus 5.5 + Gemini 4 Neon |
 | **W1** | **Contratto dati.** `:wear-contract` con `WatchWeather` v1, codifica, tetti, andata e ritorno, campi sconosciuti, versione futura. `WatchWeatherComposer` sul telefono (da istantanea, nowcast, allerte, unità) con test. Invio di FW-19/FW-20 all'engine. | Test JVM verdi; dimensione misurata nei casi peggiori (≤ 16 KiB) | GPT-6.3 Astra (high) | Claude Opus 5.5 |
 | **W2** | **Telefono: pubblicazione.** `engine-wear-sync` + `play-services-wearable` in `:app`; pubblicatore agganciato ai trigger dei widget (giro, passo del barometro, allerte, unità, posto); deduplica e tetto; ritiro su cancellazioni; servizio Phone per «aggiorna»; riga «Orologio» nelle Impostazioni (installata o no via `CapabilityClient`, tasto che apre lo Store, nascosto finché non arriva il link). | Test unitari e Robolectric; nessun cambiamento visibile se non c'è un orologio | GPT-6.3 Astra (xhigh) | Claude Opus 5.5 + Gemini 4 Neon |
-| **W3** | **Adozione engine R38/R39** (quando l'engine la pubblica): le novità per l'orologio (righe con interruttore, dialoghi di conferma e di successo, stato e posizione iniziale delle liste, righe su più righe, token per lo schermo tondo, complicazioni che non restano vuote, scatti nelle prove, riconciliazione) e i pacchetti in coda (FW-15 punti 4–6, FW-16, FW-17, FW-18). | Regressione completa verde sui 18 moduli | GPT-6.3 Astra (high) | Claude Opus 5.5 |
+| **W3** | **Adozione engine R38** `2f13ea06` (rilascio 4.0, consiglio dell'engine del 15/12) **prima di W4**: i pacchetti FluidWeather (FW-15 punti 4–6, FW-16 (1)(3), FW-17, FW-18) e i BREAKING dichiarati (enum `ProviderId`/`ModelKind`, `[[…]]` P-60). La **R39** (FW-19, FW-20 e le novità per l'orologio del pacchetto R39-V) si adotta dopo, leggera: solo API aggiunte. | Regressione completa verde sui 18 moduli | GPT-6.3 Astra (high) | Claude Opus 5.5 |
 | **W4** | **App orologio** `:wear`: schermate *Adesso* (con percepita e allerta in evidenza), *Prossime ore*, *Nowcast*, *Prossimi giorni*, *Allerte*; stati vuoto («Apri Fluid Weather sul telefono»), vecchio («Non aggiornato alle 14:20»), in attesa; tasto Aggiorna con ricevuta; always-on, ghiera, TalkBack, testo grande, IT/EN; scatti di prova a 192 e 225 dp. | `:wear:assembleDebug` e test verdi; scatti rivisti | GPT-6.3 Astra (xhigh) | Claude Opus 5.5 + Gemini 4 Neon |
 | **W5** | **Complicazioni** (nessuna Tile, D-W1): *temperatura con icona* (testo breve), *pioggia nelle prossime ore* (intervallo 0–100%), *allerta attiva* (gravità ed evento, «Nessuna allerta» se non c'è); `FluidStatusComplicationService` per chiave, `FluidWearListenerService` Watch che chiede il ridisegno, tocco che apre l'app, anteprima, «—» con dato vecchio. | Test Robolectric sui dati delle complicazioni | GPT-6.3 Astra (high) | Claude Opus 5.5 |
 | **W6** | **Prove sul Galaxy Watch 7 + S25** (finestra dall'engine, operatore Claude primario sul PC): installazione tramite Store, dati che arrivano ad app chiusa, complicazione sul quadrante, Bluetooth spento e riacceso, telefono riavviato, cambio unità e posto, allerta presente, «Cancella tutti i dati» che svuota il polso, consumo. Solo lettura sul resto, nessuna pubblicazione. | Esiti scritti in `docs/orologio/ESITI.md`, video se utili | Claude primario (operatore) | — |
 
-**Ordine:** W0 subito. W1 e W2 non dipendono dall'interfaccia dell'orologio e partono su R37. W3 quando esce
-la R39 (se esce prima di W4, altrimenti W4 parte su R37 e si adegua dopo). W4 → W5 → W6.
+**Ordine:** W0 e W1 subito (W1 è Kotlin puro, indipendente dall'engine). W3 (R38) appena W0 è chiuso, poi W2 →
+W4 → W5 → W6 su R38. Finché la R39 non esce, FW-19 e FW-20 hanno una **versione minima nell'app** (un elemento
+del Data Layer suo per il contenuto ricco, una sorgente di complicazioni sua con l'icona), da sostituire con le API
+dell'engine all'adozione della R39.
 
-## 5. Richieste all'engine (bozze)
+## 5. Richieste all'engine
+
+**Stato al 15/12:** FW-19 e FW-20 **accettate per la R39** (pacchetto R39-V «orologio», con CV-06…CV-12 di
+ClasseViva). La riconciliazione di CV-06 toglie gli stati spariti dal Data Layer ma non porta contenuto ricco. Nessuna
+data per la R39.
 
 - **FW-19 · Contenuto ricco nello stato del ponte.** `FluidWearStatus` porta solo titolo, valore, riga sotto e
   avanzamento: un'app come Fluid Weather deve mandare al polso elenchi (ore, giorni, allerte). Chiediamo un campo
@@ -120,8 +126,8 @@ la R39 (se esce prima di W4, altrimenti W4 parte su R37 e si adegua dopo). W4 �
 
 - **Data Layer mai provato su dispositivi veri** (lo dice l'engine): lo scopriremo in W6; il piano lo mette alla
   fine apposta, con prove a Bluetooth spento e dopo un riavvio.
-- **Stessa firma su due APK:** se lo Store firmasse l'APK dell'orologio con un'altra chiave, il Data Layer non
-  collega le due app. Da confermare con lo Store.
+- **Stessa firma su due APK:** confermato dall'engine (15/12): stesso `applicationId` e stessa chiave `pampa.jks`;
+  la firma la fa **la nostra build di release**, lo Store installa e aggiorna l'APK che pubblichiamo.
 - **Complicazione corta:** 7 caratteri al massimo («-12°» ci sta, «-12 °C» no): si scrive il numero col solo grado.
 - **Allerte con testo di terzi:** sul polso si mostrano così come sono, accorciate e con la fonte in chiaro.
 
