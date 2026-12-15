@@ -69,7 +69,7 @@ evento «aggiorna» ◄───────────────────
 - `:wear-contract` (Kotlin/JVM puro, zero Android): il modello `WatchWeather` v1, codifica e decodifica
   versionate (un campo sconosciuto si salta, una versione futura si rifiuta senza crash), tetti di dimensione.
   Lo usano tutti e due i lati, si prova sul computer.
-- `:wear` (app Wear OS): `applicationId` `dev.pampa.fluidweather`, `minSdk 30` (Wear OS 3+), dipende solo da
+- `:wear` (app Wear OS): `applicationId` `dev.pampa.fluidweather`, `minSdk 33` e `targetSdk 36` (contratto Store v1: `minSdk` ≥ 33, `targetSdk` ≥ 35), dipende solo da
   `engine-wear`, `engine-wear-sync`, `:wear-contract` e `play-services-wearable`. **Nessun** `core-sensor`,
   nessun permesso di sensori o posizione, nessuna rete.
 - Lato telefono, in `:app` (pacchetto `wear`): il compositore, il pubblicatore, il servizio che riceve
@@ -94,9 +94,9 @@ gli stati dell'orologio (`withdraw`). La pagina «Dati e privacy» lo dichiara. 
 |---|---|---|---|---|
 | **W0** | **Allerte sul telefono.** Causa vera (analisi in corso), test rosso→verde, correzione; verifica anche del banner in Home e della scheda `weather/alert` per PampAI. Se serve una prova sul telefono: log `adb logcat` sull'S25 (finestra dall'engine). | PampAI riceve allerte o «nessuna allerta attiva», mai un errore; test verdi su tutti i moduli | GPT-6.3 Astra (xhigh) | Claude Opus 5.5 + Gemini 4 Neon |
 | **W1** | **Contratto dati.** `:wear-contract` con `WatchWeather` v1, codifica, tetti, andata e ritorno, campi sconosciuti, versione futura. `WatchWeatherComposer` sul telefono (da istantanea, nowcast, allerte, unità) con test. Invio di FW-19/FW-20 all'engine. | Test JVM verdi; dimensione misurata nei casi peggiori (≤ 16 KiB) | GPT-6.3 Astra (high) | Claude Opus 5.5 |
-| **W2** | **Telefono: pubblicazione.** `engine-wear-sync` + `play-services-wearable` in `:app`; pubblicatore agganciato ai trigger dei widget (giro, passo del barometro, allerte, unità, posto); deduplica e tetto; ritiro su cancellazioni; servizio Phone per «aggiorna»; riga «Orologio» nelle Impostazioni (installata o no via `CapabilityClient`, tasto che apre lo Store, nascosto finché non arriva il link). | Test unitari e Robolectric; nessun cambiamento visibile se non c'è un orologio | GPT-6.3 Astra (xhigh) | Claude Opus 5.5 + Gemini 4 Neon |
+| **W2** | **Telefono: pubblicazione.** `engine-wear-sync` + `play-services-wearable` in `:app`; pubblicatore agganciato ai trigger dei widget (giro, passo del barometro, allerte, unità, posto); deduplica e tetto; ritiro su cancellazioni; servizio Phone per «aggiorna»; riga «Orologio» nelle Impostazioni (installata o no via `CapabilityClient`, tasto che apre lo Store con `pampastore://watch/dev.pampa.fluidweather` e `setPackage("com.pampa.store")`, `.debug` con lo Store `.debug`; senza Store la pagina di download, con uno Store vecchio la sua Home. **Nascosto** dietro un interruttore fino alla release di passaggio dello Store). | Test unitari e Robolectric; nessun cambiamento visibile se non c'è un orologio | GPT-6.3 Astra (xhigh) | Claude Opus 5.5 + Gemini 4 Neon |
 | **W3** | **Adozione engine R38** `2f13ea06` (rilascio 4.0, consiglio dell'engine del 15/12) **prima di W4**: i pacchetti FluidWeather (FW-15 punti 4–6, FW-16 (1)(3), FW-17, FW-18) e i BREAKING dichiarati (enum `ProviderId`/`ModelKind`, `[[…]]` P-60). La **R39** (FW-19, FW-20 e le novità per l'orologio del pacchetto R39-V) si adotta dopo, leggera: solo API aggiunte. | Regressione completa verde sui 18 moduli | GPT-6.3 Astra (high) | Claude Opus 5.5 |
-| **W4** | **App orologio** `:wear`: schermate *Adesso* (con percepita e allerta in evidenza), *Prossime ore*, *Nowcast*, *Prossimi giorni*, *Allerte*; stati vuoto («Apri Fluid Weather sul telefono»), vecchio («Non aggiornato alle 14:20»), in attesa; tasto Aggiorna con ricevuta; always-on, ghiera, TalkBack, testo grande, IT/EN; scatti di prova a 192 e 225 dp. | `:wear:assembleDebug` e test verdi; scatti rivisti | GPT-6.3 Astra (xhigh) | Claude Opus 5.5 + Gemini 4 Neon |
+| **W4** | **App orologio** `:wear`: schermate *Adesso* (con percepita e allerta in evidenza), *Prossime ore*, *Nowcast*, *Prossimi giorni*, *Allerte*; stati vuoto («Apri Fluid Weather sul telefono»), vecchio («Non aggiornato alle 14:20»), in attesa; tasto Aggiorna con ricevuta; always-on, ghiera, TalkBack, testo grande, IT/EN; scatti di prova a 192 e 225 dp. **Conforme al contratto Store v1** (sezione 8): APK unico senza split, `uses-feature android.hardware.type.watch`, `meta-data com.pampa.store.WEAR_APK=true`, nessun `REQUEST_INSTALL_PACKAGES` (tolto con `tools:node="remove"` se arriva da una dipendenza), nessun codice di consegna o aggiornamento, `versionCode` dell'orologio = telefono + 50; un test sul manifest unito lo controlla. | `:wear:assembleDebug` e test verdi; scatti rivisti | GPT-6.3 Astra (xhigh) | Claude Opus 5.5 + Gemini 4 Neon |
 | **W5** | **Complicazioni** (nessuna Tile, D-W1): *temperatura con icona* (testo breve), *pioggia nelle prossime ore* (intervallo 0–100%), *allerta attiva* (gravità ed evento, «Nessuna allerta» se non c'è); `FluidStatusComplicationService` per chiave, `FluidWearListenerService` Watch che chiede il ridisegno, tocco che apre l'app, anteprima, «—» con dato vecchio. | Test Robolectric sui dati delle complicazioni | GPT-6.3 Astra (high) | Claude Opus 5.5 |
 | **W6** | **Prove sul Galaxy Watch 7 + S25** (finestra dall'engine, operatore Claude primario sul PC): installazione tramite Store, dati che arrivano ad app chiusa, complicazione sul quadrante, Bluetooth spento e riacceso, telefono riavviato, cambio unità e posto, allerta presente, «Cancella tutti i dati» che svuota il polso, consumo. Solo lettura sul resto, nessuna pubblicazione. | Esiti scritti in `docs/orologio/ESITI.md`, video se utili | Claude primario (operatore) | — |
 
@@ -147,3 +147,24 @@ Scelte che seguo senza chiedere (dette ad Alessio nel piano):
 - **unità e lingua** seguono il telefono;
 - sul polso c'è il tasto **Aggiorna**, che chiede un giro al telefono (con «In coda» → «Aggiornato»);
 - nessun dato meteo scaricato dall'orologio, nemmeno senza telefono: mostra l'ultimo arrivato con l'ora.
+
+## 8. Contratto orologio v1 del Pampa Store (15/12, dall'engine)
+
+Vale per ClasseViva Expressive, Fluidify, FluidWeather e PampAI; stabile salvo la prova O1 sul Galaxy Watch 7 (Wear OS
+6 / Android 16 secondo Samsung, da leggere sull'esemplare). Piano dello Store: `/home/builder/pampa-store-orologio/PIANO-OROLOGIO.md`.
+
+- **Link:** `pampastore://watch/<packageName>` con `Intent.ACTION_VIEW` e `setPackage("com.pampa.store")`
+  (`com.pampa.store.debug` per le build di prova). `ActivityNotFoundException` → pagina di download dello Store; uno
+  Store vecchio apre la sua Home.
+- **L'APK dell'orologio deve:** avere stesso `applicationId` e stessa chiave del telefono (`.debug` con lo Store
+  `.debug`); essere un APK unico, senza split, librerie native anche a 64 bit e allineate a 16 KB; dichiarare
+  `<uses-feature android:name="android.hardware.type.watch"/>`; avere
+  `<meta-data android:name="com.pampa.store.WEAR_APK" android:value="true"/>` in `<application>`; `targetSdk` ≥ 35,
+  `minSdk` ≥ 33; `versionCode` sempre crescente fra le build per orologio.
+- **Non deve:** contenere codice di consegna o aggiornamento (worker, ricevitori, ADB); dichiarare
+  `REQUEST_INSTALL_PACKAGES`; chiedere o rinunciare alla proprietà degli aggiornamenti. La capability Data Layer
+  `pampa_store_wear` è dello Store.
+- **Manifest:** la sezione `app.wear` del `manifest.json` del telefono la scrive il publisher leggendo l'APK firmato
+  (mai a mano); l'APK dell'orologio va come asset della stessa release GitHub.
+- **Passaggio:** **FluidWeather non pubblica build per orologio** fino alla release di passaggio coordinata dopo la
+  prova della migrazione dello Store. Le build di prova si installano dal PC nelle finestre sui dispositivi (W6).
