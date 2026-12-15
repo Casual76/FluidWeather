@@ -196,5 +196,12 @@ Vale per ClasseViva Expressive, Fluidify, FluidWeather e PampAI; stabile salvo l
   stessa chiave debug della VM, SHA-256 `f95bf6c3858e4730f4fe9d46a0958a4c3083d568ab67bc5c649d5336277ed1fe` (verificata
   con `apksigner` su `app-debug.apk`, mandata al thread dello Store il 15/12). Poi gli APK si scaricano sul PC, si
   verificano (byte, SHA-256, firma) e si installano nella finestra.
+- **Precisazioni v1.1 (15/12, schema invariato):** APK dell'orologio da 1 byte a 100 MiB dopo la firma; `abis` vuoto
+  senza librerie native, altrimenti solo `armeabi-v7a`/`arm64-v8a`/`x86`/`x86_64` con almeno una a 64 bit; **sempre due
+  APK distinti**: l'APK del telefono non deve avere **nessuno** dei tre segni dell'orologio (`uses-feature
+  android.hardware.type.watch` anche con `required="false"`, `com.pampa.store.WEAR_APK`,
+  `com.google.android.wearable.standalone`); repository fisso `Casual76/FluidWeather`, download solo HTTPS da GitHub;
+  in release vale solo l'impronta `pampa.jks` scritta nello Store; lo Store di prova installa sull'orologio solo le
+  varianti `.debug`/`.dev`/`.e4` dal suo catalogo locale, firmate con le impronte di prova ricevute.
 - **Passaggio:** **FluidWeather non pubblica build per orologio** fino alla release di passaggio coordinata dopo la
   prova della migrazione dello Store. Le build di prova si installano dal PC nelle finestre sui dispositivi (W6).
