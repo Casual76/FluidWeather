@@ -1,0 +1,119 @@
+package dev.pampa.fluidweather.wear
+
+import dev.antigravity.fluidengine.wear.sync.*
+import dev.pampa.fluidweather.wear.contract.WatchProtocol
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.*
+import org.junit.Assert.*
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class RefreshTest {
+  @Test fun queuedOnceAndReceiptAloneDoesNotMeanUpdated() = runTest {
+    val sync = FluidWearSync(FluidWearRole.Watch, FluidWearMemoryStore(), clock = { now + currentTime })
+    val data = MutableStateFlow(weather)
+    var flushes = 0
+    val refresh = RefreshController(this, sync, data, flush = { flushes++ })
+    refresh.request()
+    refresh.request()
+    runCurrent()
+    val event = sync.outbox.due().single().event
+    assertEquals(WatchProtocol.REFRESH, event.type)
+    assertEquals("", event.payload)
+    assertEquals(now + 60_000, event.expiresAtMillis)
+    assertEquals(1, flushes)
+    assertEquals(RefreshState.Queued, refresh.state.value)
+    sync.outbox.onReceipt(FluidWearReceipt(event.id, FluidWearReceiptOutcome.Registered, now))
+    data.value = weather.copy(languageTag = "en")
+    runCurrent()
+    assertEquals(RefreshState.Queued, refresh.state.value)
+    data.value = weather.copy(generatedAtMillis = now + 1)
+    runCurrent()
+    assertEquals(RefreshState.Updated, refresh.state.value)
+  }
+
+  @Test fun refusedOrExpiredAreFailures() = runTest {
+    for (outcome in listOf(FluidWearReceiptOutcome.Refused, FluidWearReceiptOutcome.Expired)) {
+      val sync = FluidWearSync(FluidWearRole.Watch, FluidWearMemoryStore(), clock = { now })
+      val refresh = RefreshController(this, sync, MutableStateFlow(weather), flush = {})
+      refresh.request()
+      runCurrent()
+      val event = sync.outbox.due().single().event
+      sync.outbox.onReceipt(FluidWearReceipt(event.id, outcome, now))
+      runCurrent()
+      assertEquals(RefreshState.Failed, refresh.state.value)
+    }
+  }
+
+  @Test fun timeoutEvenIfPhoneRegisteredButNeverPublished() = runTest {
+    for (registered in listOf(true, false)) {
+      val sync = FluidWearSync(FluidWearRole.Watch, FluidWearMemoryStore(), clock = { now + currentTime })
+      val refresh = RefreshController(this, sync, MutableStateFlow(null), flush = {
+        if (!registered) error("offline")
+      })
+      refresh.request()
+      runCurrent()
+      if (registered) {
+        val event = sync.outbox.due().single().event
+        sync.outbox.onReceipt(FluidWearReceipt(event.id, FluidWearReceiptOutcome.Registered, now))
+      }
+      advanceTimeBy(59_999)
+      assertEquals(RefreshState.Queued, refresh.state.value)
+      advanceTimeBy(1)
+      runCurrent()
+      assertEquals(RefreshState.Failed, refresh.state.value)
+      assertTrue(sync.outbox.due().isEmpty())
+    }
+  }
+
+  @Test fun resumeKeepsTheOriginalEventAndItsDeadline() = runTest {
+    val storage = FluidWearMemoryStore()
+    val original = FluidWearSync(FluidWearRole.Watch, storage, clock = { now })
+    val event = original.outbox.enqueue(WatchProtocol.REFRESH, "", 60_000)
+    val sync = FluidWearSync(FluidWearRole.Watch, storage, clock = { now + 55_000 + currentTime })
+    val forgotten = mutableListOf<String>()
+    val refresh = RefreshController(this, sync, MutableStateFlow(null),
+      flush = { sync.outbox.markSent(sync.outbox.due().single().event.id) }, forget = { forgotten += it })
+    refresh.resume()
+    runCurrent()
+    assertEquals(RefreshState.Queued, refresh.state.value)
+    assertEquals(event, sync.outbox.deliveries.value.single().event)
+    advanceTimeBy(5000)
+    runCurrent()
+    assertEquals(RefreshState.Failed, refresh.state.value)
+    assertEquals(listOf(event.id), forgotten)
+    advanceTimeBy(4000)
+    assertEquals(RefreshState.Idle, refresh.state.value)
+  }
+
+  @Test fun pullOnlyArmsAtTopAndReleasesOnce() {
+    val pull = PullGesture(80f, lowRes = false)
+    assertFalse(pull.rotate(-90f, atTop = false))
+    assertFalse(pull.release())
+    assertEquals(40f, pull.drag(40f), 0f)
+    assertEquals(.5f, pull.progress, 0f)
+    assertFalse(pull.release())
+    pull.drag(100f)
+    pull.drag(-40f)
+    assertFalse(pull.release())
+    pull.drag(80f)
+    assertTrue(pull.release())
+    assertFalse(pull.release())
+    assertTrue(pull.rotate(-45f, atTop = true))
+    assertTrue(pull.rotate(-40f, atTop = true))
+    assertTrue(pull.release())
+    assertFalse(pull.rotate(20f, atTop = true))
+  }
+
+  @Test fun bezelCountsDetentsAndReversingCancels() {
+    val pull = PullGesture(80f, lowRes = true)
+    repeat(2) { assertTrue(pull.rotate(-100f, atTop = true)) }
+    assertFalse(pull.release())
+    repeat(3) { pull.rotate(-1f, atTop = true) }
+    assertTrue(pull.release())
+    repeat(3) { pull.rotate(-1f, atTop = true) }
+    assertFalse(pull.rotate(1f, atTop = true))
+    assertFalse(pull.release())
+  }
+}

@@ -1,0 +1,70 @@
+package dev.pampa.fluidweather.wear
+
+import dev.pampa.fluidweather.wear.contract.WatchProtocol
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+import org.junit.Assert.*
+import org.junit.Test
+import org.w3c.dom.Element
+
+/** L'artefatto di AGP include anche permessi, provider e servizi transitivi. */
+class StoreManifestTest {
+  private val root = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+    .parse(File(requireNotNull(System.getProperty("merged.manifest")))).documentElement
+  private val app = root.nodes("application").single()
+  private val id = "dev.pampa.fluidweather" + if (System.getProperty("wear.variant") == "debug") ".debug" else ""
+
+  private fun Element.nodes(tag: String) = getElementsByTagName(tag).let { list ->
+    List(list.length) { list.item(it) as Element }
+  }
+  private fun Element.android(name: String) = getAttribute("android:$name")
+  private fun Element.name() = android("name")
+
+  @Test fun versionAndSingleApk() {
+    assertEquals(id, root.getAttribute("package"))
+    assertEquals(System.getProperty("wear.phoneName"), root.android("versionName"))
+    assertEquals(requireNotNull(System.getProperty("wear.phoneCode")).toInt() + 50, root.android("versionCode").toInt())
+    val sdk = root.nodes("uses-sdk").single()
+    assertEquals("33", sdk.android("minSdkVersion"))
+    assertEquals(System.getProperty("wear.sdk"), sdk.android("targetSdkVersion"))
+    assertTrue(sdk.android("targetSdkVersion").toInt() >= 35)
+    assertFalse(root.hasAttribute("split"))
+    assertNotEquals("true", app.android("isSplitRequired"))
+    assertTrue(root.nodes("uses-split").isEmpty())
+    assertEquals("SINGLE", System.getProperty("wear.outputs"))
+  }
+
+  @Test fun companionOnly() {
+    val watch = root.nodes("uses-feature").single { it.name() == "android.hardware.type.watch" }
+    assertNotEquals("false", watch.android("required"))
+    val metadata = app.nodes("meta-data").associate { it.name() to it.android("value") }
+    assertEquals("true", metadata["com.pampa.store.WEAR_APK"])
+    assertEquals("false", metadata["com.google.android.wearable.standalone"])
+    assertEquals("false", app.android("allowBackup"))
+  }
+
+  @Test fun minimalPermissionsAndNoInstaller() {
+    val permissions = root.nodes("*").filter { it.tagName.startsWith("uses-permission") }.map { it.name() }.toSet()
+    assertEquals(setOf("android.permission.VIBRATE", "$id.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"), permissions)
+    assertTrue(app.nodes("*").none { it.name().contains("update", ignoreCase = true) })
+    assertTrue(app.nodes("receiver").all { it.name() == "androidx.profileinstaller.ProfileInstallReceiver" })
+    assertTrue(root.nodes("queries").isEmpty())
+    assertTrue(app.nodes("service").all { it.nodes("action").single().name() == "com.google.android.gms.wearable.DATA_CHANGED" })
+    assertTrue(app.nodes("property").isEmpty())
+  }
+
+  @Test fun listenersHaveSeparateFilters() {
+    val services = app.nodes("service").filter { it.nodes("action").any { a ->
+      a.name() == "com.google.android.gms.wearable.DATA_CHANGED"
+    } }
+    assertEquals(2, services.size)
+    val prefixes = services.associate {
+      assertEquals("true", it.android("exported"))
+      val data = it.nodes("data").single()
+      assertEquals("wear", data.android("scheme"))
+      assertEquals("*", data.android("host"))
+      it.name().substringAfterLast('.') to data.android("pathPrefix")
+    }
+    assertEquals(mapOf("WeatherListener" to WatchProtocol.PATH, "WatchBridge" to "/fluid-wear/"), prefixes)
+  }
+}

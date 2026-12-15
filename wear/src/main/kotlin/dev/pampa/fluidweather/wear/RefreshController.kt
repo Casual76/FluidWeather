@@ -1,0 +1,109 @@
+package dev.pampa.fluidweather.wear
+
+import dev.antigravity.fluidengine.wear.sync.FluidWearDeliveryState
+import dev.antigravity.fluidengine.wear.sync.FluidWearEvent
+import dev.antigravity.fluidengine.wear.sync.FluidWearSync
+import dev.pampa.fluidweather.wear.contract.WatchProtocol
+import dev.pampa.fluidweather.wear.contract.WatchWeather
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+
+internal enum class RefreshState { Idle, Queued, Updated, Failed }
+
+/** L'outbox conferma la registrazione. Solo una nuova istantanea conferma l'aggiornamento. */
+internal class RefreshController(
+  private val scope: CoroutineScope,
+  private val sync: FluidWearSync,
+  private val data: StateFlow<WatchWeather?>,
+  private val flush: suspend () -> Unit,
+  private val forget: suspend (String) -> Unit = {},
+) {
+  private val result = MutableStateFlow(RefreshState.Idle)
+  val state = result.asStateFlow()
+  private val sending = Mutex()
+
+  fun request() {
+    val before = result.value
+    if (before == RefreshState.Queued || !result.compareAndSet(before, RefreshState.Queued)) return
+    val previous = data.value?.generatedAtMillis
+    scope.launch {
+      val event = try {
+        sync.outbox.enqueue(WatchProtocol.REFRESH, "", WatchProtocol.REFRESH_TTL_MILLIS)
+      } catch (_: java.io.IOException) {
+        result.value = RefreshState.Failed
+        return@launch
+      }
+      sendPending()
+      follow(event, previous)
+    }
+  }
+
+  /** Riprende anche una richiesta salvata al polso subito prima della chiusura del processo. */
+  fun resume() {
+    scope.launch {
+      val last = sync.outbox.deliveries.value.lastOrNull { it.event.type == WatchProtocol.REFRESH }
+      expire()
+      if (last == null || last.event.isExpired(sync.now()) ||
+        last.state !in setOf(FluidWearDeliveryState.Queued, FluidWearDeliveryState.Registered)) return@launch
+      sendPending()
+      if ((data.value?.generatedAtMillis ?: Long.MIN_VALUE) < last.event.createdAtMillis &&
+        result.compareAndSet(RefreshState.Idle, RefreshState.Queued)) {
+        follow(last.event, last.event.createdAtMillis - 1)
+      }
+    }
+  }
+
+  private fun sendPending() {
+    scope.launch {
+      try {
+        withTimeoutOrNull(WatchProtocol.REFRESH_TTL_MILLIS) { sending.withLock { flush() } }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        // L'outbox conserva gli eventi che Play services non ha preso in carico.
+      }
+    }
+  }
+
+  private suspend fun follow(event: FluidWearEvent, previous: Long?) {
+    val remaining = requireNotNull(event.expiresAtMillis) - sync.now()
+    val outcome = withTimeoutOrNull(remaining) {
+      combine(sync.outbox.deliveries, data) { deliveries, weather ->
+        val delivery = deliveries.firstOrNull { it.event.id == event.id }
+        when {
+          event.isExpired(sync.now()) || delivery == null ||
+            delivery.state == FluidWearDeliveryState.Expired ||
+            delivery.state == FluidWearDeliveryState.Refused -> RefreshState.Failed
+          weather != null && (previous == null || weather.generatedAtMillis > previous) -> RefreshState.Updated
+          else -> null
+        }
+      }.filterNotNull().first()
+    } ?: RefreshState.Failed
+    result.value = outcome
+    expire()
+    // Evita di annunciare di nuovo l'esito al risveglio dello schermo.
+    delay(3_000)
+    if (sync.outbox.deliveries.value.lastOrNull()?.event?.id == event.id) {
+      result.compareAndSet(outcome, RefreshState.Idle)
+    }
+  }
+
+  private suspend fun expire() {
+    // Il listener dell'engine toglie dal Data Layer gli eventi con ricevuta.
+    try {
+      for (delivery in sync.outbox.expire()) {
+        if (delivery.lastSentAtMillis != null) forget(delivery.event.id)
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      // La pulizia non cambia l'esito del giro.
+    }
+  }
+}

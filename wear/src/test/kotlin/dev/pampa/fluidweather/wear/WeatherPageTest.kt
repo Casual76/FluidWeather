@@ -1,0 +1,159 @@
+package dev.pampa.fluidweather.wear
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import dev.antigravity.fluidengine.wear.components.FluidWearListStatus
+import dev.pampa.fluidweather.core.model.UnitPreferences
+import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.model.WindUnit
+import dev.pampa.fluidweather.wear.contract.*
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "it-rIT")
+class WeatherPageTest {
+  private val context = ApplicationProvider.getApplicationContext<Context>()
+  private fun page(value: WatchWeather? = weather, at: Long = now) = weatherPage(context, value, at)
+  private fun WeatherPage.line(key: String) = rows.single { it.key == key }
+  private val WeatherPage.notice get() = (status as FluidWearListStatus.Notice).text
+
+  @Test fun noDataNoFixAndNoWeatherAreDifferent() {
+    assertEquals("Apri Fluid Weather sul telefono", page(null).notice)
+    assertTrue(page(weather.copy(location = null)).notice.contains("Posizione non disponibile"))
+    val device = java.time.Instant.ofEpochMilli(weather.fetchedAtMillis!!).atZone(java.time.ZoneId.systemDefault())
+    val stamp = device.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+    assertTrue(page(weather.copy(location = null)).notice.contains(stamp))
+    val missing = page(weather.copy(location = place.copy(current = null)))
+    assertTrue(missing.notice.contains("Meteo non disponibile"))
+    assertEquals("Nessuna allerta", missing.line("alerts-status").text)
+  }
+
+  @Test fun staleCurrentAndForecastKeepTheData() {
+    for (old in listOf(weather.copy(staleAfterMillis = now),
+      weather.copy(location = place.copy(current = place.current!!.copy(staleAfterMillis = now))))) {
+      assertEquals("Non aggiornato alle 14:20", page(old).notice)
+      assertEquals("15°C", page(old).line("temperature").text)
+    }
+  }
+
+  @Test fun orderHoursAndNowcastUseWatchClock() {
+    val rows = page(at = now + 1).rows
+    assertEquals(listOf("Adesso", "Pioggia", "Prossime ore", "Prossimi giorni", "Allerte"),
+      rows.filter { it.style == LineStyle.Section }.map { it.text })
+    val hours = rows.filter { it.key.startsWith("hour-") }
+    assertEquals(12, hours.size)
+    assertTrue(hours.first().speech.contains("15:30"))
+    assertTrue(hours.first().speech.contains("35%"))
+    assertTrue(rows.any { it.speech.contains("70%") })
+    assertTrue(rows.any { it.speech.contains("14:32") })
+    assertTrue(rows.any { it.speech.contains("14:45") })
+    assertTrue(rows.any { it.speech.contains("Osservazione") })
+    assertTrue(rows.all { it.speech.isNotBlank() })
+    assertEquals("Previsione di pioggia non disponibile", page(at = now + 3_600_000).line("rain-status").text)
+  }
+
+  @Test fun validCheckIsRequiredAndCapTimesAreIndependent() {
+    fun status(location: WatchLocation, at: Long = now) = page(weather.copy(location = location), at).line("alerts-status").text
+    assertEquals("Allerte spente", status(place.copy(alertsStatus = WatchAlertsStatus.OFF)))
+    assertEquals("Zona non coperta", status(place.copy(alertsStatus = WatchAlertsStatus.NOT_COVERED)))
+    assertEquals("Allerte non disponibili", status(place.copy(alertsStatus = WatchAlertsStatus.UNAVAILABLE)))
+    assertEquals("Allerte non disponibili", status(place, now - 1))
+    assertEquals("Allerte non disponibili", status(place, place.alertsValidUntilMillis!!))
+    val withAlert = place.copy(alerts = listOf(alert))
+    assertEquals("Nessuna allerta", status(withAlert, alert.expiresMillis!!))
+    val rows = page(weather.copy(location = withAlert)).rows
+    assertTrue(rows.any { it.key == "highlight" && it.speech.contains("Vento forte") })
+    assertTrue(rows.any { it.text == alert.description })
+    assertTrue(rows.any { it.text == alert.instruction })
+    assertTrue(rows.any { it.speech.contains(alert.source) })
+    assertTrue(rows.any { it.speech.contains(alert.area!!) })
+  }
+
+  @Test fun phoneLanguageAndUnitsWinOverWatch() {
+    val en = page(weather.copy(languageTag = "en-US", units = UnitPreferences.forCountry("US")))
+    assertEquals("Now", en.rows.first { it.style == LineStyle.Section }.text)
+    assertEquals("59°F", en.line("temperature").text)
+    assertTrue(en.line("temperature").speech.contains("°F"))
+    assertTrue(en.line("wind").speech.contains("9 mph"))
+    assertEquals("Refresh", en.refreshLabel)
+    assertEquals("Aggiorna", page().refreshLabel)
+    assertEquals("15°C", page().line("temperature").text)
+  }
+
+  @Test fun everyConditionSeverityAndBothIconVariants() {
+    val codes = listOf("clear", "mostly-clear", "partly-cloudy", "cloudy", "fog", "drizzle", "rain",
+      "heavy-rain", "sleet", "snow", "heavy-snow", "thunderstorm", "unknown")
+    assertEquals(codes.size, WeatherKind.entries.size)
+    val italian = listOf("Sereno", "Poco nuvoloso", "Parzialmente nuvoloso", "Nuvoloso", "Nebbia", "Pioviggine",
+      "Pioggia", "Pioggia forte", "Pioggia gelata", "Neve", "Neve forte", "Temporale", "Condizioni sconosciute")
+    val english = listOf("Clear", "Mostly clear", "Partly cloudy", "Cloudy", "Fog", "Drizzle", "Rain",
+      "Heavy rain", "Freezing rain", "Snow", "Heavy snow", "Thunderstorm", "Unknown conditions")
+    val ids = codes.mapIndexed { index, code ->
+      val kind = WeatherKind.entries[index]
+      val condition = conditionFor(kind)
+      assertEquals(code, condition.code)
+      for (night in listOf(false, true)) {
+        val res = condition.icon(night)
+        val payload = weather.copy(languageTag = "en-GB",
+          location = place.copy(current = place.current!!.copy(kind = kind, night = night)))
+        val wire = payload.complications(now).single { it.key == WatchComplicationSpec.CURRENT_KEY }
+        assertEquals("$code-${if (night) "night" else "day"}", wire.iconCode)
+        assertEquals(res, weatherIcon(wire.iconCode!!))
+        assertEquals(english[index], page(payload).line("condition").text)
+        assertTrue(context.getDrawable(res) is android.graphics.drawable.VectorDrawable)
+      }
+      context.getString(condition.label)
+    }
+    assertEquals(italian, ids)
+    assertEquals(conditionFor(WeatherKind.UNKNOWN), conditionFor(null))
+    assertEquals(listOf("Gravità sconosciuta", "Lieve", "Moderata", "Grave", "Estrema"),
+      WatchSeverity.entries.map { context.getString(severityLabel(it)) })
+  }
+
+  @Test fun newHourAndCapTransitionsDoNotWaitForNextMinute() {
+    val withAlert = weather.copy(location = place.copy(alerts = listOf(alert.copy(onsetMillis = now + 2345))))
+    assertEquals(now + 1, nextChange(withAlert, now))
+    assertEquals(now + 2345, nextChange(withAlert, now + 1))
+    val stale = weather.copy(location = place.copy(current = place.current!!.copy(staleAfterMillis = now + 8765)))
+    assertEquals(now + 8765, nextChange(stale, now + 1))
+  }
+
+  @Test fun payloadKeepsItsOwnTimeZoneAndWindUnits() {
+    val spellings = mapOf(
+      WindUnit.KMH to "14 km/h",
+      WindUnit.MS to "3,9 m/s",
+      WindUnit.MPH to "9 mph",
+      WindUnit.KNOTS to "8 kt",
+      WindUnit.BEAUFORT to "3 Bft",
+    )
+    for ((unit, expected) in spellings) {
+      val local = page(weather.copy(units = weather.units.copy(wind = unit)))
+      assertEquals("Vento $expected", local.line("wind").text)
+      assertEquals("Dati delle 14:20", local.line("time").text)
+    }
+  }
+
+  @Test fun queueAndOutcomeLabelsChangeWithPayload() {
+    fun labels(language: String) = RefreshState.entries.map {
+      weatherPage(context, weather.copy(languageTag = language), now, it).feedback
+    }
+    assertEquals(listOf(null, "In coda", "Aggiornato", "Non riuscito"), labels("it-IT"))
+    assertEquals(listOf(null, "Queued", "Updated", "Refresh failed"), labels("en-US"))
+  }
+
+  @Test fun translationsAndCapability() {
+    fun names(dir: String): Set<String> {
+      val nodes = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+        .parse(File("src/main/res/$dir/strings.xml")).getElementsByTagName("string")
+      return (0 until nodes.length).map { nodes.item(it).attributes.getNamedItem("name").nodeValue }.toSet()
+    }
+    assertEquals(names("values"), names("values-it"))
+    assertEquals(listOf(WatchProtocol.CAPABILITY), context.resources.getStringArray(R.array.android_wear_capabilities).toList())
+  }
+}

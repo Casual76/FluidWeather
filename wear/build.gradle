@@ -1,0 +1,118 @@
+plugins {
+  id 'com.android.application'
+  id 'org.jetbrains.kotlin.android'
+  id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+apply from: "${rootDir}/engine/versions.gradle"
+apply from: "${rootDir}/versions-app.gradle"
+apply from: "${rootDir}/gradle/pampa-signing.gradle"
+
+android {
+  namespace 'dev.pampa.fluidweather.wear'
+  compileSdk engine.compileSdk
+
+  defaultConfig {
+    applicationId 'dev.pampa.fluidweather'
+    minSdk 33
+    targetSdk engine.compileSdk
+    versionCode appVersions.versionCode + 50
+    versionName appVersions.versionName
+  }
+
+  buildTypes {
+    debug {
+      applicationIdSuffix '.debug'
+    }
+    release {
+      minifyEnabled true
+      shrinkResources true
+      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+    }
+  }
+
+  // I DEX di debug non passano da R8. Comprimerli lascia margine ai 100 MiB anche sul polso.
+  // Le librerie native restano direttamente caricabili e allineate a 16 KiB.
+  packaging {
+    dex.useLegacyPackaging = true
+  }
+  androidResources {
+    localeFilters += ['en', 'it']
+  }
+  buildFeatures {
+    compose true
+  }
+  testOptions {
+    unitTests.includeAndroidResources = true
+  }
+  compileOptions {
+    sourceCompatibility engine.javaVersion
+    targetCompatibility engine.javaVersion
+  }
+  kotlinOptions {
+    jvmTarget = engine.jvmTarget
+  }
+}
+
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+  def merged = variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.MERGED_MANIFEST.INSTANCE)
+  tasks.withType(Test).configureEach {
+    if (name == "test${variant.name.capitalize()}UnitTest") {
+      inputs.file(merged)
+      systemProperty 'merged.manifest', merged.get().asFile.absolutePath
+      systemProperty 'wear.phoneCode', appVersions.versionCode
+      systemProperty 'wear.phoneName', appVersions.versionName
+      systemProperty 'wear.sdk', engine.compileSdk
+      systemProperty 'wear.variant', variant.name
+      systemProperty 'wear.outputs', variant.outputs.collect { it.outputType.name() }.join(',')
+      outputs.dir(layout.buildDirectory.dir('w4'))
+      systemProperty 'wear.captures', layout.buildDirectory.dir('w4').get().asFile.absolutePath
+    }
+  }
+
+  // Store v1.1. SingleArtifact.APK è l'uscita di package, già firmata nelle build con firma.
+  def variantName = variant.name.capitalize()
+  def packages = variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK.INSTANCE)
+  def verifyApk = tasks.register("verify${variantName}WearApk") {
+    group = 'verification'
+    description = "Verifica dimensione e ABI dell'APK Wear ${variant.name} per il Pampa Store"
+    inputs.dir(packages)
+    doLast {
+      def apks = packages.get().asFile.listFiles().findAll { it.isFile() && it.name.endsWith('.apk') }
+      if (apks.size() != 1) throw new GradleException("Serve un solo APK Wear, trovati ${apks.size()}")
+      def apk = apks.first()
+      def bytes = apk.length()
+      if (bytes < 1 || bytes > 104857600L) {
+        throw new GradleException("APK Wear di ${bytes} byte, fuori dall'intervallo 1 byte–100 MiB")
+      }
+      def abis = new TreeSet<String>()
+      new java.util.zip.ZipFile(apk).withCloseable { zip ->
+        zip.entries().each { entry ->
+          if (entry.name.startsWith('lib/') && entry.name.endsWith('.so')) {
+            abis.add(entry.name.split('/')[1])
+          }
+        }
+      }
+      def supported = ['armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64']
+      if (!supported.containsAll(abis) || (!abis.empty && Collections.disjoint(abis, ['arm64-v8a', 'x86_64']))) {
+        throw new GradleException("ABI non ammesse dal Pampa Store o senza supporto a 64 bit: ${abis}")
+      }
+      logger.lifecycle("Pampa Store v1.1 · ${apk.name} · ${bytes} byte · abis=${abis}")
+    }
+  }
+  tasks.matching { it.name == "assemble${variantName}" }.configureEach { dependsOn verifyApk }
+}
+
+dependencies {
+  implementation project(':engine-wear')
+  implementation project(':engine-wear-sync')
+  implementation project(':wear-contract')
+  implementation "com.google.android.gms:play-services-wearable:${engine.playServicesWearable}"
+
+  testImplementation "junit:junit:${engine.junit}"
+  testImplementation "org.jetbrains.kotlinx:kotlinx-coroutines-test:${engine.coroutinesTest}"
+  testImplementation "org.robolectric:robolectric:${engine.robolectric}"
+  testImplementation "androidx.test:core:${appVersions.androidxTestRunner}"
+  testImplementation platform("androidx.compose:compose-bom:${engine.composeBom}")
+  testImplementation 'androidx.compose.ui:ui-test-junit4'
+}

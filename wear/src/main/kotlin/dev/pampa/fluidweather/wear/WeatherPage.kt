@@ -1,0 +1,240 @@
+package dev.pampa.fluidweather.wear
+
+import android.content.Context
+import android.content.res.Configuration
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import dev.antigravity.fluidengine.wear.components.FluidWearListStatus
+import dev.pampa.fluidweather.core.model.TemperatureUnit
+import dev.pampa.fluidweather.core.model.UnitMath
+import dev.pampa.fluidweather.core.model.WindUnit
+import dev.pampa.fluidweather.wear.contract.*
+import java.time.DateTimeException
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.roundToInt
+
+internal enum class LineStyle { Section, Place, Current, Notice, Emphasis, Detail, Forecast, Warning, Body }
+
+internal data class WeatherLine(
+  val key: String,
+  val text: String,
+  val style: LineStyle = LineStyle.Detail,
+  val speech: String = text,
+  @param:DrawableRes val icon: Int? = null,
+  val detail: String? = null,
+)
+
+internal data class WeatherPage(
+  val status: FluidWearListStatus,
+  val rows: List<WeatherLine>,
+  val refreshLabel: String,
+  val feedback: String?,
+)
+
+/** Anche i formati del calendario e dei numeri seguono la lingua del telefono. */
+internal fun weatherPage(
+  context: Context,
+  data: WatchWeather?,
+  at: Long,
+  refresh: RefreshState = RefreshState.Idle,
+): WeatherPage {
+  val locale = data?.let { Locale.forLanguageTag(it.languageTag) } ?: context.resources.configuration.locales[0]
+  val local = context.createConfigurationContext(Configuration(context.resources.configuration).apply {
+    setLocale(if (locale.language == "it") locale else Locale.ENGLISH)
+  })
+  val message = when (refresh) {
+    RefreshState.Idle -> null
+    RefreshState.Queued -> R.string.queued
+    RefreshState.Updated -> R.string.updated
+    RefreshState.Failed -> R.string.failed
+  }
+  val text = WeatherText(local, data, at)
+  val status = text.status()
+  return WeatherPage(status, text.lines(status), local.getString(R.string.refresh), message?.let(local::getString))
+}
+
+private class WeatherText(private val context: Context, private val data: WatchWeather?, private val now: Long) {
+  private val locale = context.resources.configuration.locales[0]
+  private val place = data?.location
+  private val zone = try {
+    place?.zoneId?.let(ZoneId::of) ?: ZoneId.systemDefault()
+  } catch (_: DateTimeException) {
+    ZoneId.systemDefault()
+  }
+  private val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+  private val clock = DateTimeFormatter.ofPattern("HH:mm", locale)
+  private val dateTime = DateTimeFormatter.ofPattern("d MMM HH:mm", locale)
+  private val day = DateTimeFormatter.ofPattern("EEE d", locale)
+  private val temperatureUnit = data?.units?.temperature ?: TemperatureUnit.CELSIUS
+  private val specs = data?.complications(now).orEmpty().associateBy { it.key }
+  private val alertCode = specs[WatchComplicationSpec.ALERT_KEY]?.code
+  private val checked = alertCode !in listOf(null, "unavailable", "off", "not-covered")
+  private val missing = string(R.string.missing)
+
+  private fun string(@StringRes id: Int, vararg args: Any) = context.getString(id, *args)
+
+  private fun time(instant: Long): String {
+    val local = Instant.ofEpochMilli(instant).atZone(zone)
+    return local.format(if (local.toLocalDate() == today) clock else dateTime)
+  }
+
+  private fun temperature(value: Double?, unit: Boolean = false): String {
+    if (value == null) return "—"
+    val degrees = UnitMath.temperature(value, temperatureUnit).roundToInt()
+    val scale = if (!unit) "" else if (temperatureUnit == TemperatureUnit.CELSIUS) "C" else "F"
+    return "$degrees°$scale"
+  }
+
+  private fun wind(kmh: Double, unit: WindUnit): String {
+    val suffix = when (unit) {
+      WindUnit.KMH -> "km/h"
+      WindUnit.MS -> "m/s"
+      WindUnit.MPH -> "mph"
+      WindUnit.KNOTS -> "kt"
+      WindUnit.BEAUFORT -> "Bft"
+    }
+    val precision = UnitMath.windDecimals(unit, 0)
+    return String.format(locale, "%.${precision}f %s", UnitMath.wind(kmh, unit), suffix)
+  }
+
+  private fun percent(value: Number?) = value?.let { "${it.toDouble().roundToInt().coerceIn(0, 100)}%" } ?: "—"
+
+  private fun range(min: Double?, max: Double?) = "↓ ${temperature(min)}   ↑ ${temperature(max)}"
+  private fun spoken(value: String) = if (value == "—") missing else value
+  private fun spokenRange(min: Double?, max: Double?) = string(R.string.range,
+    spoken(temperature(min, true)), spoken(temperature(max, true)))
+
+  fun status(): FluidWearListStatus {
+    val stamp = data?.fetchedAtMillis?.let(::time)
+    val expires = specs[WatchComplicationSpec.CURRENT_KEY]?.staleAfterMillis
+    val notice = when {
+      data == null -> R.string.empty
+      place == null -> R.string.no_location
+      !place.weatherAvailable -> R.string.no_weather
+      expires != null && now >= expires -> R.string.stale
+      else -> return FluidWearListStatus.Ready
+    }
+    val text = when {
+      stamp == null -> string(notice)
+      notice == R.string.stale -> string(notice, stamp)
+      else -> string(notice) + "\n" + string(R.string.data_time, stamp)
+    }
+    return FluidWearListStatus.Notice(text)
+  }
+
+  fun lines(status: FluidWearListStatus): List<WeatherLine> = buildList {
+    if (place == null || data == null) return@buildList
+    add(WeatherLine("now", string(R.string.now), LineStyle.Section))
+    place.name?.takeIf { it.isNotBlank() }?.let {
+      add(WeatherLine("place", it, LineStyle.Place, string(R.string.location, it)))
+    }
+    val current = place.current
+    if (current != null) {
+      val icon = conditionFor(current.kind)
+      val label = string(icon.label)
+      val value = temperature(current.temperatureC, unit = true)
+      add(WeatherLine("temperature", value, LineStyle.Current,
+        string(R.string.current, label, spoken(value)), icon.icon(current.night)))
+    }
+    // La colonna mantiene al centro la temperatura quando si aggiorna. Una riga inserita
+    // prima del titolo all'istante della scadenza finirebbe fuori schermo.
+    if (status is FluidWearListStatus.Notice) {
+      add(WeatherLine("notice", status.text, LineStyle.Notice))
+    }
+    if (checked) place.alerts.firstOrNull { it.inForce(now) }?.let {
+      val severity = string(severityLabel(it.severity))
+      add(WeatherLine("highlight", "$severity · ${it.event}", LineStyle.Warning,
+        string(R.string.alert_level, severity, it.event)))
+    }
+    if (current != null) {
+      current.apparentC?.let {
+        add(WeatherLine("feels", string(R.string.feels, temperature(it)), LineStyle.Emphasis,
+          string(R.string.feels, temperature(it, true))))
+      }
+      add(WeatherLine("condition", string(conditionFor(current.kind).label)))
+      add(WeatherLine("range", range(current.minC, current.maxC), speech = spokenRange(current.minC, current.maxC)))
+      val speed = current.windKmh?.let { wind(it, data.units.wind) } ?: "—"
+      add(WeatherLine("wind", string(R.string.wind, speed), speech = string(R.string.wind, spoken(speed))))
+      val humidity = percent(current.humidityPercent)
+      add(WeatherLine("humidity", string(R.string.humidity, humidity), speech = string(R.string.humidity, spoken(humidity))))
+      data.fetchedAtMillis?.let { add(WeatherLine("time", string(R.string.data_time, time(it)))) }
+    }
+    rain(place.nowcast)
+    forecast(place)
+    alerts(place)
+  }
+
+  private fun MutableList<WeatherLine>.rain(cast: WatchNowcast?) {
+    add(WeatherLine("rain", string(R.string.rain), LineStyle.Section))
+    if (cast == null || now - cast.atMillis !in 0L until WatchNowcast.VALID_MILLIS) {
+      add(WeatherLine("rain-status", string(R.string.no_rain)))
+      return
+    }
+    fun window(start: Int, end: Int, probability: Int?) {
+      val value = percent(probability)
+      add(WeatherLine("window-$start", "$start–$end h    $value", LineStyle.Emphasis, string(R.string.window, start, end, spoken(value))))
+    }
+    window(0, 1, cast.percent01)
+    window(1, 3, cast.percent13)
+    window(3, 6, cast.percent36)
+    cast.arrivalAtMillis?.takeIf { it > now }?.let { add(WeatherLine("arrival", string(R.string.starts, time(it)))) }
+    cast.endAtMillis?.takeIf { it > now }?.let { add(WeatherLine("end", string(R.string.ends, time(it)))) }
+    val source = string(if (cast.observed) R.string.observation else R.string.barometer)
+    add(WeatherLine("rain-source", "$source · ${time(cast.atMillis)}",
+      speech = string(R.string.source, source) + ". " + string(R.string.data_time, time(cast.atMillis))))
+  }
+
+  private fun MutableList<WeatherLine>.forecast(location: WatchLocation) {
+    add(WeatherLine("hours", string(R.string.hours), LineStyle.Section))
+    val hours = location.hours.filter { it.timestampMillis >= now }.take(12)
+    if (hours.isEmpty()) add(WeatherLine("hours-status", string(R.string.no_forecast)))
+    for (hour in hours) {
+      val icon = conditionFor(hour.kind)
+      val title = time(hour.timestampMillis)
+      val chance = percent(hour.rainPercent)
+      val conditions = string(R.string.current, string(icon.label), spoken(temperature(hour.temperatureC, true)))
+      add(WeatherLine("hour-${hour.timestampMillis}", "$title   ${temperature(hour.temperatureC)}", LineStyle.Forecast,
+        "$title. $conditions. " + string(R.string.chance, spoken(chance)), icon.icon(hour.night), string(R.string.rain) + " $chance"))
+    }
+    add(WeatherLine("days", string(R.string.days), LineStyle.Section))
+    val days = location.days.filter { !it.date.isBefore(today) }
+    if (days.isEmpty()) add(WeatherLine("days-status", string(R.string.no_forecast)))
+    for (entry in days) {
+      val icon = conditionFor(entry.kind)
+      val title = entry.date.format(day)
+      val chance = percent(entry.rainPercent)
+      val speech = "$title. ${string(icon.label)}. ${spokenRange(entry.minC, entry.maxC)}. " +
+        string(R.string.chance, spoken(chance))
+      add(WeatherLine("day-${entry.date}", "$title   $chance", LineStyle.Forecast, speech, icon.day, range(entry.minC, entry.maxC)))
+    }
+  }
+
+  private fun MutableList<WeatherLine>.alerts(location: WatchLocation) {
+    add(WeatherLine("alerts", string(R.string.alerts), LineStyle.Section))
+    val relevant = location.alerts.filter { it.expiresMillis?.let { end -> end > now } != false }
+    if (!checked || relevant.isEmpty()) {
+      val message = when (alertCode) {
+        "off" -> R.string.alerts_off
+        "not-covered" -> R.string.alerts_uncovered
+        "none" -> R.string.alerts_none
+        else -> R.string.alerts_unavailable
+      }
+      add(WeatherLine("alerts-status", string(message)))
+      return
+    }
+    for ((index, alert) in relevant.withIndex()) {
+      val key = "alert-$index"
+      val severity = string(severityLabel(alert.severity))
+      add(WeatherLine(key, "$severity · ${alert.event}", LineStyle.Warning, string(R.string.alert_level, severity, alert.event)))
+      alert.onsetMillis?.let { add(WeatherLine("$key-start", string(R.string.from_time, time(it)))) }
+      alert.expiresMillis?.let { add(WeatherLine("$key-end", string(R.string.to_time, time(it)))) }
+      alert.area?.let { add(WeatherLine("$key-area", it, LineStyle.Body, string(R.string.area, it))) }
+      add(WeatherLine("$key-source", string(R.string.source, alert.source), LineStyle.Body))
+      alert.description?.let { add(WeatherLine("$key-description", it, LineStyle.Body)) }
+      alert.instruction?.let { add(WeatherLine("$key-instruction", it, LineStyle.Body)) }
+    }
+  }
+}

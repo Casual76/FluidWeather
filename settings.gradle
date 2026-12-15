@@ -42,6 +42,7 @@ include ':core-ai'
 include ':nowcast'
 // Il contratto fra telefono e orologio si prova sul computer, senza Android.
 include ':wear-contract'
+include ':wear'
 // Banco di prova JVM: dataset, replay, metriche. Non spedito nell'APK.
 include ':testbench'
 
@@ -67,6 +68,7 @@ if (engineDir.exists()) {
    'engine-map',
    'engine-sync',
    'engine-diagnostics',
+   'engine-wear',
    'engine-wear-sync'
   ].each { name ->
     include ":$name"
