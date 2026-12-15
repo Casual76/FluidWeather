@@ -18,6 +18,18 @@
       android:label="@string/app_name"
       android:supportsRtl="true"
       android:theme="@style/Theme.FluidWeather">
+    <service
+        android:name=".wear.WatchPhoneService"
+        android:exported="true">
+      <intent-filter>
+        <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+        <data android:scheme="wear" android:host="*" android:pathPrefix="/fluid-wear/event/" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="com.google.android.gms.wearable.CAPABILITY_CHANGED" />
+        <data android:scheme="wear" android:host="*" android:path="/fluidweather_wear" />
+      </intent-filter>
+    </service>
     <!--
         launchMode="singleTask" e' cio' che impedisce la seconda home.
 

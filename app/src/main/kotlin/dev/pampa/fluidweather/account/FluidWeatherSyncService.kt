@@ -171,7 +171,7 @@ internal class FluidWeatherSyncService(
   private val isStorageReady: () -> Boolean = { true },
   private val provisionalSequence: () -> Long = { 0L },
   private val onSyncProvisionalChanged: (Boolean) -> Unit = {},
-  private val onAccountSwitchClear: () -> Unit = {},
+  private val onAccountSwitchClear: suspend () -> Unit = {},
   private val scheduleBackgroundSync: () -> Unit = {},
   private val scheduleFollowupSync: () -> Unit = scheduleBackgroundSync,
   private val scheduleRetryAfterSync: (Long) -> Unit = {},
@@ -777,7 +777,8 @@ internal class FluidWeatherSyncService(
   }
 
   private suspend fun clearAllSharedStoresInsideGuard(markCleared: (WipeDomain) -> Unit) {
-    runCatching { onAccountSwitchClear() }
+    // Come gli altri archivi, anche quello del polso va svuotato prima di aprire il nuovo account.
+    onAccountSwitchClear()
     gateway.replaceObservations(emptyList())
     markCleared(WipeDomain.OBSERVATIONS)
     gateway.replacePlaces(emptyList())
@@ -3949,7 +3950,7 @@ internal class FluidWeatherSyncService(
       isStorageReady: () -> Boolean,
       provisionalSequence: () -> Long,
       onSyncProvisionalChanged: (Boolean) -> Unit = {},
-      onAccountSwitchClear: () -> Unit = {},
+      onAccountSwitchClear: suspend () -> Unit = {},
       manualSyncScope: CoroutineScope? = null,
     ): FluidWeatherSyncService {
       val app = context.applicationContext

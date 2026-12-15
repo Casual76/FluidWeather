@@ -1,6 +1,8 @@
 package dev.pampa.fluidweather
 
 import android.content.Context
+import dev.pampa.fluidweather.wear.WatchPayloadTransport
+import dev.pampa.fluidweather.wear.WatchPhone
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistPage
 import dev.antigravity.fluidengine.diagnostics.FluidDiagnostics
 import dev.antigravity.fluidengine.foundation.lab.FluidLab
@@ -137,7 +139,8 @@ import dev.pampa.fluidweather.feature.settings.UpdateDependencies
  * La DI dell'app, a mano: un grafo costruito una volta nell'Application. Niente framework —
  * ogni dipendenza si legge, si segue e si sostituisce con un costruttore.
  */
-class AppGraph(context: Context) {
+class AppGraph internal constructor(context: Context, watchTransport: WatchPayloadTransport?) {
+  constructor(context: Context) : this(context, null)
 
   private val appContext: Context = context.applicationContext
 
@@ -474,6 +477,7 @@ class AppGraph(context: Context) {
     context = appContext,
     texts = notificationTexts,
   )
+  internal val watch = WatchPhone(appContext, this, watchTransport)
   val backgroundCycle = BackgroundCycle(
     locationProvider = locationProvider,
     savedLocations = savedLocationsRepository,
@@ -962,6 +966,7 @@ class AppGraph(context: Context) {
     provisionalSequence = { backupService.provisionalSequence() },
     onSyncProvisionalChanged = ::updateSyncProvisional,
     onAccountSwitchClear = {
+      watch.clear()
       runCatching { manualBurstController.cancel() }
       runCatching { calibrationController.cancel() }
     },
@@ -1208,6 +1213,7 @@ class AppGraph(context: Context) {
     runStep { surveillanceController.stop(clearSnooze = effectiveProfile) }
     runStep { manualBurstController.cancel() }
     runStep { calibrationController.cancel() }
+    runStep { watch.clear() }
     runStep { weatherBriefService.clear() }
     runStep { pressureRepository.clear() }
     runStep { verificationStore.clear() }

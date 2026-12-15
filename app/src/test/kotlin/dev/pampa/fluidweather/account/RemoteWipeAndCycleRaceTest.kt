@@ -2,6 +2,8 @@ package dev.pampa.fluidweather.account
 
 import android.Manifest
 import android.app.Application
+import dev.antigravity.fluidengine.wear.sync.FluidWearSync
+import dev.pampa.fluidweather.wear.FakeWatchTransport
 import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorManager
@@ -228,6 +230,12 @@ class RemoteWipeAndCycleRaceTest {
       networkLikelyAvailable = { true },
       wipeGuard = guard,
     )
+
+    val wrist = cycle.run(CycleTrigger.MANUAL, gpsOnly = true)
+    assertNull(wrist.snapshot)
+    assertNull(wrist.gps?.point)
+    assertFalse(fetchStarted.isCompleted)
+    ledgerStore.update { NotificationLedger() }
 
     val cycleJob = async { cycle.run(CycleTrigger.MANUAL) }
     fetchStarted.await()
@@ -482,6 +490,7 @@ class RemoteWipeAndCycleRaceTest {
     val snap = provider.snapshot(timeoutMillis = 500L, observedWipeGeneration = staleGen)
     assertNull("Stale wipe generation must abort LocationProvider.snapshot immediately", snap)
     assertNull("LastFixStore must remain empty after wipe", lastFixStore.current())
+    assertNull(lastFixStore.fixes.first())
   }
 
   @Test
@@ -759,7 +768,11 @@ class RemoteWipeAndCycleRaceTest {
 
   @Test
   fun `AppGraph wipe marker lifecycle, remote CACHE_WIPED durability, backoff signal, and SQLite checkpoint gate`() = runBlocking {
-    val graph = AppGraph(app)
+    val wearable = FakeWatchTransport()
+    val graph = AppGraph(app, wearable)
+    val archive = File(app.noBackupFilesDir, FluidWearSync.DirectoryName)
+    fun seedWatch() = graph.watch.archive.bridge().inbox.confirm("prima")
+    seedWatch()
     val marker = File(app.noBackupFilesDir, "pampa-wipe-in-progress")
     val walFile = File(app.noBackupFilesDir, "pampa-backup-pending-rollback.json")
     try {
@@ -778,6 +791,8 @@ class RemoteWipeAndCycleRaceTest {
         threw = true
       }
       assertTrue("Failed wipe marker persistence must propagate IOException", threw)
+      assertTrue(archive.exists())
+      assertEquals(0, wearable.deletes)
       assertEquals(
         "Failed wipe marker must NOT clear saved places",
         listOf(place.id),
@@ -793,6 +808,8 @@ class RemoteWipeAndCycleRaceTest {
       //    keeps places, and removes its "archive" marker cleanly.
       marker.deleteRecursively()
       graph.wipeAllData()
+      assertFalse(archive.exists())
+      assertEquals(1, wearable.deletes)
       assertEquals(
         "Normal archive wipe must preserve saved places",
         listOf(place.id),
@@ -820,7 +837,10 @@ class RemoteWipeAndCycleRaceTest {
       //    (honoring MainActivity recovery backoff!).
       graph.savedLocationsRepository.save(place)
       val callbacksBeforeRemote = graph.externalRemoteWipeCompleted.value
+      seedWatch()
       graph.wipeOnRemoteSignOut()
+      assertEquals(2, wearable.deletes)
+      assertFalse(archive.exists())
       assertTrue(graph.savedLocationsRepository.places.first().drop(1).isEmpty())
       assertTrue("Remote wipe must keep profile marker until post-CACHE_WIPED recovery", marker.isFile)
       assertEquals("profile", marker.readText())

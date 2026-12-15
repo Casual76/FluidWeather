@@ -69,7 +69,7 @@ internal fun <T> Flow<T>.resilientWidgetTrigger(
 }
 
 /** Le sorgenti del bus, ognuna protetta per conto suo: una che cade non ferma le altre. */
-internal fun widgetRefreshTriggers(vararg sources: Flow<*>?): Flow<Unit> =
+fun widgetRefreshTriggers(vararg sources: Flow<*>?): Flow<Unit> =
   merge(*sources.filterNotNull().map { source -> source.resilientWidgetTrigger().map { } }.toTypedArray())
 
 /** I widget che leggono il barometro di qui: la pioggia (lo fonde) e il barometro. «Adesso» e il widget di oggi no. */

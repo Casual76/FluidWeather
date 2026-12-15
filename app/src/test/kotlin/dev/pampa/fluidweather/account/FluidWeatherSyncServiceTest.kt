@@ -1,5 +1,8 @@
 package dev.pampa.fluidweather.account
 
+import dev.pampa.fluidweather.wear.FakeWatchTransport
+import dev.pampa.fluidweather.wear.WatchArchive
+import dev.pampa.fluidweather.wear.WatchPublisher
 import android.database.sqlite.SQLiteException
 import dev.antigravity.fluidengine.account.AccountProfile
 import dev.antigravity.fluidengine.account.AccountState
@@ -67,6 +70,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -203,7 +207,11 @@ class FluidWeatherSyncServiceTest {
       }
       override suspend fun appKeys(): AppKeyResult = appKeys
     }
+    val watchTransport = FakeWatchTransport()
+    val archive = WatchArchive(deviceStateDir)
+    val watchPublisher = WatchPublisher(archive, watchTransport)
     val service = FluidWeatherSyncService(
+      onAccountSwitchClear = { watchPublisher.clear() },
       gateway = gateway,
       account = accountPort,
       syncStore = syncStore,
@@ -1861,11 +1869,15 @@ class FluidWeatherSyncServiceTest {
       gateReadyDuringClear = dev.service.storageGateState.value.ready
     }
 
+    dev.archive.bridge().inbox.confirm("prima")
     // Cambio account A -> B locale (`completeAccountSwitchLocallyIfNeeded` — ZERO rete!):
     now += 5_000L
     dev.accountState = signedIn("acc-B")
     assertTrue(dev.service.completeAccountSwitchLocallyIfNeeded("acc-B"))
 
+    assertEquals(1, dev.watchTransport.deletes)
+    assertNull(dev.archive.bridge().inbox.receiptFor("prima"))
+    assertFalse(dev.archive.canPublish())
     assertTrue("Switch clear deve svuotare anche le osservazioni di A", dev.gateway.observations.isEmpty())
     assertTrue("Switch clear deve svuotare le localita' di A", dev.gateway.places.isEmpty())
     assertTrue("Switch clear deve avanzare wipeGuard.generation()", dev.wipeGuard.generation() > wipeGenBeforeSwitch)

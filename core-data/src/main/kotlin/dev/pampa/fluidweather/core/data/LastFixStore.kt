@@ -10,7 +10,9 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.pampa.fluidweather.core.model.LastFix
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 
 private val Context.lastFixDataStore: DataStore<Preferences> by preferencesDataStore(
   name = "last_fix",
@@ -28,13 +30,14 @@ private val Context.lastFixDataStore: DataStore<Preferences> by preferencesDataS
  */
 class LastFixStore(private val context: Context) {
 
-  suspend fun current(): LastFix? {
-    val preferences = context.lastFixDataStore.data.first()
-    val latitude = preferences[Latitude] ?: return null
-    val longitude = preferences[Longitude] ?: return null
-    val fixedAt = preferences[FixedAt] ?: return null
-    return LastFix(latitude, longitude, fixedAt)
+  val fixes: Flow<LastFix?> = context.lastFixDataStore.data.map { preferences ->
+    val latitude = preferences[Latitude] ?: return@map null
+    val longitude = preferences[Longitude] ?: return@map null
+    val fixedAt = preferences[FixedAt] ?: return@map null
+    LastFix(latitude, longitude, fixedAt)
   }
+
+  suspend fun current(): LastFix? = fixes.first()
 
   /**
    * Tiene solo il piu' recente, per l'istante del fix e non per l'ordine d'arrivo: due giri che
