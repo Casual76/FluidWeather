@@ -39,6 +39,7 @@ internal data class WeatherPage(
   val feedback: String?,
   val alreadyQueued: String?,
   val timePattern: String,
+  val watchTime: String,
 )
 
 /** Anche i formati del calendario e dei numeri seguono la lingua del telefono. */
@@ -63,7 +64,7 @@ internal fun weatherPage(
   return WeatherPage(
     status, text.lines(status), local.getString(R.string.refresh), message?.let(local::getString),
     if (refresh == RefreshState.Queued) local.getString(R.string.already_queued) else null,
-    text.timePattern,
+    text.timePattern, text.watchTime,
   )
 }
 
@@ -79,6 +80,8 @@ private class WeatherText(private val context: Context, private val data: WatchW
   val timePattern: String = DateTimeFormatterBuilder.getLocalizedDateTimePattern(
     null, FormatStyle.SHORT, IsoChronology.INSTANCE, locale)
   private val clock = DateTimeFormatter.ofPattern(timePattern, locale)
+  // Anche in ambient basta il campione dell’ultimo tick, nel fuso dell’orologio.
+  val watchTime: String = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).format(clock)
   private val dateTime = DateTimeFormatter.ofPattern("d MMM, $timePattern", locale)
   private val day = DateTimeFormatter.ofPattern("EEE d", locale)
   private val spokenDay = DateTimeFormatter.ofPattern("EEEE d MMMM", locale)

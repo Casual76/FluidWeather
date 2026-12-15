@@ -47,7 +47,15 @@ internal class RefreshController(
   /** Riprende anche una richiesta salvata al polso subito prima della chiusura del processo. */
   fun resume() {
     scope.launch {
-      val last = sync.outbox.deliveries.value.lastOrNull { it.event.type == WatchProtocol.REFRESH }
+      val deliveries = sync.outbox.deliveries.value
+      val last = deliveries.lastOrNull { it.event.type == WatchProtocol.REFRESH }
+      // Un processo interrotto dopo la ricevuta può lasciare la coppia sul Data Layer.
+      // Le cancellazioni letterali sono idempotenti e non devono rallentare la richiesta in corso.
+      launch {
+        for (delivery in deliveries) {
+          if (delivery.settledAtMillis != null && delivery.lastSentAtMillis != null) forget(delivery.event.id)
+        }
+      }
       expire()
       if (last == null || last.event.isExpired(sync.now()) ||
         last.state !in setOf(FluidWearDeliveryState.Queued, FluidWearDeliveryState.Registered)) return@launch

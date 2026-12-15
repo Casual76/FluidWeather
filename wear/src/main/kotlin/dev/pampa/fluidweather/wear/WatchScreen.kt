@@ -64,7 +64,7 @@ private fun InteractivePage(page: WeatherPage, list: RefreshList, onRefresh: () 
   val action = CustomAccessibilityAction(page.refreshLabel) { refresh(); true }
   // La posizione della prima riga dipende dalla scala e cambia quando resta solo l'avviso.
   key(LocalDensity.current.fontScale, page.rows.isEmpty()) {
-    list.Content(page.refreshLabel, page.timePattern, refresh) {
+    list.Content(page.timePattern, refresh) {
       val notice = page.status as? FluidWearListStatus.Notice
       if (page.rows.isEmpty() && notice != null) {
         item {
@@ -87,11 +87,14 @@ private fun InteractivePage(page: WeatherPage, list: RefreshList, onRefresh: () 
     }
   }
 
-  // Il messaggio lascia libera la lettura dopo pochi secondi. L'arco resta fino all'esito.
+  // Tre segmenti fissi distinguono l’attesa dall’arco continuo del gesto armato.
   if (page.alreadyQueued != null) {
     val label = requireNotNull(page.feedback)
-    FluidEdgeLevelArc(level = 1f, startAngle = -154f, sweepAngle = 36f,
-      modifier = Modifier.semantics { contentDescription = label })
+    Box(Modifier.semantics { contentDescription = label }) {
+      repeat(3) { segment ->
+        FluidEdgeLevelArc(level = 1f, startAngle = -154f + segment * 14f, sweepAngle = 8f)
+      }
+    }
   }
   var message by remember { mutableStateOf<String?>(null) }
   LaunchedEffect(page.feedback, attempts) {
@@ -197,7 +200,9 @@ private fun AmbientNow(page: WeatherPage, ambient: FluidAmbientState) {
       if (measure.measure(it.text, caption).size.width <= width) it.text else it.detail
     }
     val lines = Constraints(maxWidth = width)
-    val detailsHeight = measure.measure(secondary, caption, constraints = lines).size.height +
+    val clockStyle = type.labelMedium
+    val detailsHeight = measure.measure(page.watchTime, clockStyle).size.height +
+      measure.measure(secondary, caption, constraints = lines).size.height +
       (alertText?.let { measure.measure(it, caption).size.height } ?: 0)
     val title = listOf(type.numeralSmall, type.numeralExtraSmall, type.titleLarge).firstOrNull {
       val size = measure.measure(current?.text.orEmpty(), it).size
@@ -209,6 +214,7 @@ private fun AmbientNow(page: WeatherPage, ambient: FluidAmbientState) {
       measured.width <= width && measured.height + tempHeight + detailsHeight <= width
     }
     Column(Modifier.fillMaxWidth(0.72f), horizontalAlignment = Alignment.CenterHorizontally) {
+      Text(page.watchTime, style = clockStyle, color = ink)
       if (name != null) Text(name.text, style = caption, color = ink, textAlign = TextAlign.Center)
       if (current != null) {
         Text(current.text, Modifier.clearAndSetSemantics { contentDescription = current.speech },

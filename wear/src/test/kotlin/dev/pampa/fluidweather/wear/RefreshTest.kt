@@ -87,6 +87,29 @@ class RefreshTest {
     assertEquals(RefreshState.Idle, refresh.state.value)
   }
 
+  @Test fun resumeRetriesCleanupOnlyForSettledSentEvents() = runTest {
+    val storage = FluidWearMemoryStore()
+    val outbox = FluidWearSync(FluidWearRole.Watch, storage, clock = { now }).outbox
+    val sent = FluidWearReceiptOutcome.entries.map { outcome ->
+      val id = outbox.enqueue(WatchProtocol.REFRESH, "", 60_000).id
+      outbox.markSent(id)
+      outbox.onReceipt(FluidWearReceipt(id, outcome, now))
+      id
+    }
+    outbox.enqueue(WatchProtocol.REFRESH, "", 1) // scaduto, mai inviato
+    val pending = outbox.enqueue(WatchProtocol.REFRESH, "", 60_000)
+    outbox.markSent(pending.id)
+    val sync = FluidWearSync(FluidWearRole.Watch, storage, clock = { now + 2 })
+    val forgotten = mutableListOf<String>()
+    val refresh = RefreshController(this, sync, MutableStateFlow(weather), flush = {}, forget = { forgotten += it })
+    repeat(2) {
+      refresh.resume()
+      runCurrent()
+      assertEquals(sent, forgotten)
+      forgotten.clear()
+    }
+  }
+
   @Test fun pullOnlyArmsAtTopAndReleasesOnce() {
     val pull = PullGesture(80f, lowRes = false)
     assertFalse(pull.rotate(-90f, atTop = false))

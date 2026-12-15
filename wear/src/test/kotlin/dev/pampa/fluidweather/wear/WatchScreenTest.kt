@@ -73,11 +73,12 @@ class WatchScreenTest {
     compose.runOnIdle { assertTrue(action.action()) }
   }
 
-  @Test fun refreshOnHeadingAndContainer() {
+  @Test fun refreshOnlyOnHeading() {
     show()
     trigger("Adesso")
-    trigger("Fluid Weather")
-    assertEquals(2, requests)
+    compose.onNodeWithContentDescription("Fluid Weather").assertDoesNotExist()
+    compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions)).assertCountEquals(1)
+    assertEquals(1, requests)
   }
 
   @Test fun queuedStatePersistsAndAnotherPullExplainsTheWait() {
@@ -96,6 +97,7 @@ class WatchScreenTest {
     snapshot = weather.copy(location = place.copy(alerts = listOf(alert)))
     ambient = true
     show()
+    compose.onNodeWithText(android.text.format.DateFormat.format("HH:mm", now).toString()).assertIsDisplayed()
     compose.onNodeWithContentDescription("Allerta, Grave. Vento forte").assertIsDisplayed()
   }
 

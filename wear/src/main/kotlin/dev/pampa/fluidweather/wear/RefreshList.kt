@@ -12,10 +12,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.semantics
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.TimeText
 import androidx.wear.compose.material3.TimeTextDefaults
@@ -33,7 +29,6 @@ import kotlinx.coroutines.launch
 /** FW-22: con R39 basta delegare questo metodo a FluidWearList(onRefresh = …). */
 internal interface RefreshList {
   @Composable fun Content(
-    label: String,
     timePattern: String,
     onRefresh: () -> Unit,
     content: FluidWearListScope.() -> Unit,
@@ -42,7 +37,6 @@ internal interface RefreshList {
 
 internal object R38RefreshList : RefreshList {
   @Composable override fun Content(
-    label: String,
     timePattern: String,
     onRefresh: () -> Unit,
     content: FluidWearListScope.() -> Unit,
@@ -66,10 +60,6 @@ internal object R38RefreshList : RefreshList {
     }
 
     val gestures = Modifier
-      .semantics {
-        contentDescription = context.getString(R.string.app_name)
-        customActions = listOf(CustomAccessibilityAction(label) { callback(); true })
-      }
       .onPreRotaryScrollEvent { event ->
         rotaryRelease?.cancel()
         val handled = pull.rotate(event.verticalScrollPixels, edge.atTop)
