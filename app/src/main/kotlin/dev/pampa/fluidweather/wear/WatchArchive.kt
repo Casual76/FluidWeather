@@ -119,6 +119,8 @@ internal class WatchArchive(root: File) {
     if (generation == observed) return false
     withdrawalVersion++
     withdrawal.createNewFile()
+    // Il ritiro può cancellare anche il dato già pubblicato dal nuovo account.
+    store.write(STAMP, byteArrayOf())
     return true
   }
 

@@ -182,6 +182,21 @@ class WatchPublisherTest {
     assertFalse(storage.needsWithdrawal())
   }
 
+  @Test fun putTardivoDelVecchioAccountFaRipubblicareAncheLoStessoMeteo() = runTest {
+    val old = storage.generation
+    publisher.update(true) { weather }
+    storage.clear()
+    publisher.update(true, newCycle = true) { weather }
+    assertEquals(2, transport.sent.size)
+    assertTrue(storage.latePut(old))
+    assertTrue(publisher.retryWithdrawal())
+    assertEquals("", storage.stamp())
+    val restarted = WatchPublisher(WatchArchive(folder.root), transport)
+    restarted.update(true) { weather }
+    assertEquals(3, transport.sent.size)
+    assertEquals(2, transport.deletes)
+  }
+
   @Test fun unRitiroGiaInVoloNonCancellaIlSegnaleDelPutTardivo() = runTest {
     val old = storage.generation
     publisher.update(true) { weather }
