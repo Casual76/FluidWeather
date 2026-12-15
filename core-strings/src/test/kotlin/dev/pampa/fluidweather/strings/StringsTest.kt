@@ -25,6 +25,15 @@ class StringsTest {
         .toList()
     }.toMap()
 
+  @Test fun datiDellOrologioInEntrambeLeLingue() {
+    for ((strings, place) in listOf(italian to "nome della località", english to "place name")) {
+      val note = strings.getValue("data_watch_note")
+      for (part in listOf(place, "coordinate", "Google Play services", "server", strings.getValue("data_delete_all"))) {
+        assertTrue("Manca $part", note.contains(part, ignoreCase = true))
+      }
+    }
+  }
+
   @Test
   fun `le due lingue hanno le stesse chiavi`() {
     assertEquals("chiavi solo in inglese", emptySet<String>(), english.keys - italian.keys)

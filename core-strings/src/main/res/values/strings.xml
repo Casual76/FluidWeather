@@ -245,7 +245,7 @@
   <string name="data_observations">Your observations</string>
   <string name="data_observations_desc">The reports made by hand</string>
   <string name="data_on_phone">What is on the phone</string>
-  <string name="data_watch_note">If your watch has Fluid Weather, your phone sends it the weather for your current location without sharing coordinates.</string>
+  <string name="data_watch_note">If you have Fluid Weather on your watch, your phone sends it the weather for your current location and the place name, without coordinates. The data goes through Google Play services and may travel through Google servers when your watch is away from your phone. “Delete all data” also removes it from your watch.</string>
   <string name="data_privacy_note">Everything lives on this phone by default, in a SQLite database and preference files, with no telemetry or analytics. Weather services receive only coordinates rounded to a hundred metres and our User-Agent; personal provider keys stay encrypted in the local vault and travel only to their own service. If you use Pampa Account via Pampa Store, appearance, shared places (on consent), and end-to-end encrypted backups of your places and settings stay under your account keys.</string>
   <string name="data_readings">Barometer readings</string>
   <string name="data_readings_desc">The raw archive, bursts included</string>
@@ -968,7 +968,6 @@
   <string name="settings_units_desc">Temperature, wind, pressure, rain, distances</string>
   <string name="settings_widget_desc">Live preview, sizes, style and Add to Home</string>
   <string name="settings_watch_title">Watch</string>
-  <string name="settings_watch_none">No watch connected</string>
   <string name="settings_watch_missing">Watch connected without Fluid Weather</string>
   <string name="settings_watch_installed">Fluid Weather installed on the connected watch</string>
   <string name="settings_watch_store">Install or update on your watch</string>
