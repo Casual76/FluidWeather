@@ -1,6 +1,9 @@
 // Versioni delle dipendenze proprie dell'app. Quelle condivise con l'engine (Compose, coroutines,
 // DataStore, JUnit...) vivono in engine/versions.gradle e si leggono dalla mappa `engine`.
 ext.appVersions = [
+  // Il polso usa lo stesso nome e il codice del telefono + 50.
+  versionCode         : 26,
+  versionName         : '2.2.0-beta.2-local',
   room                : '2.8.4',
   work                : '2.11.2',
   // MapLibre Native Android (`android-sdk-opengl`) viene ora da `engine/versions.gradle` (`engine.maplibre`, 13.7.1)
