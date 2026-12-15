@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.core.weather
 
 import dev.antigravity.fluidengine.net.EngineHttp
+import dev.antigravity.fluidengine.net.EngineHttpResponse
 import dev.pampa.fluidweather.core.model.Contribution
 import dev.pampa.fluidweather.core.model.ForecastBundle
 import dev.pampa.fluidweather.core.model.FusedForecast
@@ -499,6 +500,34 @@ class SnapshotAndAlertsTest {
     assertTrue(MeteoalarmFeedParser.matchesArea("Toscana", listOf("Toscana", "Firenze", "Sesto Fiorentino")))
     assertFalse(MeteoalarmFeedParser.matchesArea("Sardegna", listOf("Toscana", "Firenze")))
     assertFalse(MeteoalarmFeedParser.matchesArea(null, listOf("Toscana")))
+  }
+
+  @Test
+  fun `Meteoalarm accetta la richiesta di produzione e restituisce il feed Atom`() = runTest {
+    val feed = javaClass.getResource("/meteoalarm-italy.xml")!!.readText()
+    val engine = object : EngineHttp() {
+      override suspend fun get(
+        url: String,
+        headers: Map<String, String>,
+        ifNoneMatch: String?,
+        ifModifiedSince: String?,
+      ): EngineHttpResponse {
+        assertEquals("https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-italy", url)
+        // Il feed reale risponde 406 sia al JSON predefinito sia ad Atom da solo.
+        assertEquals("*/*", headers["Accept"])
+        return EngineHttpResponse(200, emptyMap(), feed, null, null, false)
+      }
+    }
+    val dir = Files.createTempDirectory("meteoalarm").toFile()
+    try {
+      val http = ProviderHttp(engine, UrlCache(dir), conditionalRequests = true)
+      val client = OfficialAlertsClient(http, clock = { 1_788_350_400_000L })
+      val alerts = client.forPoint(40.1, 9.0, "IT", listOf("Sardegna"))
+      assertEquals(2, alerts.size)
+      assertEquals(OfficialAlertSource.METEOALARM, alerts.first().source)
+    } finally {
+      dir.deleteRecursively()
+    }
   }
 
   @Test

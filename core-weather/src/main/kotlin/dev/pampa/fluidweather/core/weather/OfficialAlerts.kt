@@ -77,7 +77,12 @@ class OfficialAlertsClient(
     longitude: Double? = null,
   ): List<OfficialAlert> {
     val slug = MeteoalarmFeeds.slugFor(countryCode) ?: return emptyList()
-    val xml = http.readText("https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-$slug", ALERTS_TTL_MILLIS)
+    // Meteoalarm restituisce Atom ma risponde 406 sia al JSON predefinito sia ad Atom da solo.
+    val xml = http.readText(
+      "https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-$slug",
+      ALERTS_TTL_MILLIS,
+      headers = mapOf("Accept" to "*/*"),
+    )
     val point = if (latitude != null && longitude != null && latitude.isFinite() && longitude.isFinite()) latitude to longitude else null
     return MeteoalarmFeedParser.parse(xml, latitude = point?.first, longitude = point?.second).filter { parsed ->
       // Un `Cancel` passa sempre al risolutore, che ne ricava cosa ritirare.
