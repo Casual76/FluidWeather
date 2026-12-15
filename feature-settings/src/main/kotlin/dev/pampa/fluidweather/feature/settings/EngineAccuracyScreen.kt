@@ -174,7 +174,7 @@ fun EngineAccuracyScreen(deps: EngineAccuracyDependencies, onBack: () -> Unit) {
     }
   }
 
-  FluidSweepHost(controller = sweep, modifier = Modifier.fillMaxSize()) {
+  FluidSweepHost(controller = sweep, modifier = Modifier.fillMaxSize(), enablePageLean = true) {
     FluidScreen(title = stringResource(R.string.engine_title), onBack = onBack) {
     item { FluidSectionHeader(title = stringResource(R.string.engine_ready_title)) }
     item {

@@ -197,7 +197,7 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
     }
   }
 
-  FluidSweepHost(controller = sweep, modifier = Modifier.fillMaxSize()) {
+  FluidSweepHost(controller = sweep, modifier = Modifier.fillMaxSize(), enablePageLean = true) {
     FluidScreen(title = stringResource(R.string.data_title), onBack = onBack) {
       item { FluidSectionHeader(title = stringResource(R.string.data_on_phone)) }
       item {
