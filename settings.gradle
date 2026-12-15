@@ -40,6 +40,8 @@ include ':core-cycle'
 include ':core-ai'
 // Puro Kotlin/JVM, zero Android: la pipeline di nowcast si verifica sul computer.
 include ':nowcast'
+// Il contratto fra telefono e orologio si prova sul computer, senza Android.
+include ':wear-contract'
 // Banco di prova JVM: dataset, replay, metriche. Non spedito nell'APK.
 include ':testbench'
 

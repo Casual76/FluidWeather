@@ -1,0 +1,187 @@
+package dev.pampa.fluidweather.wear.contract
+
+import dev.pampa.fluidweather.core.model.UnitPreferences
+import dev.pampa.fluidweather.core.model.WeatherKind
+import java.time.LocalDate
+import kotlinx.serialization.json.*
+
+/** JSON UTF-8 v1. Le chiavi sconosciute non vengono lette, la versione si controlla per prima. */
+object WatchWeatherCodec {
+  const val MAX_BYTES = 16 * 1024
+  private const val VERSION = 1
+
+  sealed interface Result
+  data class Ok(val value: WatchWeather) : Result
+  data class Unsupported(val version: Int) : Result
+  data class Unreadable(val reason: String) : Result
+
+  fun encode(weather: WatchWeather): ByteArray {
+    // Si misura il JSON vero: anche un solo carattere di controllo può costare sei byte.
+    // Si sacrificano prima le descrizioni, poi le istruzioni. Restano evento, area e fonte.
+    // Riserva sempre le 20 cifre (segno compreso) di un Long. Anche sul confine dei
+    // 16 KiB, azzerare l'ora di invio per l'impronta non deve cambiare i testi scelti.
+    val budget = MAX_BYTES - 20 + weather.generatedAtMillis.toString().length
+    val bounded = weather.limited()
+    val location = bounded.location
+    var bytes = bounded.jsonBytes()
+    if (location == null || bytes.size <= budget) return bytes
+    for (limits in listOf(Limits(300), Limits(48), Limits(48, 120), Limits(32, 64, 96), Limits(16, 32, 48))) {
+      bytes = bounded.copy(location = location.copy(alerts = location.alerts.map { it.limited(limits) })).jsonBytes()
+      if (bytes.size <= budget) return bytes
+    }
+    // Al minimo restano al più 5 × (3 × 48 + 16 + 32) × 6 byte per le allerte,
+    // oltre 10 KiB per il resto (15 ore, 7 giorni, numeri e tre stringhe corte).
+    error("Superato il tetto della v1")
+  }
+
+  fun decode(bytes: ByteArray): Result {
+    if (bytes.isEmpty() || bytes.size > MAX_BYTES) return Unreadable("dimensione")
+    return try {
+      val root = Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true)).jsonObject
+      val version = root.literal("version")?.intOrNull ?: return Unreadable("versione")
+      if (version != VERSION) return Unsupported(version)
+      val weather = root.weather()
+      if (weather.locationAvailable && weather.fetchedAtMillis == null) return Unreadable("ora del dato")
+      Ok(weather.limited())
+    } catch (_: Exception) {
+      Unreadable("messaggio non valido")
+    } catch (_: StackOverflowError) {
+      Unreadable("JSON troppo annidato")
+    }
+  }
+
+  private fun WatchWeather.jsonBytes(): ByteArray = buildJsonObject {
+    put("version", VERSION)
+    put("generatedAtMillis", generatedAtMillis)
+    fetchedAtMillis?.let { put("fetchedAtMillis", it) }
+    staleAfterMillis?.let { put("staleAfterMillis", it) }
+    put("language", languageTag)
+    put("units", buildJsonObject {
+      put("temperature", WatchCodes.temperature.encode(units.temperature))
+      put("wind", WatchCodes.wind.encode(units.wind))
+      put("pressure", WatchCodes.pressure.encode(units.pressure))
+      put("precipitation", WatchCodes.precipitation.encode(units.precipitation))
+      put("distance", WatchCodes.distance.encode(units.distance))
+    })
+    put("locationAvailable", locationAvailable)
+    location?.let { place ->
+      place.name?.let { put("name", it) }
+      put("zone", place.zoneId)
+      put("current", place.current.json())
+      put("hours", JsonArray(place.hours.map { it.json() }))
+      put("days", JsonArray(place.days.map { it.json() }))
+      place.nowcast?.let { put("nowcast", it.json()) }
+      put("alerts", JsonArray(place.alerts.map { it.json() }))
+    }
+  }.toString().encodeToByteArray()
+
+  private fun JsonObjectBuilder.measure(key: String, value: Double?) {
+    value?.takeIf { it.isFinite() }?.let { put(key, it) }
+  }
+
+  private fun WatchCurrent.json() = buildJsonObject {
+    measure("temp", temperatureC)
+    measure("apparent", apparentC)
+    kind?.let { put("kind", WatchCodes.kind.encode(it)) }
+    put("night", night)
+    measure("min", minC)
+    measure("max", maxC)
+    measure("wind", windKmh)
+    measure("humidity", humidityPercent)
+  }
+
+  private fun WatchHour.json() = buildJsonObject {
+    put("at", timestampMillis)
+    kind?.let { put("kind", WatchCodes.kind.encode(it)) }
+    put("night", night)
+    measure("temp", temperatureC)
+    measure("rain", rainPercent)
+  }
+
+  private fun WatchDay.json() = buildJsonObject {
+    put("date", date.toString())
+    kind?.let { put("kind", WatchCodes.kind.encode(it)) }
+    measure("min", minC)
+    measure("max", maxC)
+    measure("rain", rainPercent)
+  }
+
+  private fun WatchNowcast.json() = buildJsonObject {
+    put("at", atMillis)
+    percent01?.let { put("p01", it) }
+    percent13?.let { put("p13", it) }
+    percent36?.let { put("p36", it) }
+    put("observed", observed)
+    arrivalAtMillis?.let { put("arrival", it) }
+    endAtMillis?.let { put("end", it) }
+  }
+
+  private fun WatchAlert.json() = buildJsonObject {
+    put("event", event)
+    put("severity", WatchCodes.severity.encode(severity))
+    onsetMillis?.let { put("onset", it) }
+    expiresMillis?.let { put("expires", it) }
+    area?.let { put("area", it) }
+    put("source", source)
+    description?.let { put("description", it) }
+    instruction?.let { put("instruction", it) }
+  }
+
+  private fun JsonObject.literal(key: String) = get(key)?.jsonPrimitive?.takeUnless { it.isString }
+  private fun JsonObject.measure(key: String) = literal(key)?.doubleOrNull?.takeIf { it.isFinite() }
+  private fun JsonObject.text(key: String) = get(key)?.jsonPrimitive?.let {
+    require(it.isString)
+    it.content
+  }
+  private fun JsonObject.required(key: String) = requireNotNull(text(key))
+  private fun JsonObject.time(key: String) = requireNotNull(literal(key)?.longOrNull)
+  private fun JsonObject.flag(key: String) = requireNotNull(literal(key)?.booleanOrNull)
+  private fun JsonObject.kind() = text("kind")?.let { WatchCodes.kind.decode(it) ?: WeatherKind.UNKNOWN }
+  private fun JsonObject.percent(key: String) = literal(key)?.intOrNull?.coerceIn(0, 100)
+
+  private fun JsonObject.weather(): WatchWeather {
+    val units = getValue("units").jsonObject
+    val fetched = literal("fetchedAtMillis")?.longOrNull
+    val weather = WatchWeather(
+      generatedAtMillis = time("generatedAtMillis"),
+      fetchedAtMillis = fetched,
+      units = UnitPreferences(
+        requireNotNull(WatchCodes.temperature.decode(units.required("temperature"))),
+        requireNotNull(WatchCodes.wind.decode(units.required("wind"))),
+        requireNotNull(WatchCodes.pressure.decode(units.required("pressure"))),
+        requireNotNull(WatchCodes.precipitation.decode(units.required("precipitation"))),
+        requireNotNull(WatchCodes.distance.decode(units.required("distance"))),
+      ),
+      languageTag = required("language"),
+      location = if (flag("locationAvailable")) location() else null,
+    )
+    require(literal("staleAfterMillis")?.longOrNull == weather.staleAfterMillis)
+    return weather
+  }
+
+  private fun JsonObject.location() = WatchLocation(
+    name = text("name"),
+    zoneId = required("zone"),
+    current = with(getValue("current").jsonObject) {
+      WatchCurrent(measure("temp"), measure("apparent"), kind(), flag("night"),
+        measure("min"), measure("max"), measure("wind"), measure("humidity"))
+    },
+    hours = getValue("hours").jsonArray.take(WatchWeather.MAX_HOURS).map {
+      with(it.jsonObject) { WatchHour(time("at"), kind(), flag("night"), measure("temp"), measure("rain")) }
+    },
+    days = getValue("days").jsonArray.take(WatchWeather.MAX_DAYS).map {
+      with(it.jsonObject) { WatchDay(LocalDate.parse(required("date")), kind(), measure("min"), measure("max"), measure("rain")) }
+    },
+    nowcast = get("nowcast")?.jsonObject?.run {
+      WatchNowcast(time("at"), percent("p01"), percent("p13"), percent("p36"), flag("observed"),
+        literal("arrival")?.longOrNull, literal("end")?.longOrNull)
+    },
+    alerts = getValue("alerts").jsonArray.take(WatchWeather.MAX_ALERTS).map {
+      with(it.jsonObject) {
+        WatchAlert(required("event"), WatchCodes.severity.decode(required("severity")) ?: WatchSeverity.UNKNOWN,
+          literal("onset")?.longOrNull, literal("expires")?.longOrNull, text("area"), required("source"),
+          text("description"), text("instruction"))
+      }
+    },
+  )
+}

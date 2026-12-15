@@ -1,0 +1,17 @@
+// I due lati leggono lo stesso formato. Qui non serve Android né il trasporto.
+plugins {
+  id 'org.jetbrains.kotlin.jvm'
+}
+
+apply from: "${rootDir}/engine/versions.gradle"
+
+kotlin {
+  jvmToolchain(17)
+}
+
+dependencies {
+  api project(':core-model')
+  implementation "org.jetbrains.kotlinx:kotlinx-serialization-json:${engine.serialization}"
+
+  testImplementation "junit:junit:${engine.junit}"
+}
