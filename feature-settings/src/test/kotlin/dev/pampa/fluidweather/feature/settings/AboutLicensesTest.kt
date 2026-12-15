@@ -12,6 +12,12 @@ import org.junit.Test
  */
 class AboutLicensesTest {
 
+  @Test fun licenzaDataLayer() {
+    val item = AboutAllLicenses.single { it.name == "play-services-wearable" }
+    assertTrue(item.licence.contains("Android Software Development Kit License"))
+    assertTrue(item.licence.contains("§ 7"))
+  }
+
   @Test
   fun `AboutAllLicenses include tutte le FluidMapLicenses senza duplicati`() {
     val names = AboutAllLicenses.map { it.name }

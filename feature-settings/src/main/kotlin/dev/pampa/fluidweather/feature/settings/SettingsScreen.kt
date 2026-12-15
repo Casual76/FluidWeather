@@ -47,6 +47,7 @@ fun SettingsScreen(
    * La passa `:app`, perche' il `TileService` sta in `feature-appwidget`; null = niente sezione.
    */
   quickSettings: (@Composable () -> Unit)? = null,
+  watch: (@Composable () -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val accountState by remember(context) { PampaAccount.state(context) }.collectAsState()
@@ -104,6 +105,10 @@ fun SettingsScreen(
           subtitle = stringResource(R.string.settings_widget_desc),
           onClick = onOpenWidget,
         )
+        if (watch != null) {
+          FluidListDivider()
+          watch()
+        }
         FluidListDivider()
         FluidListRow(
           title = stringResource(R.string.units_title),

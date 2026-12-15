@@ -220,6 +220,9 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
       item {
         FluidSectionFootnote(text = stringResource(R.string.data_privacy_note))
       }
+      item {
+        FluidSectionFootnote(text = stringResource(R.string.data_watch_note))
+      }
       // Ondata 2c-4a · L'archivio corto delle ore passate (ieri contro oggi), attivo anche a Laboratorio spento: dichiarato.
       item {
         FluidSectionFootnote(text = stringResource(R.string.data_day_archive_note))

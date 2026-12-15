@@ -124,6 +124,7 @@ import dev.pampa.fluidweather.feature.settings.OnboardingScreen
 import dev.pampa.fluidweather.feature.settings.ProvidersDependencies
 import dev.pampa.fluidweather.feature.settings.ProvidersScreen
 import dev.pampa.fluidweather.feature.settings.SettingsScreen
+import dev.pampa.fluidweather.wear.WatchSettingsRow
 import dev.pampa.fluidweather.feature.settings.RoutineWindowsScreen
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -634,6 +635,7 @@ private fun FluidWeatherRoutes(
         onOpenLab = { navController.navigate(Routes.Lab) },
         // Ondata 2c-3 · Il riquadro «Pioggia» delle Impostazioni rapide (FluidQuickTileCard dell'engine).
         quickSettings = { RainQuickTileCard() },
+        watch = { WatchSettingsRow(graph.watch) },
       )
     }
     composable(Routes.Routines) {

@@ -72,7 +72,13 @@ private val MapTransitiveLicenses = listOf(
 )
 
 internal val AboutAllLicenses: List<FluidLicense> =
-  FluidEngineLicenses + FluidMapLicenses + MapTransitiveLicenses
+  FluidEngineLicenses + FluidMapLicenses + MapTransitiveLicenses + FluidLicense(
+    name = "play-services-wearable",
+    author = "Google LLC",
+    licence = "Android Software Development Kit License · GPL-3.0 § 7",
+    url = "https://developer.android.com/studio/terms",
+    role = "Wear OS Data Layer.",
+  )
 
 /**
  * Informazioni e aggiornamento (fasi 15 e 18): la versione dell'app e dell'engine, il canale e
