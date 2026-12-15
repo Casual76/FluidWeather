@@ -26,8 +26,10 @@ import dev.pampa.fluidweather.core.model.RainEventStore
 import dev.pampa.fluidweather.core.model.RoutineWindow
 import dev.pampa.fluidweather.core.model.hourAround
 import dev.pampa.fluidweather.core.sensor.LocationProvider
+import dev.pampa.fluidweather.core.weather.AlertCoverage
 import dev.pampa.fluidweather.core.weather.CapResolution
 import dev.pampa.fluidweather.core.weather.OfficialAlertsClient
+import dev.pampa.fluidweather.core.weather.NowcastSnapshot
 import dev.pampa.fluidweather.core.weather.NowcastUseCase
 import dev.pampa.fluidweather.core.weather.RoutineWindowEvaluator
 import dev.pampa.fluidweather.core.weather.ShortRangeRainFusion
@@ -50,6 +52,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -59,6 +62,18 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+/** I segnaposto non certificano mai un controllo, nemmeno con un elenco vuoto. */
+internal suspend fun cycleAlerts(enabled: Boolean, resolve: suspend () -> CapResolution?): CapResolution {
+  if (!enabled) return CapResolution(emptyList(), coverage = AlertCoverage.OFF)
+  return try {
+    resolve()
+  } catch (cancelled: CancellationException) {
+    throw cancelled
+  } catch (_: Exception) {
+    null
+  } ?: CapResolution(emptyList())
+}
 
 /** Chi ha chiesto il giro: ogni innesco ha il suo appetito di rete e di GPS. */
 enum class CycleTrigger { SAMPLING_PASS, SURVEILLANCE_TICK, DAILY_SUMMARY, MANUAL }
@@ -112,12 +127,24 @@ class PlaceContextResolver(private val context: Context) {
   }
 }
 
+/** Esito locale per chi segue il telefono anche se in Home è aperta una città salvata.
+ * Punto assente anche quando il ciclo normale ha potuto lavorare su una città di ripiego. */
+data class GpsCycle(
+  val generation: Long?,
+  val point: ResolvedPoint? = null,
+  val locality: String? = null,
+  val nowcast: NowcastSnapshot? = null,
+  val alerts: CapResolution = CapResolution(emptyList()),
+  val cadenceMillis: Long = 0L,
+)
+
 /** Com'e' andata: per la diagnostica e per i test del ciclo. */
 data class CycleOutcome(
   val note: String,
   val snapshot: WeatherSnapshot?,
   val verdict: NowcastVerdict?,
   val delivered: List<AppNotification>,
+  val gps: GpsCycle? = null,
 )
 
 /**
@@ -198,23 +225,32 @@ class BackgroundCycle(
 
   private val mutex = Mutex()
 
-  suspend fun run(trigger: CycleTrigger): CycleOutcome = mutex.withLock {
+  // Nessun replay di dati personali. I lettori non trattengono il mutex del ciclo.
+  private val completed = MutableSharedFlow<GpsCycle>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+  val gpsUpdates: SharedFlow<GpsCycle> = completed
+  val running: Boolean get() = mutex.isLocked
+
+  /** Con gpsOnly il chiamante usa direttamente l'esito, senza un secondo segnale sul bus. */
+  suspend fun run(trigger: CycleTrigger, gpsOnly: Boolean = false): CycleOutcome = mutex.withLock {
     try {
       withWeatherWipeEpoch(wipeGuard) { epoch ->
-        runInEpoch(trigger, epoch)
+        val outcome = runInEpoch(trigger, epoch, gpsOnly)
+        epoch?.checkCurrent()
+        if (!gpsOnly) outcome.gps?.let { completed.tryEmit(it) }
+        outcome
       }
     } catch (_: WeatherWipeInvalidatedException) {
       CycleOutcome(texts.cycleNoPosition(), null, null, emptyList())
     }
   }
 
-  private suspend fun runInEpoch(trigger: CycleTrigger, epoch: WeatherWipeEpoch?): CycleOutcome {
+  private suspend fun runInEpoch(trigger: CycleTrigger, epoch: WeatherWipeEpoch?, gpsOnly: Boolean): CycleOutcome {
     val now = clock()
     epoch?.checkCurrent()
-    val point = resolvePoint(now, epoch)
+    val point = resolvePoint(now, epoch, gpsOnly)
     epoch?.checkCurrent()
     if (point == null) {
-      val outcome = CycleOutcome(texts.cycleNoPosition(), null, null, emptyList())
+      val outcome = CycleOutcome(texts.cycleNoPosition(), null, null, emptyList(), GpsCycle(epoch?.observed))
       record(now, outcome, epoch)
       return outcome
     }
@@ -304,16 +340,8 @@ class BackgroundCycle(
     } else {
       null
     }
-    val capResolution: CapResolution = if (settings.officialAlerts && context != null) {
-      try {
-        officialAlerts.forPointResolved(latitude, longitude, context.countryCode, context.areaCandidates)
-      } catch (cancelled: CancellationException) {
-        throw cancelled
-      } catch (_: Exception) {
-        CapResolution(emptyList())
-      }
-    } else {
-      CapResolution(emptyList())
+    val capResolution = cycleAlerts(settings.officialAlerts) {
+      context?.let { officialAlerts.forPointResolved(latitude, longitude, it.countryCode, it.areaCandidates) }
     }
     val alerts: List<OfficialAlert> = capResolution.active
     epoch?.checkCurrent()
@@ -501,7 +529,10 @@ class BackgroundCycle(
       level = verdict?.level,
       delivered = delivered.size,
     )
-    val outcome = CycleOutcome(note, snapshot, verdict, delivered)
+    val gps = if (here) {
+      GpsCycle(epoch?.observed, point, context?.locality, nowcast, capResolution, cadenceMillis)
+    } else GpsCycle(epoch?.observed)
+    val outcome = CycleOutcome(note, snapshot, verdict, delivered, gps)
     // Il «Posticipa» lo scrive l'utente dalla notifica, anche mentre questo giro e' in corso: il ciclo
     // non lo tocca mai, quindi vale quello sul disco adesso, non quello letto a inizio giro.
     val writeLedger: (NotificationLedger) -> NotificationLedger = { onDisk ->
@@ -649,7 +680,7 @@ class BackgroundCycle(
    * Il fix nuovo in background spesso non arriva: senza l'ultimo fix recente il giro finiva sulla
    * localita' salvata, dove il barometro non parla, e la classifica perdeva il caso.
    */
-  private suspend fun resolvePoint(now: Long, epoch: WeatherWipeEpoch?): ResolvedPoint? {
+  private suspend fun resolvePoint(now: Long, epoch: WeatherWipeEpoch?, gpsOnly: Boolean): ResolvedPoint? {
     val permitted = locationProvider.hasPermission()
     val current = if (permitted) {
       locationProvider.snapshot(
@@ -681,7 +712,7 @@ class BackgroundCycle(
       currentFix = current?.let { FixSample(it.latitude, it.longitude, it.fixedAtMillis ?: now) },
       lastFix = lastFix?.let { FixSample(it.latitude, it.longitude, it.fixedAtMillis) },
       lastInTransitMillis = lastInTransit,
-      firstSavedPlace = savedLocations.places.first().firstOrNull { !it.isGps },
+      firstSavedPlace = if (gpsOnly) null else savedLocations.places.first().firstOrNull { !it.isGps },
     )
   }
 

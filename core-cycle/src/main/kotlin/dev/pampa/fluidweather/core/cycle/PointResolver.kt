@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.core.cycle
 
+import dev.pampa.fluidweather.core.model.LastFix
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.sensor.LocationSnapshot
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
@@ -88,3 +89,15 @@ internal object PointResolver {
 
   private fun ageOf(fix: FixSample, nowMillis: Long): Long = nowMillis - fix.fixedAtMillis
 }
+
+/** Rilettura senza accendere il GPS: la stessa decisione del ciclo, senza località di ripiego. */
+fun resolveStoredGps(
+  nowMillis: Long,
+  locationPermitted: Boolean,
+  lastFix: LastFix?,
+  lastInTransitMillis: Long?,
+): ResolvedPoint? = PointResolver.resolve(
+  nowMillis, locationPermitted, currentFix = null,
+  lastFix = lastFix?.let { FixSample(it.latitude, it.longitude, it.fixedAtMillis) },
+  lastInTransitMillis = lastInTransitMillis, firstSavedPlace = null,
+)

@@ -6,13 +6,14 @@ import java.io.StringReader
 import java.text.Normalizer
 import java.time.OffsetDateTime
 import javax.xml.parsers.DocumentBuilderFactory
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import org.w3c.dom.Element
 import org.xml.sax.InputSource
 
 /** Senza paese non si sa nemmeno se ci sia un servizio per il punto. */
-enum class AlertCoverage { COVERED, UNKNOWN, NOT_COVERED }
+enum class AlertCoverage { COVERED, UNKNOWN, NOT_COVERED, OFF }
 
 /**
  * Risultato della risoluzione CAP 1.2: allerte attive ordinate per gravita', ID cancellati e
@@ -22,7 +23,9 @@ data class CapResolution(
   val active: List<OfficialAlert>,
   val cancelledIds: Set<String> = emptySet(),
   val cancelledLineages: Set<String> = emptySet(),
-  val coverage: AlertCoverage = AlertCoverage.COVERED,
+  val coverage: AlertCoverage = AlertCoverage.UNKNOWN,
+  /** Download o riconvalida del feed, mai l'istante di lettura della cache. */
+  val downloadedAtMillis: Long? = null,
 )
 
 /**
@@ -63,16 +66,27 @@ class OfficialAlertsClient(
     areaCandidates: List<String>,
   ): CapResolution = when {
     countryCode.isNullOrBlank() -> CapResolution(emptyList(), coverage = AlertCoverage.UNKNOWN)
-    countryCode.equals("US", ignoreCase = true) -> CapLifecycleResolver.resolve(nws(latitude, longitude), clock())
-    MeteoalarmFeeds.slugFor(countryCode) == null -> CapResolution(emptyList(), coverage = AlertCoverage.NOT_COVERED)
-    else -> CapLifecycleResolver.resolve(meteoalarm(countryCode, areaCandidates, latitude, longitude), clock())
+    countryCode.uppercase() in NWS_COUNTRIES -> {
+      val feed = nwsTimed(latitude, longitude)
+      CapLifecycleResolver.resolve(feed.value, clock()).copy(
+        coverage = AlertCoverage.COVERED, downloadedAtMillis = feed.downloadedAtMillis,
+      )
+    }
+    else -> meteoalarmFeed(countryCode, areaCandidates, latitude, longitude)?.let { feed ->
+      CapLifecycleResolver.resolve(feed.alerts, clock()).copy(
+        coverage = feed.coverage, downloadedAtMillis = feed.downloadedAtMillis,
+      )
+    } ?: CapResolution(emptyList(), coverage = AlertCoverage.NOT_COVERED)
   }
 
-  suspend fun nws(latitude: Double, longitude: Double): List<OfficialAlert> {
+  suspend fun nws(latitude: Double, longitude: Double): List<OfficialAlert> = nwsTimed(latitude, longitude).value
+
+  private suspend fun nwsTimed(latitude: Double, longitude: Double): Downloaded<List<OfficialAlert>> {
     val (lat, lon) = WeatherPoint.round(latitude, longitude)
     val url = "https://api.weather.gov/alerts/active?point=$lat,$lon"
-    val root = http.readJson(url, ALERTS_TTL_MILLIS, mapOf("Accept" to "application/geo+json"))
-    return NwsAlertsParser.parse(root)
+    val feed = http.readJsonTimed(url, ALERTS_TTL_MILLIS, mapOf("Accept" to "application/geo+json"))
+    require(feed.value["features"] is JsonArray)
+    return Downloaded(NwsAlertsParser.parse(feed.value), feed.downloadedAtMillis)
   }
 
   suspend fun meteoalarm(
@@ -80,23 +94,42 @@ class OfficialAlertsClient(
     areaCandidates: List<String>,
     latitude: Double? = null,
     longitude: Double? = null,
-  ): List<OfficialAlert> {
-    val slug = MeteoalarmFeeds.slugFor(countryCode) ?: return emptyList()
+  ): List<OfficialAlert> = meteoalarmFeed(countryCode, areaCandidates, latitude, longitude)?.alerts.orEmpty()
+
+  private data class AreaFeed(
+    val alerts: List<OfficialAlert>,
+    val coverage: AlertCoverage,
+    val downloadedAtMillis: Long,
+  )
+
+  private suspend fun meteoalarmFeed(
+    countryCode: String,
+    areaCandidates: List<String>,
+    latitude: Double?,
+    longitude: Double?,
+  ): AreaFeed? {
+    val slug = MeteoalarmFeeds.slugFor(countryCode) ?: return null
     // Meteoalarm restituisce Atom ma risponde 406 sia al JSON predefinito sia ad Atom da solo.
-    val xml = http.readText(
+    val xml = http.readTextTimed(
       "https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-$slug",
       ALERTS_TTL_MILLIS,
       headers = mapOf("Accept" to "*/*"),
     )
     val point = if (latitude != null && longitude != null && latitude.isFinite() && longitude.isFinite()) latitude to longitude else null
-    return MeteoalarmFeedParser.parse(xml, latitude = point?.first, longitude = point?.second).filter { parsed ->
+    val entries = MeteoalarmFeedParser.parse(xml.value, latitude = point?.first, longitude = point?.second)
+    val hasArea = areaCandidates.any { MeteoalarmFeedParser.tokens(it).isNotEmpty() }
+    val notices = entries.filterNot { it.alert.msgType.equals("Cancel", ignoreCase = true) }
+    val canLocate = hasArea || (notices.isNotEmpty() && notices.all { it.polygonMatched != null })
+    val alerts = entries.filter { parsed ->
       // Un `Cancel` passa sempre al risolutore, che ne ricava cosa ritirare.
       parsed.alert.msgType.equals("Cancel", ignoreCase = true) ||
         (parsed.polygonMatched ?: MeteoalarmFeedParser.matchesArea(parsed.alert.areaDescription, areaCandidates))
     }.map { it.alert }
+    return AreaFeed(alerts, if (canLocate) AlertCoverage.COVERED else AlertCoverage.UNKNOWN, xml.downloadedAtMillis)
   }
 
   private companion object {
+    val NWS_COUNTRIES = setOf("US", "PR", "GU", "VI", "AS", "MP")
     /** Dieci minuti: un'allerta nuova deve arrivare in fretta, e i feed reggono il ritmo. */
     const val ALERTS_TTL_MILLIS = 10 * 60_000L
   }
@@ -326,9 +359,8 @@ object MeteoalarmFeedParser {
       runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
       runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
     }
-    val document = runCatching {
-      factory.newDocumentBuilder().parse(InputSource(StringReader(xml)))
-    }.getOrNull() ?: return emptyList()
+    val document = factory.newDocumentBuilder().parse(InputSource(StringReader(xml)))
+    require(document.documentElement.namespaceURI == ATOM && document.documentElement.localName == "feed")
 
     val entries = document.getElementsByTagNameNS(ATOM, "entry")
     return (0 until entries.length).mapNotNull { index ->

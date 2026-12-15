@@ -30,9 +30,10 @@ object WatchWeatherCodec {
       bytes = bounded.copy(location = location.copy(alerts = location.alerts.limited(limits))).jsonBytes()
       if (bytes.size <= budget) return bytes
     }
-    // Al minimo restano al più 5 × (3 × 48 + 16 + 32) × 6 byte per le allerte,
-    // oltre 10 KiB per il resto (15 ore, 7 giorni, numeri e tre stringhe corte).
-    error("Superato il tetto della v1")
+    // Se anche lingua e fuso richiedono escape, si conserva il meteo. Un taglio
+    // dell'intero elenco non può diventare una conferma di assenza di allerte.
+    return bounded.copy(location = location.copy(alerts = emptyList(), alertsStatus = WatchAlertsStatus.UNAVAILABLE,
+      alertsCheckedAtMillis = null, alertsValidUntilMillis = null)).jsonBytes()
   }
 
   fun decode(bytes: ByteArray): Result {
@@ -42,9 +43,7 @@ object WatchWeatherCodec {
       val version = root.literal("version")?.intOrNull ?: return Unreadable("versione")
       if (version != VERSION) return Unsupported(version)
       if (bytes.size > MAX_BYTES) return Unreadable("dimensione v1")
-      val weather = root.weather()
-      if (weather.location?.weatherAvailable == true && weather.fetchedAtMillis == null) return Unreadable("ora del dato")
-      Ok(weather.limited())
+      Ok(root.weather().limited())
     } catch (_: Exception) {
       Unreadable("messaggio non valido")
     } catch (_: StackOverflowError) {
@@ -76,6 +75,7 @@ object WatchWeatherCodec {
       place.nowcast?.let { put("nowcast", it.json()) }
       put("alertsStatus", WatchCodes.alertsStatus.encode(place.alertsStatus))
       place.alertsCheckedAtMillis?.let { put("alertsCheckedAtMillis", it) }
+      place.alertsValidUntilMillis?.let { put("alertsValidUntilMillis", it) }
       put("alerts", JsonArray(place.alerts.map { it.json() }))
     }
   }.toString().encodeToByteArray()
@@ -93,6 +93,7 @@ object WatchWeatherCodec {
     measure("max", maxC)
     measure("wind", windKmh)
     measure("humidity", humidityPercent)
+    staleAfterMillis?.let { put("staleAfterMillis", it) }
   }
 
   private fun WatchHour.json() = buildJsonObject {
@@ -148,7 +149,6 @@ object WatchWeatherCodec {
     val units = getValue("units").jsonObject
     val fetched = if ("fetchedAtMillis" in this) time("fetchedAtMillis") else null
     val stale = if ("staleAfterMillis" in this) time("staleAfterMillis") else null
-    require(if (fetched == null) stale == null else stale != null && stale >= fetched)
     return WatchWeather(
       generatedAtMillis = time("generatedAtMillis"),
       fetchedAtMillis = fetched,
@@ -170,7 +170,7 @@ object WatchWeatherCodec {
     zoneId = required("zone"),
     current = if (!flag("weatherAvailable")) null else with(getValue("current").jsonObject) {
       WatchCurrent(measure("temp"), measure("apparent"), kind(), flag("night"),
-        measure("min"), measure("max"), measure("wind"), measure("humidity"))
+        measure("min"), measure("max"), measure("wind"), measure("humidity"), literal("staleAfterMillis")?.longOrNull)
     },
     hours = getValue("hours").jsonArray.map {
       with(it.jsonObject) { WatchHour(time("at"), kind(), flag("night"), measure("temp"), measure("rain")) }
@@ -184,6 +184,7 @@ object WatchWeatherCodec {
     },
     alertsStatus = WatchCodes.alertsStatus.decode(required("alertsStatus")) ?: WatchAlertsStatus.UNAVAILABLE,
     alertsCheckedAtMillis = literal("alertsCheckedAtMillis")?.longOrNull,
+    alertsValidUntilMillis = literal("alertsValidUntilMillis")?.longOrNull,
     alerts = getValue("alerts").jsonArray.map {
       with(it.jsonObject) {
         WatchAlert(required("event"), WatchCodes.severity.decode(required("severity")) ?: WatchSeverity.UNKNOWN,

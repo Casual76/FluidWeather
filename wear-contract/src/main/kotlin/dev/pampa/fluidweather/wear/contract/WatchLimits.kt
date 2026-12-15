@@ -36,7 +36,9 @@ fun WatchWeather.limited(): WatchWeather = copy(
   location = location?.copy(
     name = location.name?.shortened(96),
     zoneId = location.zoneId.take(64),
-    hours = location.hours.distinctBy { it.timestampMillis }.sortedBy { it.timestampMillis }.take(WatchWeather.MAX_HOURS),
+    current = location.current?.takeIf { location.weatherAvailable },
+    hours = location.hours.filter { it.temperatureC?.isFinite() == true }
+      .distinctBy { it.timestampMillis }.sortedBy { it.timestampMillis }.take(WatchWeather.MAX_HOURS),
     days = location.days.take(WatchWeather.MAX_DAYS),
     alerts = if (location.alertsStatus == WatchAlertsStatus.OK) {
       location.alerts.sortedByDescending { it.severity.rank }.take(WatchWeather.MAX_ALERTS).limited(Limits())

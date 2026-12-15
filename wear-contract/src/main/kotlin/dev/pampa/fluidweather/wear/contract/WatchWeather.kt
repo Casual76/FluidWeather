@@ -18,6 +18,11 @@ data class WatchWeather(
   /** Scadenza assoluta scelta dal telefono, indipendente dall’ora di invio. */
   val staleAfterMillis: Long?,
 ) {
+  init {
+    require(if (fetchedAtMillis == null) staleAfterMillis == null && location?.weatherAvailable != true
+      else staleAfterMillis != null && staleAfterMillis >= fetchedAtMillis)
+  }
+
   val locationAvailable: Boolean get() = location != null
 
   /** SHA-256 dei byte che arrivano al polso, neutralizzata solo l'ora di invio. */
@@ -49,13 +54,12 @@ data class WatchLocation(
   val alerts: List<WatchAlert>,
   val alertsStatus: WatchAlertsStatus,
   val alertsCheckedAtMillis: Long?,
+  /** La cadenza del ciclo è nota solo sul telefono. */
+  val alertsValidUntilMillis: Long?,
 ) {
-  val weatherAvailable: Boolean get() = current != null
-
-  companion object {
-    /** Un giro alla cadenza più lenta del telefono. Dopo serve un nuovo controllo. */
-    const val ALERTS_VALID_MILLIS = 30 * 60_000L
-  }
+  val weatherAvailable: Boolean get() = current?.let {
+    it.temperatureC?.isFinite() == true || (it.kind != null && it.kind != WeatherKind.UNKNOWN)
+  } == true
 }
 
 data class WatchCurrent(
@@ -67,6 +71,8 @@ data class WatchCurrent(
   val maxC: Double?,
   val windKmh: Double?,
   val humidityPercent: Double?,
+  /** Se la testata viene dalle osservazioni, può scadere prima della previsione. */
+  val staleAfterMillis: Long? = null,
 )
 
 data class WatchHour(

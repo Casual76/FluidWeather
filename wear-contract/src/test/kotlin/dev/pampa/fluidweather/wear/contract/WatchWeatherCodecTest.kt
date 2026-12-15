@@ -15,7 +15,7 @@ class WatchWeatherCodecTest {
     listOf(WatchHour(time, WeatherKind.FOG, true, 15.0, 75.0)),
     listOf(WatchDay(LocalDate.of(2026, 12, 15), WeatherKind.CLOUDY, 8.0, 16.0, 35.0)),
     WatchNowcast(time, 11, 92, 0, true, time + 15_000, time + 30_000),
-    listOf(alert), WatchAlertsStatus.OK, time,
+    listOf(alert), WatchAlertsStatus.OK, time, time + 1_800_000L,
   )
   private val weather = WatchWeather(time + 500, time, UnitPreferences.forCountry("US"), "en-US", location, time + 10_800_000)
 
@@ -195,7 +195,12 @@ class WatchWeatherCodecTest {
     val early = weather.copy(staleAfterMillis = time + 12_345)
     assertEquals(early, read(bytes(early)))
     assertNotEquals(weather.fingerprint(), early.fingerprint())
-    assertTrue(WatchWeatherCodec.decode(bytes(weather.copy(staleAfterMillis = time - 1))) is WatchWeatherCodec.Unreadable)
+    assertThrows(IllegalArgumentException::class.java) { weather.copy(staleAfterMillis = time - 1) }
+    assertThrows(IllegalArgumentException::class.java) { weather.copy(fetchedAtMillis = null) }
+    assertThrows(IllegalArgumentException::class.java) { weather.copy(staleAfterMillis = null) }
+    assertThrows(IllegalArgumentException::class.java) { weather.copy(fetchedAtMillis = null, staleAfterMillis = null) }
+    val invalid = bytes(early).decodeToString().replace((time + 12_345).toString(), (time - 1).toString())
+    assertTrue(WatchWeatherCodec.decode(invalid.encodeToByteArray()) is WatchWeatherCodec.Unreadable)
   }
 
   @Test fun soloLeUnitaSconosciuteTornanoMetriche() {
@@ -213,9 +218,9 @@ class WatchWeatherCodecTest {
       assertTrue(bytes(value).decodeToString().contains("\"alertsStatus\":\"${codes.getValue(status)}\""))
       val decoded = read(bytes(value))
       assertEquals(status, decoded.location!!.alertsStatus)
-      assertEquals(if (status == WatchAlertsStatus.OK) "none" else "unavailable", decoded.complications().last().code)
+      assertEquals(if (status == WatchAlertsStatus.OK) "none" else codes.getValue(status), decoded.complications().last().code)
     }
-    for (checked in listOf(null, time - 1_800_000L, time + 600)) {
+    for (checked in listOf(null, time + 600)) {
       val value = weather.copy(location = place.copy(alertsCheckedAtMillis = checked))
       assertEquals("unavailable", value.complications().last().code)
     }
@@ -225,6 +230,50 @@ class WatchWeatherCodecTest {
     assertEquals("unavailable", unknown.complications().last().code)
     val missing = json.replace("\"alertsStatus\":\"ok\",", "")
     assertTrue(WatchWeatherCodec.decode(missing.encodeToByteArray()) is WatchWeatherCodec.Unreadable)
+  }
+
+  @Test fun scadenzeEspliciteDelControlloEDellaTestata() {
+    val place = location.copy(alerts = emptyList(), alertsValidUntilMillis = time + 2_400_000,
+      current = current.copy(staleAfterMillis = time + 12_345))
+    val value = read(bytes(weather.copy(location = place)))
+    assertEquals(place, value.location)
+    assertEquals(time + 12_345, value.complications().first().staleAfterMillis)
+    assertEquals("none", value.complications(time + 2_399_999).last().code)
+    assertEquals("unavailable", value.complications(time + 2_400_000).last().code)
+    assertEquals("unavailable", weather.copy(location = place.copy(alertsValidUntilMillis = null)).complications().last().code)
+  }
+
+  @Test fun tempiEstremiLinguaEFusoAlLimite() {
+    val min = Long.MIN_VALUE
+    val text = "\u0001".repeat(6000)
+    val a = WatchAlert(text, WatchSeverity.EXTREME, min, min, text, text, text, text)
+    val n = -Double.MAX_VALUE
+    val place = location.copy(
+      name = text, zoneId = text.take(64), alerts = List(5) { a },
+      alertsCheckedAtMillis = min, alertsValidUntilMillis = min + 1,
+      current = WatchCurrent(n, n, WeatherKind.PARTLY_CLOUDY, false, n, n, n, n, min),
+      hours = List(15) { WatchHour(min + it, WeatherKind.PARTLY_CLOUDY, false, n, n) },
+      days = List(7) { WatchDay(LocalDate.MIN, WeatherKind.PARTLY_CLOUDY, n, n, n) },
+      nowcast = WatchNowcast(min, 100, 100, 100, false, min, min),
+    )
+    val value = WatchWeather(min, min, weather.units, text.take(64), place, min)
+    val encoded = bytes(value)
+    assertTrue(encoded.size <= WatchWeatherCodec.MAX_BYTES)
+    assertEquals(value.fingerprint(), read(encoded).fingerprint())
+    assertEquals(min, read(encoded).generatedAtMillis)
+    val decoded = read(encoded).location!!
+    assertEquals(64, decoded.zoneId.length)
+    if (decoded.alerts.isEmpty()) assertEquals(WatchAlertsStatus.UNAVAILABLE, decoded.alertsStatus)
+    println("Lingua e fuso estremi: ${encoded.size} byte")
+  }
+
+  @Test fun senzaTemperaturaNeCondizioneIlMeteoNonCe() {
+    val place = location.copy(current = current.copy(temperatureC = Double.NaN, kind = null),
+      hours = listOf(location.hours.single().copy(temperatureC = null)))
+    val decoded = read(bytes(weather.copy(location = place))).location!!
+    assertFalse(decoded.weatherAvailable)
+    assertNull(decoded.current)
+    assertTrue(decoded.hours.isEmpty())
   }
 
   @Test fun inVigoreSoloFraInizioEFineEScadenzaAlProssimoCambio() {

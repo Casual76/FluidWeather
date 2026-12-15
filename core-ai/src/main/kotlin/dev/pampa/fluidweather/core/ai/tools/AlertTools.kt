@@ -52,12 +52,24 @@ class OfficialAlertsTool internal constructor(
     } catch (_: Exception) {
       return ToolOutput.error(ToolFailure.ALERTS_UNAVAILABLE.text(ctx))
     }
+    if (!countryCode.isNullOrBlank() && resolution.coverage == AlertCoverage.NOT_COVERED) {
+      val message = if (ctx.locale.language == "it") {
+        "Non ho un servizio di allerte ufficiali per il paese $countryCode. Non posso dire se ci sono allerte attive."
+      } else {
+        "I have no official alert service for country $countryCode. I cannot tell whether there are active alerts."
+      }
+      return ToolOutput(text = message, result = ToolResultDetails(outcome = ToolOutcome.COMPLETED))
+    }
     if (countryCode.isNullOrBlank() || resolution.coverage != AlertCoverage.COVERED) {
       return ToolOutput.error(ToolFailure.ALERTS_UNAVAILABLE.text(ctx))
     }
     val active = resolution.active.filter { it.isActive(ctx.nowMillis) }
     if (active.isEmpty()) {
-      val msg = "nessuna allerta ufficiale attiva per ${place.label} (paese $countryCode)"
+      val msg = if (ctx.locale.language == "it") {
+        "nessuna allerta ufficiale attiva per ${place.label} (paese $countryCode)"
+      } else {
+        "No active official alerts for ${place.label} (country $countryCode)"
+      }
       return ToolOutput(
         text = msg,
         result = ToolResultDetails(outcome = ToolOutcome.COMPLETED),

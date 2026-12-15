@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.wear
 
+import dev.pampa.fluidweather.core.cycle.ResolvedPoint
 import dev.pampa.fluidweather.core.model.*
 import dev.pampa.fluidweather.core.weather.NowcastSnapshot
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
@@ -9,14 +10,11 @@ import java.time.Instant
 import java.time.ZoneId
 
 /**
- * Dal giro GPS del telefono al polso. Chi chiama [compose] passa solo dati dello stesso posto
- * e il nome risolto da [dev.pampa.fluidweather.feature.home.resolveGpsLocationName].
+ * Dal giro GPS del telefono al polso. Chi chiama [compose] passa la decisione del ciclo,
+ * i dati relativi a quel punto e il nome della località risolto dal telefono.
  * Qui non si leggono sensori, archivi o l'orologio di sistema.
  */
 object WatchWeatherComposer {
-  /** Come nel ciclo, l'ultimo fix resta utilizzabile per tre ore. */
-  private const val FIX_VALID_MILLIS = 3 * 3_600_000L
-
   fun compose(
     snapshot: WeatherSnapshot?,
     nowcast: NowcastSnapshot?,
@@ -26,17 +24,21 @@ object WatchWeatherComposer {
     nowMillis: Long,
     deviceZone: ZoneId,
     languageTag: String,
-    lastFix: LastFix?,
+    point: ResolvedPoint?,
     brief: WeatherBrief?,
   ): WatchWeather {
     val gps = snapshot?.takeIf { it.placeKey == WeatherSnapshot.GPS_KEY }
     val result = WatchWeather(nowMillis, gps?.fetchedAtMillis, units, languageTag, location = null,
       staleAfterMillis = gps?.fetchedAtMillis?.plus(DataAge.STALE_AFTER_MILLIS))
-    if (lastFix == null || nowMillis - lastFix.fixedAtMillis !in 0L..FIX_VALID_MILLIS ||
-      lastFix.latitude !in -90.0..90.0 || lastFix.longitude !in -180.0..180.0) return result.limited()
-    // Stesso raggio della Home. Non si può attribuire il vecchio giro alla nuova posizione.
-    if (snapshot != null && (gps == null || gps.latitude !in -90.0..90.0 || gps.longitude !in -180.0..180.0 ||
-      gps.distanceKmTo(lastFix.latitude, lastFix.longitude) > 2.0)) return result.limited()
+    if (point == null || point.placeKey != WeatherSnapshot.GPS_KEY ||
+      point.latitude !in -90.0..90.0 || point.longitude !in -180.0..180.0) return result.limited()
+    if (snapshot != null && (gps == null || gps.latitude !in -90.0..90.0 ||
+      gps.longitude !in -180.0..180.0)) return result.limited()
+    // La posizione resta valida anche quando l'ultima previsione GPS riguarda un altro posto.
+    if (gps != null && gps.distanceKmTo(point.latitude, point.longitude) > 2.0) {
+      return compose(null, null, WatchAlerts.Unavailable, units, locationName, nowMillis, deviceZone,
+        languageTag, point, null)
+    }
 
     val zone = WeatherZones.resolve(null, gps?.zoneId ?: gps?.context?.zoneId, deviceZone).zoneId
     val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
@@ -62,6 +64,7 @@ object WatchWeatherComposer {
         WatchAlerts.Off -> WatchAlertsStatus.OFF
       },
       alertsCheckedAtMillis = checked?.atMillis?.takeIf { complete },
+      alertsValidUntilMillis = checked?.validUntilMillis?.takeIf { complete },
       alerts = if (complete) active.map { it.toWatch() }.forWatch(nowMillis) else emptyList(),
     )
     return result.copy(location = location).limited()
@@ -69,6 +72,7 @@ object WatchWeatherComposer {
 
   private fun WeatherSnapshot.upcomingHours(nowMillis: Long): List<WatchHour> = fused.hours.asSequence()
     .filter { it.timestampMillis >= nowMillis - 30 * 60_000L }
+    .filter { it.value(FusionVariables.TEMPERATURE) != null }
     .distinctBy { it.timestampMillis }.sortedBy { it.timestampMillis }.take(WatchWeather.MAX_HOURS)
     .map {
       WatchHour(it.timestampMillis, it.kind, night(it.timestampMillis),
@@ -109,6 +113,7 @@ object WatchWeatherComposer {
     return WatchCurrent(
       current?.temperatureC ?: forecast?.value(FusionVariables.TEMPERATURE), apparent,
       current?.kind ?: forecast?.kind, night(nowMillis), min.finite(), max.finite(), wind, humidity,
+      staleAfterMillis = if (current != null && matched != null) WeatherGlanceSummary.currentExpiryMillis(matched) else null,
     )
   }
 

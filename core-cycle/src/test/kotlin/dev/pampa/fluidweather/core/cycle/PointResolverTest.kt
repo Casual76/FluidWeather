@@ -29,6 +29,14 @@ class PointResolverTest {
     place: Place? = saved,
   ) = PointResolver.resolve(now, permitted, current, last, inTransitAt, place)
 
+  @Test fun ilFixMemorizzatoSegueIlCicloAncheAllaRevocaDelPermesso() {
+    val last = dev.pampa.fluidweather.core.model.LastFix(43.8, 11.2, now + PointResolver.CLOCK_SKEW_MILLIS)
+    assertNull(resolveStoredGps(now, false, last, null))
+    assertEquals(PointSource.LAST_FIX, resolveStoredGps(now, true, last, now)?.source)
+    assertNull(resolveStoredGps(now, true, last.copy(fixedAtMillis = now - minute), now))
+    assertNull(resolveStoredGps(now, true, last.copy(fixedAtMillis = last.fixedAtMillis + 1), null))
+  }
+
   @Test
   fun `un fix di adesso e' il telefono`() {
     val point = resolve(current = fix(2 * minute), last = fix(2 * hour))!!

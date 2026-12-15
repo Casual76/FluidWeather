@@ -115,14 +115,14 @@ class AriaToolsR36Test {
     kind = WeatherKind.CLEAR,
   )
 
-  private fun ctx(selected: ResolvedPlace? = firenze): ToolContext {
+  private fun ctx(selected: ResolvedPlace? = firenze, locale: Locale = Locale.ITALIAN): ToolContext {
     val app = RuntimeEnvironment.getApplication()
     val units = UnitFormatter(app.resources, UnitPreferences.METRIC, Locale.ITALIAN)
     return ToolContext(
       sourcesProvider = { error("Unexpected sources access") },
       unitsProvider = { units },
       resourcesProvider = { app.resources },
-      locale = Locale.ITALIAN,
+      locale = locale,
       zone = zone,
       nowMillis = noon,
       selected = selected,
@@ -198,7 +198,7 @@ class AriaToolsR36Test {
       description = null, instruction = null, areaDescription = "Toscana", sender = null, onsetMillis = noon - HOUR,
       expiresMillis = noon + 6 * HOUR, link = null,
     )
-    val alerts = OfficialAlertsTool(resolver) { _, _, _ -> "IT" to CapResolution(listOf(alert)) }
+    val alerts = OfficialAlertsTool(resolver) { _, _, _ -> "IT" to CapResolution(listOf(alert), coverage = AlertCoverage.COVERED) }
     assertEquals("fluidweather://open/home?placeId=1", valid(run(alerts, JsonObject(emptyMap())), "alert").open)
   }
 
@@ -607,7 +607,7 @@ class AriaToolsR36Test {
   }
 
   @Test fun `un servizio assente o irraggiungibile non conferma il cessato pericolo`() = runTest {
-    for ((country, coverage) in listOf(null to AlertCoverage.UNKNOWN, "ZZ" to AlertCoverage.NOT_COVERED, "IT" to null)) {
+    for ((country, coverage) in listOf(null to AlertCoverage.UNKNOWN, "IT" to AlertCoverage.UNKNOWN, "IT" to null)) {
       val tool = OfficialAlertsTool(Resolver()) { _, _, _ ->
         country to CapResolution(emptyList(), coverage = coverage ?: error("feed non raggiungibile"))
       }
@@ -615,8 +615,18 @@ class AriaToolsR36Test {
       assertEquals(ToolOutcome.ERROR, out.result?.outcome)
       assertFalse(out.text.contains("nessuna allerta"))
     }
-    val ok = OfficialAlertsTool(Resolver()) { _, _, _ -> "IT" to CapResolution(emptyList()) }
+    val ok = OfficialAlertsTool(Resolver()) { _, _, _ -> "IT" to CapResolution(emptyList(), coverage = AlertCoverage.COVERED) }
     assertTrue(run(ok, JsonObject(emptyMap())).text.contains("nessuna allerta ufficiale attiva"))
+  }
+
+  @Test fun `paese non coperto senza rassicurazioni in entrambe le lingue`() = runTest {
+    val tool = OfficialAlertsTool(Resolver()) { _, _, _ -> "ZZ" to CapResolution(emptyList(), coverage = AlertCoverage.NOT_COVERED) }
+    for ((locale, sentence) in listOf(Locale.ITALIAN to "non posso dire", Locale.ENGLISH to "cannot tell")) {
+      val output = tool.run(JsonObject(emptyMap()), ctx(locale = locale), ToolExecution("uncovered"))
+      assertEquals(ToolOutcome.COMPLETED, output.result?.outcome)
+      assertTrue(output.text.contains("ZZ") && output.text.contains(sentence, ignoreCase = true))
+      assertNull(output.result?.card)
+    }
   }
 
   @Test fun `le allerte segnalano il testo di terzi, e solo quando ci sono`() = runTest {
@@ -630,9 +640,9 @@ class AriaToolsR36Test {
       ToolContext({ error("no") }, { base.units }, { base.resources }, base.locale, base.zone, base.nowMillis, base.selected,
         base.actionsEnabled, base.actions, base.clock, onThirdPartyText = { marks++ })
     }
-    OfficialAlertsTool(Resolver()) { _, _, _ -> "IT" to CapResolution(listOf(alert)) }.run(JsonObject(emptyMap()), context, ToolExecution("a"))
+    OfficialAlertsTool(Resolver()) { _, _, _ -> "IT" to CapResolution(listOf(alert), coverage = AlertCoverage.COVERED) }.run(JsonObject(emptyMap()), context, ToolExecution("a"))
     assertEquals(1, marks)
-    OfficialAlertsTool(Resolver()) { _, _, _ -> "IT" to CapResolution(emptyList()) }.run(JsonObject(emptyMap()), context, ToolExecution("b"))
+    OfficialAlertsTool(Resolver()) { _, _, _ -> "IT" to CapResolution(emptyList(), coverage = AlertCoverage.COVERED) }.run(JsonObject(emptyMap()), context, ToolExecution("b"))
     assertEquals(1, marks)
   }
 

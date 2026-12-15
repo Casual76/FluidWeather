@@ -4,7 +4,7 @@ import dev.pampa.fluidweather.core.model.UnitMath
 import dev.pampa.fluidweather.core.model.WeatherKind
 
 /**
- * Il telefono aggiunge le parole di core-strings quando pubblica lo stato. [number] è
+ * L'orologio aggiunge le parole di core-strings quando disegna il dato. [number] è
  * già nell'unità scelta sul telefono o in percentuale. L'icona meteo unisce il codice
  * della condizione e il suffisso "-day" o "-night".
  */
@@ -34,7 +34,8 @@ fun WatchWeather.complications(nowMillis: Long = generatedAtMillis): List<WatchC
   // Come nel banner della Home, conta la finestra con la probabilità più alta.
   val percent = rain?.run { listOfNotNull(percent01, percent13, percent36).maxOrNull()?.coerceIn(0, 100) }
   return listOf(
-    WatchComplicationSpec(WatchComplicationSpec.CURRENT_KEY, staleAfterMillis, number = temperature,
+    WatchComplicationSpec(WatchComplicationSpec.CURRENT_KEY,
+      listOfNotNull(staleAfterMillis, current?.staleAfterMillis).minOrNull(), number = temperature,
       code = if (temperature == null) "unavailable" else null, iconCode = icon),
     WatchComplicationSpec(WatchComplicationSpec.RAIN_KEY, rain?.atMillis?.plus(WatchNowcast.VALID_MILLIS),
       number = percent?.toDouble(), code = if (percent == null) "unavailable" else null,
@@ -46,13 +47,19 @@ fun WatchWeather.complications(nowMillis: Long = generatedAtMillis): List<WatchC
 /** Controllo del feed e transizioni CAP hanno tempi propri, indipendenti dal giro meteo. */
 private fun WatchLocation?.alertSpec(nowMillis: Long): WatchComplicationSpec {
   val checked = this?.alertsCheckedAtMillis
-  if (this == null || alertsStatus != WatchAlertsStatus.OK || checked == null ||
-    nowMillis - checked !in 0L until WatchLocation.ALERTS_VALID_MILLIS) {
-    return WatchComplicationSpec(WatchComplicationSpec.ALERT_KEY, null, code = "unavailable", iconCode = "alert-unavailable")
+  val expiryMillis = this?.alertsValidUntilMillis
+  if (this == null || alertsStatus != WatchAlertsStatus.OK || checked == null || expiryMillis == null ||
+    nowMillis !in checked until expiryMillis) {
+    val code = when (this?.alertsStatus) {
+      WatchAlertsStatus.OFF -> "off"
+      WatchAlertsStatus.NOT_COVERED -> "not-covered"
+      else -> "unavailable"
+    }
+    return WatchComplicationSpec(WatchComplicationSpec.ALERT_KEY, null, code = code, iconCode = "alert-$code")
   }
   val active = alerts.filter { it.inForce(nowMillis) }.maxByOrNull { it.severity.rank }
   val code = active?.let { WatchCodes.severity.encode(it.severity) } ?: "none"
   val expiry = alerts.flatMap { listOfNotNull(it.onsetMillis, it.expiresMillis) }
-    .filter { it > nowMillis }.fold(checked + WatchLocation.ALERTS_VALID_MILLIS, ::minOf)
+    .filter { it > nowMillis }.fold(expiryMillis, ::minOf)
   return WatchComplicationSpec(WatchComplicationSpec.ALERT_KEY, expiry, code = code, iconCode = "alert-$code")
 }

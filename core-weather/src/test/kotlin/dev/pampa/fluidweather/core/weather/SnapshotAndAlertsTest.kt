@@ -553,6 +553,53 @@ class SnapshotAndAlertsTest {
     assertEquals(43.832 to 11.199, WeatherPoint.round(43.8319876, 11.1991234))
   }
 
+  @Test fun ilSegnapostoNonConfermaUnaVerifica() {
+    assertEquals(AlertCoverage.UNKNOWN, CapResolution(emptyList()).coverage)
+  }
+
+  private fun client(body: String, clock: () -> Long = { now }): OfficialAlertsClient {
+    val cache = UrlCache(Files.createTempDirectory("alerts").toFile(), clock)
+    return OfficialAlertsClient(ProviderHttp(FakeHttp(body), cache, clock), clock)
+  }
+
+  @Test fun unaRispostaIlleggibileNonEUnFeedVuoto() = runTest {
+    for ((country, body) in listOf("IT" to "<feed", "IT" to "<html/>", "US" to "{}")) {
+      val result = runCatching { client(body).forPointResolved(43.8, 11.2, country, listOf("Toscana")) }
+      assertTrue(result.isFailure || result.getOrNull()?.coverage == AlertCoverage.UNKNOWN)
+    }
+  }
+
+  @Test fun senzaNomiNePoligoniNonSiConosceLaCopertura() = runTest {
+    val xml = javaClass.getResource("/meteoalarm-italy.xml")!!.readText()
+    val result = client(xml).forPointResolved(43.8, 11.2, "IT", listOf("", " "))
+    assertEquals(AlertCoverage.UNKNOWN, result.coverage)
+    val polygon = """<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+      <entry><id>1</id><title>Vento</title><cap:polygon>42,10 45,10 45,13 42,13 42,10</cap:polygon></entry></feed>"""
+    val matched = client(polygon).forPointResolved(43.8, 11.2, "IT", emptyList())
+    assertEquals(AlertCoverage.COVERED, matched.coverage)
+    assertEquals("Vento", matched.active.single().event)
+  }
+
+  @Test fun nwsCopreAncheITerritori() = runTest {
+    for (country in listOf("US", "PR", "GU", "vi", "AS", "MP")) {
+      val result = client("""{"features":[]}""").forPointResolved(18.4, -66.1, country, emptyList())
+      assertEquals(country, AlertCoverage.COVERED, result.coverage)
+    }
+  }
+
+  @Test fun laCacheNonRinnovaIlControlloDelleAllerte() = runTest {
+    for ((country, body) in listOf("IT" to """<feed xmlns="http://www.w3.org/2005/Atom"/>""", "US" to """{"features":[]}""")) {
+      var clock = now
+      val alerts = client(body) { clock }
+      suspend fun check() = alerts.forPointResolved(43.8, 11.2, country, listOf("Toscana")).downloadedAtMillis
+      assertEquals(now, check())
+      clock += 9 * 60_000
+      assertEquals(now, check())
+      clock += 2 * 60_000
+      assertEquals(clock, check())
+    }
+  }
+
   private class FakeHttp(private val body: String) : EngineHttp() {
     override suspend fun readText(url: String, headers: Map<String, String>): String = body
   }

@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.wear
 
+import dev.pampa.fluidweather.core.cycle.resolveStoredGps
 import dev.pampa.fluidweather.core.model.*
 import dev.pampa.fluidweather.core.weather.AlertCoverage
 import dev.pampa.fluidweather.core.weather.CapResolution
@@ -8,7 +9,6 @@ import dev.pampa.fluidweather.feature.appwidget.AppWidgetModelBuilder
 import dev.pampa.fluidweather.feature.appwidget.AppWidgetTier
 import dev.pampa.fluidweather.feature.home.HomeUiState
 import dev.pampa.fluidweather.feature.home.detailsApparentC
-import kotlinx.coroutines.test.runTest
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.nowcast.learning.NowcastExplanation
 import dev.pampa.fluidweather.nowcast.learning.RainObservation
@@ -39,8 +39,9 @@ class WatchWeatherComposerTest {
   private val fix = LastFix(gps.latitude, gps.longitude, now)
 
   private fun compose(snapshot: WeatherSnapshot? = gps, nowcast: NowcastSnapshot? = null,
-    alerts: WatchAlerts = WatchAlerts.Unavailable, lastFix: LastFix? = fix, brief: WeatherBrief? = null) =
-    WatchWeatherComposer.compose(snapshot, nowcast, alerts, units, "Ancona", now, zone, "it-IT", lastFix, brief)
+    alerts: WatchAlerts = WatchAlerts.Unavailable, lastFix: LastFix? = fix, brief: WeatherBrief? = null, transit: Long? = null) =
+    WatchWeatherComposer.compose(snapshot, nowcast, alerts, units, "Ancona", now, zone, "it-IT",
+      resolveStoredGps(now, true, lastFix, transit), brief)
 
   @Test fun ilFixDecideLaPosizioneIlDownloadDecideLaFreschezza() {
     val old = gps.copy(fetchedAtMillis = now - 4 * hour)
@@ -48,7 +49,7 @@ class WatchWeatherComposerTest {
     assertTrue(offline.locationAvailable)
     assertEquals(old.fetchedAtMillis + DataAge.STALE_AFTER_MILLIS, offline.staleAfterMillis)
     assertTrue(offline.staleAfterMillis!! < now)
-    for (last in listOf(null, fix.copy(fixedAtMillis = now - 3 * hour - 1), fix.copy(latitude = 37.0))) {
+    for (last in listOf(null, fix.copy(fixedAtMillis = now - 3 * hour - 1), fix.copy(latitude = 137.0))) {
       val unavailable = compose(lastFix = last)
       assertFalse(unavailable.locationAvailable)
       assertEquals(gps.fetchedAtMillis, unavailable.fetchedAtMillis)
@@ -57,6 +58,22 @@ class WatchWeatherComposerTest {
     assertNull(saved.fetchedAtMillis)
     assertFalse(saved.locationAvailable)
     assertFalse(compose(gps.copy(latitude = Double.NaN)).locationAvailable)
+  }
+
+  @Test fun inViaggioContaLaDecisioneDelCicloCompresaLaTolleranza() {
+    assertFalse(compose(lastFix = fix.copy(fixedAtMillis = now - 60_000), transit = now).locationAvailable)
+    assertTrue(compose(lastFix = fix.copy(fixedAtMillis = now + 1_000), transit = now).locationAvailable)
+    assertFalse(compose(lastFix = fix.copy(fixedAtMillis = now + hour)).locationAvailable)
+  }
+
+  @Test fun ilGiroLontanoNonFaSparireIlFix() {
+    val checked = WatchAlerts.Checked(emptyList(), now, now + hour)
+    val place = compose(lastFix = fix.copy(latitude = 37.0), alerts = checked).location!!
+    assertFalse(place.weatherAvailable)
+    assertTrue(place.hours.isEmpty() && place.days.isEmpty())
+    assertNull(place.nowcast)
+    assertEquals(WatchAlertsStatus.UNAVAILABLE, place.alertsStatus)
+    assertNull(place.alertsCheckedAtMillis)
   }
 
   @Test fun senzaOreOSenzaGiroIlFixRestaDisponibile() {
@@ -69,23 +86,24 @@ class WatchWeatherComposerTest {
     }
   }
 
-  @Test fun controlloDelleAllerteDistintoDaUnaListaVuota() = runTest {
-    val unknown = WatchAlerts.check(true, now) { CapResolution(emptyList(), coverage = AlertCoverage.UNKNOWN) }
-    val foreign = WatchAlerts.check(true, now) { CapResolution(emptyList(), coverage = AlertCoverage.NOT_COVERED) }
-    val failed = WatchAlerts.check(true, now) { error("feed non disponibile") }
-    val off = WatchAlerts.check(false, now) {
-      fail("non deve interrogare il servizio")
-      CapResolution(emptyList())
+  @Test fun controlloDelleAllerteDistintoDaUnaListaVuota() {
+    val downloaded = now - 60_000
+    for ((coverage, status) in listOf(
+      AlertCoverage.UNKNOWN to WatchAlertsStatus.UNAVAILABLE,
+      AlertCoverage.NOT_COVERED to WatchAlertsStatus.NOT_COVERED,
+      AlertCoverage.OFF to WatchAlertsStatus.OFF,
+      AlertCoverage.COVERED to WatchAlertsStatus.UNAVAILABLE,
+    )) {
+      val input = WatchAlerts.from(CapResolution(emptyList(), coverage = coverage), 15 * 60_000L)
+      assertEquals(status, compose(alerts = input).location!!.alertsStatus)
     }
-    for ((input, status) in listOf(unknown to WatchAlertsStatus.UNAVAILABLE, foreign to WatchAlertsStatus.NOT_COVERED,
-      failed to WatchAlertsStatus.UNAVAILABLE, off to WatchAlertsStatus.OFF)) {
-      val result = compose(alerts = input)
-      assertEquals(status, result.location!!.alertsStatus)
-      assertEquals("unavailable", result.complications().last().code)
+    val checked = CapResolution(emptyList(), coverage = AlertCoverage.COVERED, downloadedAtMillis = downloaded)
+    for ((minutes, valid) in listOf(5 to 20, 15 to 20, 20 to 25, 30 to 35)) {
+      val ok = compose(alerts = WatchAlerts.from(checked, minutes * 60_000L))
+      assertEquals("none", ok.complications().last().code)
+      assertEquals(downloaded, ok.location!!.alertsCheckedAtMillis)
+      assertEquals(downloaded + valid * 60_000L, ok.location!!.alertsValidUntilMillis)
     }
-    val ok = compose(alerts = WatchAlerts.check(true, now) { CapResolution(emptyList()) })
-    assertEquals("none", ok.complications().last().code)
-    assertEquals(now, ok.location!!.alertsCheckedAtMillis)
   }
 
   @Test fun nomeUnitaLinguaScadenzaENessunaCoordinata() {
@@ -119,6 +137,7 @@ class WatchWeatherComposerTest {
       GeoPoint(gps.latitude, gps.longitude)), CurrentWeatherSummary(WeatherKind.SNOW, 1.5, listOf(evidence)))
     val widget = AppWidgetModelBuilder.of(gps, "Ancona", null, now, AppWidgetTier.SMALL, zone, brief)
     val data = compose(brief = brief).location!!.current!!
+    assertEquals(now - 120_000 + 1_800_000L, compose(brief = brief).complications().first().staleAfterMillis)
     assertEquals(1.5, widget.temperatureC)
     assertEquals(widget.temperatureC, data.temperatureC)
     assertEquals(widget.kind, data.kind)
@@ -138,11 +157,18 @@ class WatchWeatherComposerTest {
     for (points in listOf(listOf(near, near), listOf(near.copy(timestampMillis = now - hour)))) {
       val input = gps.copy(fused = FusedForecast(points, emptyMap()))
       val widget = AppWidgetModelBuilder.of(input, null, null, now, AppWidgetTier.SMALL, zone)
-      val current = compose(input).location!!.current!!
+      val place = compose(input).location!!
       assertNull(widget.temperatureC)
-      assertEquals(widget.temperatureC, current.temperatureC)
-      assertEquals(widget.kind, current.kind)
+      assertFalse(place.weatherAvailable)
+      assertNull(place.current)
     }
+  }
+
+  @Test fun oreSenzaTemperaturaScartatePrimaDelTetto() {
+    val missing = hours.first().copy(timestampMillis = now, values = emptyMap())
+    val place = compose(gps.copy(fused = FusedForecast(hours + missing, emptyMap()))).location!!
+    assertEquals(WatchWeather.MAX_HOURS, place.hours.size)
+    assertFalse(place.hours.any { it.temperatureC == null || it.timestampMillis == now })
   }
 
   @Test fun senzaVentoNonSiInventaLaPercepita() {
@@ -185,7 +211,7 @@ class WatchWeatherComposerTest {
       OfficialAlert("$i", OfficialAlertSource.METEOALARM, "Evento $i", severity, null, " Testo\n", "Istruzioni",
         "Area", "Ente", now - hour, if (i == 6) now else now + hour, null)
     }
-    val result = compose(alerts = WatchAlerts.Checked(alerts, now)).location!!.alerts
+    val result = compose(alerts = WatchAlerts.Checked(alerts, now, now + hour)).location!!.alerts
     assertEquals(listOf(4, 3, 5, 2, 0).map { "Evento $it" }, result.map { it.event })
     assertEquals(WatchSeverity.EXTREME, result.first().severity)
     assertEquals(" Testo\n", result.first().description)
@@ -196,12 +222,12 @@ class WatchWeatherComposerTest {
     val future = OfficialAlert("f", OfficialAlertSource.METEOALARM, "Vento", "red", null,
       null, null, null, null, now + 60_000, now + hour, null)
     val open = future.copy(id = "a", event = "Nebbia", severity = "yellow", onsetMillis = null)
-    val result = compose(alerts = WatchAlerts.Checked(List(5) { future.copy(id = "$it") } + open, now))
+    val result = compose(alerts = WatchAlerts.Checked(List(5) { future.copy(id = "$it") } + open, now, now + hour))
     assertEquals(5, result.location!!.alerts.size)
     assertEquals(future.onsetMillis, result.location!!.alerts.first().onsetMillis)
     assertEquals("moderate", result.complications().last().code)
     assertEquals(future.onsetMillis, result.complications().last().staleAfterMillis)
-    val malformed = compose(alerts = WatchAlerts.Checked(listOf(open.copy(event = " ")), now))
+    val malformed = compose(alerts = WatchAlerts.Checked(listOf(open.copy(event = " ")), now, now + hour))
     assertEquals("unavailable", malformed.complications().last().code)
   }
 }
