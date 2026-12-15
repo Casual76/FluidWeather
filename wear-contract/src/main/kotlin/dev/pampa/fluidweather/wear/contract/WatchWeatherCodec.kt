@@ -8,6 +8,7 @@ import kotlinx.serialization.json.*
 /** JSON UTF-8 v1. Le chiavi sconosciute non vengono lette, la versione si controlla per prima. */
 object WatchWeatherCodec {
   const val MAX_BYTES = 16 * 1024
+  private const val MAX_INPUT_BYTES = 64 * 1024
   private const val VERSION = 1
 
   sealed interface Result
@@ -26,7 +27,7 @@ object WatchWeatherCodec {
     var bytes = bounded.jsonBytes()
     if (location == null || bytes.size <= budget) return bytes
     for (limits in listOf(Limits(300), Limits(48), Limits(48, 120), Limits(32, 64, 96), Limits(16, 32, 48))) {
-      bytes = bounded.copy(location = location.copy(alerts = location.alerts.map { it.limited(limits) })).jsonBytes()
+      bytes = bounded.copy(location = location.copy(alerts = location.alerts.limited(limits))).jsonBytes()
       if (bytes.size <= budget) return bytes
     }
     // Al minimo restano al più 5 × (3 × 48 + 16 + 32) × 6 byte per le allerte,
@@ -35,13 +36,14 @@ object WatchWeatherCodec {
   }
 
   fun decode(bytes: ByteArray): Result {
-    if (bytes.isEmpty() || bytes.size > MAX_BYTES) return Unreadable("dimensione")
+    if (bytes.isEmpty() || bytes.size > MAX_INPUT_BYTES) return Unreadable("dimensione")
     return try {
       val root = Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true)).jsonObject
       val version = root.literal("version")?.intOrNull ?: return Unreadable("versione")
       if (version != VERSION) return Unsupported(version)
+      if (bytes.size > MAX_BYTES) return Unreadable("dimensione v1")
       val weather = root.weather()
-      if (weather.locationAvailable && weather.fetchedAtMillis == null) return Unreadable("ora del dato")
+      if (weather.location?.weatherAvailable == true && weather.fetchedAtMillis == null) return Unreadable("ora del dato")
       Ok(weather.limited())
     } catch (_: Exception) {
       Unreadable("messaggio non valido")
@@ -67,10 +69,13 @@ object WatchWeatherCodec {
     location?.let { place ->
       place.name?.let { put("name", it) }
       put("zone", place.zoneId)
-      put("current", place.current.json())
+      put("weatherAvailable", place.weatherAvailable)
+      place.current?.let { put("current", it.json()) }
       put("hours", JsonArray(place.hours.map { it.json() }))
       put("days", JsonArray(place.days.map { it.json() }))
       place.nowcast?.let { put("nowcast", it.json()) }
+      put("alertsStatus", WatchCodes.alertsStatus.encode(place.alertsStatus))
+      place.alertsCheckedAtMillis?.let { put("alertsCheckedAtMillis", it) }
       put("alerts", JsonArray(place.alerts.map { it.json() }))
     }
   }.toString().encodeToByteArray()
@@ -141,32 +146,33 @@ object WatchWeatherCodec {
 
   private fun JsonObject.weather(): WatchWeather {
     val units = getValue("units").jsonObject
-    val fetched = literal("fetchedAtMillis")?.longOrNull
-    val weather = WatchWeather(
+    val fetched = if ("fetchedAtMillis" in this) time("fetchedAtMillis") else null
+    val stale = if ("staleAfterMillis" in this) time("staleAfterMillis") else null
+    require(if (fetched == null) stale == null else stale != null && stale >= fetched)
+    return WatchWeather(
       generatedAtMillis = time("generatedAtMillis"),
       fetchedAtMillis = fetched,
+      staleAfterMillis = stale,
       units = UnitPreferences(
-        requireNotNull(WatchCodes.temperature.decode(units.required("temperature"))),
-        requireNotNull(WatchCodes.wind.decode(units.required("wind"))),
-        requireNotNull(WatchCodes.pressure.decode(units.required("pressure"))),
-        requireNotNull(WatchCodes.precipitation.decode(units.required("precipitation"))),
-        requireNotNull(WatchCodes.distance.decode(units.required("distance"))),
+        WatchCodes.temperature.decode(units.required("temperature")) ?: UnitPreferences.METRIC.temperature,
+        WatchCodes.wind.decode(units.required("wind")) ?: UnitPreferences.METRIC.wind,
+        WatchCodes.pressure.decode(units.required("pressure")) ?: UnitPreferences.METRIC.pressure,
+        WatchCodes.precipitation.decode(units.required("precipitation")) ?: UnitPreferences.METRIC.precipitation,
+        WatchCodes.distance.decode(units.required("distance")) ?: UnitPreferences.METRIC.distance,
       ),
       languageTag = required("language"),
       location = if (flag("locationAvailable")) location() else null,
     )
-    require(literal("staleAfterMillis")?.longOrNull == weather.staleAfterMillis)
-    return weather
   }
 
   private fun JsonObject.location() = WatchLocation(
     name = text("name"),
     zoneId = required("zone"),
-    current = with(getValue("current").jsonObject) {
+    current = if (!flag("weatherAvailable")) null else with(getValue("current").jsonObject) {
       WatchCurrent(measure("temp"), measure("apparent"), kind(), flag("night"),
         measure("min"), measure("max"), measure("wind"), measure("humidity"))
     },
-    hours = getValue("hours").jsonArray.take(WatchWeather.MAX_HOURS).map {
+    hours = getValue("hours").jsonArray.map {
       with(it.jsonObject) { WatchHour(time("at"), kind(), flag("night"), measure("temp"), measure("rain")) }
     },
     days = getValue("days").jsonArray.take(WatchWeather.MAX_DAYS).map {
@@ -176,7 +182,9 @@ object WatchWeatherCodec {
       WatchNowcast(time("at"), percent("p01"), percent("p13"), percent("p36"), flag("observed"),
         literal("arrival")?.longOrNull, literal("end")?.longOrNull)
     },
-    alerts = getValue("alerts").jsonArray.take(WatchWeather.MAX_ALERTS).map {
+    alertsStatus = WatchCodes.alertsStatus.decode(required("alertsStatus")) ?: WatchAlertsStatus.UNAVAILABLE,
+    alertsCheckedAtMillis = literal("alertsCheckedAtMillis")?.longOrNull,
+    alerts = getValue("alerts").jsonArray.map {
       with(it.jsonObject) {
         WatchAlert(required("event"), WatchCodes.severity.decode(required("severity")) ?: WatchSeverity.UNKNOWN,
           literal("onset")?.longOrNull, literal("expires")?.longOrNull, text("area"), required("source"),

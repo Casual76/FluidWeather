@@ -15,19 +15,16 @@ data class WatchWeather(
   val units: UnitPreferences,
   val languageTag: String,
   val location: WatchLocation?,
+  /** Scadenza assoluta scelta dal telefono, indipendente dall’ora di invio. */
+  val staleAfterMillis: Long?,
 ) {
   val locationAvailable: Boolean get() = location != null
-
-  /** Scadenza assoluta come in FluidWearStatus. Ripubblicare non ringiovanisce il dato. */
-  val staleAfterMillis: Long? get() = fetchedAtMillis?.plus(MAX_AGE_MILLIS)
 
   /** SHA-256 dei byte che arrivano al polso, neutralizzata solo l'ora di invio. */
   fun fingerprint(): String = MessageDigest.getInstance("SHA-256")
     .digest(WatchWeatherCodec.encode(copy(generatedAtMillis = 0))).toHexString()
 
   companion object {
-    /** Dopo tre ore senza un giro GPS si dichiara la posizione non disponibile. */
-    const val MAX_AGE_MILLIS = 3 * 3_600_000L
     /** L'ora in corso e le successive. Dopo tre cambi d'ora ne restano ancora dodici. */
     const val MAX_HOURS = 12 + 3
     const val MAX_DAYS = 7
@@ -35,15 +32,31 @@ data class WatchWeather(
   }
 }
 
+enum class WatchAlertsStatus { OK, UNAVAILABLE, NOT_COVERED, OFF }
+
+/**
+ * L'assenza del meteo non cancella il fix, il verdetto locale o le allerte.
+ * [hours] è in ordine cronologico senza doppioni, [alerts] per gravità decrescente
+ * (a parità vale l'ordine del servizio). Gli avvisi futuri mantengono il loro inizio.
+ */
 data class WatchLocation(
   val name: String?,
   val zoneId: String,
-  val current: WatchCurrent,
+  val current: WatchCurrent?,
   val hours: List<WatchHour>,
   val days: List<WatchDay>,
   val nowcast: WatchNowcast?,
   val alerts: List<WatchAlert>,
-)
+  val alertsStatus: WatchAlertsStatus,
+  val alertsCheckedAtMillis: Long?,
+) {
+  val weatherAvailable: Boolean get() = current != null
+
+  companion object {
+    /** Un giro alla cadenza più lenta del telefono. Dopo serve un nuovo controllo. */
+    const val ALERTS_VALID_MILLIS = 30 * 60_000L
+  }
+}
 
 data class WatchCurrent(
   val temperatureC: Double?,
@@ -81,7 +94,12 @@ data class WatchNowcast(
   val observed: Boolean,
   val arrivalAtMillis: Long?,
   val endAtMillis: Long?,
-)
+) {
+  companion object {
+    /** Dopo un'ora è già trascorsa tutta la prima finestra del verdetto. */
+    const val VALID_MILLIS = 3_600_000L
+  }
+}
 
 enum class WatchSeverity(val rank: Int) {
   UNKNOWN(0), MINOR(1), MODERATE(2), SEVERE(3), EXTREME(4);
@@ -101,4 +119,9 @@ data class WatchAlert(
   val source: String,
   val description: String?,
   val instruction: String?,
-)
+) {
+  init { require(event.isNotBlank()) }
+
+  fun inForce(nowMillis: Long): Boolean =
+    (onsetMillis == null || onsetMillis <= nowMillis) && (expiresMillis == null || nowMillis < expiresMillis)
+}

@@ -27,6 +27,12 @@ internal object WatchCodes {
     WeatherKind.THUNDERSTORM to "thunderstorm",
     WeatherKind.UNKNOWN to "unknown",
   )
+  val alertsStatus = WireCodes(
+    WatchAlertsStatus.OK to "ok",
+    WatchAlertsStatus.UNAVAILABLE to "unavailable",
+    WatchAlertsStatus.NOT_COVERED to "not-covered",
+    WatchAlertsStatus.OFF to "off",
+  )
   val severity = WireCodes(
     WatchSeverity.UNKNOWN to "unknown",
     WatchSeverity.MINOR to "minor",

@@ -14,17 +14,17 @@ class WatchWeatherCodecTest {
     "Forlì", "Europe/Rome", current,
     listOf(WatchHour(time, WeatherKind.FOG, true, 15.0, 75.0)),
     listOf(WatchDay(LocalDate.of(2026, 12, 15), WeatherKind.CLOUDY, 8.0, 16.0, 35.0)),
-    WatchNowcast(time, 11, 92, 0, true, time + 15_000, null),
-    listOf(alert),
+    WatchNowcast(time, 11, 92, 0, true, time + 15_000, time + 30_000),
+    listOf(alert), WatchAlertsStatus.OK, time,
   )
-  private val weather = WatchWeather(time + 500, time, UnitPreferences.forCountry("US"), "en-US", location)
+  private val weather = WatchWeather(time + 500, time, UnitPreferences.forCountry("US"), "en-US", location, time + 10_800_000)
 
   private fun bytes(value: WatchWeather) = WatchWeatherCodec.encode(value)
   private fun read(bytes: ByteArray) = (WatchWeatherCodec.decode(bytes) as WatchWeatherCodec.Ok).value
 
   @Test fun andataERitornoAncheSenzaPosizione() {
     assertEquals(weather, read(bytes(weather)))
-    val absent = weather.copy(location = null, fetchedAtMillis = null)
+    val absent = weather.copy(location = null, fetchedAtMillis = null, staleAfterMillis = null)
     assertEquals(absent, read(bytes(absent)))
     assertEquals(time + 10_800_000, read(bytes(weather)).staleAfterMillis)
   }
@@ -39,7 +39,7 @@ class WatchWeatherCodecTest {
       {"version":1,"generatedAtMillis":123,"language":"it-IT","locationAvailable":false,
        "units":{"temperature":"c","wind":"kmh","pressure":"hpa","precipitation":"mm","distance":"km"}}
     """.trimIndent()
-    assertEquals(WatchWeather(123, null, UnitPreferences.METRIC, "it-IT", null), read(json.encodeToByteArray()))
+    assertEquals(WatchWeather(123, null, UnitPreferences.METRIC, "it-IT", null, null), read(json.encodeToByteArray()))
   }
 
   @Test fun primaLaVersionePoiIlResto() {
@@ -57,7 +57,7 @@ class WatchWeatherCodecTest {
   @Test fun ilNumeroNonFinitoDiventaUnAssenteAncheInLettura() {
     val encoded = bytes(weather.copy(location = location.copy(current = current.copy(
       windKmh = Double.NaN, minC = Double.NEGATIVE_INFINITY, maxC = Double.POSITIVE_INFINITY))))
-    val data = read(encoded.decodeToString().replace("15.5", "1e999").encodeToByteArray()).location!!.current
+    val data = read(encoded.decodeToString().replace("15.5", "1e999").encodeToByteArray()).location!!.current!!
     assertNull(data.windKmh)
     assertNull(data.minC)
     assertNull(data.maxC)
@@ -90,7 +90,7 @@ class WatchWeatherCodecTest {
 
   @Test fun condizioneFuturaNonFaPerdereIlResto() {
     val value = read(bytes(weather).decodeToString().replace("\"clear\"", "\"future\"").encodeToByteArray())
-    assertEquals(WeatherKind.UNKNOWN, value.location!!.current.kind)
+    assertEquals(WeatherKind.UNKNOWN, value.location!!.current!!.kind)
     assertEquals(weather.units, value.units)
   }
 
@@ -101,12 +101,12 @@ class WatchWeatherCodecTest {
     val result = read(bytes(weather.copy(location = location.copy(name = long(96), alerts = listOf(item)))))
     val place = result.location!!
     val first = place.alerts.single()
-    assertEquals("a".repeat(95), place.name)
-    assertEquals("a".repeat(127), first.event)
-    assertEquals("a".repeat(159), first.area)
-    assertEquals("a".repeat(95), first.source)
-    assertEquals("a".repeat(1199), first.description)
-    assertEquals("a".repeat(479), first.instruction)
+    assertEquals("a".repeat(95) + "…", place.name)
+    assertEquals("a".repeat(127) + "…", first.event)
+    assertEquals("a".repeat(159) + "…", first.area)
+    assertEquals("a".repeat(95) + "…", first.source)
+    assertEquals("a".repeat(1199) + "…", first.description)
+    assertEquals("a".repeat(479) + "…", first.instruction)
   }
 
   @Test fun primaSiAccorcianoLeDescrizioni() {
@@ -125,7 +125,7 @@ class WatchWeatherCodecTest {
       val full = location.copy(
         name = text,
         current = WatchCurrent(n, n, WeatherKind.PARTLY_CLOUDY, false, n, n, n, n),
-        hours = List(30) { WatchHour(Long.MIN_VALUE, WeatherKind.PARTLY_CLOUDY, false, n, n) },
+        hours = List(30) { WatchHour(Long.MIN_VALUE + it, WeatherKind.PARTLY_CLOUDY, false, n, n) },
         days = List(10) { WatchDay(LocalDate.MIN, WeatherKind.PARTLY_CLOUDY, n, n, n) },
         alerts = List(8) { long },
       )
@@ -140,7 +140,8 @@ class WatchWeatherCodecTest {
       assertEquals(5, decoded.alerts.size)
       decoded.alerts.forEach { a ->
         listOfNotNull(a.event, a.source, a.area, a.description, a.instruction).forEach {
-          assertTrue(text.startsWith(it))
+          assertTrue(it.endsWith("…"))
+          assertTrue(text.startsWith(it.dropLast(1)))
           assertFalse(it.lastOrNull()?.isHighSurrogate() == true)
         }
         assertTrue(a.source.isNotEmpty() && a.event.isNotEmpty())
@@ -167,7 +168,7 @@ class WatchWeatherCodecTest {
     val spec = weather.copy(location = location.copy(nowcast = rain)).complications()[1]
     assertEquals(1f, spec.progress)
     assertEquals(100.0, spec.number)
-    assertEquals(rain.atMillis + WatchWeather.MAX_AGE_MILLIS, spec.staleAfterMillis)
+    assertEquals(rain.atMillis + 3_600_000L, spec.staleAfterMillis)
   }
 
   @Test fun nessunaAllertaEDatoAssenteSonoDiversi() {
@@ -175,5 +176,90 @@ class WatchWeatherCodecTest {
     assertEquals("none", specs.last().code)
     assertNull(specs[1].progress)
     assertTrue(weather.copy(location = null).complications().all { it.code == "unavailable" })
+  }
+
+  @Test fun riferimentoV1LettoERiscrittoBytePerByte() {
+    val golden = javaClass.getResource("/watch-weather-v1.json")!!.readBytes()
+    assertEquals(weather.copy(staleAfterMillis = time + 5_400_000), read(golden))
+    assertArrayEquals(golden, bytes(read(golden)))
+  }
+
+  @Test fun laVersionePrecedeIlTettoDellaV1() {
+    fun large(version: Int, n: Int) = """{"version":$version,"x":"${"a".repeat(n)}"}""".encodeToByteArray()
+    assertEquals(WatchWeatherCodec.Unsupported(2), WatchWeatherCodec.decode(large(2, 20_000)))
+    assertTrue(WatchWeatherCodec.decode(large(2, 65_536)) is WatchWeatherCodec.Unreadable)
+    assertTrue(WatchWeatherCodec.decode(bytes(weather) + " ".repeat(16384).encodeToByteArray()) is WatchWeatherCodec.Unreadable)
+  }
+
+  @Test fun laScadenzaLaDecideIlTelefono() {
+    val early = weather.copy(staleAfterMillis = time + 12_345)
+    assertEquals(early, read(bytes(early)))
+    assertNotEquals(weather.fingerprint(), early.fingerprint())
+    assertTrue(WatchWeatherCodec.decode(bytes(weather.copy(staleAfterMillis = time - 1))) is WatchWeatherCodec.Unreadable)
+  }
+
+  @Test fun soloLeUnitaSconosciuteTornanoMetriche() {
+    val json = bytes(weather).decodeToString().replace("\"mph\"", "\"breeze\"").replace("\"in\"", "\"rain\"")
+    assertEquals(weather.units.copy(wind = WindUnit.KMH, precipitation = PrecipitationUnit.MM),
+      read(json.encodeToByteArray()).units)
+  }
+
+  @Test fun soloUnControlloRecenteAutorizzaNessunaAllerta() {
+    val place = location.copy(alerts = emptyList())
+    val codes = mapOf(WatchAlertsStatus.OK to "ok", WatchAlertsStatus.UNAVAILABLE to "unavailable",
+      WatchAlertsStatus.NOT_COVERED to "not-covered", WatchAlertsStatus.OFF to "off")
+    for (status in WatchAlertsStatus.entries) {
+      val value = weather.copy(location = place.copy(alertsStatus = status))
+      assertTrue(bytes(value).decodeToString().contains("\"alertsStatus\":\"${codes.getValue(status)}\""))
+      val decoded = read(bytes(value))
+      assertEquals(status, decoded.location!!.alertsStatus)
+      assertEquals(if (status == WatchAlertsStatus.OK) "none" else "unavailable", decoded.complications().last().code)
+    }
+    for (checked in listOf(null, time - 1_800_000L, time + 600)) {
+      val value = weather.copy(location = place.copy(alertsCheckedAtMillis = checked))
+      assertEquals("unavailable", value.complications().last().code)
+    }
+    val json = bytes(weather).decodeToString()
+    val unknown = read(json.replace("\"ok\"", "\"future\"").encodeToByteArray())
+    assertEquals(WatchAlertsStatus.UNAVAILABLE, unknown.location!!.alertsStatus)
+    assertEquals("unavailable", unknown.complications().last().code)
+    val missing = json.replace("\"alertsStatus\":\"ok\",", "")
+    assertTrue(WatchWeatherCodec.decode(missing.encodeToByteArray()) is WatchWeatherCodec.Unreadable)
+  }
+
+  @Test fun inVigoreSoloFraInizioEFineEScadenzaAlProssimoCambio() {
+    val future = alert.copy(severity = WatchSeverity.EXTREME, onsetMillis = time + 2000, expiresMillis = time + 3000)
+    val open = alert.copy(onsetMillis = null, expiresMillis = null)
+    val value = weather.copy(location = location.copy(alerts = listOf(future, open)))
+    assertEquals("severe", value.complications().last().code)
+    assertEquals(time + 2000, value.complications().last().staleAfterMillis)
+    assertEquals("extreme", value.complications(time + 2000).last().code)
+    assertEquals(time + 3000, value.complications(time + 2000).last().staleAfterMillis)
+    assertEquals("severe", value.complications(time + 3000).last().code)
+    assertEquals(time + 1_800_000, value.complications(time + 3000).last().staleAfterMillis)
+    val later = weather.copy(location = location.copy(alerts = listOf(future)))
+    assertEquals("none", later.complications().last().code)
+    assertEquals(time + 2000, later.complications().last().staleAfterMillis)
+    assertEquals("unavailable", later.complications(time + 1_800_000).last().code)
+    assertEquals("unavailable", later.complications(time + 3_600_000)[1].code)
+  }
+
+  @Test fun riordinaLeAllerteELeOreInLetturaERifiutaEventiVuoti() {
+    val json = bytes(weather).decodeToString()
+    val h = json.substringAfter("\"hours\":[").substringBefore("]")
+    val a = json.substringAfter("\"alerts\":[").substringBefore("]")
+    val altered = json.replace(h, """${h.replace("$time", "${time + 10}")},$h,$h""")
+      .replace(a, """$a,${a.replace("severe", "extreme")}""")
+    val place = read(altered.encodeToByteArray()).location!!
+    assertEquals(listOf(time, time + 10), place.hours.map { it.timestampMillis })
+    assertEquals(WatchSeverity.EXTREME, place.alerts.first().severity)
+    assertTrue(WatchWeatherCodec.decode(json.replace("Vento", " ").encodeToByteArray()) is WatchWeatherCodec.Unreadable)
+  }
+
+  @Test fun taglioPerGrafemiConPrioritaAllaPrimaAllerta() {
+    val item = alert.copy(event = "a".repeat(126) + "e\u0301vio", description = "雨".repeat(3000))
+    val place = read(bytes(weather.copy(location = location.copy(alerts = List(5) { item })))).location!!
+    assertEquals("a".repeat(126) + "…", place.alerts.first().event)
+    assertTrue(place.alerts.first().description!!.length > place.alerts.last().description!!.length)
   }
 }

@@ -24,28 +24,35 @@ data class WatchComplicationSpec(
 }
 
 /** "none" conferma che non ci sono allerte. "unavailable" non dice nulla sul tempo. */
-fun WatchWeather.complications(): List<WatchComplicationSpec> {
+fun WatchWeather.complications(nowMillis: Long = generatedAtMillis): List<WatchComplicationSpec> {
   val current = location?.current
   val temperature = current?.temperatureC?.let { UnitMath.temperature(it, units.temperature) }?.takeIf { it.isFinite() }
   val icon = current?.let {
     WatchCodes.kind.encode(it.kind ?: WeatherKind.UNKNOWN) + if (it.night) "-night" else "-day"
   }
-  val rain = location?.nowcast
+  val rain = location?.nowcast?.takeIf { nowMillis - it.atMillis in 0L until WatchNowcast.VALID_MILLIS }
   // Come nel banner della Home, conta la finestra con la probabilità più alta.
   val percent = rain?.run { listOfNotNull(percent01, percent13, percent36).maxOrNull()?.coerceIn(0, 100) }
-  val alert = location?.alerts?.firstOrNull()
-  val severity = when {
-    location == null -> "unavailable"
-    alert == null -> "none"
-    else -> WatchCodes.severity.encode(alert.severity)
-  }
   return listOf(
     WatchComplicationSpec(WatchComplicationSpec.CURRENT_KEY, staleAfterMillis, number = temperature,
       code = if (temperature == null) "unavailable" else null, iconCode = icon),
-    WatchComplicationSpec(WatchComplicationSpec.RAIN_KEY, listOfNotNull(staleAfterMillis,
-      rain?.atMillis?.plus(WatchWeather.MAX_AGE_MILLIS)).minOrNull(), number = percent?.toDouble(),
-      code = if (percent == null) "unavailable" else null, iconCode = "rain", progress = percent?.div(100f)),
-    WatchComplicationSpec(WatchComplicationSpec.ALERT_KEY, listOfNotNull(staleAfterMillis, alert?.expiresMillis).minOrNull(),
-      code = severity, iconCode = "alert-$severity"),
+    WatchComplicationSpec(WatchComplicationSpec.RAIN_KEY, rain?.atMillis?.plus(WatchNowcast.VALID_MILLIS),
+      number = percent?.toDouble(), code = if (percent == null) "unavailable" else null,
+      iconCode = "rain", progress = percent?.div(100f)),
+    location.alertSpec(nowMillis),
   )
+}
+
+/** Controllo del feed e transizioni CAP hanno tempi propri, indipendenti dal giro meteo. */
+private fun WatchLocation?.alertSpec(nowMillis: Long): WatchComplicationSpec {
+  val checked = this?.alertsCheckedAtMillis
+  if (this == null || alertsStatus != WatchAlertsStatus.OK || checked == null ||
+    nowMillis - checked !in 0L until WatchLocation.ALERTS_VALID_MILLIS) {
+    return WatchComplicationSpec(WatchComplicationSpec.ALERT_KEY, null, code = "unavailable", iconCode = "alert-unavailable")
+  }
+  val active = alerts.filter { it.inForce(nowMillis) }.maxByOrNull { it.severity.rank }
+  val code = active?.let { WatchCodes.severity.encode(it.severity) } ?: "none"
+  val expiry = alerts.flatMap { listOfNotNull(it.onsetMillis, it.expiresMillis) }
+    .filter { it > nowMillis }.fold(checked + WatchLocation.ALERTS_VALID_MILLIS, ::minOf)
+  return WatchComplicationSpec(WatchComplicationSpec.ALERT_KEY, expiry, code = code, iconCode = "alert-$code")
 }
