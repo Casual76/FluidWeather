@@ -112,6 +112,15 @@ dell'engine all'adozione della R39.
 ClasseViva). La riconciliazione di CV-06 toglie gli stati spariti dal Data Layer ma non porta contenuto ricco. Nessuna
 data per la R39.
 
+**R39-V consegnato (15/12, commit engine `06541668`, non ancora nell'hash della R39 unita e rivista):** FW-19 = campo
+`payload: String?` in coda a `FluidWearStatus` (testo UTF-8 fino a 64 KiB, `FWS` compatibile; Tile e quadrante leggono
+ancora il riepilogo); FW-20 = icone monocromatiche su testo breve e intervallo, con i tipi immagine; FW-22 = tirare per
+aggiornare in `FluidWearList` (dito, ghiera, azione TalkBack). **Conseguenza per W2:** il JSON del codec v1 va così com'è
+nel `payload` di uno stato (chiave `meteo-dati`); finché siamo su R38 la stessa stringa viaggia su un elemento del Data
+Layer dell'app, dietro un'interfaccia di trasporto che all'adozione della R39 passa allo stato senza cambiare il formato.
+**Per W6:** sull'orologio vero vanno guardate la sensibilità della ghiera nel tirare per aggiornare, la vibrazione e le
+icone delle complicazioni.
+
 - **FW-19 · Contenuto ricco nello stato del ponte.** `FluidWearStatus` porta solo titolo, valore, riga sotto e
   avanzamento: un'app come Fluid Weather deve mandare al polso elenchi (ore, giorni, allerte). Chiediamo un campo
   opzionale `payload` (byte o testo UTF-8, versionato dall'app, fino a 64 KiB come gli eventi) negli stati, con le
