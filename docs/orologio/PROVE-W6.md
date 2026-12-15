@@ -25,6 +25,19 @@ Nessuna pubblicazione.
 ## Dall'engine (R39-V)
 12. Sensibilità della ghiera nel tirare per aggiornare, vibrazione, icone delle complicazioni.
 
+## Dalla review di W4 (app sull'orologio)
+13. `deleteDataItems` con l'URI senza host e con `wear://*/`: con tre elementi presenti se ne toglie uno e gli altri
+    restano; «Cancella tutti i dati» svuota il polso anche ad app chiusa e dopo un riavvio.
+14. Consegna ad app chiusa: primo avvio con l'elemento già presente, ritorno dopo una disconnessione Bluetooth, ritiro
+    fatto a orologio scollegato.
+15. Ghiera: `rotaryencoder.lowres` sul Watch 7? tre scatti alla soglia giusta, nessun falso avvio risalendo in fretta.
+16. Tocco: tirare per aggiornare contro scorrimento, swipe-to-dismiss e trascinamento in diagonale; fluidità dell'arco.
+17. Esiti: vibrazione al rilascio; telefono lontano, posizione revocata («Non registrato»), giro GPS oltre 60 s.
+18. TalkBack: azione «Aggiorna» raggiungibile, ordine di lettura, intestazioni, annunci, ghiera con TalkBack.
+19. Testo grande al massimo di One UI Watch, contrasto reale sul pannello.
+20. Ambient: entrata e uscita, aggiornamento al minuto, burn-in, low-bit, consumo, avvio del processo a ogni `DATA_CHANGED`.
+21. APK di release (R8) installato tramite lo Store `.debug`, capability `fluidweather_wear` visibile dal telefono.
+
 ## Da W4/W5 (da completare quando finiscono)
 - Schermata a elenco su schermo tondo vero, testo grande, TalkBack, always-on.
 - Complicazioni sul quadrante di Alessio: temperatura con icona, pioggia, allerta (stati «—», spente, zona non coperta).
