@@ -165,7 +165,7 @@ private fun NowcastTile(state: HomeUiState) {
   Spacer(Modifier.height(10.dp))
   Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     verdict.windows.forEach { window ->
-      val pct = (window.probability * 100).toInt().coerceIn(0, 100)
+      val pct = window.displayPercent ?: return@forEach
       val barAccent = when {
         window.probability >= 0.65 -> WeatherColors.Danger
         window.probability >= 0.35 -> WeatherColors.Warning

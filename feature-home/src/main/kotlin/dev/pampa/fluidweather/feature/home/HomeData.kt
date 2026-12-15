@@ -118,7 +118,7 @@ class HomeDependencies(
   val dataGeneration: () -> Long,
   val routineWindowStore: RoutineWindowStore,
   /** Optional name lookup, isolated from the weather/local-data load. */
-  val resolveLocationName: suspend (Context, Double, Double) -> String? = ::reverseGeocode,
+  val resolveLocationName: suspend (Context, Double, Double) -> String? = ::resolveGpsLocationName,
   /** Optional official CAP/MeteoAlarm/NWS alert lookup (`null` = transient failure, preserve existing). */
   val fetchOfficialAlerts: suspend (latitude: Double, longitude: Double, nowMillis: Long) -> List<OfficialAlert>? = { _, _, _ -> emptyList() },
   /**
@@ -700,7 +700,8 @@ private fun phaseFromClock(): DayPhase {
   }
 }
 
-private suspend fun reverseGeocode(context: Context, latitude: Double, longitude: Double): String? =
+/** Il nome del posto GPS per la Home e per chi prepara i dati dell'orologio sul telefono. */
+suspend fun resolveGpsLocationName(context: Context, latitude: Double, longitude: Double): String? =
   withContext(Dispatchers.IO) {
     homeCatching {
       @Suppress("DEPRECATION")

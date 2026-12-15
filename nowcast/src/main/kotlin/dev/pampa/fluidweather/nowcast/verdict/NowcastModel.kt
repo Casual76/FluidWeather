@@ -22,7 +22,11 @@ data class WindowVerdict(
   val probabilityLow: Double,
   val probabilityHigh: Double,
   val topFactors: List<Factor>,
-)
+) {
+  /** Come nella tessera Nowcast della Home, si tronca alla percentuale intera. */
+  val displayPercent: Int?
+    get() = probability.takeIf { it.isFinite() }?.let { (it * 100).toInt().coerceIn(0, 100) }
+}
 
 data class NowcastVerdict(
   val windows: List<WindowVerdict>,
