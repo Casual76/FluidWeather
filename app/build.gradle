@@ -79,6 +79,17 @@ android {
   }
 }
 
+// I test del Pampa Store leggono l'artefatto di AGP della variante, inclusi i manifest delle librerie.
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+  def merged = variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.MERGED_MANIFEST.INSTANCE)
+  tasks.withType(Test).configureEach {
+    if (name == "test${variant.name.capitalize()}UnitTest") {
+      inputs.file(merged)
+      systemProperty 'merged.manifest', merged.get().asFile.absolutePath
+    }
+  }
+}
+
 dependencies {
   debugImplementation project(':engine-widget') // Production Glance APIs for debug-only host QA.
 
