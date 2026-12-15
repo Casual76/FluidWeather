@@ -119,7 +119,9 @@ class OfficialAlertsClient(
     val entries = MeteoalarmFeedParser.parse(xml.value, latitude = point?.first, longitude = point?.second)
     val hasArea = areaCandidates.any { MeteoalarmFeedParser.tokens(it).isNotEmpty() }
     val notices = entries.filterNot { it.alert.msgType.equals("Cancel", ignoreCase = true) }
-    val canLocate = hasArea || (notices.isNotEmpty() && notices.all { it.polygonMatched != null })
+    // Nessuna voce in un feed integro vale per tutto il paese. Una voce senza
+    // poligono richiede invece il nome dell'area per escludere un avviso locale.
+    val canLocate = hasArea || notices.all { it.polygonMatched != null }
     val alerts = entries.filter { parsed ->
       // Un `Cancel` passa sempre al risolutore, che ne ricava cosa ritirare.
       parsed.alert.msgType.equals("Cancel", ignoreCase = true) ||
@@ -128,8 +130,8 @@ class OfficialAlertsClient(
     return AreaFeed(alerts, if (canLocate) AlertCoverage.COVERED else AlertCoverage.UNKNOWN, xml.downloadedAtMillis)
   }
 
-  private companion object {
-    val NWS_COUNTRIES = setOf("US", "PR", "GU", "VI", "AS", "MP")
+  companion object {
+    private val NWS_COUNTRIES = setOf("US", "PR", "GU", "VI", "AS", "MP")
     /** Dieci minuti: un'allerta nuova deve arrivare in fretta, e i feed reggono il ritmo. */
     const val ALERTS_TTL_MILLIS = 10 * 60_000L
   }

@@ -184,6 +184,16 @@ class WatchWeatherCodecTest {
     assertArrayEquals(golden, bytes(read(golden)))
   }
 
+  @Test fun v1SenzaScadenzaDelControlloNonConfermaAllerte() {
+    val json = javaClass.getResource("/watch-weather-v1.json")!!.readText()
+      .replace(""""alertsValidUntilMillis":1800001800000,""", "")
+    val result = read(json.encodeToByteArray())
+    assertEquals(WatchAlertsStatus.UNAVAILABLE, result.location!!.alertsStatus)
+    assertTrue(result.location!!.alerts.isEmpty())
+    assertEquals("unavailable", result.complications().last().code)
+    assertEquals(current, result.location!!.current)
+  }
+
   @Test fun laVersionePrecedeIlTettoDellaV1() {
     fun large(version: Int, n: Int) = """{"version":$version,"x":"${"a".repeat(n)}"}""".encodeToByteArray()
     assertEquals(WatchWeatherCodec.Unsupported(2), WatchWeatherCodec.decode(large(2, 20_000)))

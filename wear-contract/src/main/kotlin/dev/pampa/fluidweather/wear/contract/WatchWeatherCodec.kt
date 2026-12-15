@@ -182,7 +182,11 @@ object WatchWeatherCodec {
       WatchNowcast(time("at"), percent("p01"), percent("p13"), percent("p36"), flag("observed"),
         literal("arrival")?.longOrNull, literal("end")?.longOrNull)
     },
-    alertsStatus = WatchCodes.alertsStatus.decode(required("alertsStatus")) ?: WatchAlertsStatus.UNAVAILABLE,
+    alertsStatus = WatchCodes.alertsStatus.decode(required("alertsStatus"))?.takeUnless {
+      // La prima v1 senza scadenza conserva il meteo ma non può certificare il controllo.
+      it == WatchAlertsStatus.OK && (literal("alertsValidUntilMillis")?.longOrNull == null ||
+        literal("alertsCheckedAtMillis")?.longOrNull == null)
+    } ?: WatchAlertsStatus.UNAVAILABLE,
     alertsCheckedAtMillis = literal("alertsCheckedAtMillis")?.longOrNull,
     alertsValidUntilMillis = literal("alertsValidUntilMillis")?.longOrNull,
     alerts = getValue("alerts").jsonArray.map {

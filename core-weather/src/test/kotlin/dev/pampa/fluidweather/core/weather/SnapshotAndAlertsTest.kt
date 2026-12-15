@@ -569,6 +569,14 @@ class SnapshotAndAlertsTest {
     }
   }
 
+  @Test fun unFeedAtomVuotoValeAncheSenzaNomiDArea() = runTest {
+    val result = client("""<feed xmlns="http://www.w3.org/2005/Atom"/>""")
+      .forPointResolved(43.8, 11.2, "IT", emptyList())
+    assertEquals(AlertCoverage.COVERED, result.coverage)
+    assertTrue(result.active.isEmpty())
+    assertEquals(now, result.downloadedAtMillis)
+  }
+
   @Test fun senzaNomiNePoligoniNonSiConosceLaCopertura() = runTest {
     val xml = javaClass.getResource("/meteoalarm-italy.xml")!!.readText()
     val result = client(xml).forPointResolved(43.8, 11.2, "IT", listOf("", " "))

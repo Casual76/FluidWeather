@@ -98,7 +98,7 @@ class WatchWeatherComposerTest {
       assertEquals(status, compose(alerts = input).location!!.alertsStatus)
     }
     val checked = CapResolution(emptyList(), coverage = AlertCoverage.COVERED, downloadedAtMillis = downloaded)
-    for ((minutes, valid) in listOf(5 to 20, 15 to 20, 20 to 25, 30 to 35)) {
+    for ((minutes, valid) in listOf(5 to 25, 15 to 25, 20 to 30, 30 to 40)) {
       val ok = compose(alerts = WatchAlerts.from(checked, minutes * 60_000L))
       assertEquals("none", ok.complications().last().code)
       assertEquals(downloaded, ok.location!!.alertsCheckedAtMillis)

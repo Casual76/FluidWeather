@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.wear
 
 import dev.pampa.fluidweather.core.weather.AlertCoverage
+import dev.pampa.fluidweather.core.weather.OfficialAlertsClient
 import dev.pampa.fluidweather.core.weather.CapResolution
 import dev.pampa.fluidweather.core.model.OfficialAlert
 
@@ -17,9 +18,9 @@ sealed interface WatchAlerts {
       AlertCoverage.UNKNOWN -> Unavailable
       AlertCoverage.NOT_COVERED -> NotCovered
       AlertCoverage.COVERED -> result.downloadedAtMillis?.let { downloaded ->
-        // Il primo fra due giri può cadere nel limite di invio. Cinque minuti di margine
-        // sul passo più lento tra invio e campionamento, sempre dal vero download.
-        Checked(result.active, downloaded, downloaded + maxOf(cadenceMillis, WATCH_INTERVAL_MILLIS) + 5 * 60_000L)
+        // Il controllo può avere già tutta l'età della cache quando inizia il giro.
+        val next = maxOf(cadenceMillis, WATCH_INTERVAL_MILLIS)
+        Checked(result.active, downloaded, downloaded + OfficialAlertsClient.ALERTS_TTL_MILLIS + next)
       } ?: Unavailable
     }
   }
