@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.core.ui
 
 import android.net.Uri
+import dev.pampa.fluidweather.core.model.Place
 
 /**
  * Le schermate dell'app raggiungibili da fuori. I widget della home stanno in [HomeWidget]: qui
@@ -59,6 +60,12 @@ object AppDeepLink {
 
   const val HOST: String = "open"
 
+  // FW-16 · Il ponte usa "gps". I PendingIntent dei widget gia' sul launcher portano ancora -1.
+  private const val GPS = "gps"
+
+  private fun parsePlaceId(value: String?): Long? =
+    if (value == GPS) Place.GPS_ID else value?.toLongOrNull()
+
   fun uri(destination: AppDestination): Uri =
     Uri.parse("$SCHEME://$HOST/${idOf(destination)}").buildUpon().apply {
       val placeId = when (destination) {
@@ -66,7 +73,7 @@ object AppDeepLink {
         is AppDestination.Widget -> destination.placeId
         is AppDestination.Screen -> null
       }
-      placeId?.let { appendQueryParameter("placeId", it.toString()) }
+      placeId?.let { appendQueryParameter("placeId", if (it == Place.GPS_ID) GPS else it.toString()) }
     }.build()
 
   fun idOf(destination: AppDestination): String = when (destination) {
@@ -84,7 +91,7 @@ object AppDeepLink {
    */
   fun parse(uri: Uri?): AppDestination? {
     if (uri == null) return null
-    val placeId = if (uri.isHierarchical) uri.getQueryParameter("placeId")?.toLongOrNull() else null
+    val placeId = if (uri.isHierarchical) parsePlaceId(uri.getQueryParameter("placeId")) else null
     return resolve(uri.scheme, uri.lastPathSegment, placeId)
   }
 
@@ -102,7 +109,7 @@ object AppDeepLink {
       ?.split('&')
       ?.firstNotNullOfOrNull { pair ->
         val parts = pair.split('=', limit = 2)
-        if (parts.size == 2 && parts[0] == "placeId") parts[1].toLongOrNull() else null
+        if (parts.size == 2 && parts[0] == "placeId") parsePlaceId(parts[1]) else null
       }
     return resolve(parsed.scheme, segment, placeId)
   }

@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.core.ai.tools
 
+import dev.antigravity.fluidengine.ai.tools.ToolCard
 import dev.pampa.fluidweather.core.ai.data.ResolvedPlace
 
 /**
@@ -17,7 +18,7 @@ enum class WeatherCardPage(val id: String) {
 }
 
 /**
- * R36 · FW-05 · L'indirizzo canonico F8.12 di una scheda meteo: `fluidweather://open/<id>[?placeId=<n>]`, lo stesso che
+ * FW-05/16 · L'indirizzo canonico di una scheda meteo: `fluidweather://open/<id>?placeId=<n|gps>`, lo stesso che
  * `AppDeepLink.uri` scrive e `AppDeepLink.parse` legge (lo prova `AriaCardLinksTest` in `:app`). Toccando la scheda in
  * PampAI si apre FluidWeather su quella pagina e su quel posto.
  */
@@ -26,29 +27,18 @@ object WeatherCardLinks {
   const val PREFIX: String = "fluidweather://open/"
 
   /**
-   * Il punto unico che decide se le schede meteo portano `open`. Con la R36 sempre: l'engine ha risposto che nessuna
-   * PampAI precedente alla R36 uscira' (le app escono tutte insieme con l'engine finale) e che nella R36 non c'e' un segnale
-   * affidabile della versione dell'host (protocollo invariato, nessuna capability). Con la R38 il ponte avra' una
-   * capability con le viste e le destinazioni `open` ammesse: allora questo valore verra' da li', per chiamata.
+   * Nel ponte v2 e' FluidWeather a dichiarare le viste e i prefissi ammessi. Ogni scheda meteo
+   * porta il posto esatto anche se la selezione cambia prima del tocco. Un posto cercato al volo
+   * non ha una pagina nell'app, quindi la scheda resta senza `open`.
    */
-  const val HOST_ACCEPTS_OPEN: Boolean = true
-
-  /**
-   * L'indirizzo di [page] per il posto [place]:
-   * - un posto salvato porta il suo `placeId` (positivo, come vuole la forma canonica): il tocco lo seleziona;
-   * - la posizione attuale ha l'id `-1`, che la forma canonica non ammette: resta la sola pagina, che si apre sul posto
-   *   selezionato nell'app (di solito proprio la posizione attuale, l'unico caso in cui gli strumenti la usano);
-   * - un posto cercato al volo non ha una pagina in FluidWeather: null, cosi' il tocco non apre un altro posto;
-   * - con un host che non accetta `open` ([hostAcceptsOpen] falso) null, cosi' la scheda non viene scartata intera.
-   */
-  fun open(page: WeatherCardPage, place: ResolvedPlace?, hostAcceptsOpen: Boolean = HOST_ACCEPTS_OPEN): String? {
-    if (!hostAcceptsOpen) return null
+  fun open(page: WeatherCardPage, place: ResolvedPlace?): String? {
     place ?: return null
     val id = place.placeId
-    return when {
-      place.isGps -> PREFIX + page.id
-      place.isSaved && id != null && id > 0L -> "$PREFIX${page.id}?placeId=$id"
-      else -> null
+    val value = when {
+      place.isGps -> ToolCard.WEATHER_PLACE_GPS
+      place.isSaved && id != null && id > 0L -> id.toString()
+      else -> return null
     }
+    return "$PREFIX${page.id}?placeId=$value"
   }
 }

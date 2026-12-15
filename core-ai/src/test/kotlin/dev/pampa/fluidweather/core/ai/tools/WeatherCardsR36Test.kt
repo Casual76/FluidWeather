@@ -58,12 +58,12 @@ class WeatherCardsR36Test {
 
   // ── FW-05 · l'indirizzo canonico ──────────────────────────────────────────────────────────────────────
 
-  @Test fun `open canonico col placeId per un posto salvato, senza per la posizione attuale, nessuno per un posto al volo`() {
+  @Test fun `open canonico col placeId per un posto salvato e per la posizione attuale, nessuno per un posto al volo`() {
     assertEquals("fluidweather://open/hourly?placeId=7", WeatherCardLinks.open(WeatherCardPage.HOURLY, saved))
     assertEquals("fluidweather://open/home?placeId=7", WeatherCardLinks.open(WeatherCardPage.HOME, saved))
-    // La posizione attuale ha l'id -1: la forma canonica ammette solo un intero positivo, quindi resta la pagina.
-    assertEquals("fluidweather://open/home", WeatherCardLinks.open(WeatherCardPage.HOME, gps))
-    assertEquals("fluidweather://open/precipitation", WeatherCardLinks.open(WeatherCardPage.PRECIPITATION, gps))
+    // FW-16 · Il valore riservato resta riconoscibile anche se nel frattempo cambia il posto selezionato.
+    assertEquals("fluidweather://open/home?placeId=gps", WeatherCardLinks.open(WeatherCardPage.HOME, gps))
+    assertEquals("fluidweather://open/precipitation?placeId=gps", WeatherCardLinks.open(WeatherCardPage.PRECIPITATION, gps))
     // Un posto cercato al volo non ha una pagina in FluidWeather: niente tocco, invece del posto sbagliato.
     assertNull(WeatherCardLinks.open(WeatherCardPage.DAILY, adHoc))
     assertNull(WeatherCardLinks.open(WeatherCardPage.DAILY, null))
@@ -75,11 +75,11 @@ class WeatherCardsR36Test {
     )
   }
 
-  @Test fun `un punto solo decide se l'open parte`() {
-    // R36: sempre (risposta dell'engine); dalla R38 lo dira' la capability del ponte con le viste e gli open ammessi.
-    assertTrue(WeatherCardLinks.HOST_ACCEPTS_OPEN)
-    assertNull(WeatherCardLinks.open(WeatherCardPage.HOME, saved, hostAcceptsOpen = false))
-    assertNull(WeatherCardLinks.open(WeatherCardPage.HOME, gps, hostAcceptsOpen = false))
+  @Test fun `la scheda GPS conserva il posto nella validazione del ponte`() {
+    val open = WeatherCardLinks.open(WeatherCardPage.HOME, gps)
+    val card = valid(WeatherToolCards.weatherNow("Qui", "Sereno", WeatherKind.CLEAR, 12.0, 0L, rome, open = open))
+    assertEquals("fluidweather://open/home?placeId=gps", card.open)
+    assertFalse(card.copy(open = "fluidweather://open/home?placeId=-1").validate())
   }
 
   @Test fun `ogni pagina delle schede e' un indirizzo che l'engine accetta`() {

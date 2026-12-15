@@ -1,24 +1,35 @@
 package dev.pampa.fluidweather.pampai
 
 import android.net.Uri
+import android.os.Bundle
+import dev.antigravity.fluidengine.ai.bridge.BridgeProtocol
+import dev.antigravity.fluidengine.ai.bridge.RemoteResult
 import dev.antigravity.fluidengine.ai.tools.ToolCard
+import dev.antigravity.fluidengine.ai.tools.ToolOutcome
+import dev.antigravity.fluidengine.ai.tools.ToolOutput
+import dev.antigravity.fluidengine.ai.tools.ToolResultDetails
 import dev.pampa.fluidweather.core.ai.data.ResolvedPlace
 import dev.pampa.fluidweather.core.ai.tools.WeatherCardLinks
 import dev.pampa.fluidweather.core.ai.tools.WeatherCardPage
+import dev.pampa.fluidweather.core.ai.tools.WeatherToolCards
 import dev.pampa.fluidweather.core.model.Place
+import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.ui.AppDeepLink
 import dev.pampa.fluidweather.core.ui.AppDestination
 import dev.pampa.fluidweather.core.ui.AppScreen
 import dev.pampa.fluidweather.core.ui.HomeWidget
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
+import java.time.ZoneOffset
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
@@ -48,9 +59,44 @@ class AriaCardLinksTest {
     WeatherCardPage.MOON -> AppDestination.Widget(HomeWidget.MOON, placeId)
   }
 
+  @Test fun `il provider v2 annuncia le nove viste e trasporta la scheda della posizione attuale`() {
+    val provider = WeatherToolHostProvider().apply { attachInfo(RuntimeEnvironment.getApplication(), null) }
+    val request = Bundle().apply {
+      putString(BridgeProtocol.KEY_JSON, BridgeProtocol.negotiationRequest().toString())
+    }
+    val reply = provider.call(BridgeProtocol.METHOD_NEGOTIATE, null, request)
+    val agreement = BridgeProtocol.agreementOf(BridgeProtocol.parse(reply.getString(BridgeProtocol.KEY_JSON)))
+    assertEquals(2, agreement.protocol)
+    assertTrue(agreement.hasCardViews)
+    val cards = requireNotNull(agreement.cardViews)
+    for (view in listOf("now", "hours", "day", "week", "alert", "window", "trip", "nowcast")) {
+      assertTrue(view, cards.supportsView("weather", view))
+      assertTrue(view, cards.supportsOpen("weather", view, WeatherCardLinks.PREFIX))
+    }
+    assertTrue(cards.supportsView("places", "place"))
+    assertFalse(cards.supportsOpen("places", "place"))
+
+    val open = WeatherCardLinks.open(WeatherCardPage.HOME, gps)
+    val card = requireNotNull(WeatherToolCards.weatherNow("Qui", "Sereno", WeatherKind.CLEAR, 12.0, 0L, ZoneOffset.UTC, open = open))
+    val output = ToolOutput("Sereno", result = ToolResultDetails(ToolOutcome.COMPLETED, card = card))
+    val wire = BridgeProtocol.withResult(BridgeProtocol.resultResponse(output.text, false, emptyList()), output, agreement.toJson())
+    val result = BridgeProtocol.resultOf(wire) as RemoteResult.Done
+    assertEquals(card, result.result?.card)
+    assertEquals("fluidweather://open/home?placeId=gps", result.result?.card?.open)
+  }
+
+  @Test fun `il GPS canonico e il vecchio id numerico portano entrambi alla posizione attuale`() {
+    for (id in listOf("gps", "-1")) {
+      val address = "fluidweather://open/hourly?placeId=$id"
+      val hourly = AppDestination.Widget(HomeWidget.HOURLY, Place.GPS_ID)
+      assertEquals(hourly, AppDeepLink.parse(Uri.parse(address)))
+      assertEquals(hourly, AppDeepLink.parseUrl(address))
+    }
+  }
+
   @Test fun `l'indirizzo delle schede e' quello dell'app, sul posto e sulla pagina giusti`() {
     for (page in WeatherCardPage.entries) {
-      for ((place, placeId) in listOf(saved to 7L, gps to null)) {
+      for ((place, placeId) in listOf(saved to 7L, gps to Place.GPS_ID)) {
         val open = WeatherCardLinks.open(page, place)
         assertNotNull("$page", open)
         val destination = expected(page, placeId)

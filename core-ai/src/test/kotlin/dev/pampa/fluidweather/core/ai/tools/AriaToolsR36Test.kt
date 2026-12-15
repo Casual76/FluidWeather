@@ -32,6 +32,7 @@ import dev.pampa.fluidweather.strings.UnitFormatter
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
@@ -201,10 +202,10 @@ class AriaToolsR36Test {
     assertEquals("fluidweather://open/home?placeId=1", valid(run(alerts, JsonObject(emptyMap())), "alert").open)
   }
 
-  @Test fun `la posizione attuale apre la pagina senza placeId, un posto al volo non apre niente`() = runTest {
+  @Test fun `la posizione attuale apre la pagina sul GPS, un posto al volo non apre niente`() = runTest {
     val facts: suspend (ResolvedPlace, ToolContext) -> SharedWeatherFactsOutcome = { _, _ -> SharedWeatherFactsOutcome("Asciutto.") }
     val here = valid(run(NowTool(Resolver(fallback = gps), facts), JsonObject(emptyMap()), selected = gps), "now")
-    assertEquals("fluidweather://open/home", here.open)
+    assertEquals("fluidweather://open/home?placeId=gps", here.open)
     val far = valid(run(NowTool(Resolver(fallback = tokyo), facts), JsonObject(emptyMap()), selected = tokyo), "now")
     assertNull("nessuna pagina di FluidWeather mostra un posto cercato al volo", far.open)
   }
@@ -481,6 +482,7 @@ class AriaToolsR36Test {
     assertTrue(required.toString(), "luogo" in required && "ora_iso" in required)
   }
 
+  @OptIn(ExperimentalCoroutinesApi::class)
   @Test fun `il viaggio scarica i luoghi in parallelo, tre alla volta, dentro la scadenza`() = runTest {
     val resolver = Resolver(trip, slowness = { 5_000L })
     val out = run(TripWeatherTool(resolver), legs(*(1..8).map { "Tappa $it" to "2026-12-08T13:00+01:00" }.toTypedArray()))
@@ -490,6 +492,7 @@ class AriaToolsR36Test {
     assertEquals(15_000L, currentTime)
   }
 
+  @OptIn(ExperimentalCoroutinesApi::class)
   @Test fun `il viaggio oltre la scadenza tiene la parte pronta e dice il resto`() = runTest {
     val resolver = Resolver(trip, slowness = { 15_000L })
     val out = run(TripWeatherTool(resolver), legs(*(1..8).map { "Tappa $it" to "2026-12-08T13:00+01:00" }.toTypedArray()))
