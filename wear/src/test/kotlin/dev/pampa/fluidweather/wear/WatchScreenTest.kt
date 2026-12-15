@@ -169,6 +169,9 @@ class WatchScreenTest {
     compose.onNodeWithContentDescription("Non aggiornato alle 14:20").assertIsDisplayed()
     snapshot = null
     capture("vuoto")
+    // Un ritiro sostituisce la pagina lunga con un avviso. Il gesto parte dalla nuova cima.
+    compose.onNodeWithTag("round").performTouchInput { swipeDown() }
+    compose.runOnIdle { assertEquals(1, requests) }
     snapshot = weather.copy(location = place.copy(alerts = listOf(alert)))
     capture("allerta")
     compose.onNodeWithContentDescription("Allerta, Grave. Vento forte").assertIsDisplayed()

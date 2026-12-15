@@ -62,8 +62,8 @@ private fun InteractivePage(page: WeatherPage, list: RefreshList, onRefresh: () 
     if (page.alreadyQueued == null) onRefresh() else attempts++
   }
   val action = CustomAccessibilityAction(page.refreshLabel) { refresh(); true }
-  // Ricalcola l'ancoraggio della prima riga se cambia la scala del testo a schermo aperto.
-  key(LocalDensity.current.fontScale) {
+  // La posizione della prima riga dipende dalla scala e cambia quando resta solo l'avviso.
+  key(LocalDensity.current.fontScale, page.rows.isEmpty()) {
     list.Content(page.refreshLabel, page.timePattern, refresh) {
       val notice = page.status as? FluidWearListStatus.Notice
       if (page.rows.isEmpty() && notice != null) {
