@@ -479,6 +479,7 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
   )
   internal val watch = WatchPhone(appContext, this, watchTransport)
   val backgroundCycle = BackgroundCycle(
+    rememberGps = watch::rememberGps,
     locationProvider = locationProvider,
     savedLocations = savedLocationsRepository,
     refresher = snapshotRefresher,

@@ -3,7 +3,6 @@ package dev.pampa.fluidweather.wear
 import android.content.Context
 import dev.pampa.fluidweather.AppGraph
 import dev.pampa.fluidweather.pampai.StorageGuardToken
-import dev.pampa.fluidweather.core.cycle.CycleTrigger
 import dev.pampa.fluidweather.core.cycle.GpsCycle
 import dev.pampa.fluidweather.core.cycle.resolveStoredGps
 import dev.pampa.fluidweather.core.model.GeoPoint
@@ -30,7 +29,7 @@ internal class WatchPhone(
   private val scope: CoroutineScope = graph.applicationScope,
   private val captureToken: suspend () -> StorageGuardToken? = { graph.captureStorageGuardToken() },
   private val validToken: (StorageGuardToken) -> Boolean = graph::isStorageGuardTokenValid,
-  private val manual: suspend () -> GpsCycle? = { graph.backgroundCycle.run(CycleTrigger.MANUAL, gpsOnly = true).gps },
+  private val manual: suspend (suspend () -> GpsCycle?) -> GpsCycle? = { graph.backgroundCycle.manualGps(it) },
 ) {
   val archive = WatchArchive(context.noBackupFilesDir)
   private val sender = transport ?: DataLayerWatchTransport(context)
@@ -92,22 +91,27 @@ internal class WatchPhone(
         observer.value = WatchStatus.INSTALLED
         state.value = WatchStatus.INSTALLED
         withContext(Dispatchers.IO) { runCatching { archive.remember(true) } }
-        val recent = last
-        val now = clock()
-        val point = recent?.point
-        val fix = if (point != null) storedPoint(now) else null
-        if (recent != null && point != null && fix != null && recent.generation == epoch?.observed &&
-          now - recent.startedAtMillis in 0 until REUSE_MILLIS &&
-          haversineKm(point.latitude, point.longitude, fix.latitude, fix.longitude) <= 2.0) {
-          // Ricomponi con il fix odierno e l'ora di adesso, senza prolungare l'età del giro.
-          update(force = true)
-        } else {
-          val outcome = manual()
-          epoch?.checkCurrent()
-          outcome?.let { update(it, force = true) }
-        }
+        val recent = reusable(epoch?.observed) ?: manual { reusable(epoch?.observed) }
+        epoch?.checkCurrent()
+        recent?.let { update(it, force = true) }
       }
     }
+  }
+
+  private suspend fun reusable(observed: Long?): GpsCycle? {
+    val recent = last ?: return null
+    val point = recent.point ?: return null
+    val now = clock()
+    if (recent.generation != observed || now - recent.startedAtMillis !in 0 until REUSE_MILLIS) return null
+    val fix = storedPoint(now) ?: return null
+    if (haversineKm(point.latitude, point.longitude, fix.latitude, fix.longitude) > 2.0) return null
+    return recent
+  }
+
+  /** Anche senza osservatori il ciclo aggiorna questo solo riferimento. Nessuna lettura
+   * di file, composizione o chiamata al Data Layer nel percorso del ciclo. */
+  fun rememberGps(cycle: GpsCycle) = synchronized(archive) {
+    if (cycle.generation == graph.wipeGuard.generation()) last = cycle
   }
 
   /** Sotto DataWipeGuard solo stato locale. Non si prende il mutex di put/delete. */
@@ -135,9 +139,10 @@ internal class WatchPhone(
 
   internal suspend fun update(cycle: GpsCycle? = null, force: Boolean = false): Unit = updates.withLock {
     if (observer.value != WatchStatus.INSTALLED) return@withLock
+    val previous = last
     val job = currentCoroutineContext()[Job]
     val generation = archive.generation
-    val weather = try {
+    val (weather, hasGpsCycle) = try {
       val token = captureToken() ?: return@withLock
       withWeatherWipeEpoch(graph.wipeGuard) { origin ->
         val epoch = requireNotNull(origin)
@@ -158,10 +163,10 @@ internal class WatchPhone(
 
     synchronized(archive) {
       if (generation != archive.generation) return@withLock
-      if (cycle != null) last = cycle
+      if (cycle != null && last === previous) last = cycle
     }
     val wait = publisher.update(connected = true, force = force,
-      newCycle = cycle?.point != null && weather.locationAvailable, generation = generation) { weather }
+      newCycle = hasGpsCycle && weather.locationAvailable, generation = generation) { weather }
     synchronized(archive) {
       if (generation != archive.generation) return@withLock
       if (deferred != job) deferred?.cancel()
@@ -180,7 +185,9 @@ internal class WatchPhone(
     now, graph.locationProvider.hasPermission(), graph.lastFixStore.current(), graph.latestActivityStore.lastInTransitMillis(),
   )
 
-  private suspend fun compose(cycle: GpsCycle?, observed: Long): WatchWeather? {
+  private data class Composed(val weather: WatchWeather, val hasGpsCycle: Boolean)
+
+  private suspend fun compose(cycle: GpsCycle?, observed: Long): Composed? {
     // Un wipe può essersi concluso fra la consegna del giro e la cattura del token.
     if (cycle != null && cycle.generation != observed) return null
     val now = clock()
@@ -203,12 +210,13 @@ internal class WatchPhone(
     val brief = if (gps != null && point != null && gps.distanceKmTo(point.latitude, point.longitude) <= 2.0) {
       graph.weatherBriefService.cachedBrief(Place.gps(), GeoPoint(gps.latitude, gps.longitude), gps)
     } else null
-    return WatchWeatherComposer.compose(
+    val weather = WatchWeatherComposer.compose(
       snapshot = gps, nowcast = recent?.nowcast, alerts = alerts, units = graph.unitsStore.current(),
       locationName = recent?.locality ?: point?.let { graph.placeContextResolver.resolve(it.latitude, it.longitude)?.locality },
       nowMillis = now, deviceZone = ZoneId.systemDefault(),
       languageTag = context.resources.configuration.locales[0].toLanguageTag(), point = point, brief = brief,
     )
+    return Composed(weather, hasGpsCycle = recent != null)
   }
 
   private companion object {

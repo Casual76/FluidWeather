@@ -222,6 +222,8 @@ class BackgroundCycle(
   private val radarReadingProvider: (suspend (Double, Double) -> RadarReading?)? = null,
   /** Controller user-started del Live Update Android 16 «Segui la pioggia» (aggiornato solo se gia' avviato). */
   private val rainFollowController: RainFollowController? = null,
+  /** Solo memoria: registra il risultato prima di svegliare chi attende il mutex. */
+  private val rememberGps: (GpsCycle) -> Unit = {},
 ) {
 
   private val mutex = Mutex()
@@ -233,17 +235,28 @@ class BackgroundCycle(
 
   /** Con gpsOnly il chiamante usa direttamente l'esito, senza un secondo segnale sul bus. */
   suspend fun run(trigger: CycleTrigger, gpsOnly: Boolean = false): CycleOutcome = mutex.withLock {
+    runLocked(trigger, gpsOnly)
+  }
+
+  /** Durante l'attesa può essere finito proprio il giro che serviva al polso. */
+  suspend fun manualGps(reuse: suspend () -> GpsCycle?): GpsCycle? = mutex.withLock {
+    reuse() ?: runLocked(CycleTrigger.MANUAL, gpsOnly = true).gps
+  }
+
+  private suspend fun runLocked(trigger: CycleTrigger, gpsOnly: Boolean): CycleOutcome =
     try {
       withWeatherWipeEpoch(wipeGuard) { epoch ->
         val outcome = runInEpoch(trigger, epoch, gpsOnly)
         epoch?.checkCurrent()
-        if (!gpsOnly) outcome.gps?.let { completed.tryEmit(it) }
+        outcome.gps?.let {
+          rememberGps(it)
+          if (!gpsOnly) completed.tryEmit(it)
+        }
         outcome
       }
     } catch (_: WeatherWipeInvalidatedException) {
       CycleOutcome(texts.cycleNoPosition(), null, null, emptyList())
     }
-  }
 
   private suspend fun runInEpoch(trigger: CycleTrigger, epoch: WeatherWipeEpoch?, gpsOnly: Boolean): CycleOutcome {
     val now = clock()

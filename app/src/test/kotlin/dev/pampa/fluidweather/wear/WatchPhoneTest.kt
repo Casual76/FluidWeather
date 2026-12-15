@@ -37,6 +37,7 @@ class WatchPhoneTest {
   private val point = ResolvedPoint("gps", 43.8, 11.2, PointSource.LAST_FIX)
   private var valid = true
   private var rounds = 0
+  private var onManualWait: suspend () -> Unit = {}
   private var onCapture: suspend () -> Unit = {}
   private fun cycle() = GpsCycle(graph.wipeGuard.generation(), point, "Firenze",
     alerts = CapResolution(emptyList(), coverage = AlertCoverage.COVERED, downloadedAtMillis = clock),
@@ -45,7 +46,10 @@ class WatchPhoneTest {
   private fun phone() = WatchPhone(app, graph, sender, { clock }, scope, captureToken = {
     onCapture()
     StorageGuardToken(null, graph.wipeGuard.generation(), 0, 0)
-  }, validToken = { valid }, manual = { rounds++; cycle() })
+  }, validToken = { valid }, manual = { reuse ->
+    onManualWait()
+    graph.backgroundCycle.manualGps { reuse() ?: cycle().also { rounds++ } }
+  })
 
   private fun decoded() = (WatchWeatherCodec.decode(sender.sent.last().encodeToByteArray()) as WatchWeatherCodec.Ok).value
 
@@ -95,6 +99,97 @@ class WatchPhoneTest {
     phone.update(old)
     assertFalse(phone.archive.canPublish())
     assertEquals(1, sender.sent.size)
+  }
+
+  @Test fun unGiroPrecedenteConsegnatoDopoIlWipeNonRiapreGliInvii() = runBlocking {
+    val phone = phone()
+    phone.detect()
+    val old = cycle()
+    phone.update(old)
+    graph.wipeGuard.wipe { phone.clear() }
+    assertTrue(phone.retryWithdrawal())
+    assertFalse(phone.archive.canPublish())
+    assertNotEquals(old.generation, graph.wipeGuard.generation())
+    sender.sent.clear()
+    // La consegna parte con token e generazione dell'archivio già nuovi.
+    phone.update(old)
+    assertTrue(sender.sent.isEmpty())
+    assertFalse(phone.archive.canPublish())
+    phone.update(cycle())
+    assertTrue(phone.archive.canPublish())
+    assertEquals(1, sender.sent.size)
+  }
+
+  @Test fun alRitornoSiUsaLUltimoGiroAncheSeIlPolsoEraAssente() = runBlocking {
+    val phone = phone()
+    phone.detect()
+    phone.update(cycle())
+    sender.available = false
+    phone.detect(confirmedChange = true)
+    val checks = sender.checks
+    clock += 1_800_000
+    onCapture = { throw AssertionError("lavoro a polso assente") }
+    phone.rememberGps(cycle().copy(locality = "Prato"))
+    assertEquals(checks, sender.checks)
+    assertEquals(1, sender.sent.size)
+    sender.available = true
+    onCapture = {}
+    phone.detect()
+    phone.update()
+    assertEquals(2, sender.sent.size)
+    assertEquals("Prato", decoded().location!!.name)
+    assertEquals(clock, decoded().location!!.alertsCheckedAtMillis)
+  }
+
+  @Test fun ilWipeDimenticaAncheIlGiroRicevutoAPolsoAssente() = runBlocking {
+    val phone = phone()
+    phone.detect()
+    phone.update(cycle())
+    sender.available = false
+    phone.detect(confirmedChange = true)
+    val old = cycle()
+    phone.rememberGps(old)
+    graph.wipeGuard.wipe { phone.clear() }
+    assertTrue(phone.retryWithdrawal())
+    phone.rememberGps(old)
+    sender.available = true
+    phone.detect()
+    phone.update()
+    assertEquals(1, sender.sent.size)
+    assertFalse(phone.archive.canPublish())
+    phone.rememberGps(cycle())
+    phone.update()
+    assertTrue(phone.archive.canPublish())
+    assertEquals(2, sender.sent.size)
+  }
+
+  @Test fun ilTiroRiusaIlGiroTerminatoDuranteLAttesa() = runBlocking {
+    val phone = phone()
+    phone.detect()
+    val event = FluidWearEvent("id-attesa", "aggiorna", "", clock, clock + 60_000)
+    phone.archive.accept(event, clock) { _, _ -> }
+    val waiting = CompletableDeferred<Unit>()
+    val release = CompletableDeferred<Unit>()
+    val running = async(start = CoroutineStart.UNDISPATCHED) {
+      graph.backgroundCycle.manualGps {
+        release.await()
+        cycle().also(phone::rememberGps)
+      }
+    }
+    onManualWait = { waiting.complete(Unit) }
+    val request = launch { phone.refresh(event.id) }
+    try {
+      withTimeout(5_000) { waiting.await() }
+      assertTrue(graph.backgroundCycle.running)
+      assertFalse(request.isCompleted)
+    } finally {
+      release.complete(Unit)
+    }
+    running.await()
+    request.join()
+    assertEquals(0, rounds)
+    assertEquals(1, sender.sent.size)
+    assertEquals("Firenze", decoded().location!!.name)
   }
 
   @Test fun laScomparsaConfermataDimenticaIlNodoAncheAlRiavvio() = runBlocking {
