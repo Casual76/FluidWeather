@@ -23,7 +23,9 @@ object WeatherCardLinks {
 
   /**
    * R36/R37 scartano l'intera scheda con `placeId=gps`, quindi per il GPS apriamo la sola pagina sulla
-   * selezione corrente. Passare a "?placeId=gps" quando arriva FW-23 o tutti i client usano almeno R38.
+   * selezione corrente.
+   * TODO(FW-23) Con la R39 scegliere per chiamata da `RemoteCall.clientCapabilities`
+   * (`card_views` → `placeId=gps`, altrimenti la pagina senza query).
    */
   private const val GPS_QUERY = ""
 

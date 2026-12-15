@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -34,6 +36,7 @@ import dev.antigravity.fluidengine.map.FluidMapCamera
 import dev.antigravity.fluidengine.map.FluidMapCameraDriver
 import dev.antigravity.fluidengine.map.FluidMapEngine
 import dev.antigravity.fluidengine.map.FluidMapLoadFailure
+import dev.antigravity.fluidengine.map.FluidMapProjector
 import dev.antigravity.fluidengine.map.FluidMapRasterLayer
 import dev.antigravity.fluidengine.map.FluidMapSnapshotRequest
 import dev.antigravity.fluidengine.map.FluidMapState
@@ -146,6 +149,7 @@ class RadarEngineMapUiTest {
     var longClick: ((FluidGeoPoint) -> Unit)? = null
     var loadFailed: ((FluidMapLoadFailure) -> Unit)? = null
     var r36Surfaces = 0
+    val rasterHistory = mutableListOf<Pair<FluidMapCamera, List<String>>>()
 
     override val glassSamplesMap: Boolean get() = sketch.glassSamplesMap
 
@@ -176,7 +180,10 @@ class RadarEngineMapUiTest {
       onLoadFailed: ((FluidMapLoadFailure) -> Unit)?,
       onMapLongClick: ((FluidGeoPoint) -> Unit)?,
     ) {
+      // Fissiamo la camera alla consegna degli strati, prima che onMeasured la sposti nel SideEffect.
+      val camera = state.camera
       SideEffect {
+        rasterHistory += camera to rasterLayers.map { it.id }
         longClick = onMapLongClick
         loadFailed = onLoadFailed
       }
@@ -513,6 +520,20 @@ class RadarEngineMapUiTest {
     assertTrue(probes.isEmpty())
   }
 
+  private fun freeCenterY(state: FluidMapState): Float = with(compose.density) {
+    (state.sizePx.height + state.topObscured.toPx() - state.bottomObscured.toPx()) / 2f
+  }
+
+  private fun assertFirenzeCentered(camera: FluidMapCamera, state: FluidMapState) {
+    assertEquals(11.25, camera.center.longitude, 1e-6)
+    assertEquals(RadarMapCatalog.zoom(7.0), camera.zoom, 1e-9)
+    val size = state.sizePx
+    val projector = FluidMapProjector(camera, size.width.toFloat(), size.height.toFloat(), state.density)
+    val expectedY = freeCenterY(state)
+    assertTrue("le fasce devono spostare il centro", abs(expectedY - size.height / 2f) > 2f)
+    assertEquals("Firenze al centro della fascia libera", expectedY, projector.toScreen(FluidGeoPoint(43.77, 11.25)).y, 2f)
+  }
+
   @Test
   fun laCameraDellAperturaCentraIlPostoSceltoFraITastiELaBarraDelTempo() {
     val engine = FluidSketchMapEngine()
@@ -535,13 +556,49 @@ class RadarEngineMapUiTest {
     val density = compose.density
     assertEquals(72f, state.topObscured.value, 0.5f)
     assertTrue(state.bottomObscured > 0.dp)
-    val expectedBottomPx = with(density) {
-      (state.sizePx.height + state.topObscured.toPx() - state.bottomObscured.toPx()) / 2f
-    }
+    val expectedBottomPx = freeCenterY(state)
     val bottomPx = with(density) { pin.bottom.toPx() }
     assertTrue("pin in basso a $bottomPx, atteso $expectedBottomPx", abs(bottomPx - expectedBottomPx) <= 2f)
     val timeline = compose.onNodeWithTag(RadarTags.TimelineBar).getUnclippedBoundsInRoot()
     assertTrue(pin.bottom < timeline.top)
+  }
+
+  @Test
+  fun fw15ConFirenzeNotaPrimaDellaMisuraNessunoStratoParteSullItalia() {
+    val engine = RecordingEngine()
+    // Anche il fotogramma e' disponibile fin dalla prima composizione, prima di misurare la Surface.
+    val radar = frames()
+    val scene = RadarMapScene(frames = radar, frameIndex = radar.nowIndex)
+    compose.mainClock.autoAdvance = false
+    compose.setContent {
+      CompositionLocalProvider(LocalFluidMapEngine provides engine) {
+        FluidTheme(settings = EngineSettings(), systemBars = false) {
+          val scope = rememberCoroutineScope()
+          val controller = remember(scope) {
+            EngineRadarMapController(scope).apply { flyTo(43.77, 11.25, googleZoom = 7.0) }
+          }
+          EngineRadarMapRenderer.Surface(
+            controller = controller,
+            scene = scene,
+            loadColor = Color.Transparent,
+            onFrameRendered = {},
+            onLoadFailed = { error("Caricamento non riuscito: $it") },
+            modifier = Modifier.size(400.dp, 800.dp),
+          )
+        }
+      }
+    }
+    settle()
+
+    val history = engine.rasterHistory
+    assertEquals(RadarCamera.Italy, history.first().first.center)
+    for ((camera, layers) in history) {
+      if (camera.center == RadarCamera.Italy) assertTrue("strati prematuri sull'Italia: $layers", layers.isEmpty())
+    }
+    val (camera, layers) = history.first { it.second.isNotEmpty() }
+    assertEquals(43.77, camera.center.latitude, 1e-6)
+    assertEquals(11.25, camera.center.longitude, 1e-6)
+    assertEquals(listOf(RadarRasterLayers.frameLayerId(radar.all[radar.nowIndex])), layers)
   }
 
   @Test
@@ -582,7 +639,7 @@ class RadarEngineMapUiTest {
     compose.runOnIdle { controller.flyTo(43.77, 11.25, googleZoom = 7.0) }
     settle(4_000L)
     assertEquals(1, driver.flies.size)
-    assertEquals(11.25, driver.flies.single().center.longitude, 1e-6)
+    assertFirenzeCentered(driver.flies.single(), state)
     assertEquals("nessun salto di riaffermazione dopo il volo", jumpsBefore, driver.jumps.size)
   }
 
@@ -590,14 +647,20 @@ class RadarEngineMapUiTest {
   fun fw17IlVetroSenteUnRidisegnoAncheACameraEStratiFermi() {
     val renderer = CapturingRenderer()
     mount(FluidSketchMapEngine(), dataSource(), renderer)
+    compose.onNodeWithTag(RadarTags.PlayPause).performClick()
+    settle(1_000L)
     val state = renderer.controller!!.mapState
     val before = renderer.rendered
+    settle(100L)
+    assertEquals("nessun avviso senza ridisegno", before, renderer.rendered)
     compose.runOnIdle {
       state.reportRendered()
       Snapshot.sendApplyNotifications()
     }
     settle(100L)
-    assertTrue("il vetro riceve il fotogramma", renderer.rendered > before)
+    assertEquals("un solo avviso per il fotogramma", before + 1, renderer.rendered)
+    settle(300L)
+    assertEquals("nessun altro avviso a mappa ferma", before + 1, renderer.rendered)
   }
 
   @Test
@@ -741,6 +804,6 @@ class RadarEngineMapUiTest {
     compose.runOnIdle { controller.flyTo(43.77, 11.25, googleZoom = 7.0) }
     settle()
     assertTrue("niente voli col movimento ridotto: ${driver.flies}", driver.flies.isEmpty())
-    assertEquals(11.25, driver.jumps.last().center.longitude, 1e-6)
+    assertFirenzeCentered(driver.jumps.last(), state)
   }
 }
