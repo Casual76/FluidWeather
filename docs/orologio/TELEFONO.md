@@ -61,6 +61,8 @@ backup. Dopo il rilascio, il telefono ritira l’elemento con `deleteDataItems` 
 `wear://*/fluidweather/watch/v1/meteo` e `FILTER_LITERAL`. Il telefono attende fino a 60 secondi
 per un invio o un ritiro. Se un invio termina oltre il limite dopo una cancellazione,
 il telefono registra di nuovo il ritiro e riaccoda il lavoro `watch-withdraw`.
+Azzera anche l’impronta perché il ritiro può aver cancellato il dato del nuovo account.
+Il prossimo invio ripubblica anche a meteo invariato.
 Se il ritiro fallisce, WorkManager lo riprova con il lavoro unico `watch-withdraw` e attese crescenti
 da 30 secondi. Il telefono riprova anche all’avvio e prima di pubblicare altro. Il tasto dello Store
 resta disabilitato da `WATCH_STORE_ENABLED` fino alla release di passaggio coordinata.

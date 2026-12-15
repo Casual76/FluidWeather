@@ -6,6 +6,15 @@ con APK di prova di telefono e orologio compilati **sulla VM** (stessa chiave de
 confermare all'engine), scaricati sul PC, verificati (byte, SHA-256, firma) e installati dall'operatore (Claude primario).
 Nessuna pubblicazione.
 
+## APK da usare
+
+Usare la coppia `staging` prodotta sulla VM con `:app:assembleStaging` e `:wear:assembleStaging`.
+Sono due APK ottimizzati con R8, con risorse ridotte e debug disattivato. Entrambi hanno identificativo
+`dev.pampa.fluidweather.debug` e firma debug della VM. Verificare che soltanto l’APK Wear abbia i tre
+marcatori del contratto Store v1.1. Registrare per ciascun file percorso, byte, SHA-256 e impronta del
+certificato, poi confrontarli dopo il trasferimento. Per l’installazione usare lo Store di prova.
+Il collegamento allo Store dalle Impostazioni del telefono resta disabilitato fino al passaggio coordinato.
+
 ## Dalla review di W2 (telefono che manda i dati)
 1. Primo contatto nei due ordini di installazione; `CAPABILITY_CHANGED` consegnato al servizio del manifest a processo
    morto, anche al ritorno del Bluetooth.
@@ -36,8 +45,34 @@ Nessuna pubblicazione.
 18. TalkBack: azione «Aggiorna» raggiungibile, ordine di lettura, intestazioni, annunci, ghiera con TalkBack.
 19. Testo grande al massimo di One UI Watch, contrasto reale sul pannello.
 20. Ambient: entrata e uscita, aggiornamento al minuto, burn-in, low-bit, consumo, avvio del processo a ogni `DATA_CHANGED`.
-21. APK di release (R8) installato tramite lo Store `.debug`, capability `fluidweather_wear` visibile dal telefono.
+21. APK staging (R8) installato tramite lo Store `.debug`, capability `fluidweather_wear` visibile dal telefono.
 
-## Da W4/W5 (da completare quando finiscono)
-- Schermata a elenco su schermo tondo vero, testo grande, TalkBack, always-on.
-- Complicazioni sul quadrante di Alessio: temperatura con icona, pioggia, allerta (stati «—», spente, zona non coperta).
+## W5 · Quadrante e correzioni delle review
+
+22. Aggiungere le tre sorgenti sul quadrante di Alessio ad app chiusa. Annotare nome del quadrante, tipo di
+    ciascuno spazio e versione di Wear OS. Nell’editor italiano cercare «Temperatura adesso», «Pioggia nelle
+    prossime ore» e «Allerte meteo». Verificare i campioni 15°, 60% e G Vento. Senza dati, dopo la scelta
+    devono sparire i campioni e comparire i trattini. Nessuna Tile.
+23. Controllare temperatura con solo il grado, icone giorno e notte, leggibilità a colori e in ambient,
+    tinta scelta dal quadrante, eventuali spazi per sola icona e immagine piccola. Provare temperatura
+    negativa e cambio a °F. Verificare che il tocco apra l’app Wear anche a processo chiuso e su «—».
+24. Confrontare la pioggia con il massimo delle tre finestre sul telefono. Provare anello da 0 a 100,
+    gradiente dell’accento e spazio per solo testo. Distinguere 0% misurato da «—» con pista vuota.
+    Annotare se il quadrante nasconde testo, rampa o icona.
+25. A telefono scollegato attendere la prima scadenza fra osservazione e previsione, poi quella del
+    nowcast (un’ora dal verdetto), o viceversa. Annotare orari previsti, passaggio effettivo a «—» e
+    latenza a schermo acceso e in ambient. Verificare la ripresa al ritorno del collegamento.
+26. Con avvisi di prova a inizio e fine noti, verificare «Nessuna» solo durante il controllo valido,
+    triangolo e sintesi dell’avviso più grave durante le sovrapposizioni, ritorno all’avviso residuo
+    e «—» alla scadenza del controllo. Provare anche «Spente» e «Fuori» (zona non coperta).
+    Se manca un caso reale, annotarlo fra le prove da ripetere senza produrre falsi avvisi pubblici.
+27. Con TalkBack sentire una sola descrizione per spazio, unità di temperatura, evento completo e gravità,
+    stato della copertura e controllo scaduto. Cambiare lingua sul telefono lasciando invariata la lingua
+    del polso. Controllare anche la leggibilità dei sette caratteri su spazi stretti.
+28. Ritirare il dato a processo chiuso e durante una disconnessione. Verificare che tutte le complicazioni
+    si svuotino e non riappaiano alla vecchia scadenza CAP. Dopo cambio account e invio tardivo del precedente
+    deve tornare il nuovo dato anche a meteo invariato. Contare i risvegli senza nuovi payload.
+29. Nell’elenco distinguere l’arco pieno prima del rilascio dai tre segmenti fissi dopo 2,5 s di attesa.
+    Verificare ora locale del polso in ambient anche con allerta e testo grande. Con TalkBack trovare
+    «Aggiorna» una volta sola su «Adesso» o sull’avviso vuoto. Interrompere la pulizia dopo una ricevuta
+    e riaprire l’app. Controllare che spariscano solo le coppie evento/ricevuta chiuse e già inviate.
