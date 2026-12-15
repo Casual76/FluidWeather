@@ -10,6 +10,7 @@ import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.model.*
+import dev.pampa.fluidweather.strings.WeatherGlanceSummary
 import dev.pampa.fluidweather.strings.WidgetSharedRainFormatter
 import dev.pampa.fluidweather.core.model.rainProbabilityPercent
 import dev.pampa.fluidweather.core.model.todayRange
@@ -107,10 +108,7 @@ object AppWidgetModelBuilder {
     val current = WidgetSharedRainFormatter.current(brief, nowMillis)
     // A missing new current block must not erase existing forecast data after an upgrade.
     // This fallback stays explicitly labelled a model forecast in the launcher.
-    val forecast = snapshot?.fused?.hours?.groupBy { it.timestampMillis }?.values
-      ?.mapNotNull { it.singleOrNull() }
-      ?.filter { kotlin.math.abs(it.timestampMillis - nowMillis) < 3_600_000L }
-      ?.minByOrNull { kotlin.math.abs(it.timestampMillis - nowMillis) }
+    val forecast = WeatherGlanceSummary.forecastHour(snapshot?.fused?.hours.orEmpty(), nowMillis)
     val kind = current?.kind ?: forecast?.kind
     val range = snapshot?.fused?.hours?.todayRange(nowMillis, zone) ?: (null to null)
     val phase = SkyScene.phaseOf(snapshot?.latitude, snapshot?.longitude, nowMillis, zone)

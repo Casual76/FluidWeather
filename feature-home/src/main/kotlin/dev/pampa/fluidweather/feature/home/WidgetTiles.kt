@@ -51,7 +51,6 @@ import dev.antigravity.fluidengine.ui.fluid.FluidNumericText
 import dev.antigravity.fluidengine.ui.fluid.FluidProgressBar
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
-import dev.pampa.fluidweather.core.model.ApparentTemperature
 import dev.pampa.fluidweather.core.model.AqiBand
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.FusedHour
@@ -781,11 +780,7 @@ private fun DetailsTile(state: HomeUiState) {
   val wind = value(FusionVariables.WIND_SPEED)
   val humidity = value(FusionVariables.HUMIDITY)
   val uv = value(FusionVariables.UV_INDEX)
-  val apparent = if (state.temperatureC != null && humidity != null && wind != null) {
-    ApparentTemperature.celsius(state.temperatureC, humidity, wind)
-  } else {
-    null
-  }
+  val apparent = state.detailsApparentC(now)
 
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

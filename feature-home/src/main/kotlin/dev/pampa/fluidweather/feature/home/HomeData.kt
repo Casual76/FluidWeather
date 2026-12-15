@@ -27,6 +27,7 @@ import dev.pampa.fluidweather.core.data.SamplingSettingsStore
 import dev.pampa.fluidweather.core.data.SavedLocationsRepository
 import dev.pampa.fluidweather.core.data.SelectedPlaceStore
 import dev.pampa.fluidweather.core.model.AirQualityNow
+import dev.pampa.fluidweather.core.model.ApparentTemperature
 import dev.pampa.fluidweather.core.model.BarometerReadiness
 import dev.pampa.fluidweather.core.model.CalibrationBurst
 import dev.pampa.fluidweather.core.model.DataAge
@@ -202,6 +203,16 @@ data class HomeUiState(
   /** Ondata 2c-4a · Il fuso dell'istantanea (quello dei provider), per i giorni locali delle schede del Laboratorio. */
   val snapshotZoneId: String? = null,
 )
+
+/** La percepita della tessera Dettagli parte dalla temperatura fusa anche con il riepilogo in testata. */
+fun HomeUiState.detailsApparentC(nowMillis: Long): Double? {
+  val hour = fusedHours.nearestHour(nowMillis)?.first ?: return null
+  return ApparentTemperature.celsius(
+    temperatureC ?: return null,
+    hour.values[FusionVariables.HUMIDITY]?.value ?: return null,
+    hour.values[FusionVariables.WIND_SPEED]?.value ?: return null,
+  )
+}
 
 internal data class HomeHeaderWeather(val temperatureC: Double?, val kind: WeatherKind?)
 

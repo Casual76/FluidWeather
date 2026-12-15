@@ -15,6 +15,12 @@ object WeatherGlanceSummary {
     it.evidence.isNotEmpty() && it.evidence.all { e -> WeatherSummaryPolicy.usable(e, now, current = true) }
   }
 
+  /** Ripiego di widget e orologio quando manca il dato attuale. Un'ora doppia è ambigua. */
+  fun forecastHour(hours: List<FusedHour>, nowMillis: Long): FusedHour? = hours
+    .filter { kotlin.math.abs(it.timestampMillis - nowMillis) < 3_600_000L }
+    .groupBy { it.timestampMillis }.values.mapNotNull { it.singleOrNull() }
+    .minByOrNull { kotlin.math.abs(it.timestampMillis - nowMillis) }
+
   fun routineUsable(a: RoutineWindowAssessment, now: Long): Boolean =
     a.evaluatedAtMillis <= now && now < a.evaluatedAtMillis + 60_000L &&
       now < a.assessedInterval.endMillis && a.evidence.isNotEmpty() &&

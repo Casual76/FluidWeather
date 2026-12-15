@@ -11,9 +11,7 @@ object WidgetSharedRainFormatter {
     if (WeatherSummaryPolicy.rainUsable(brief, now)) WeatherBriefPresentation.headline(brief)
     else BriefRainHeadline.UNAVAILABLE
 
-  fun current(brief: WeatherBrief?, now: Long): CurrentWeatherSummary? = brief?.current?.takeIf {
-    it.evidence.isNotEmpty() && it.evidence.all { e -> WeatherSummaryPolicy.usable(e, now, current = true) }
-  }
+  fun current(brief: WeatherBrief?, now: Long): CurrentWeatherSummary? = WeatherGlanceSummary.current(brief, now)
 
   fun headline(resources: Resources, headline: BriefRainHeadline): String =
     resources.getString(WeatherBriefFormatter.headlineRes(headline))
