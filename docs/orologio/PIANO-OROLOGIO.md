@@ -1,0 +1,135 @@
+# Piano · Fluid Weather sull'orologio (Galaxy Watch 7)
+
+**Data:** 2026-12-15 · **Branch:** `t3/fluid-engine-r35-migration` @ `15d3c87` · **Engine:** R37 `c88891c6`
+**Stato:** bozza da approvare. Nessuna riga di codice dell'orologio prima delle risposte di Alessio.
+
+---
+
+## 1. La richiesta (thread `[Fluid engine v4]`, 15/12)
+
+1. **Installazione, aggiornamenti e collegamento li fa il Pampa Store.** Niente codice di consegna né di
+   aggiornamento. Sul telefono il tasto «Installa/Aggiorna sull'orologio» apre lo Store (link diretto e schema
+   del manifest per l'orologio arrivano dall'engine).
+2. **L'orologio mostra quello che mostra il telefono, con i dati presi tutti dal telefono:** tempo attuale,
+   prossime ore, nowcast, prossimi giorni, temperatura percepita, allerte meteo.
+3. **Il barometro dell'orologio non si usa.** La pressione la raccoglie solo il telefono.
+4. **Sul quadrante: la complicazione, non la Tile a tutta pagina** (da confermare, domanda D-W1).
+5. **Prima si corregge un difetto del telefono:** le allerte meteo non funzionano (PampAI riceve un errore).
+
+## 2. Cosa c'è oggi (audit)
+
+**Il telefono ha già tutti i dati.**
+- `WeatherSnapshot` (`core-weather`): previsione fusa per ore e giorni, la percepita si calcola dalle ore fuse
+  (stessa formula di `ActivityWindows`). Il ciclo in background la salva per ogni posto.
+- `NowcastSnapshot` (`core-weather`): verdetto del barometro del telefono e osservazione della pioggia.
+- `OfficialAlertsClient` (`core-weather`): Meteoalarm (Europa) e NWS (USA) con risolutore CAP 1.2.
+- Lo stesso giro alimenta già i widget Glance (`AppWidgetRefreshBus`, `installAppWidgetUpdates`): è il punto
+  d'aggancio naturale per l'invio all'orologio.
+
+**Nel repo non c'è niente per l'orologio.** `engine-wear` ed `engine-wear-sync` sono opt-in e non sono in
+`engine.properties` né nel blocco engine di `settings.gradle`.
+
+**Cosa dà l'engine R37** (`engine/skill/fluid-engine/references/moduli/wear.md`, `wear-sync.md`):
+- `engine-wear`: `FluidWearTheme`, `FluidWearList` con gli stati (carica, vuoto, errore, dati vecchi),
+  `FluidWearListRow`, `FluidEdgeProgressRing`, ghiera, always-on, Tile e complicazioni nello stile Fluid
+  (`FluidStatusComplicationService(key)`: testo breve fino a 7 caratteri, testo lungo, intervallo; **niente icone**).
+- `engine-wear-sync`: lo stato del telefono mostrato ad app chiusa (`FluidWearStatus`: chiave, titolo, valore,
+  riga sotto, avanzamento, scadenza), l'evento del polso con la ricevuta, l'archivio su file letto da Tile e
+  complicazioni. **Basta per le complicazioni, non per le schermate**: ore, giorni e allerte sono elenchi, e lo
+  stato non ha un campo per un contenuto ricco (richiesta FW-19).
+- Il Data Layer di Wear OS passa da `play-services-wearable` 20.0.1, che l'app aggiunge da sé in tutti e due i
+  moduli (gratuito ma non open source: l'engine lo permette col permesso GPL-3.0 § 7).
+- **Non provato dall'engine:** il Data Layer vero fra telefono e orologio. Lo proveremo noi (W6).
+
+**Vincolo del Data Layer:** telefono e orologio devono avere **lo stesso `applicationId`**
+(`dev.pampa.fluidweather`) e **la stessa firma** (`pampa.jks`). Il Pampa Store installa quindi due APK firmati
+con la stessa chiave: uno per il telefono, uno per l'orologio.
+
+**Allerte (W0):** il feed pubblico Meteoalarm italiano risponde e ha la forma attesa dal parser (verificato oggi:
+200, 18 voci, tutte `Update`). La causa dell'errore è quindi altrove (ponte IA, rete, contesto del luogo o
+validazione della scheda). È in analisi: [W0 · Analisi errore allerte meteo via PampAI (Astra)](t3-thread://v2/e65e3032-3940-4033-bd91-d85f785c8115/thread:delegated-task:command%3Amcp%3Af79f6e2b-7219-4518-8c86-9e93937a1627%3Adelegate-task%3Aae54eadc-d4e5-4708-a317-12c6a14faba4).
+
+## 3. Architettura proposta
+
+```
+TELEFONO (unico fornitore)                                    OROLOGIO (nessuna rete propria, nessun sensore)
+giro meteo · nowcast · allerte · unità · posto scelto
+        │
+        ▼
+WatchWeatherComposer ──► stati per le complicazioni ─┐
+        │                (meteo-adesso, meteo-pioggia, │      archivio su file dell'engine
+        │                 meteo-allerta)               ├─ Data Layer (urgente, ──► (letto ad app chiusa)
+        └──────────────► istantanea ricca v1 ─────────┘   deduplicato)            │
+                         (≤ 16 KiB, senza coordinate)                              ├─► app Compose per Wear
+                                                                                   └─► complicazioni
+evento «aggiorna» ◄──────────────────────────── ricevuta ◄──────────────────────── tasto Aggiorna (TTL 60 s)
+```
+
+**Moduli nuovi**
+- `:wear-contract` (Kotlin/JVM puro, zero Android): il modello `WatchWeather` v1, codifica e decodifica
+  versionate (un campo sconosciuto si salta, una versione futura si rifiuta senza crash), tetti di dimensione.
+  Lo usano tutti e due i lati, si prova sul computer.
+- `:wear` (app Wear OS): `applicationId` `dev.pampa.fluidweather`, `minSdk 30` (Wear OS 3+), dipende solo da
+  `engine-wear`, `engine-wear-sync`, `:wear-contract` e `play-services-wearable`. **Nessun** `core-sensor`,
+  nessun permesso di sensori o posizione, nessuna rete.
+- Lato telefono, in `:app` (pacchetto `wear`): il compositore, il pubblicatore, il servizio che riceve
+  l'evento «aggiorna», la riga «Orologio» nelle Impostazioni.
+
+**Cosa viaggia (istantanea v1):** nome del posto (mai le coordinate), unità del telefono, ora di generazione
+e di scadenza; *adesso* (temperatura, percepita, condizione giorno/notte, minima e massima, vento, umidità);
+*prossime 12 ore* (ora, condizione, temperatura, probabilità di pioggia); *nowcast* (probabilità di pioggia a
+1/2/3 ore, inizio o fine previsti, fonte: barometro o osservazione); *prossimi 7 giorni*; *allerte attive* (al
+massimo 5: evento, gravità, inizio, fine, area, fonte, testo così com'è, accorciato).
+
+**Privacy e cancellazioni:** «Cancella tutti i dati», cancellazione remota e cambio account **ritirano** anche
+gli stati dell'orologio (`withdraw`). La pagina «Dati e privacy» lo dichiara. Niente backup lato orologio
+(l'engine tiene l'archivio in `noBackupFilesDir`).
+
+**Batteria:** si pubblica solo quando il contenuto cambia (impronta del contenuto) e al massimo una volta ogni
+15 minuti, tranne le allerte nuove o ritirate e il cambio di posto, che partono subito.
+
+## 4. Le fasi
+
+| Fase | Cosa | Uscita | Autore | Review |
+|---|---|---|---|---|
+| **W0** | **Allerte sul telefono.** Causa vera (analisi in corso), test rosso→verde, correzione; verifica anche del banner in Home e della scheda `weather/alert` per PampAI. Se serve una prova sul telefono: log `adb logcat` sull'S25 (finestra dall'engine). | PampAI riceve allerte o «nessuna allerta attiva», mai un errore; test verdi su tutti i moduli | GPT-6.3 Astra (xhigh) | Claude Opus 5.5 + Gemini 4 Neon |
+| **W1** | **Contratto dati.** `:wear-contract` con `WatchWeather` v1, codifica, tetti, andata e ritorno, campi sconosciuti, versione futura. `WatchWeatherComposer` sul telefono (da istantanea, nowcast, allerte, unità) con test. Invio di FW-19/FW-20 all'engine. | Test JVM verdi; dimensione misurata nei casi peggiori (≤ 16 KiB) | GPT-6.3 Astra (high) | Claude Opus 5.5 |
+| **W2** | **Telefono: pubblicazione.** `engine-wear-sync` + `play-services-wearable` in `:app`; pubblicatore agganciato ai trigger dei widget (giro, passo del barometro, allerte, unità, posto); deduplica e tetto; ritiro su cancellazioni; servizio Phone per «aggiorna»; riga «Orologio» nelle Impostazioni (installata o no via `CapabilityClient`, tasto che apre lo Store, nascosto finché non arriva il link). | Test unitari e Robolectric; nessun cambiamento visibile se non c'è un orologio | GPT-6.3 Astra (xhigh) | Claude Opus 5.5 + Gemini 4 Neon |
+| **W3** | **Adozione engine R38/R39** (quando l'engine la pubblica): le novità per l'orologio (righe con interruttore, dialoghi di conferma e di successo, stato e posizione iniziale delle liste, righe su più righe, token per lo schermo tondo, complicazioni che non restano vuote, scatti nelle prove, riconciliazione) e i pacchetti in coda (FW-15 punti 4–6, FW-16, FW-17, FW-18). | Regressione completa verde sui 18 moduli | GPT-6.3 Astra (high) | Claude Opus 5.5 |
+| **W4** | **App orologio** `:wear`: schermate *Adesso* (con percepita e allerta in evidenza), *Prossime ore*, *Nowcast*, *Prossimi giorni*, *Allerte*; stati vuoto («Apri Fluid Weather sul telefono»), vecchio («Non aggiornato alle 14:20»), in attesa; tasto Aggiorna con ricevuta; always-on, ghiera, TalkBack, testo grande, IT/EN; scatti di prova a 192 e 225 dp. | `:wear:assembleDebug` e test verdi; scatti rivisti | GPT-6.3 Astra (xhigh) | Claude Opus 5.5 + Gemini 4 Neon |
+| **W5** | **Complicazioni** (e Tile solo se scelta in D-W1): `FluidStatusComplicationService` per chiave, `FluidWearListenerService` Watch che chiede il ridisegno, tocco che apre l'app, anteprima, «—» con dato vecchio. | Test Robolectric sui dati delle complicazioni | GPT-6.3 Astra (high) | Claude Opus 5.5 |
+| **W6** | **Prove sul Galaxy Watch 7 + S25** (finestra dall'engine, operatore Claude primario sul PC): installazione tramite Store, dati che arrivano ad app chiusa, complicazione sul quadrante, Bluetooth spento e riacceso, telefono riavviato, cambio unità e posto, allerta presente, «Cancella tutti i dati» che svuota il polso, consumo. Solo lettura sul resto, nessuna pubblicazione. | Esiti scritti in `docs/orologio/ESITI.md`, video se utili | Claude primario (operatore) | — |
+
+**Ordine:** W0 subito. W1 e W2 non dipendono dall'interfaccia dell'orologio e partono su R37. W3 quando esce
+la R39 (se esce prima di W4, altrimenti W4 parte su R37 e si adegua dopo). W4 → W5 → W6.
+
+## 5. Richieste all'engine (bozze)
+
+- **FW-19 · Contenuto ricco nello stato del ponte.** `FluidWearStatus` porta solo titolo, valore, riga sotto e
+  avanzamento: un'app come Fluid Weather deve mandare al polso elenchi (ore, giorni, allerte). Chiediamo un campo
+  opzionale `payload` (byte o testo UTF-8, versionato dall'app, fino a 64 KiB come gli eventi) negli stati, con le
+  stesse regole di oggi (ultimo per chiave, scarto dei più vecchi, archivio su file letto ad app chiusa, ritiro con
+  `withdraw`). In alternativa, un genere «documento» accanto a stato ed evento. Se la «riconciliazione dei dati» della
+  R39 copre già questo, ci basta saperlo.
+- **FW-20 · Icona nelle complicazioni** (se D-W2 la conferma). Testo breve e intervallo con un'immagine monocromatica
+  (`MONOCHROMATIC_IMAGE`) e i tipi `SMALL_IMAGE`/`MONOCHROMATIC_IMAGE` in `FluidComplications`, con l'icona scelta
+  dall'app per chiave (la condizione meteo). Il quadrante la tinge da sé.
+- **Dallo Store (già annunciato dall'engine):** link diretto e schema del manifest per l'APK dell'orologio.
+
+## 6. Rischi
+
+- **Data Layer mai provato su dispositivi veri** (lo dice l'engine): lo scopriremo in W6; il piano lo mette alla
+  fine apposta, con prove a Bluetooth spento e dopo un riavvio.
+- **Stessa firma su due APK:** se lo Store firmasse l'APK dell'orologio con un'altra chiave, il Data Layer non
+  collega le due app. Da confermare con lo Store.
+- **Complicazione corta:** 7 caratteri al massimo («-12°» ci sta, «-12 °C» no): si scrive il numero col solo grado.
+- **Allerte con testo di terzi:** sul polso si mostrano così come sono, accorciate e con la fonte in chiaro.
+
+## 7. Domande per Alessio
+
+Fatte in chat a scelta multipla (D-W1 … D-W4). Le scelte che non chiedo e che seguo se non dici altro:
+- le **notifiche** delle allerte arrivano già al polso dal telefono (le inoltra Android): nessuna notifica in più
+  dall'app dell'orologio;
+- **unità e lingua** seguono il telefono;
+- sul polso c'è il tasto **Aggiorna**, che chiede un giro al telefono (con «In coda» → «Aggiornato»);
+- nessun dato meteo scaricato dall'orologio, nemmeno senza telefono: mostra l'ultimo arrivato con l'ora.
