@@ -55,7 +55,7 @@ class WatchBridge : WearableListenerService() {
 }
 
 /** R38. Il JSON resta quello del telefono anche nel file, senza un secondo formato. */
-internal class WeatherStore(context: Context) {
+internal class WeatherStore(private val context: Context) {
   private val file = AtomicFile(File(context.noBackupFilesDir, "meteo-v1.json"))
   private val current = MutableStateFlow(try {
     decode(file.readFully())
@@ -76,7 +76,7 @@ internal class WeatherStore(context: Context) {
       found = true
       accept(item)
     }
-    if (!found) clear()
+    if (!found && (current.value != null || file.baseFile.exists())) clear()
   }
 
   @Synchronized fun receive(events: Iterable<DataEvent>) {
@@ -93,6 +93,7 @@ internal class WeatherStore(context: Context) {
   private fun clear() {
     file.delete()
     current.value = null
+    refreshComplications(context)
   }
 
   private fun decode(bytes: ByteArray) = (WatchWeatherCodec.decode(bytes) as? WatchWeatherCodec.Ok)?.value
@@ -121,5 +122,6 @@ internal class WeatherStore(context: Context) {
       return
     }
     current.value = next
+    refreshComplications(context)
   }
 }

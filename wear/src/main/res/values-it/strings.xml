@@ -62,4 +62,17 @@
   <string name="data_date">Dati del %1$s</string>
   <string name="stale_date">Non aggiornato dal %1$s</string>
   <string name="alert_short">Allerta · %1$s</string>
+  <string name="complication_current">Temperatura adesso</string>
+  <string name="complication_rain">Pioggia nelle prossime ore</string>
+  <string name="complication_alert">Allerte meteo</string>
+  <string name="complication_temperature">%1$s, %2$s</string>
+  <string name="complication_chance">Probabilità di pioggia nelle prossime ore, %1$s</string>
+  <string name="complication_warning">Allerta %1$s per %2$s</string>
+  <string name="complication_minor">L</string>
+  <string name="complication_moderate">M</string>
+  <string name="complication_sample_event">Vento</string>
+  <string name="complication_none">Nessuna</string>
+  <string name="complication_off">Spente</string>
+  <string name="complication_uncovered">Fuori</string>
+  <string name="complication_unknown_level">Allerta di gravità sconosciuta per %1$s</string>
 </resources>

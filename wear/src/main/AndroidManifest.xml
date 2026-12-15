@@ -35,5 +35,35 @@
         <data android:scheme="wear" android:host="*" android:pathPrefix="/fluid-wear/receipt/" />
       </intent-filter>
     </service>
+
+    <service android:name=".CurrentComplicationService" android:exported="true"
+        android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER"
+        android:label="@string/complication_current" android:icon="@drawable/weather_mostly_clear_day">
+      <intent-filter>
+        <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+      </intent-filter>
+      <meta-data android:name="android.support.wearable.complications.SUPPORTED_TYPES" android:value="SHORT_TEXT,ICON,SMALL_IMAGE" />
+      <meta-data android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS" android:value="0" />
+    </service>
+
+    <service android:name=".RainComplicationService" android:exported="true"
+        android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER"
+        android:label="@string/complication_rain" android:icon="@drawable/weather_rain_day">
+      <intent-filter>
+        <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+      </intent-filter>
+      <meta-data android:name="android.support.wearable.complications.SUPPORTED_TYPES" android:value="RANGED_VALUE,SHORT_TEXT" />
+      <meta-data android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS" android:value="0" />
+    </service>
+
+    <service android:name=".AlertComplicationService" android:exported="true"
+        android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER"
+        android:label="@string/complication_alert" android:icon="@drawable/complication_alert">
+      <intent-filter>
+        <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+      </intent-filter>
+      <meta-data android:name="android.support.wearable.complications.SUPPORTED_TYPES" android:value="SHORT_TEXT" />
+      <meta-data android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS" android:value="0" />
+    </service>
   </application>
 </manifest>

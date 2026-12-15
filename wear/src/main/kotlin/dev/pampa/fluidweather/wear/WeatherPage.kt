@@ -42,6 +42,13 @@ internal data class WeatherPage(
   val watchTime: String,
 )
 
+internal fun Context.weatherContext(data: WatchWeather?): Context {
+  val locale = data?.let { Locale.forLanguageTag(it.languageTag) } ?: resources.configuration.locales[0]
+  return createConfigurationContext(Configuration(resources.configuration).apply {
+    setLocale(if (locale.language in setOf("it", "en")) locale else Locale.ENGLISH)
+  })
+}
+
 /** Anche i formati del calendario e dei numeri seguono la lingua del telefono. */
 internal fun weatherPage(
   context: Context,
@@ -49,10 +56,7 @@ internal fun weatherPage(
   at: Long,
   refresh: RefreshState = RefreshState.Idle,
 ): WeatherPage {
-  val locale = data?.let { Locale.forLanguageTag(it.languageTag) } ?: context.resources.configuration.locales[0]
-  val local = context.createConfigurationContext(Configuration(context.resources.configuration).apply {
-    setLocale(if (locale.language in setOf("it", "en")) locale else Locale.ENGLISH)
-  })
+  val local = context.weatherContext(data)
   val message = when (refresh) {
     RefreshState.Idle -> null
     RefreshState.Queued -> R.string.queued

@@ -96,6 +96,9 @@ androidComponents.onVariants(androidComponents.selector().all()) { variant ->
       systemProperty 'wear.sdk', engine.compileSdk
       systemProperty 'wear.variant', variant.name
       systemProperty 'wear.outputs', variant.outputs.collect { it.outputType.name() }.join(',')
+      def capture = layout.buildDirectory.file('w5/complicazioni.png')
+      outputs.file(capture)
+      systemProperty 'wear.complicationCapture', capture.get().asFile.absolutePath
       outputs.dir(layout.buildDirectory.dir('w4'))
       systemProperty 'wear.captures', layout.buildDirectory.dir('w4').get().asFile.absolutePath
     }

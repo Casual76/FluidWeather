@@ -62,4 +62,17 @@
   <string name="data_date">Data from %1$s</string>
   <string name="stale_date">Out of date since %1$s</string>
   <string name="alert_short">Alert · %1$s</string>
+  <string name="complication_current">Temperature now</string>
+  <string name="complication_rain">Rain in the next few hours</string>
+  <string name="complication_alert">Weather alerts</string>
+  <string name="complication_temperature">%1$s, %2$s</string>
+  <string name="complication_chance">Chance of rain in the next few hours, %1$s</string>
+  <string name="complication_warning">Weather alert, %1$s, %2$s</string>
+  <string name="complication_minor">Mi</string>
+  <string name="complication_moderate">Mo</string>
+  <string name="complication_sample_event">Wind</string>
+  <string name="complication_none">None</string>
+  <string name="complication_off">Off</string>
+  <string name="complication_uncovered">Outside</string>
+  <string name="complication_unknown_level">Weather alert of unknown severity, %1$s</string>
 </resources>

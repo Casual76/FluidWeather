@@ -1,21 +1,25 @@
 package dev.pampa.fluidweather.wear
 
+import android.app.Application
+import android.content.ComponentName
 import android.content.Context
-import com.google.android.gms.tasks.Tasks
-import com.google.android.gms.wearable.DataClient
-import dev.antigravity.fluidengine.wear.sync.*
-import kotlinx.coroutines.runBlocking
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import com.google.android.gms.tasks.Tasks
+import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataItem
 import com.google.android.gms.wearable.DataItemAsset
 import com.google.android.gms.wearable.PutDataMapRequest
+import dev.antigravity.fluidengine.wear.sync.*
 import dev.pampa.fluidweather.wear.contract.*
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -64,6 +68,19 @@ class WeatherStoreTest {
     assertFalse(FluidWearListenerService::class.java.isAssignableFrom(WatchBridge::class.java))
   }
 
+  @Test fun resumeAfterReceiptRetriesOnlyTheTwoLiteralDeletes() = runBlocking {
+    store.receive(listOf(Event(item())))
+    val event = sync.outbox.enqueue(WatchProtocol.REFRESH, "", WatchProtocol.REFRESH_TTL_MILLIS)
+    sync.outbox.markSent(event.id)
+    sync.outbox.onReceipt(FluidWearReceipt(event.id, FluidWearReceiptOutcome.Refused, now))
+    coroutineScope {
+      RefreshController(this, sync, store.weather, flush = { fail() }, forget = layer::forget).resume()
+    }
+    assertEquals(listOf("wear://*/fluid-wear/event/ev-7" to DataClient.FILTER_LITERAL,
+      "wear://*/fluid-wear/receipt/ev-7" to DataClient.FILTER_LITERAL), deletes)
+    assertEquals(weather, store.weather.value)
+  }
+
   @Test fun ignoresDeletedCorruptAndUnrelatedReceipts() = runBlocking {
     val event = sync.outbox.enqueue(WatchProtocol.REFRESH)
     val receipt = FluidWearReceipt(event.id, FluidWearReceiptOutcome.Refused, now)
@@ -74,6 +91,24 @@ class WeatherStoreTest {
       Event(Item(Uri.parse("wear://phone/fluid-wear/receipt/other"), request.data))))
     assertEquals(FluidWearDeliveryState.Queued, sync.outbox.get(event.id)?.state)
     assertTrue(deletes.isEmpty())
+  }
+
+  @Test fun acceptedPayloadAndWithdrawalRefreshAllThreeProviders() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val prefix = "android.support.wearable.complications."
+    fun requests() = shadowOf(app).broadcastIntents.filter { it.action == prefix + "ACTION_REQUEST_UPDATE_ALL" }
+      .map { it.getParcelableExtra(prefix + "EXTRA_PROVIDER_COMPONENT", ComponentName::class.java)!!.className.substringAfterLast('.') }
+    val providers = setOf("CurrentComplicationService", "RainComplicationService", "AlertComplicationService")
+    store.receive(listOf(Event(item())))
+    assertEquals(providers, requests().toSet())
+    store.receive(listOf(Event(item()), Event(item(payload = "{}")), Event(item(weather.copy(generatedAtMillis = now - 1)))))
+    assertEquals(3, requests().size)
+    store.receive(listOf(Event(item(), DataEvent.TYPE_DELETED)))
+    assertEquals(providers, requests().drop(3).toSet())
+    store.reconcile(store.beginRead(), listOf(item()))
+    store.reconcile(store.beginRead(), emptyList())
+    store.reconcile(store.beginRead(), emptyList()) // apertura successiva senza dati
+    assertEquals(12, requests().size)
   }
 
   @Test fun corruptedFileAtStartupShowsEmptyState() {

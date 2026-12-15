@@ -12,7 +12,7 @@ class StoreManifestTest {
   private val root = DocumentBuilderFactory.newInstance().newDocumentBuilder()
     .parse(File(requireNotNull(System.getProperty("merged.manifest")))).documentElement
   private val app = root.nodes("application").single()
-  private val id = "dev.pampa.fluidweather" + if (System.getProperty("wear.variant") == "debug") ".debug" else ""
+  private val id = "dev.pampa.fluidweather" + if (System.getProperty("wear.variant") != "release") ".debug" else ""
 
   private fun Element.nodes(tag: String) = getElementsByTagName(tag).let { list ->
     List(list.length) { list.item(it) as Element }
@@ -54,11 +54,38 @@ class StoreManifestTest {
   @Test fun minimalPermissionsAndNoInstaller() {
     val permissions = root.nodes("*").filter { it.tagName.startsWith("uses-permission") }.map { it.name() }.toSet()
     assertEquals(setOf("android.permission.VIBRATE", "$id.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"), permissions)
-    assertTrue(app.nodes("*").none { it.name().contains("update", ignoreCase = true) })
+    val prefix = "android.support.wearable.complications."
+    assertTrue(app.nodes("*").none {
+      it.name().contains("update", ignoreCase = true) &&
+        it.name() !in setOf(prefix + "ACTION_COMPLICATION_UPDATE_REQUEST", prefix + "UPDATE_PERIOD_SECONDS")
+    })
     assertTrue(app.nodes("receiver").all { it.name() == "androidx.profileinstaller.ProfileInstallReceiver" })
     assertTrue(root.nodes("queries").isEmpty())
-    assertTrue(app.nodes("service").all { it.nodes("action").single().name() == "com.google.android.gms.wearable.DATA_CHANGED" })
+    assertEquals(5, app.nodes("service").size)
     assertTrue(app.nodes("property").isEmpty())
+  }
+
+  @Test fun onlyThreeComplicationProvidersWithNoPeriodicWakeup() {
+    val prefix = "android.support.wearable.complications."
+    val providers = app.nodes("service").filter {
+      it.nodes("action").single().name() == prefix + "ACTION_COMPLICATION_UPDATE_REQUEST"
+    }
+    assertEquals(3, providers.size)
+    val types = providers.associate {
+      assertEquals("true", it.android("exported"))
+      assertEquals("com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER", it.android("permission"))
+      assertTrue(it.android("icon").startsWith("@drawable/"))
+      assertTrue(it.android("label").startsWith("@string/"))
+      val meta = it.nodes("meta-data").associate { field -> field.name() to field.android("value") }
+      assertEquals("0", meta[prefix + "UPDATE_PERIOD_SECONDS"])
+      it.name().substringAfterLast('.') to meta[prefix + "SUPPORTED_TYPES"]
+    }
+    assertEquals(mapOf(
+      "CurrentComplicationService" to "SHORT_TEXT,ICON,SMALL_IMAGE",
+      "RainComplicationService" to "RANGED_VALUE,SHORT_TEXT",
+      "AlertComplicationService" to "SHORT_TEXT",
+    ), types)
+    assertEquals(System.getProperty("wear.variant") == "debug", app.android("debuggable") == "true")
   }
 
   @Test fun listenersHaveSeparateFilters() {
