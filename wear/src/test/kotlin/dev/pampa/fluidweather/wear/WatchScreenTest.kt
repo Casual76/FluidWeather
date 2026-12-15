@@ -39,6 +39,7 @@ class WatchScreenTest {
   private var snapshot by mutableStateOf<WatchWeather?>(weather)
   private var fontScale by mutableFloatStateOf(1f)
   private var ambient by mutableStateOf(false)
+  private var refresh by mutableStateOf(RefreshState.Idle)
   private var requests = 0
   private lateinit var activity: ComponentActivity
 
@@ -50,7 +51,7 @@ class WatchScreenTest {
     activity.setContent {
       CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
         Box(Modifier.fillMaxSize().clip(CircleShape).testTag("round")) {
-          val page = weatherPage(activity, snapshot, now)
+          val page = weatherPage(activity, snapshot, now, refresh)
           WatchScreen(page, FluidAmbientState.preview(ambient, burnInProtectionRequired = true)) { requests++ }
         }
       }
@@ -61,11 +62,41 @@ class WatchScreenTest {
   @Test fun talkBackCanRefreshEvenWhenEmpty() {
     snapshot = null
     show()
-    val node = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
+    trigger("Apri Fluid Weather sul telefono")
+    assertEquals(1, requests)
+  }
+
+  private fun trigger(description: String) {
+    val node = compose.onNodeWithContentDescription(description)
     val action = node.fetchSemanticsNode().config[SemanticsActions.CustomActions].single()
     assertEquals("Aggiorna", action.label)
     compose.runOnIdle { assertTrue(action.action()) }
-    assertEquals(1, requests)
+  }
+
+  @Test fun refreshOnHeadingAndContainer() {
+    show()
+    trigger("Adesso")
+    trigger("Fluid Weather")
+    assertEquals(2, requests)
+  }
+
+  @Test fun queuedStatePersistsAndAnotherPullExplainsTheWait() {
+    refresh = RefreshState.Queued
+    show()
+    compose.mainClock.advanceTimeBy(4000)
+    compose.onNodeWithContentDescription("In coda").assertIsDisplayed()
+    compose.onNodeWithTag("round").performTouchInput { swipeDown() }
+    compose.onNodeWithText("Aggiornamento già in corso").assertIsDisplayed()
+    assertEquals(0, requests)
+    refresh = RefreshState.Updated
+    compose.onNodeWithContentDescription("In coda").assertDoesNotExist()
+  }
+
+  @Test fun ambientIncludesAnActiveAlert() {
+    snapshot = weather.copy(location = place.copy(alerts = listOf(alert)))
+    ambient = true
+    show()
+    compose.onNodeWithContentDescription("Allerta, Grave. Vento forte").assertIsDisplayed()
   }
 
   @Test fun touchPullAndNormalScroll() {
@@ -95,7 +126,7 @@ class WatchScreenTest {
     snapshot = weather.copy(location = place.copy(alerts = listOf(bulletin)))
     fontScale = 1.5f
     show()
-    val rows = weatherPage(activity, snapshot, now).rows
+    val rows = weatherPage(activity, snapshot, now, refresh).rows
     val list = compose.onNode(hasScrollToIndexAction())
     for (text in listOf(description, instruction)) {
       list.performScrollToIndex(1 + rows.indexOfFirst { it.text == text })
@@ -128,6 +159,11 @@ class WatchScreenTest {
       assertTrue("Scatto vuoto: $name", pixels.count { it and 0xffffff != 0 } > dp)
     }
     capture("completo")
+    refresh = RefreshState.Queued
+    compose.waitForIdle()
+    compose.mainClock.advanceTimeBy(4000)
+    capture("in-corso")
+    refresh = RefreshState.Idle
     snapshot = weather.copy(staleAfterMillis = now)
     capture("vecchio")
     compose.onNodeWithContentDescription("Non aggiornato alle 14:20").assertIsDisplayed()
@@ -136,7 +172,7 @@ class WatchScreenTest {
     snapshot = weather.copy(location = place.copy(alerts = listOf(alert)))
     capture("allerta")
     compose.onNodeWithContentDescription("Allerta, Grave. Vento forte").assertIsDisplayed()
-    val rows = weatherPage(activity, snapshot, now).rows
+    val rows = weatherPage(activity, snapshot, now, refresh).rows
     val list = compose.onNode(hasScrollToIndexAction())
     fun scrollTo(key: String) {
       // Il primo elemento della colonna è il margine del gesto, poi le righe della pagina.
@@ -160,6 +196,8 @@ class WatchScreenTest {
     fontScale = 1f
     ambient = true
     capture("ambient")
+    snapshot = weather.copy(location = place.copy(alerts = listOf(alert)))
+    capture("ambient-allerta")
     compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions)).assertCountEquals(0)
   }
 }

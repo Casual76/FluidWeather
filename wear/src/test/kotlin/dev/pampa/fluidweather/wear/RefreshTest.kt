@@ -106,6 +106,17 @@ class RefreshTest {
     assertFalse(pull.rotate(20f, atTop = true))
   }
 
+  @Test fun reachingTheTopMidRotationCannotTriggerRefresh() {
+    for (lowRes in listOf(false, true)) {
+      val pull = PullGesture(80f, lowRes)
+      assertFalse(pull.rotate(-120f, atTop = false))
+      repeat(5) { assertFalse(pull.rotate(-120f, atTop = true)) }
+      assertFalse(pull.release())
+      repeat(3) { assertTrue(pull.rotate(-120f, atTop = true)) }
+      assertTrue(pull.release())
+    }
+  }
+
   @Test fun bezelCountsDetentsAndReversingCancels() {
     val pull = PullGesture(80f, lowRes = true)
     repeat(2) { assertTrue(pull.rotate(-100f, atTop = true)) }

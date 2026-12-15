@@ -16,6 +16,9 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.wear.compose.material3.AppScaffold
+import androidx.wear.compose.material3.TimeText
+import androidx.wear.compose.material3.TimeTextDefaults
 import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
 import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
 import dev.antigravity.fluidengine.wear.components.FluidEdgeLevelArc
@@ -29,11 +32,21 @@ import kotlinx.coroutines.launch
 
 /** FW-22: con R39 basta delegare questo metodo a FluidWearList(onRefresh = …). */
 internal interface RefreshList {
-  @Composable fun Content(label: String, onRefresh: () -> Unit, content: FluidWearListScope.() -> Unit)
+  @Composable fun Content(
+    label: String,
+    timePattern: String,
+    onRefresh: () -> Unit,
+    content: FluidWearListScope.() -> Unit,
+  )
 }
 
 internal object R38RefreshList : RefreshList {
-  @Composable override fun Content(label: String, onRefresh: () -> Unit, content: FluidWearListScope.() -> Unit) {
+  @Composable override fun Content(
+    label: String,
+    timePattern: String,
+    onRefresh: () -> Unit,
+    content: FluidWearListScope.() -> Unit,
+  ) {
     val context = LocalContext.current
     val threshold = with(LocalDensity.current) { FluidWearDimens.DiscMedium.toPx() }
     val pull = remember(threshold, context) {
@@ -60,7 +73,7 @@ internal object R38RefreshList : RefreshList {
       .onPreRotaryScrollEvent { event ->
         rotaryRelease?.cancel()
         val handled = pull.rotate(event.verticalScrollPixels, edge.atTop)
-        if (handled) rotaryRelease = scope.launch {
+        rotaryRelease = scope.launch {
           // La corona non ha un evento UP. Una pausa conclude il gesto.
           delay(300)
           release()
@@ -102,25 +115,34 @@ internal object R38RefreshList : RefreshList {
         }
       }
 
-    Box(Modifier.fillMaxSize()) {
+    val extra = FluidWearDimens.TransportGap * (LocalDensity.current.fontScale - 1f).coerceAtLeast(0f)
+    AppScaffold(timeText = {
+      if (edge.atTop) TimeText(timeSource = TimeTextDefaults.rememberTimeSource(timePattern))
+    }) {
       FluidWearList(title = null, modifier = gestures) {
         // R38 non espone lo stato della colonna. Il riferimento usa il margine reale del suo scaffold.
         item("pull-start") {
           DisposableEffect(edge) { onDispose { edge.atTop = false } }
-          Spacer(Modifier.fillMaxWidth().height(FluidWearDimens.RingInset)
+          Spacer(Modifier.fillMaxWidth().height(FluidWearDimens.RingInset + extra)
             .onGloballyPositioned { edge.observe(it.positionInRoot().y) })
         }
         content()
       }
-      // Nessuna animazione autonoma: il livello segue direttamente il dito o la ghiera.
-      if (pull.progress > 0f) FluidEdgeLevelArc(level = pull.progress, startAngle = -135f, sweepAngle = 90f)
     }
+    PullArc(pull)
   }
+}
+
+/** Solo l'arco osserva il livello durante il gesto. Il resto della lista rimane fermo. */
+@Composable
+private fun PullArc(pull: PullGesture) {
+  val progress = pull.progress
+  if (progress > 0f) FluidEdgeLevelArc(level = progress, startAngle = -154f, sweepAngle = 36f)
 }
 
 private class ListStart {
   private var top = Float.NEGATIVE_INFINITY
-  var atTop = false
+  var atTop by mutableStateOf(false)
 
   fun observe(y: Float) {
     top = maxOf(top, y)

@@ -12,9 +12,14 @@ import dev.pampa.fluidweather.wear.contract.*
 import java.time.DateTimeException
 import java.time.Instant
 import java.time.ZoneId
+import java.time.chrono.IsoChronology
 import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeFormatterBuilder
+import java.time.format.FormatStyle
 import java.util.Locale
 import kotlin.math.roundToInt
+
+internal const val HourGraceMillis = 30 * 60_000L
 
 internal enum class LineStyle { Section, Place, Current, Notice, Emphasis, Detail, Forecast, Warning, Body }
 
@@ -32,6 +37,8 @@ internal data class WeatherPage(
   val rows: List<WeatherLine>,
   val refreshLabel: String,
   val feedback: String?,
+  val alreadyQueued: String?,
+  val timePattern: String,
 )
 
 /** Anche i formati del calendario e dei numeri seguono la lingua del telefono. */
@@ -43,7 +50,7 @@ internal fun weatherPage(
 ): WeatherPage {
   val locale = data?.let { Locale.forLanguageTag(it.languageTag) } ?: context.resources.configuration.locales[0]
   val local = context.createConfigurationContext(Configuration(context.resources.configuration).apply {
-    setLocale(if (locale.language == "it") locale else Locale.ENGLISH)
+    setLocale(if (locale.language in setOf("it", "en")) locale else Locale.ENGLISH)
   })
   val message = when (refresh) {
     RefreshState.Idle -> null
@@ -53,7 +60,11 @@ internal fun weatherPage(
   }
   val text = WeatherText(local, data, at)
   val status = text.status()
-  return WeatherPage(status, text.lines(status), local.getString(R.string.refresh), message?.let(local::getString))
+  return WeatherPage(
+    status, text.lines(status), local.getString(R.string.refresh), message?.let(local::getString),
+    if (refresh == RefreshState.Queued) local.getString(R.string.already_queued) else null,
+    text.timePattern,
+  )
 }
 
 private class WeatherText(private val context: Context, private val data: WatchWeather?, private val now: Long) {
@@ -65,9 +76,12 @@ private class WeatherText(private val context: Context, private val data: WatchW
     ZoneId.systemDefault()
   }
   private val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-  private val clock = DateTimeFormatter.ofPattern("HH:mm", locale)
-  private val dateTime = DateTimeFormatter.ofPattern("d MMM HH:mm", locale)
+  val timePattern: String = DateTimeFormatterBuilder.getLocalizedDateTimePattern(
+    null, FormatStyle.SHORT, IsoChronology.INSTANCE, locale)
+  private val clock = DateTimeFormatter.ofPattern(timePattern, locale)
+  private val dateTime = DateTimeFormatter.ofPattern("d MMM, $timePattern", locale)
   private val day = DateTimeFormatter.ofPattern("EEE d", locale)
+  private val spokenDay = DateTimeFormatter.ofPattern("EEEE d MMMM", locale)
   private val temperatureUnit = data?.units?.temperature ?: TemperatureUnit.CELSIUS
   private val specs = data?.complications(now).orEmpty().associateBy { it.key }
   private val alertCode = specs[WatchComplicationSpec.ALERT_KEY]?.code
@@ -79,6 +93,16 @@ private class WeatherText(private val context: Context, private val data: WatchW
   private fun time(instant: Long): String {
     val local = Instant.ofEpochMilli(instant).atZone(zone)
     return local.format(if (local.toLocalDate() == today) clock else dateTime)
+  }
+
+  private fun stamp(at: Long, stale: Boolean = false): String {
+    val sameDay = Instant.ofEpochMilli(at).atZone(zone).toLocalDate() == today
+    val format = when {
+      stale -> if (sameDay) R.string.stale else R.string.stale_date
+      sameDay -> R.string.data_time
+      else -> R.string.data_date
+    }
+    return string(format, time(at))
   }
 
   private fun temperature(value: Double?, unit: Boolean = false): String {
@@ -108,7 +132,7 @@ private class WeatherText(private val context: Context, private val data: WatchW
     spoken(temperature(min, true)), spoken(temperature(max, true)))
 
   fun status(): FluidWearListStatus {
-    val stamp = data?.fetchedAtMillis?.let(::time)
+    val fetched = data?.fetchedAtMillis
     val expires = specs[WatchComplicationSpec.CURRENT_KEY]?.staleAfterMillis
     val notice = when {
       data == null -> R.string.empty
@@ -118,9 +142,9 @@ private class WeatherText(private val context: Context, private val data: WatchW
       else -> return FluidWearListStatus.Ready
     }
     val text = when {
-      stamp == null -> string(notice)
-      notice == R.string.stale -> string(notice, stamp)
-      else -> string(notice) + "\n" + string(R.string.data_time, stamp)
+      fetched == null -> string(notice)
+      notice == R.string.stale -> stamp(fetched, stale = true)
+      else -> string(notice) + "\n" + stamp(fetched)
     }
     return FluidWearListStatus.Notice(text)
   }
@@ -134,10 +158,9 @@ private class WeatherText(private val context: Context, private val data: WatchW
     val current = place.current
     if (current != null) {
       val icon = conditionFor(current.kind)
-      val label = string(icon.label)
       val value = temperature(current.temperatureC, unit = true)
       add(WeatherLine("temperature", value, LineStyle.Current,
-        string(R.string.current, label, spoken(value)), icon.icon(current.night)))
+        string(R.string.temperature, spoken(value)), icon.icon(current.night)))
     }
     // La colonna mantiene al centro la temperatura quando si aggiorna. Una riga inserita
     // prima del titolo all'istante della scadenza finirebbe fuori schermo.
@@ -147,7 +170,7 @@ private class WeatherText(private val context: Context, private val data: WatchW
     if (checked) place.alerts.firstOrNull { it.inForce(now) }?.let {
       val severity = string(severityLabel(it.severity))
       add(WeatherLine("highlight", "$severity · ${it.event}", LineStyle.Warning,
-        string(R.string.alert_level, severity, it.event)))
+        string(R.string.alert_level, severity, it.event), detail = string(R.string.alert_short, severity)))
     }
     if (current != null) {
       current.apparentC?.let {
@@ -160,7 +183,7 @@ private class WeatherText(private val context: Context, private val data: WatchW
       add(WeatherLine("wind", string(R.string.wind, speed), speech = string(R.string.wind, spoken(speed))))
       val humidity = percent(current.humidityPercent)
       add(WeatherLine("humidity", string(R.string.humidity, humidity), speech = string(R.string.humidity, spoken(humidity))))
-      data.fetchedAtMillis?.let { add(WeatherLine("time", string(R.string.data_time, time(it)))) }
+      data.fetchedAtMillis?.let { add(WeatherLine("time", stamp(it))) }
     }
     rain(place.nowcast)
     forecast(place)
@@ -175,7 +198,9 @@ private class WeatherText(private val context: Context, private val data: WatchW
     }
     fun window(start: Int, end: Int, probability: Int?) {
       val value = percent(probability)
-      add(WeatherLine("window-$start", "$start–$end h    $value", LineStyle.Emphasis, string(R.string.window, start, end, spoken(value))))
+      val speech = if (start == 0) string(R.string.within_hour, spoken(value))
+        else string(R.string.window, start, end, spoken(value))
+      add(WeatherLine("window-$start", "$start–$end h    $value", LineStyle.Emphasis, speech))
     }
     window(0, 1, cast.percent01)
     window(1, 3, cast.percent13)
@@ -184,12 +209,12 @@ private class WeatherText(private val context: Context, private val data: WatchW
     cast.endAtMillis?.takeIf { it > now }?.let { add(WeatherLine("end", string(R.string.ends, time(it)))) }
     val source = string(if (cast.observed) R.string.observation else R.string.barometer)
     add(WeatherLine("rain-source", "$source · ${time(cast.atMillis)}",
-      speech = string(R.string.source, source) + ". " + string(R.string.data_time, time(cast.atMillis))))
+      speech = string(R.string.source, source) + ". " + stamp(cast.atMillis)))
   }
 
   private fun MutableList<WeatherLine>.forecast(location: WatchLocation) {
     add(WeatherLine("hours", string(R.string.hours), LineStyle.Section))
-    val hours = location.hours.filter { it.timestampMillis >= now }.take(12)
+    val hours = location.hours.filter { it.timestampMillis >= now - HourGraceMillis }.take(12)
     if (hours.isEmpty()) add(WeatherLine("hours-status", string(R.string.no_forecast)))
     for (hour in hours) {
       val icon = conditionFor(hour.kind)
@@ -206,7 +231,7 @@ private class WeatherText(private val context: Context, private val data: WatchW
       val icon = conditionFor(entry.kind)
       val title = entry.date.format(day)
       val chance = percent(entry.rainPercent)
-      val speech = "$title. ${string(icon.label)}. ${spokenRange(entry.minC, entry.maxC)}. " +
+      val speech = "${entry.date.format(spokenDay)}. ${string(icon.label)}. ${spokenRange(entry.minC, entry.maxC)}. " +
         string(R.string.chance, spoken(chance))
       add(WeatherLine("day-${entry.date}", "$title   $chance", LineStyle.Forecast, speech, icon.day, range(entry.minC, entry.maxC)))
     }

@@ -8,6 +8,7 @@ import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.model.WindUnit
 import dev.pampa.fluidweather.wear.contract.*
 import java.io.File
+import java.util.TimeZone
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.*
 import org.junit.Test
@@ -48,7 +49,7 @@ class WeatherPageTest {
       rows.filter { it.style == LineStyle.Section }.map { it.text })
     val hours = rows.filter { it.key.startsWith("hour-") }
     assertEquals(12, hours.size)
-    assertTrue(hours.first().speech.contains("15:30"))
+    assertTrue(hours.first().speech.contains("14:30"))
     assertTrue(hours.first().speech.contains("35%"))
     assertTrue(rows.any { it.speech.contains("70%") })
     assertTrue(rows.any { it.speech.contains("14:32") })
@@ -118,13 +119,44 @@ class WeatherPageTest {
 
   @Test fun newHourAndCapTransitionsDoNotWaitForNextMinute() {
     val withAlert = weather.copy(location = place.copy(alerts = listOf(alert.copy(onsetMillis = now + 2345))))
-    assertEquals(now + 1, nextChange(withAlert, now))
+    assertEquals(now + 2345, nextChange(withAlert, now))
     assertEquals(now + 2345, nextChange(withAlert, now + 1))
     val stale = weather.copy(location = place.copy(current = place.current!!.copy(staleAfterMillis = now + 8765)))
     assertEquals(now + 8765, nextChange(stale, now + 1))
   }
 
+  @Test fun halfHourGraceMatchesHomeAndExpiresAtTheExactBoundary() {
+    val end = now + 30 * 60_000
+    assertEquals("hour-$now", page(at = end).rows.first { it.key.startsWith("hour-") }.key)
+    assertEquals(end + 1, nextChange(weather, end))
+    assertEquals("hour-${now + 3_600_000}", page(at = end + 1).rows.first { it.key.startsWith("hour-") }.key)
+  }
+
+  @Test fun naturalSpeechAndLocalizedTimeFormats() {
+    val it = page(weather.copy(location = place.copy(alerts = listOf(alert))))
+    assertEquals(1, it.rows.count { it.speech.contains("Poco nuvoloso") })
+    assertTrue(it.line("day-2026-12-15").speech.contains("martedì", ignoreCase = true))
+    assertTrue(it.line("window-0").speech.contains("entro un’ora"))
+    assertEquals("Fonte Meteoalarm", it.line("alert-0-source").text)
+    val us = page(weather.copy(languageTag = "en-US")).line("time").text
+    val uk = page(weather.copy(languageTag = "en-GB")).line("time").text
+    assertTrue(us, us.contains("2:20") && us.contains("PM", ignoreCase = true))
+    assertTrue(uk, uk.contains("14:20"))
+    assertTrue(page(at = now + 86_400_000).notice.contains("15 dic"))
+    assertFalse(page(at = now + 86_400_000).notice.contains("alle 15 dic"))
+  }
+
   @Test fun payloadKeepsItsOwnTimeZoneAndWindUnits() {
+    val original = TimeZone.getDefault()
+    try {
+      TimeZone.setDefault(TimeZone.getTimeZone("America/Los_Angeles"))
+      checkWindAndTime()
+    } finally {
+      TimeZone.setDefault(original)
+    }
+  }
+
+  private fun checkWindAndTime() {
     val spellings = mapOf(
       WindUnit.KMH to "14 km/h",
       WindUnit.MS to "3,9 m/s",

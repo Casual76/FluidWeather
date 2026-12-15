@@ -6,11 +6,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -22,7 +24,6 @@ import androidx.wear.compose.material3.Text
 import dev.antigravity.fluidengine.ui.fluid.FluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.FluidMotionPolicyProvider
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidMotionPolicy
-import dev.antigravity.fluidengine.ui.theme.AccentPreset
 import dev.antigravity.fluidengine.wear.ambient.FluidAmbientState
 import dev.antigravity.fluidengine.wear.ambient.LocalFluidWearAmbient
 import dev.antigravity.fluidengine.wear.ambient.fluidBurnInShift
@@ -31,8 +32,6 @@ import dev.antigravity.fluidengine.wear.theme.FluidWearDimens as Size
 import dev.antigravity.fluidengine.wear.theme.FluidWearTheme
 import kotlinx.coroutines.delay
 
-private val amethyst = AccentPreset("amethyst", "Ametista", Color(0xFF8C52D9), Color(0xFFB88CF2))
-
 @Composable
 internal fun WatchScreen(
   page: WeatherPage,
@@ -40,38 +39,69 @@ internal fun WatchScreen(
   list: RefreshList = R38RefreshList,
   onRefresh: () -> Unit,
 ) {
-  FluidWearTheme(brand = amethyst) {
+  FluidWearTheme {
     val motion = if (LocalReduceMotion.current || ambient.isAmbient) FluidMotionPolicy(0f) else rememberFluidMotionPolicy()
     FluidMotionPolicyProvider(motion) {
       CompositionLocalProvider(LocalFluidWearAmbient provides ambient) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
           if (ambient.isAmbient) {
             AmbientNow(page, ambient)
           } else {
-            list.Content(page.refreshLabel, onRefresh) {
-              if (page.rows.isEmpty()) {
-                item {
-                  Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Image(painterResource(R.drawable.weather_unknown_day), null, Modifier.size(Size.RowArtwork))
-                    Heading(Modifier.fillMaxWidth(), stringResource(R.string.app_name))
-                  }
-                }
-              }
-              val status = if (page.rows.isEmpty()) page.status else FluidWearListStatus.Ready
-              statusItems(status, page.rows, key = { it.key }) { line -> WeatherRow(line) }
-            }
-            var message by remember { mutableStateOf<String?>(null) }
-            LaunchedEffect(page.feedback) {
-              message = page.feedback
-              delay(2500)
-              message = null
-            }
-            FluidWearToast(message)
+            InteractivePage(page, list, onRefresh)
           }
         }
       }
     }
   }
+}
+
+@Composable
+private fun InteractivePage(page: WeatherPage, list: RefreshList, onRefresh: () -> Unit) {
+  var attempts by remember(page.feedback) { mutableIntStateOf(0) }
+  val refresh: () -> Unit = {
+    if (page.alreadyQueued == null) onRefresh() else attempts++
+  }
+  val action = CustomAccessibilityAction(page.refreshLabel) { refresh(); true }
+  // Ricalcola l'ancoraggio della prima riga se cambia la scala del testo a schermo aperto.
+  key(LocalDensity.current.fontScale) {
+    list.Content(page.refreshLabel, page.timePattern, refresh) {
+      val notice = page.status as? FluidWearListStatus.Notice
+      if (page.rows.isEmpty() && notice != null) {
+        item {
+          Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Image(painterResource(R.drawable.weather_unknown_day), null, Modifier.size(Size.RowArtwork))
+            Heading(Modifier.fillMaxWidth(), stringResource(R.string.app_name))
+          }
+        }
+        // noticeItem di R38 non espone il Modifier necessario per l'azione TalkBack.
+        item {
+          Text(notice.text, Modifier.fillMaxWidth().padding(Size.TransportGap).clearAndSetSemantics {
+            contentDescription = notice.text
+            customActions = listOf(action)
+          }, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center)
+        }
+      } else {
+        statusItems(FluidWearListStatus.Ready, page.rows, key = { it.key }) { line -> WeatherRow(line, action) }
+      }
+    }
+  }
+
+  // Il messaggio lascia libera la lettura dopo pochi secondi. L'arco resta fino all'esito.
+  if (page.alreadyQueued != null) {
+    val label = requireNotNull(page.feedback)
+    FluidEdgeLevelArc(level = 1f, startAngle = -154f, sweepAngle = 36f,
+      modifier = Modifier.semantics { contentDescription = label })
+  }
+  var message by remember { mutableStateOf<String?>(null) }
+  LaunchedEffect(page.feedback, attempts) {
+    message = if (attempts == 0) page.feedback else page.alreadyQueued
+    if (message != null) {
+      delay(2500)
+      message = null
+    }
+  }
+  FluidWearToast(message)
 }
 
 @Composable
@@ -82,12 +112,13 @@ private fun Heading(modifier: Modifier, title: String) {
 }
 
 @Composable
-private fun WeatherRow(line: WeatherLine) {
+private fun WeatherRow(line: WeatherLine, action: CustomAccessibilityAction) {
   val type = MaterialTheme.typography
   val colors = MaterialTheme.colorScheme
   val modifier = Modifier.fillMaxWidth().padding(horizontal = Size.TransportGap).clearAndSetSemantics {
     contentDescription = line.speech
     if (line.style == LineStyle.Section) heading()
+    if (line.key == "now") customActions = listOf(action)
   }
   when (line.style) {
     LineStyle.Section -> Heading(modifier, line.text)
@@ -154,24 +185,40 @@ private fun AmbientNow(page: WeatherPage, ambient: FluidAmbientState) {
   val notice = (page.status as? FluidWearListStatus.Notice)?.text
   val place = page.rows.firstOrNull { it.style == LineStyle.Place }
   val time = page.rows.firstOrNull { it.key == "time" }
+  val alert = page.rows.firstOrNull { it.key == "highlight" }
+  val ink = MaterialTheme.colorScheme.onSurface
   val type = MaterialTheme.typography
   val measure = rememberTextMeasurer()
   BoxWithConstraints(Modifier.fillMaxSize().fluidBurnInShift(ambient), contentAlignment = Alignment.Center) {
     val width = (constraints.maxWidth * 0.72f).toInt()
     val secondary = notice ?: time?.text.orEmpty()
     val caption = type.bodySmall
-    val title = type.numeralSmall
-    val name = place?.takeIf { measure.measure(it.text, caption).size.width <= width }
-    val showName = name != null && measure.measure(secondary, caption, constraints = Constraints(maxWidth = width)).size.height +
-      measure.measure(current?.text.orEmpty(), title).size.height + measure.measure(name.text, caption).size.height <= width
+    val alertText = alert?.let {
+      if (measure.measure(it.text, caption).size.width <= width) it.text else it.detail
+    }
+    val lines = Constraints(maxWidth = width)
+    val detailsHeight = measure.measure(secondary, caption, constraints = lines).size.height +
+      (alertText?.let { measure.measure(it, caption).size.height } ?: 0)
+    val title = listOf(type.numeralSmall, type.numeralExtraSmall, type.titleLarge).firstOrNull {
+      val size = measure.measure(current?.text.orEmpty(), it).size
+      size.width <= width && size.height + detailsHeight <= width
+    } ?: type.titleMedium
+    val name = place?.takeIf {
+      val measured = measure.measure(it.text, caption).size
+      val tempHeight = current?.let { row -> measure.measure(row.text, title).size.height } ?: 0
+      measured.width <= width && measured.height + tempHeight + detailsHeight <= width
+    }
     Column(Modifier.fillMaxWidth(0.72f), horizontalAlignment = Alignment.CenterHorizontally) {
-      if (name != null && showName) Text(name.text, style = caption, color = Color.White, textAlign = TextAlign.Center)
+      if (name != null) Text(name.text, style = caption, color = ink, textAlign = TextAlign.Center)
       if (current != null) {
         Text(current.text, Modifier.clearAndSetSemantics { contentDescription = current.speech },
-          style = if (measure.measure(current.text, title).size.width <= width) title else type.titleLarge,
-          color = Color.White)
+          style = title, color = ink)
       }
-      Text(secondary, style = caption, color = Color.White, textAlign = TextAlign.Center)
+      if (alert != null && alertText != null) {
+        Text(alertText, Modifier.clearAndSetSemantics { contentDescription = alert.speech },
+          style = caption, color = ink, textAlign = TextAlign.Center)
+      }
+      Text(secondary, style = caption, color = ink, textAlign = TextAlign.Center)
     }
   }
 }

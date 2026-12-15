@@ -24,7 +24,7 @@
   <string name="ends">Expected end %1$s</string>
   <string name="observation">Observation</string>
   <string name="barometer">Phone barometer</string>
-  <string name="source">Source, %1$s</string>
+  <string name="source">Source %1$s</string>
   <string name="missing">Unavailable</string>
   <string name="alerts_off">Alerts off</string>
   <string name="alerts_uncovered">Area not covered</string>
@@ -56,4 +56,10 @@
   <string name="kind_sleet">Freezing rain</string>
   <string name="kind_snow">Snow</string>
   <string name="kind_thunderstorm">Thunderstorm</string>
+  <string name="already_queued">Refresh already in progress</string>
+  <string name="temperature">Temperature %1$s</string>
+  <string name="within_hour">Chance of rain within an hour, %1$s</string>
+  <string name="data_date">Data from %1$s</string>
+  <string name="stale_date">Out of date since %1$s</string>
+  <string name="alert_short">Alert · %1$s</string>
 </resources>

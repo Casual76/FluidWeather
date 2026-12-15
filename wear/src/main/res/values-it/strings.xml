@@ -24,7 +24,7 @@
   <string name="ends">Fine prevista alle %1$s</string>
   <string name="observation">Osservazione</string>
   <string name="barometer">Barometro del telefono</string>
-  <string name="source">Fonte, %1$s</string>
+  <string name="source">Fonte %1$s</string>
   <string name="missing">Non disponibile</string>
   <string name="alerts_off">Allerte spente</string>
   <string name="alerts_uncovered">Zona non coperta</string>
@@ -56,4 +56,10 @@
   <string name="kind_sleet">Pioggia gelata</string>
   <string name="kind_snow">Neve</string>
   <string name="kind_thunderstorm">Temporale</string>
+  <string name="already_queued">Aggiornamento già in corso</string>
+  <string name="temperature">Temperatura %1$s</string>
+  <string name="within_hour">Probabilità di pioggia entro un’ora, %1$s</string>
+  <string name="data_date">Dati del %1$s</string>
+  <string name="stale_date">Non aggiornato dal %1$s</string>
+  <string name="alert_short">Allerta · %1$s</string>
 </resources>
