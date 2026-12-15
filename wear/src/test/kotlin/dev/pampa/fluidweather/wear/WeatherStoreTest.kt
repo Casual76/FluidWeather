@@ -1,6 +1,10 @@
 package dev.pampa.fluidweather.wear
 
 import android.content.Context
+import com.google.android.gms.tasks.Tasks
+import com.google.android.gms.wearable.DataClient
+import dev.antigravity.fluidengine.wear.sync.*
+import kotlinx.coroutines.runBlocking
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.google.android.gms.wearable.DataEvent
@@ -20,11 +24,62 @@ class WeatherStoreTest {
   private val context = ApplicationProvider.getApplicationContext<Context>()
   private val store = WeatherStore(context)
 
-  @Test fun startupUsesTheWildcardNodeAndTheExactWeatherPath() {
-    val uri = WeatherStore.readUri()
-    assertEquals("wear", uri.scheme)
-    assertEquals("*", uri.host)
-    assertEquals(WatchProtocol.PATH, uri.path)
+  private val sync = FluidWearSync(FluidWearRole.Watch, FluidWearMemoryStore(), clock = { now }, newId = { "ev-7" })
+  private val reads = mutableListOf<Pair<String, Int>>()
+  private val deletes = mutableListOf<Pair<String, Int>>()
+  private val layer = WatchDataLayer(sync,
+    read = { uri, filter ->
+      reads += uri.toString() to filter
+      Tasks.forException(IllegalStateException("offline"))
+    },
+    delete = { uri, filter ->
+      deletes += uri.toString() to filter
+      // Un host assente simulerebbe la perdita del filtro sul percorso.
+      if (uri.host.isNullOrEmpty() || uri.path == WatchProtocol.PATH) {
+        store.receive(listOf(Event(item(), DataEvent.TYPE_DELETED)))
+      }
+      Tasks.forResult(1)
+    })
+
+  @Test fun startupAndExpiryAddressOnlyLiteralPaths() = runBlocking {
+    layer.pull(store)
+    assertEquals(listOf("wear://*/fluidweather/watch/v1/meteo" to DataClient.FILTER_LITERAL), reads)
+    layer.forget("ev-9")
+    assertEquals(listOf("wear://*/fluid-wear/event/ev-9" to DataClient.FILTER_LITERAL,
+      "wear://*/fluid-wear/receipt/ev-9" to DataClient.FILTER_LITERAL), deletes)
+  }
+
+  @Test fun routedReceiptDeletesOnlyItsOwnPairAndNeverWeather() = runBlocking {
+    store.receive(listOf(Event(item())))
+    val event = sync.outbox.enqueue(WatchProtocol.REFRESH, "", WatchProtocol.REFRESH_TTL_MILLIS)
+    val receipt = FluidWearReceipt(event.id, FluidWearReceiptOutcome.Registered, now)
+    val request = FluidWearDataLayer.requestFor(FluidWearPaths.receipt(event.id), FluidWearFormat.encode(receipt))
+    val received = Event(Item(request.uri, request.data))
+    layer.receive(listOf(Event(item()), received, received))
+    assertEquals(FluidWearDeliveryState.Registered, sync.outbox.get(event.id)?.state)
+    assertEquals(listOf("wear://*/fluid-wear/event/ev-7" to DataClient.FILTER_LITERAL,
+      "wear://*/fluid-wear/receipt/ev-7" to DataClient.FILTER_LITERAL), deletes)
+    assertEquals(weather, store.weather.value)
+    assertEquals(weather, WeatherStore(context).weather.value)
+    assertFalse(FluidWearListenerService::class.java.isAssignableFrom(WatchBridge::class.java))
+  }
+
+  @Test fun ignoresDeletedCorruptAndUnrelatedReceipts() = runBlocking {
+    val event = sync.outbox.enqueue(WatchProtocol.REFRESH)
+    val receipt = FluidWearReceipt(event.id, FluidWearReceiptOutcome.Refused, now)
+    val request = FluidWearDataLayer.requestFor(FluidWearPaths.receipt(event.id), FluidWearFormat.encode(receipt))
+    layer.receive(listOf(Event(Item(request.uri, request.data), DataEvent.TYPE_DELETED),
+      Event(Item(request.uri, byteArrayOf(1, 2))),
+      Event(Item(Uri.parse("wear://phone/fluid-wear/receipt/extra/ev-7"), request.data)),
+      Event(Item(Uri.parse("wear://phone/fluid-wear/receipt/other"), request.data))))
+    assertEquals(FluidWearDeliveryState.Queued, sync.outbox.get(event.id)?.state)
+    assertTrue(deletes.isEmpty())
+  }
+
+  @Test fun corruptedFileAtStartupShowsEmptyState() {
+    store.receive(listOf(Event(item())))
+    context.noBackupFilesDir.resolve("meteo-v1.json").writeText("corrotto")
+    assertNull(WeatherStore(context).weather.value)
   }
 
   @Test fun changesPersistOutsideBackupAndDeleteEvenWithoutData() {

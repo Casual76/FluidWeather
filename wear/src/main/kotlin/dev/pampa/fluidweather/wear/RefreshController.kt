@@ -95,7 +95,7 @@ internal class RefreshController(
   }
 
   private suspend fun expire() {
-    // Il listener dell'engine toglie dal Data Layer gli eventi con ricevuta.
+    // WatchBridge pulisce gli eventi con ricevuta. Qui restano quelli scaduti al polso.
     try {
       for (delivery in sync.outbox.expire()) {
         if (delivery.lastSentAtMillis != null) forget(delivery.event.id)

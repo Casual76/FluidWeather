@@ -23,7 +23,7 @@ class WatchActivity : ComponentActivity() {
     val app = application as WatchApplication
     lifecycleScope.launch {
       val store = withContext(Dispatchers.IO) {
-        app.store.also { it.pull(app) }
+        app.store.also { app.layer.pull(it) }
       }
       val refresh = app.refresh
       refresh.resume()

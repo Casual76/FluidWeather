@@ -26,13 +26,13 @@
     <service android:name=".WeatherListener" android:exported="true">
       <intent-filter>
         <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
-        <data android:scheme="wear" android:host="*" android:pathPrefix="/fluidweather/watch/v1/meteo" />
+        <data android:scheme="wear" android:host="*" android:path="/fluidweather/watch/v1/meteo" />
       </intent-filter>
     </service>
     <service android:name=".WatchBridge" android:exported="true">
       <intent-filter>
         <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
-        <data android:scheme="wear" android:host="*" android:pathPrefix="/fluid-wear/" />
+        <data android:scheme="wear" android:host="*" android:pathPrefix="/fluid-wear/receipt/" />
       </intent-filter>
     </service>
   </application>

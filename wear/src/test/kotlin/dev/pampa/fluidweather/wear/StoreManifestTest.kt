@@ -63,8 +63,11 @@ class StoreManifestTest {
       val data = it.nodes("data").single()
       assertEquals("wear", data.android("scheme"))
       assertEquals("*", data.android("host"))
-      it.name().substringAfterLast('.') to data.android("pathPrefix")
+      val name = it.name().substringAfterLast('.')
+      val exact = name == "WeatherListener"
+      assertEquals("", data.android(if (exact) "pathPrefix" else "path"))
+      name to data.android(if (exact) "path" else "pathPrefix")
     }
-    assertEquals(mapOf("WeatherListener" to WatchProtocol.PATH, "WatchBridge" to "/fluid-wear/"), prefixes)
+    assertEquals(mapOf("WeatherListener" to WatchProtocol.PATH, "WatchBridge" to "/fluid-wear/receipt/"), prefixes)
   }
 }
