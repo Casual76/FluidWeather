@@ -109,7 +109,44 @@ class WatchDataLayerTest {
     assertTrue(causes.any { it === failure })
   }
 
+  @Test fun ilPutTardivoDiUnAltraGenerazioneRichiedeUnNuovoRitiro() = runBlocking {
+    checkLatePut(success = true)
+  }
+
+  @Test fun dopoIlWipeSiRitiraAncheSeIlPutTerminaConUnErroreTardivo() = runBlocking {
+    checkLatePut(success = false)
+  }
+
+  private suspend fun checkLatePut(success: Boolean) = coroutineScope {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val archive = WatchArchive(app.noBackupFilesDir)
+    val client = RecordingClient(app)
+    val layer = DataLayerWatchTransport(app, { client }, { true }, mutationTimeoutMillis = 50)
+    val sender = object : WatchPayloadTransport by layer {
+      override suspend fun reachable() = true
+    }
+    val scheduled = CompletableDeferred<Unit>()
+    val publisher = WatchPublisher(archive, sender) { scheduled.complete(Unit) }
+    val job = launch(Dispatchers.IO) {
+      publisher.update(true) { WatchWeather(123, null, UnitPreferences.METRIC, "it", null, null) }
+    }
+    try {
+      withTimeout(5_000) { client.started.await() }
+      assertEquals(Unit, withTimeoutOrNull(1_500) { job.join() })
+      archive.clear()
+      assertTrue(publisher.retryWithdrawal())
+      assertFalse(archive.needsWithdrawal())
+    } finally {
+      if (success) client.put.setResult(null) else client.put.setException(IllegalStateException("ritardo"))
+    }
+    withTimeout(5_000) { scheduled.await() }
+    assertTrue(archive.needsWithdrawal())
+    assertTrue(publisher.retryWithdrawal())
+    assertEquals(2, client.deletes)
+  }
+
   private class RecordingClient(context: Context) : DataClient(context, GoogleApi.Settings.DEFAULT_SETTINGS) {
+    var deletes = 0
     var deleted: Pair<Uri, Int?>? = null
     val started = CompletableDeferred<Unit>()
     val put = TaskCompletionSource<DataItem>()
@@ -118,6 +155,7 @@ class WatchDataLayerTest {
       return put.task
     }
     override fun deleteDataItems(uri: Uri, filter: Int): Task<Int> {
+      deletes++
       deleted = uri to filter
       return Tasks.forResult(1)
     }

@@ -21,6 +21,10 @@ internal class WatchArchive(root: File) {
   @Volatile var generation = 0L
     private set
 
+  // Anche un put tardivo può chiedere un altro ritiro mentre il primo è in volo.
+  @Volatile var withdrawalVersion = 0L
+    private set
+
   fun known() = knownWatch.exists()
 
   /** La presenza della capability è indipendente dai dati ancora da ritirare. */
@@ -102,6 +106,7 @@ internal class WatchArchive(root: File) {
 
   @Synchronized fun clear() {
     generation++
+    withdrawalVersion++
     if (!known() && !directory.exists() && !withdrawal.exists()) return
     waitForCycle.createNewFile()
     if (directory.exists()) {
@@ -110,8 +115,15 @@ internal class WatchArchive(root: File) {
     }
   }
 
-  @Synchronized fun withdrawn(observed: Long) {
-    if (generation == observed) remove(withdrawal)
+  @Synchronized fun latePut(observed: Long): Boolean {
+    if (generation == observed) return false
+    withdrawalVersion++
+    withdrawal.createNewFile()
+    return true
+  }
+
+  @Synchronized fun withdrawn(version: Long) {
+    if (withdrawalVersion == version) remove(withdrawal)
   }
 
   @Synchronized fun newCycle(observed: Long) {

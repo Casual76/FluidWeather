@@ -28,7 +28,7 @@ internal class FakeWatchTransport : WatchPayloadTransport {
     checks++
     return available
   }
-  override suspend fun publish(payload: String) {
+  override suspend fun publish(payload: String, onLateCompletion: () -> Unit) {
     check(!fail)
     onPublish()
     sent += payload
@@ -72,6 +72,22 @@ class WatchPublisherTest {
     assertEquals(2, transport.sent.size)
     next.update(true, force = true) { changed.copy(generatedAtMillis = time + 900_001) }
     assertEquals(3, transport.sent.size)
+  }
+
+  @Test fun firenzePoiPratoSenzaAllerteParteSubitoAncheDopoIlRiavvio() = runTest {
+    publisher.update(true) { weather.copy(location = place.copy(name = "Firenze")) }
+    val reopened = WatchPublisher(WatchArchive(folder.root), transport)
+    reopened.update(true) { weather.copy(generatedAtMillis = time + 1_000, location = place.copy(name = "Prato")) }
+    assertEquals(2, transport.sent.size)
+    assertTrue(transport.sent.last().contains("Prato"))
+    assertFalse(storage.stamp()!!.contains("Prato"))
+  }
+
+  @Test fun unErroreDelGeocoderNonSimulaUnTrasferimento() = runTest {
+    publisher.update(true) { weather.copy(location = place.copy(name = "Firenze")) }
+    publisher.update(true) { weather.copy(generatedAtMillis = time + 500, location = place.copy(name = null)) }
+    publisher.update(true) { weather.copy(generatedAtMillis = time + 1_000, location = place.copy(name = "Firenze")) }
+    assertEquals(1, transport.sent.size)
   }
 
   @Test fun allerteInizioFineStatoEFixPassanoSubitoMaNonIlSoloOrarioDelControllo() = runTest {
@@ -159,6 +175,23 @@ class WatchPublisherTest {
     assertEquals(1, transport.deletes)
     assertNull(storage.stamp())
     assertFalse(storage.needsWithdrawal())
+  }
+
+  @Test fun unPutTardivoSenzaWipeNonRitiraIlMeteo() {
+    assertFalse(storage.latePut(storage.generation))
+    assertFalse(storage.needsWithdrawal())
+  }
+
+  @Test fun unRitiroGiaInVoloNonCancellaIlSegnaleDelPutTardivo() = runTest {
+    val old = storage.generation
+    publisher.update(true) { weather }
+    storage.clear()
+    transport.onDelete = { assertTrue(storage.latePut(old)) }
+    assertFalse(publisher.retryWithdrawal())
+    assertTrue(storage.needsWithdrawal())
+    transport.onDelete = {}
+    assertTrue(publisher.retryWithdrawal())
+    assertEquals(2, transport.deletes)
   }
 
   @Test fun senzaPubblicazioniLaCancellazioneNonSvegliaPlayServices() = runTest {

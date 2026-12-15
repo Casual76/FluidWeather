@@ -13,15 +13,17 @@ import com.google.android.gms.wearable.PutDataRequest
 import com.google.android.gms.wearable.Wearable
 import dev.pampa.fluidweather.wear.contract.WatchProtocol
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.withContext
 
 /** R39 (FW-19): solo l'adattatore passa a FluidWearStatus("meteo-dati", …, payload = payload). */
 internal interface WatchPayloadTransport {
   suspend fun status(): WatchStatus
   suspend fun reachable(): Boolean
-  suspend fun publish(payload: String)
+  suspend fun publish(payload: String, onLateCompletion: () -> Unit = {})
   suspend fun withdraw()
 }
 
@@ -44,6 +46,7 @@ internal class DataLayerWatchTransport(
   private val context: Context,
   private val dataClient: () -> DataClient = { Wearable.getDataClient(context) },
   private val available: () -> Boolean = { playServicesAvailable(context) },
+  private val mutationTimeoutMillis: Long = 60_000L,
 ) : WatchPayloadTransport {
   private suspend fun capable() = Wearable.getCapabilityClient(context)
     .getCapability(WatchProtocol.CAPABILITY, CapabilityClient.FILTER_REACHABLE).waitForResult()
@@ -57,16 +60,25 @@ internal class DataLayerWatchTransport(
 
   override suspend fun reachable() = available() && capable().isNotEmpty()
 
-  override suspend fun publish(payload: String) = mutate { putDataItem(request(payload)) }
+  override suspend fun publish(payload: String, onLateCompletion: () -> Unit) =
+    mutate(onLateCompletion) { putDataItem(request(payload)) }
 
   override suspend fun withdraw() = mutate { deleteDataItems(withdrawUri(), DataClient.FILTER_LITERAL) }
 
-  // Un timeout locale non ferma un Task di Play services. Il mutex del pubblicatore
-  // resta preso fino alla fine effettiva del put, così il delete non può sorpassarlo.
-  private suspend fun mutate(operation: DataClient.() -> Task<*>) {
+  // Un Task di Play services può terminare anche dopo il timeout locale. Si libera
+  // il mutex dopo un minuto e si sorveglia il put per ritirarlo se è passato un wipe.
+  private suspend fun mutate(onLateCompletion: (() -> Unit)? = null, operation: DataClient.() -> Task<*>) {
     withContext(Dispatchers.IO + NonCancellable) {
       check(available())
-      Tasks.await(dataClient().operation())
+      val task = dataClient().operation()
+      try {
+        Tasks.await(task, mutationTimeoutMillis, TimeUnit.MILLISECONDS)
+      } catch (timeout: TimeoutException) {
+        if (onLateCompletion != null) {
+          task.addOnCompleteListener(Dispatchers.IO.asExecutor()) { onLateCompletion() }
+        }
+        throw timeout
+      }
     }
   }
 

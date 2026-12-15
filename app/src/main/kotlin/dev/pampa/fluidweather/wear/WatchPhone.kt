@@ -38,7 +38,7 @@ internal class WatchPhone(
   private val state = MutableStateFlow(WatchStatus.NONE)
   private val observer = MutableStateFlow(WatchStatus.NONE)
   val status = state.asStateFlow()
-  private val publisher = WatchPublisher(archive, sender)
+  private val publisher = WatchPublisher(archive, sender) { scheduleWatchWithdrawal(context) }
   private val detection = Mutex()
   private val updates = Mutex()
   @Volatile private var last: GpsCycle? = null

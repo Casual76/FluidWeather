@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.withLock
 internal class WatchPublisher(
   private val archive: WatchArchive,
   private val transport: WatchPayloadTransport,
+  private val scheduleWithdrawal: () -> Unit = {},
 ) {
   private val mutex = Mutex()
 
@@ -33,7 +34,10 @@ internal class WatchPublisher(
         if (newCycle) archive.newCycle(generation)
         if (generation != archive.generation || !archive.canPublish()) return null
         val last = archive.stamp()?.let { Stamp.read(it) }
-        if (!force && last != null && stamp.urgent == last.urgent) {
+        // Il Geocoder può non rispondere. Confronta solo nomi noti e conserva
+        // l'ultima impronta del nome anche se intanto cambia il resto del meteo.
+        val moved = stamp.locality != null && stamp.locality != last?.locality
+        if (!force && !moved && last != null && stamp.urgent == last.urgent) {
           if (stamp.content == last.content) return null
           val elapsed = stamp.at - last.at
           if (elapsed in 0 until WATCH_INTERVAL_MILLIS) return WATCH_INTERVAL_MILLIS - elapsed
@@ -43,8 +47,12 @@ internal class WatchPublisher(
         val payload = WatchWeatherCodec.encode(weather).decodeToString()
         // Anche se il processo muore dentro putDataItem il wipe sa cosa ritirare.
         if (last == null && !archive.saveStamp("", generation)) return null
-        transport.publish(payload)
-        archive.saveStamp(stamp.serialize(), generation)
+        transport.publish(payload) {
+          // Il listener è eseguito da Play services dopo il ritorno da update.
+          runCatching { if (archive.latePut(generation)) scheduleWithdrawal() }
+        }
+        val saved = if (weather.locationAvailable && stamp.locality == null) stamp.copy(locality = last?.locality) else stamp
+        archive.saveStamp(saved.serialize(), generation)
         null
       }
     } catch (_: Exception) {
@@ -66,22 +74,25 @@ internal class WatchPublisher(
   }
 
   private suspend fun withdrawIfNeeded() {
-    val observed = archive.generation
+    val observed = archive.withdrawalVersion
     if (archive.needsWithdrawal()) {
       transport.withdraw()
       archive.withdrawn(observed)
     }
   }
 
-  private data class Stamp(val at: Long, val content: String, val urgent: String) {
-    fun serialize() = "$at $content $urgent"
+  private data class Stamp(val at: Long, val content: String, val urgent: String, val locality: String?) {
+    fun serialize() = listOfNotNull(at.toString(), content, urgent, locality).joinToString(" ")
 
     companion object {
       fun read(text: String): Stamp? {
         val fields = text.split(' ')
-        if (fields.size != 3) return null
-        return Stamp(fields[0].toLongOrNull() ?: return null, fields[1], fields[2])
+        if (fields.size !in 3..4) return null
+        return Stamp(fields[0].toLongOrNull() ?: return null, fields[1], fields[2], fields.getOrNull(3))
       }
+
+      private fun digest(text: String) =
+        MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).toHexString()
 
       fun of(weather: WatchWeather): Stamp {
         val place = weather.location
@@ -92,8 +103,9 @@ internal class WatchPublisher(
           append(place?.alertsStatus)
           place?.alerts?.forEach { append(it); append(it.inForce(weather.generatedAtMillis)) }
         }
-        val urgent = MessageDigest.getInstance("SHA-256").digest(state.encodeToByteArray()).toHexString()
-        return Stamp(weather.generatedAtMillis, weather.fingerprint(), urgent)
+        val locality = place?.name?.trim()?.takeIf { it.isNotEmpty() }?.let { digest(it) }
+        val content = weather.copy(location = place?.copy(name = null)).fingerprint()
+        return Stamp(weather.generatedAtMillis, content, digest(state), locality)
       }
     }
   }
