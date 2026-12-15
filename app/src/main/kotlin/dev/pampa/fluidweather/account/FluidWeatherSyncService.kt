@@ -172,6 +172,7 @@ internal class FluidWeatherSyncService(
   private val provisionalSequence: () -> Long = { 0L },
   private val onSyncProvisionalChanged: (Boolean) -> Unit = {},
   private val onAccountSwitchClear: suspend () -> Unit = {},
+  private val afterAccountSwitchClear: suspend () -> Unit = {},
   private val scheduleBackgroundSync: () -> Unit = {},
   private val scheduleFollowupSync: () -> Unit = scheduleBackgroundSync,
   private val scheduleRetryAfterSync: (Long) -> Unit = {},
@@ -748,7 +749,7 @@ internal class FluidWeatherSyncService(
     observedWipeState: WipeState,
     observedProvisionalSeq: Long,
   ): Boolean {
-    val cleared = wipeGuard.wipeWithDomainMarkersIf(
+    val cleared = wipeForAccountSwitch(
       shouldWipe = {
         wipeGuard.generation() == observedWipeState.archive &&
           isStorageReady() &&
@@ -774,6 +775,17 @@ internal class FluidWeatherSyncService(
       // Best-effort post-clear reschedule.
     }
     return true
+  }
+
+  /** Il ritiro sul polso parte solo dopo il rilascio del guardiano, anche se
+   * una delle cancellazioni successive all'archivio locale è fallita. */
+  private suspend fun wipeForAccountSwitch(
+    shouldWipe: suspend () -> Boolean,
+    clear: suspend ((WipeDomain) -> Unit) -> Unit,
+  ): Boolean = try {
+    wipeGuard.wipeWithDomainMarkersIf(shouldWipe, clear)
+  } finally {
+    afterAccountSwitchClear()
   }
 
   private suspend fun clearAllSharedStoresInsideGuard(markCleared: (WipeDomain) -> Unit) {
@@ -1623,7 +1635,7 @@ internal class FluidWeatherSyncService(
       return false
     }
     activeSession.set(null)
-    val cleared = wipeGuard.wipeWithDomainMarkersIf(
+    val cleared = wipeForAccountSwitch(
       shouldWipe = {
         wipeGuard.generation() == observedWipeState.archive &&
           syncStore.currentGeneration() == boundGen &&
@@ -3951,6 +3963,7 @@ internal class FluidWeatherSyncService(
       provisionalSequence: () -> Long,
       onSyncProvisionalChanged: (Boolean) -> Unit = {},
       onAccountSwitchClear: suspend () -> Unit = {},
+      afterAccountSwitchClear: suspend () -> Unit = {},
       manualSyncScope: CoroutineScope? = null,
     ): FluidWeatherSyncService {
       val app = context.applicationContext
@@ -3991,6 +4004,7 @@ internal class FluidWeatherSyncService(
         provisionalSequence = provisionalSequence,
         onSyncProvisionalChanged = onSyncProvisionalChanged,
         onAccountSwitchClear = onAccountSwitchClear,
+        afterAccountSwitchClear = afterAccountSwitchClear,
         scheduleBackgroundSync = { FluidWeatherSyncWork.request(app) },
         scheduleFollowupSync = { FluidWeatherSyncWork.requestFollowup(app) },
         scheduleRetryAfterSync = { delayMs -> FluidWeatherSyncWork.scheduleRetryAfter(app, delayMs) },

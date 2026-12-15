@@ -16,10 +16,18 @@ internal class WatchArchive(root: File) {
   // Questi due segnali vuoti sopravvivono alla cancellazione anche se Play services è spento.
   private val withdrawal = File(root, "watch-withdraw")
   private val waitForCycle = File(root, "watch-await-cycle")
+  private val knownWatch = File(root, "watch-known")
+  private val registrations = Any()
   @Volatile var generation = 0L
     private set
 
-  fun known() = directory.exists() || waitForCycle.exists() || withdrawal.exists()
+  fun known() = knownWatch.exists()
+
+  /** La presenza della capability è indipendente dai dati ancora da ritirare. */
+  @Synchronized fun remember(present: Boolean) {
+    if (present) knownWatch.createNewFile() else remove(knownWatch)
+  }
+
   fun needsWithdrawal() = withdrawal.exists()
   fun canPublish() = !needsWithdrawal() && !waitForCycle.exists()
 
@@ -37,35 +45,64 @@ internal class WatchArchive(root: File) {
   }
 
   /** Anche due eventi nello stesso DataEventBuffer possono precedere la prima conferma dell'engine. */
-  @Synchronized fun accept(
+  fun accept(
     event: FluidWearEvent,
     now: Long,
     observed: Long = generation,
     enqueue: (String, Long) -> Unit,
-  ): Boolean {
-    if (observed != generation) return false
+  ): Boolean = synchronized(registrations) {
     val expires = event.expiresAtMillis ?: return false
     if (event.type != WatchProtocol.REFRESH || expires <= now ||
       expires - event.createdAtMillis !in 1..WatchProtocol.REFRESH_TTL_MILLIS) return false
-    val requests = requests(now)
-    if (event.id in requests) return true
-    enqueue(event.id, expires)
-    requests[event.id] = expires
-    store.write(REQUESTS, requests.entries.joinToString("\n") { "${it.key} ${it.value}" }.encodeToByteArray())
-    return true
+    synchronized(this) {
+      if (observed != generation) return false
+      val pending = requests(now)
+      if (pending[event.id]?.queued == true) return true
+      // Il worker può partire prima che enqueue ritorni. Una consegna ripetuta
+      // dopo un arresto in questa finestra deve ancora passare per KEEP.
+      pending[event.id] = Request(expires, queued = false)
+      writeRequests(pending)
+    }
+    try {
+      // Si serializzano solo gli eventi. Una cancellazione non aspetta WorkManager.
+      enqueue(event.id, expires)
+    } catch (failure: Exception) {
+      synchronized(this) {
+        if (observed == generation) writeRequests(requests(now) - event.id)
+      }
+      throw failure
+    }
+    synchronized(this) {
+      if (observed != generation) return false
+      writeRequests(requests(now) + (event.id to Request(expires, queued = true)))
+    }
+    true
   }
+
+  private data class Request(val expiry: Long, val queued: Boolean)
+
+  private fun writeRequests(requests: Map<String, Request>) {
+    val lines = requests.entries.joinToString("\n") { (id, request) ->
+      "$id ${request.expiry} ${request.queued}"
+    }
+    store.write(REQUESTS, lines.encodeToByteArray())
+  }
+
+  @Synchronized fun latestRequest(now: Long) = requests(now).maxByOrNull { it.value.expiry }?.key
 
   @Synchronized fun pending(id: String, now: Long) = id in requests(now)
 
-  private fun requests(now: Long): MutableMap<String, Long> =
+  private fun requests(now: Long): MutableMap<String, Request> =
     store.read(REQUESTS)?.decodeToString().orEmpty().lineSequence().mapNotNull { line ->
-      val expiry = line.substringAfter(' ').toLongOrNull() ?: return@mapNotNull null
-      if (expiry > now) line.substringBefore(' ') to expiry else null
+      val fields = line.split(' ')
+      val expiry = fields.getOrNull(1)?.toLongOrNull() ?: return@mapNotNull null
+      // Le righe precedenti avevano solo id e scadenza, scritti a lavoro già accodato.
+      if (expiry > now) fields.first() to Request(expiry, fields.getOrNull(2) != "false") else null
     }.toMap(mutableMapOf())
 
   @Synchronized fun clear() {
     generation++
-    if (!known()) return
+    if (!known() && !directory.exists() && !withdrawal.exists()) return
     waitForCycle.createNewFile()
     if (directory.exists()) {
       withdrawal.createNewFile()
@@ -73,10 +110,21 @@ internal class WatchArchive(root: File) {
     }
   }
 
-  fun withdrawn() = remove(withdrawal)
-  fun newCycle() = remove(waitForCycle)
-  fun stamp() = store.read(STAMP)?.decodeToString()
-  fun saveStamp(value: String) = store.write(STAMP, value.encodeToByteArray())
+  @Synchronized fun withdrawn(observed: Long) {
+    if (generation == observed) remove(withdrawal)
+  }
+
+  @Synchronized fun newCycle(observed: Long) {
+    if (generation == observed) remove(waitForCycle)
+  }
+
+  @Synchronized fun stamp() = store.read(STAMP)?.decodeToString()
+
+  @Synchronized fun saveStamp(value: String, observed: Long): Boolean {
+    if (generation != observed || !canPublish()) return false
+    store.write(STAMP, value.encodeToByteArray())
+    return true
+  }
 
   private fun remove(file: File) {
     if (file.exists() && !file.delete()) throw IOException("Impossibile rimuovere ${file.name}")

@@ -105,10 +105,7 @@ fun SettingsScreen(
           subtitle = stringResource(R.string.settings_widget_desc),
           onClick = onOpenWidget,
         )
-        if (watch != null) {
-          FluidListDivider()
-          watch()
-        }
+        watch?.invoke()
         FluidListDivider()
         FluidListRow(
           title = stringResource(R.string.units_title),

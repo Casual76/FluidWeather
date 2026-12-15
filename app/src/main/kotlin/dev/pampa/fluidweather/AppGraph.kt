@@ -966,10 +966,11 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     provisionalSequence = { backupService.provisionalSequence() },
     onSyncProvisionalChanged = ::updateSyncProvisional,
     onAccountSwitchClear = {
-      watch.clear()
       runCatching { manualBurstController.cancel() }
       runCatching { calibrationController.cancel() }
+      watch.clear()
     },
+    afterAccountSwitchClear = { watch.afterWipe() },
     manualSyncScope = applicationScope,
   )
 
@@ -1105,22 +1106,26 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
   ): Boolean = withContext(NonCancellable) {
     var ranProfile = false
     var observedGenBeforeIncrement = -1L
-    val ran = wipeGuard.wipeWithDomainMarkersIf(
-      shouldWipe = {
-        observedGenBeforeIncrement = wipeGuard.generation()
-        backupService.readWipeMarkerModeInsideGuard() != null
-      },
-    ) { markCleared ->
-      val markerProfile = backupService.readWipeMarkerModeInsideGuard() ?: return@wipeWithDomainMarkersIf
-      val freshWipeInterleaved = expectedWipeGenForProfileRetire != null &&
-        observedGenBeforeIncrement != expectedWipeGenForProfileRetire
-      val keepThisMarker = markerProfile && (!allowRetireProfileMarker || freshWipeInterleaved)
-      ranProfile = wipeInternalInsideGuard(
-        includePersonalProfile = markerProfile,
-        markCleared = markCleared,
-        keepMarker = keepThisMarker,
-        keepProfileMarker = false,
-      )
+    val ran = try {
+      wipeGuard.wipeWithDomainMarkersIf(
+        shouldWipe = {
+          observedGenBeforeIncrement = wipeGuard.generation()
+          backupService.readWipeMarkerModeInsideGuard() != null
+        },
+      ) { markCleared ->
+        val markerProfile = backupService.readWipeMarkerModeInsideGuard() ?: return@wipeWithDomainMarkersIf
+        val freshWipeInterleaved = expectedWipeGenForProfileRetire != null &&
+          observedGenBeforeIncrement != expectedWipeGenForProfileRetire
+        val keepThisMarker = markerProfile && (!allowRetireProfileMarker || freshWipeInterleaved)
+        ranProfile = wipeInternalInsideGuard(
+          includePersonalProfile = markerProfile,
+          markCleared = markCleared,
+          keepMarker = keepThisMarker,
+          keepProfileMarker = false,
+        )
+      }
+    } finally {
+      watch.afterWipe()
     }
     if (ran) {
       nowcastUseCase.invalidateLearning()
@@ -1142,13 +1147,17 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     // incompleto, anche un wipe locale viene promosso a profilo completo e mantiene il marker profilo
     // finche' `recoverOnStartup()` non verifica `CACHE_WIPED` con lo Store.
     var effectiveProfile = includePersonalProfile
-    wipeGuard.wipeWithDomainMarkers { markCleared ->
-      effectiveProfile = wipeInternalInsideGuard(
-        includePersonalProfile = includePersonalProfile,
-        markCleared = markCleared,
-        keepMarker = false,
-        keepProfileMarker = keepProfileMarker,
-      )
+    try {
+      wipeGuard.wipeWithDomainMarkers { markCleared ->
+        effectiveProfile = wipeInternalInsideGuard(
+          includePersonalProfile = includePersonalProfile,
+          markCleared = markCleared,
+          keepMarker = false,
+          keepProfileMarker = keepProfileMarker,
+        )
+      }
+    } finally {
+      watch.afterWipe()
     }
     // La cache dell'apprendimento da un'ora teneva in vita le mappe appena cancellate.
     nowcastUseCase.invalidateLearning()

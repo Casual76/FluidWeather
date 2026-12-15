@@ -2,19 +2,19 @@ package dev.pampa.fluidweather.wear
 
 import android.content.Context
 import android.os.Build
+import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import androidx.work.workDataOf
 import com.google.android.gms.wearable.CapabilityInfo
 import com.google.android.gms.wearable.DataEventBuffer
 import dev.antigravity.fluidengine.wear.sync.FluidWearEvent
 import dev.antigravity.fluidengine.wear.sync.FluidWearListenerService
 import dev.antigravity.fluidengine.wear.sync.FluidWearRole
-import dev.pampa.fluidweather.FluidWeatherApp
+import dev.pampa.fluidweather.AppGraph
 import dev.pampa.fluidweather.core.weather.WeatherWipeInvalidatedException
 import dev.pampa.fluidweather.wear.contract.WatchProtocol
 import java.util.concurrent.TimeUnit
@@ -22,20 +22,28 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 
+internal interface WatchRuntime {
+  val graph: AppGraph
+  suspend fun ensureStorageRecovered(): Boolean
+}
+
 /** R38 salva e spedisce la ricevuta al ritorno da onEvent. Il giro vive oltre il servizio. */
 class WatchPhoneService : FluidWearListenerService() {
   override val role = FluidWearRole.Phone
-  private val watch get() = (application as FluidWeatherApp).graph.watch
+  private val watch get() = (application as WatchRuntime).graph.watch
 
   // WearableListenerService smista il buffer sul proprio filo, fino alla conferma.
   private var deliveryGeneration = 0L
   override fun sync() = watch.archive.bridge(deliveryGeneration)
 
   override fun onCapabilityChanged(info: CapabilityInfo) {
-    if (info.name == WatchProtocol.CAPABILITY) runBlocking { watch.detect() }
+    if (info.name == WatchProtocol.CAPABILITY && playServicesAvailable(this)) {
+      runBlocking { watch.detect(confirmedChange = info.nodes.isEmpty()) }
+    }
   }
 
   override fun onDataChanged(dataEvents: DataEventBuffer) {
+    if (!playServicesAvailable(this)) return
     deliveryGeneration = watch.archive.generation
     try {
       super.onDataChanged(dataEvents)
@@ -44,30 +52,28 @@ class WatchPhoneService : FluidWearListenerService() {
     }
   }
 
-  override suspend fun onEvent(event: FluidWearEvent): Boolean =
-    watch.archive.accept(event, System.currentTimeMillis(), deliveryGeneration) { id, expiry ->
+  public override suspend fun onEvent(event: FluidWearEvent): Boolean =
+    watch.archive.accept(event, System.currentTimeMillis(), deliveryGeneration) { _, _ ->
       val request = OneTimeWorkRequestBuilder<WatchRefreshWorker>()
-        .setInputData(workDataOf(EVENT to id, EXPIRY to expiry))
+        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
         .apply {
           if (Build.VERSION.SDK_INT >= 31) setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
         }
         .build()
       WorkManager.getInstance(this)
-        .enqueueUniqueWork("watch-refresh-$id", ExistingWorkPolicy.KEEP, request)
+        .enqueueUniqueWork("watch-refresh", ExistingWorkPolicy.KEEP, request)
         .result.get(10, TimeUnit.SECONDS)
     }
 }
 
-private const val EVENT = "event"
-private const val EXPIRY = "expiry"
-
 class WatchRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
   override suspend fun doWork(): Result {
-    val graph = (applicationContext as? FluidWeatherApp)?.graph ?: return Result.failure()
-    val id = inputData.getString(EVENT) ?: return Result.failure()
-    if (System.currentTimeMillis() >= inputData.getLong(EXPIRY, 0L)) return Result.success()
+    val runtime = applicationContext as? WatchRuntime ?: return Result.failure()
+    val graph = runtime.graph
     return try {
-      if (!graph.recoverStorageOnStartup()) return Result.retry()
+      // KEEP può aver fuso più tiri. Anche se il primo è scaduto, rispondi all'ultimo.
+      val id = graph.watch.archive.latestRequest(System.currentTimeMillis()) ?: return Result.success()
+      if (!runtime.ensureStorageRecovered()) return Result.retry()
       graph.watch.refresh(id)
       Result.success()
     } catch (_: WeatherWipeInvalidatedException) {
@@ -76,6 +82,22 @@ class WatchRefreshWorker(context: Context, params: WorkerParameters) : Coroutine
       currentCoroutineContext().ensureActive()
       Result.retry()
     }
+  }
+}
+
+internal fun scheduleWatchWithdrawal(context: Context) {
+  val request = OneTimeWorkRequestBuilder<WatchWithdrawalWorker>()
+    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+    .build()
+  WorkManager.getInstance(context).enqueueUniqueWork("watch-withdraw", ExistingWorkPolicy.KEEP, request)
+}
+
+/** Il segnale durevole appartiene all'archivio. Anche dopo un riavvio il lavoro
+ * esce senza toccare Play services se qualcun altro ha già completato il ritiro. */
+class WatchWithdrawalWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+  override suspend fun doWork(): Result {
+    val graph = (applicationContext as? WatchRuntime)?.graph ?: return Result.failure()
+    return if (graph.watch.retryWithdrawal()) Result.success() else Result.retry()
   }
 }
 

@@ -12,7 +12,6 @@ import kotlinx.coroutines.sync.withLock
 internal class WatchPublisher(
   private val archive: WatchArchive,
   private val transport: WatchPayloadTransport,
-  private val onDisconnected: () -> Unit = {},
 ) {
   private val mutex = Mutex()
 
@@ -21,33 +20,31 @@ internal class WatchPublisher(
     connected: Boolean,
     force: Boolean = false,
     newCycle: Boolean = false,
+    generation: Long = archive.generation,
     compose: suspend () -> WatchWeather,
   ): Long? {
     if (!connected) return null
-    val generation = archive.generation
     return try {
       val weather = compose()
       val stamp = Stamp.of(weather)
       mutex.withLock {
         if (generation != archive.generation) return null
         withdrawIfNeeded()
-        if (newCycle) archive.newCycle()
-        if (!archive.canPublish()) return null
+        if (newCycle) archive.newCycle(generation)
+        if (generation != archive.generation || !archive.canPublish()) return null
         val last = archive.stamp()?.let { Stamp.read(it) }
         if (!force && last != null && stamp.urgent == last.urgent) {
           if (stamp.content == last.content) return null
           val elapsed = stamp.at - last.at
           if (elapsed in 0 until WATCH_INTERVAL_MILLIS) return WATCH_INTERVAL_MILLIS - elapsed
         }
-        if (!transport.reachable()) {
-          onDisconnected()
-          return null
-        }
+        // Un singolo esito negativo non significa che l'app sia stata rimossa.
+        if (!transport.reachable() || generation != archive.generation) return null
         val payload = WatchWeatherCodec.encode(weather).decodeToString()
         // Anche se il processo muore dentro putDataItem il wipe sa cosa ritirare.
-        if (last == null) archive.saveStamp("")
+        if (last == null && !archive.saveStamp("", generation)) return null
         transport.publish(payload)
-        archive.saveStamp(stamp.serialize())
+        archive.saveStamp(stamp.serialize(), generation)
         null
       }
     } catch (_: Exception) {
@@ -57,26 +54,22 @@ internal class WatchPublisher(
     }
   }
 
-  suspend fun clear() = mutex.withLock {
-    archive.clear()
-    retryLocked()
-  }
-
-  suspend fun retryWithdrawal() = mutex.withLock { retryLocked() }
-
-  private suspend fun retryLocked() {
+  /** Il wipe locale non aspetta mai questo mutex. Il ritiro attende invece il termine
+   * di eventuali put già avviati e riprova se nel frattempo è passato un altro wipe. */
+  suspend fun retryWithdrawal(): Boolean = mutex.withLock {
     try {
       withdrawIfNeeded()
     } catch (_: Exception) {
       currentCoroutineContext().ensureActive()
-      // Il segnale durevole chiude gli invii fino al ritiro, anche dopo un riavvio.
     }
+    !archive.needsWithdrawal()
   }
 
   private suspend fun withdrawIfNeeded() {
+    val observed = archive.generation
     if (archive.needsWithdrawal()) {
       transport.withdraw()
-      archive.withdrawn()
+      archive.withdrawn(observed)
     }
   }
 
@@ -95,6 +88,7 @@ internal class WatchPublisher(
         // Il solo nuovo download cambia l'impronta normale. Un inizio o una fine CAP
         // cambia anche quella urgente, perfino se il testo del feed è identico.
         val state = buildString {
+          append(place?.weatherAvailable)
           append(place?.alertsStatus)
           place?.alerts?.forEach { append(it); append(it.inForce(weather.generatedAtMillis)) }
         }

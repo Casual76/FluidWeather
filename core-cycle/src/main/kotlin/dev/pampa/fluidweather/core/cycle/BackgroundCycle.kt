@@ -136,6 +136,7 @@ data class GpsCycle(
   val nowcast: NowcastSnapshot? = null,
   val alerts: CapResolution = CapResolution(emptyList()),
   val cadenceMillis: Long = 0L,
+  val startedAtMillis: Long = 0L,
 )
 
 /** Com'e' andata: per la diagnostica e per i test del ciclo. */
@@ -530,7 +531,7 @@ class BackgroundCycle(
       delivered = delivered.size,
     )
     val gps = if (here) {
-      GpsCycle(epoch?.observed, point, context?.locality, nowcast, capResolution, cadenceMillis)
+      GpsCycle(epoch?.observed, point, context?.locality, nowcast, capResolution, cadenceMillis, now)
     } else GpsCycle(epoch?.observed)
     val outcome = CycleOutcome(note, snapshot, verdict, delivered, gps)
     // Il «Posticipa» lo scrive l'utente dalla notifica, anche mentre questo giro e' in corso: il ciclo

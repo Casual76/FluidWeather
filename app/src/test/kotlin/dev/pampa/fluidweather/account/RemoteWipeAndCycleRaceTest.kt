@@ -770,6 +770,7 @@ class RemoteWipeAndCycleRaceTest {
   fun `AppGraph wipe marker lifecycle, remote CACHE_WIPED durability, backoff signal, and SQLite checkpoint gate`() = runBlocking {
     val wearable = FakeWatchTransport()
     val graph = AppGraph(app, wearable)
+    wearable.onDelete = { assertEquals("Play services chiamato durante il wipe", 0L, graph.wipeGuard.generation() % 2) }
     val archive = File(app.noBackupFilesDir, FluidWearSync.DirectoryName)
     fun seedWatch() = graph.watch.archive.bridge().inbox.confirm("prima")
     seedWatch()
@@ -809,6 +810,7 @@ class RemoteWipeAndCycleRaceTest {
       marker.deleteRecursively()
       graph.wipeAllData()
       assertFalse(archive.exists())
+      kotlinx.coroutines.withTimeout(5_000) { while (wearable.deletes < 1) delay(10) }
       assertEquals(1, wearable.deletes)
       assertEquals(
         "Normal archive wipe must preserve saved places",
@@ -839,6 +841,7 @@ class RemoteWipeAndCycleRaceTest {
       val callbacksBeforeRemote = graph.externalRemoteWipeCompleted.value
       seedWatch()
       graph.wipeOnRemoteSignOut()
+      kotlinx.coroutines.withTimeout(5_000) { while (wearable.deletes < 2) delay(10) }
       assertEquals(2, wearable.deletes)
       assertFalse(archive.exists())
       assertTrue(graph.savedLocationsRepository.places.first().drop(1).isEmpty())

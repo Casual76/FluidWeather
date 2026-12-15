@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.wear
 
 import android.content.Context
 import dev.pampa.fluidweather.AppGraph
+import dev.pampa.fluidweather.pampai.StorageGuardToken
 import dev.pampa.fluidweather.core.cycle.CycleTrigger
 import dev.pampa.fluidweather.core.cycle.GpsCycle
 import dev.pampa.fluidweather.core.cycle.resolveStoredGps
@@ -25,24 +26,32 @@ internal class WatchPhone(
   private val context: Context,
   private val graph: AppGraph,
   transport: WatchPayloadTransport? = null,
+  private val clock: () -> Long = System::currentTimeMillis,
+  private val scope: CoroutineScope = graph.applicationScope,
+  private val captureToken: suspend () -> StorageGuardToken? = { graph.captureStorageGuardToken() },
+  private val validToken: (StorageGuardToken) -> Boolean = graph::isStorageGuardTokenValid,
+  private val manual: suspend () -> GpsCycle? = { graph.backgroundCycle.run(CycleTrigger.MANUAL, gpsOnly = true).gps },
 ) {
   val archive = WatchArchive(context.noBackupFilesDir)
   private val sender = transport ?: DataLayerWatchTransport(context)
+  // L'assenza momentanea di nodi nasconde la riga ma non interrompe la raccolta
+  // già attiva. Per quella serve la conferma del listener della capability.
   private val state = MutableStateFlow(WatchStatus.NONE)
+  private val observer = MutableStateFlow(WatchStatus.NONE)
   val status = state.asStateFlow()
-  private val publisher = WatchPublisher(archive, sender) { state.value = WatchStatus.NONE }
+  private val publisher = WatchPublisher(archive, sender)
+  private val detection = Mutex()
   private val updates = Mutex()
   @Volatile private var last: GpsCycle? = null
   private var deferred: Job? = null
 
-  /** Il primo contatto arriva dal manifest, dalla pagina Impostazioni o da «aggiorna».
-   * Un telefono senza orologio non interroga Play services a ogni avvio o passata. */
+  /** Il primo contatto arriva dal manifest, dalla pagina Impostazioni o da «aggiorna». */
   fun install() {
-    graph.applicationScope.launch(Dispatchers.IO) {
-      publisher.retryWithdrawal()
+    scope.launch(Dispatchers.IO) {
+      afterWipe()
       if (archive.known()) detect()
       followWatch(
-        status, graph.backgroundCycle.gpsUpdates,
+        observer, graph.backgroundCycle.gpsUpdates,
         running = { graph.backgroundCycle.running },
         sources = {
           listOf(
@@ -56,64 +65,134 @@ internal class WatchPhone(
     }
   }
 
-  suspend fun detect() {
-    state.value = try {
+  suspend fun detect(confirmedChange: Boolean = false): Unit = detection.withLock {
+    if (confirmedChange) {
+      // Un evento con insieme vuoto resta valido anche se la lettura dei nodi fallisce.
+      observer.value = WatchStatus.NONE
+      withContext(Dispatchers.IO) { runCatching { archive.remember(false) } }
+    }
+    val result = try {
       sender.status()
     } catch (_: Exception) {
       currentCoroutineContext().ensureActive()
-      WatchStatus.NONE
+      state.value = WatchStatus.NONE
+      return@withLock
+    }
+    state.value = result
+    if (result == WatchStatus.INSTALLED) {
+      observer.value = result
+      withContext(Dispatchers.IO) { runCatching { archive.remember(true) } }
     }
   }
 
   suspend fun refresh(id: String) {
     withWeatherWipeEpoch(graph.wipeGuard) { epoch ->
-      runWatchRefresh(archive, id, System::currentTimeMillis, sender) {
+      runWatchRefresh(archive, id, clock, sender) {
         epoch?.checkCurrent()
+        observer.value = WatchStatus.INSTALLED
         state.value = WatchStatus.INSTALLED
-        val outcome = graph.backgroundCycle.run(CycleTrigger.MANUAL, gpsOnly = true)
-        epoch?.checkCurrent()
-        outcome.gps?.let { update(it, force = true) }
+        withContext(Dispatchers.IO) { runCatching { archive.remember(true) } }
+        val recent = last
+        val now = clock()
+        val point = recent?.point
+        val fix = if (point != null) storedPoint(now) else null
+        if (recent != null && point != null && fix != null && recent.generation == epoch?.observed &&
+          now - recent.startedAtMillis in 0 until REUSE_MILLIS &&
+          haversineKm(point.latitude, point.longitude, fix.latitude, fix.longitude) <= 2.0) {
+          // Ricomponi con il fix odierno e l'ora di adesso, senza prolungare l'età del giro.
+          update(force = true)
+        } else {
+          val outcome = manual()
+          epoch?.checkCurrent()
+          outcome?.let { update(it, force = true) }
+        }
       }
     }
   }
 
+  /** Sotto DataWipeGuard solo stato locale. Non si prende il mutex di put/delete. */
   suspend fun clear() = withContext(Dispatchers.IO) {
-    last = null
-    publisher.clear()
+    synchronized(archive) {
+      last = null
+      deferred?.cancel()
+      deferred = null
+      archive.clear()
+    }
   }
 
-  private suspend fun update(cycle: GpsCycle? = null, force: Boolean = false): Unit = updates.withLock {
-    val connected = status.value == WatchStatus.INSTALLED
-    if (!connected || (cycle != null && cycle.generation != graph.wipeGuard.generation())) return@withLock
-    val token = runCatching { graph.captureStorageGuardToken() }.getOrNull() ?: return@withLock
-    if (cycle != null) last = cycle
-    val wait = publisher.update(connected, force, newCycle = cycle?.point != null) {
-      withWeatherWipeEpoch(graph.wipeGuard) { epoch ->
-        val weather = compose(cycle)
-        epoch?.checkCurrent()
-        check(graph.isStorageGuardTokenValid(token))
-        weather
-      }
-    }
-    if (deferred != currentCoroutineContext()[Job]) deferred?.cancel()
-    deferred = wait?.let {
-      graph.applicationScope.launch(Dispatchers.IO) {
-        delay(it)
-        update()
+  /** Chiamata ad archivio sbloccato, anche durante il recupero a freddo. */
+  fun afterWipe() {
+    if (!archive.needsWithdrawal()) return
+    scope.launch(Dispatchers.IO) {
+      if (!retryWithdrawal()) {
+        // Il segnale rimane su disco anche se non si riesce a registrare il lavoro.
+        runCatching { scheduleWatchWithdrawal(context) }
       }
     }
   }
 
-  private suspend fun compose(cycle: GpsCycle?): WatchWeather {
-    val now = System.currentTimeMillis()
-    val permitted = graph.locationProvider.hasPermission()
-    val point = if (cycle != null) cycle.point?.takeIf { permitted } else {
-      resolveStoredGps(now, permitted, graph.lastFixStore.current(), graph.latestActivityStore.lastInTransitMillis())
+  suspend fun retryWithdrawal(): Boolean = publisher.retryWithdrawal()
+
+  internal suspend fun update(cycle: GpsCycle? = null, force: Boolean = false): Unit = updates.withLock {
+    if (observer.value != WatchStatus.INSTALLED) return@withLock
+    val job = currentCoroutineContext()[Job]
+    val generation = archive.generation
+    val weather = try {
+      val token = captureToken() ?: return@withLock
+      withWeatherWipeEpoch(graph.wipeGuard) { origin ->
+        val epoch = requireNotNull(origin)
+        val data = compose(cycle, epoch.observed) ?: return@withWeatherWipeEpoch null
+        epoch.checkCurrent()
+        check(validToken(token))
+        data
+      }
+    } catch (_: Exception) {
+      currentCoroutineContext().ensureActive()
+      // Una notifica malformata non cancella il timer. Se è proprio il timer
+      // ad aver fallito, conserva la modifica e riprova fra un minuto.
+      synchronized(archive) {
+        if (generation == archive.generation && job != null && deferred == job) defer(60_000L)
+      }
+      null
+    } ?: return@withLock
+
+    synchronized(archive) {
+      if (generation != archive.generation) return@withLock
+      if (cycle != null) last = cycle
     }
+    val wait = publisher.update(connected = true, force = force,
+      newCycle = cycle?.point != null && weather.locationAvailable, generation = generation) { weather }
+    synchronized(archive) {
+      if (generation != archive.generation) return@withLock
+      if (deferred != job) deferred?.cancel()
+      if (wait != null) defer(wait) else deferred = null
+    }
+  }
+
+  private fun defer(wait: Long) {
+    deferred = scope.launch {
+      delay(wait)
+      update()
+    }
+  }
+
+  private suspend fun storedPoint(now: Long) = resolveStoredGps(
+    now, graph.locationProvider.hasPermission(), graph.lastFixStore.current(), graph.latestActivityStore.lastInTransitMillis(),
+  )
+
+  private suspend fun compose(cycle: GpsCycle?, observed: Long): WatchWeather? {
+    // Un wipe può essersi concluso fra la consegna del giro e la cattura del token.
+    if (cycle != null && cycle.generation != observed) return null
+    val now = clock()
+    val point = if (cycle != null) cycle.point?.takeIf { graph.locationProvider.hasPermission() } else storedPoint(now)
+    val result = cycle ?: last?.takeIf { it.generation == observed }
+    // A processo freddo il primo segnale del bus non ha né verdetto né controllo CAP.
+    // Mantieni l'istantanea già consegnata, salvo la perdita della posizione.
+    if (result == null && point != null && !archive.stamp().isNullOrBlank()) return null
     val gps = graph.weatherSnapshotStore.read(WeatherSnapshot.GPS_KEY)
-    val recent = last?.takeIf { result ->
-      val previous = result.point
-      result.generation == graph.wipeGuard.generation() && point != null && previous != null &&
+    val recent = result?.takeIf {
+      val previous = it.point
+      point != null && previous != null &&
         haversineKm(point.latitude, point.longitude, previous.latitude, previous.longitude) <= 2.0
     }
     val alerts = when {
@@ -130,6 +209,11 @@ internal class WatchPhone(
       nowMillis = now, deviceZone = ZoneId.systemDefault(),
       languageTag = context.resources.configuration.locales[0].toLanguageTag(), point = point, brief = brief,
     )
+  }
+
+  private companion object {
+    // I tiri ravvicinati riusano lo stesso giro, sempre entro il passo di campionamento più breve.
+    const val REUSE_MILLIS = 3 * 60_000L
   }
 }
 

@@ -18,7 +18,9 @@ import org.junit.rules.TemporaryFolder
 internal class FakeWatchTransport : WatchPayloadTransport {
   var available = true
   var checks = 0
-  var deletes = 0
+  @Volatile var deletes = 0
+  var onDelete: suspend () -> Unit = {}
+  var onPublish: suspend () -> Unit = {}
   var fail = false
   val sent = mutableListOf<String>()
   override suspend fun status() = if (available) WatchStatus.INSTALLED else WatchStatus.NONE
@@ -28,9 +30,11 @@ internal class FakeWatchTransport : WatchPayloadTransport {
   }
   override suspend fun publish(payload: String) {
     check(!fail)
+    onPublish()
     sent += payload
   }
   override suspend fun withdraw() {
+    onDelete()
     deletes++
     check(!fail)
   }
@@ -95,15 +99,71 @@ class WatchPublisherTest {
     val resume = CompletableDeferred<Unit>()
     val job = launch { publisher.update(true) { started.complete(Unit); resume.await(); weather } }
     started.await()
-    publisher.clear()
+    storage.clear()
+    publisher.retryWithdrawal()
     resume.complete(Unit)
     job.join()
     assertTrue(transport.sent.isEmpty())
     assertFalse(File(folder.root, FluidWearSync.DirectoryName).exists())
   }
 
+  @Test fun meteoCheDiventaDisponibilePassaSubito() = runTest {
+    publisher.update(true) { weather }
+    val current = WatchCurrent(15.0, null, null, false, null, null, null, null)
+    publisher.update(true) { weather.copy(generatedAtMillis = time + 1, fetchedAtMillis = time,
+      staleAfterMillis = time + 500, location = place.copy(current = current)) }
+    publisher.update(true) { weather.copy(generatedAtMillis = time + 2) }
+    assertEquals(3, transport.sent.size)
+  }
+
+  @Test fun attesaDiWorkManagerSenzaMonitorDellArchivio() {
+    val event = FluidWearEvent("id-1", "aggiorna", "", time, time + 60_000)
+    assertFalse(storage.accept(event, time) { _, _ ->
+      assertFalse(Thread.holdsLock(storage))
+      assertTrue(storage.pending(event.id, time))
+      storage.clear()
+    })
+    assertFalse(storage.pending(event.id, time))
+  }
+
+  @Test fun unaRichiestaNonAncoraAccodataNonVieneConfermataDopoUnRiavvio() {
+    val event = FluidWearEvent("id-1", "aggiorna", "", time, time + 60_000)
+    val ids = mutableListOf<String>()
+    // Lo stato del disco mentre il servizio attende ancora la conferma di WorkManager.
+    val snapshot = folder.newFolder("riavvio")
+    storage.accept(event, time) { _, _ ->
+      val directory = FluidWearSync.DirectoryName
+      File(folder.root, directory).copyRecursively(File(snapshot, directory))
+    }
+    val restarted = WatchArchive(snapshot)
+    assertTrue(restarted.accept(event, time + 100) { id, _ -> ids += id })
+    assertTrue(restarted.accept(event, time + 200) { id, _ -> ids += id })
+    assertEquals(listOf(event.id), ids)
+  }
+
+  @Test fun ilWipeLocaleNonAspettaIlPutInVoloMaIlRitiroSi() = runTest {
+    val started = CompletableDeferred<Unit>()
+    val resume = CompletableDeferred<Unit>()
+    transport.onPublish = { started.complete(Unit); resume.await() }
+    val put = launch { publisher.update(true) { weather } }
+    started.await()
+    storage.clear()
+    assertTrue(storage.needsWithdrawal())
+    assertNull(storage.stamp())
+    val delete = launch { publisher.retryWithdrawal() }
+    kotlinx.coroutines.yield()
+    assertEquals(0, transport.deletes)
+    resume.complete(Unit)
+    put.join()
+    delete.join()
+    assertEquals(1, transport.deletes)
+    assertNull(storage.stamp())
+    assertFalse(storage.needsWithdrawal())
+  }
+
   @Test fun senzaPubblicazioniLaCancellazioneNonSvegliaPlayServices() = runTest {
-    publisher.clear()
+    storage.clear()
+    publisher.retryWithdrawal()
     assertEquals(0, transport.checks)
     assertEquals(0, transport.deletes)
   }
@@ -122,7 +182,8 @@ class WatchPublisherTest {
     val old = storage.bridge()
     old.inbox.confirm("prima")
     transport.available = false
-    publisher.clear()
+    storage.clear()
+    publisher.retryWithdrawal()
     old.inbox.confirm("dopo")
     val late = FluidWearEvent("id-1", "aggiorna", "", time, time + 60_000)
     assertFalse(storage.accept(late, time, observed) { _, _ -> fail("evento precedente al wipe") })
@@ -136,7 +197,8 @@ class WatchPublisherTest {
   @Test fun ritiroRiprovatoDopoRiavvioPrimaDiOgniNuovoDato() = runTest {
     publisher.update(true) { weather }
     transport.fail = true
-    publisher.clear()
+    storage.clear()
+    publisher.retryWithdrawal()
     assertFalse(File(folder.root, FluidWearSync.DirectoryName).exists())
     val next = WatchPublisher(WatchArchive(folder.root), transport)
     transport.fail = false
@@ -160,7 +222,8 @@ class WatchPublisherTest {
     assertEquals(0, runs)
     refresh(time)
     assertEquals(1, runs)
-    publisher.clear()
+    storage.clear()
+    publisher.retryWithdrawal()
     refresh(time)
     assertEquals(1, runs)
   }
@@ -184,7 +247,8 @@ class WatchPublisherTest {
     assertTrue(next.bridge().inbox.receive(event) is FluidWearInboxResult.Repeated)
     assertTrue(next.pending(event.id, now))
     assertFalse(next.pending(event.id, now + 60_000))
-    publisher.clear()
+    storage.clear()
+    publisher.retryWithdrawal()
     assertFalse(storage.pending(event.id, now))
   }
 }

@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather
 
 import android.app.Application
+import dev.pampa.fluidweather.wear.WatchRuntime
 import android.content.ComponentName
 import dev.antigravity.fluidengine.account.AccountProtocol
 import dev.antigravity.fluidengine.account.AccountState
@@ -48,9 +49,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * modalita' corrente si riapplica a ogni avvio del processo (worker e allarmi arrivano anche a
  * processo appena nato, e trovano tutto pronto attraverso [SensorRuntime]).
  */
-class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRuntime {
+class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRuntime, WatchRuntime {
 
-  lateinit var graph: AppGraph
+  override lateinit var graph: AppGraph
     private set
 
   private var lastNotifyLocales: String? = null

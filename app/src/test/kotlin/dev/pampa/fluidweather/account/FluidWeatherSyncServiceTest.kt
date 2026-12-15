@@ -211,7 +211,8 @@ class FluidWeatherSyncServiceTest {
     val archive = WatchArchive(deviceStateDir)
     val watchPublisher = WatchPublisher(archive, watchTransport)
     val service = FluidWeatherSyncService(
-      onAccountSwitchClear = { watchPublisher.clear() },
+      onAccountSwitchClear = { archive.clear() },
+      afterAccountSwitchClear = { watchPublisher.retryWithdrawal() },
       gateway = gateway,
       account = accountPort,
       syncStore = syncStore,
@@ -1869,6 +1870,7 @@ class FluidWeatherSyncServiceTest {
       gateReadyDuringClear = dev.service.storageGateState.value.ready
     }
 
+    dev.watchTransport.onDelete = { assertEquals(0L, dev.wipeGuard.generation() % 2) }
     dev.archive.bridge().inbox.confirm("prima")
     // Cambio account A -> B locale (`completeAccountSwitchLocallyIfNeeded` — ZERO rete!):
     now += 5_000L

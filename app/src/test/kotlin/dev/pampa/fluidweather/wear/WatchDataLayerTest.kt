@@ -5,7 +5,18 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import android.content.Context
+import com.google.android.gms.common.api.GoogleApi
+import com.google.android.gms.tasks.Task
+import com.google.android.gms.tasks.TaskCompletionSource
+import com.google.android.gms.tasks.Tasks
+import com.google.android.gms.wearable.Asset
+import com.google.android.gms.wearable.DataItem
+import com.google.android.gms.wearable.DataItemAsset
+import com.google.android.gms.wearable.PutDataRequest
 import com.google.android.gms.wearable.CapabilityClient
+import kotlinx.coroutines.*
+import dev.pampa.fluidweather.strings.R
 import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataMap
 import dev.pampa.fluidweather.BuildConfig
@@ -50,7 +61,76 @@ class WatchDataLayerTest {
     val uri = DataLayerWatchTransport.withdrawUri()
     assertEquals("wear", uri.scheme)
     assertEquals(request.uri.path, uri.path)
-    assertTrue(uri.host.isNullOrEmpty())
+    assertEquals("*", uri.host)
+  }
+
+  @Test fun ritiroSuiNodiConFiltroLetterale() = runBlocking {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val client = RecordingClient(app)
+    val transport = DataLayerWatchTransport(app, { client }, { true })
+    transport.withdraw()
+    assertEquals("wear://*/fluidweather/watch/v1/meteo", client.deleted?.first.toString())
+    assertEquals(DataClient.FILTER_LITERAL, client.deleted?.second)
+  }
+
+  @Test fun senzaPlayServicesNonSiCreaAlcunClient() = runBlocking {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    var creations = 0
+    val transport = DataLayerWatchTransport(app, { creations++; error("DataClient") }, { false })
+    assertEquals(WatchStatus.NONE, transport.status())
+    assertFalse(transport.reachable())
+    assertTrue(runCatching { transport.publish("meteo") }.isFailure)
+    assertTrue(runCatching { transport.withdraw() }.isFailure)
+    assertEquals(0, creations)
+  }
+
+  @Test fun laRigaSenzaOrologioNonOccupaSpazio() {
+    assertNull(watchSubtitle(WatchStatus.NONE))
+    assertEquals(R.string.settings_watch_missing, watchSubtitle(WatchStatus.MISSING))
+    assertEquals(R.string.settings_watch_installed, watchSubtitle(WatchStatus.INSTALLED))
+  }
+
+  @Test fun unPutOltreDieciSecondiDeveTerminarePrimaDelRitiro() = runBlocking {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val client = RecordingClient(app)
+    val transport = DataLayerWatchTransport(app, { client }, { true })
+    val put = async(Dispatchers.IO) { runCatching { transport.publish("meteo") } }
+    val failure = IllegalStateException("fine richiesta")
+    try {
+      withTimeout(5_000) { client.started.await() }
+      assertNull(withTimeoutOrNull(10_300) { put.await() })
+    } finally {
+      client.put.setException(failure)
+    }
+    val causes = generateSequence(put.await().exceptionOrNull()) { it.cause }
+    assertTrue(causes.any { it === failure })
+  }
+
+  private class RecordingClient(context: Context) : DataClient(context, GoogleApi.Settings.DEFAULT_SETTINGS) {
+    var deleted: Pair<Uri, Int?>? = null
+    val started = CompletableDeferred<Unit>()
+    val put = TaskCompletionSource<DataItem>()
+    override fun putDataItem(request: PutDataRequest): Task<DataItem> {
+      started.complete(Unit)
+      return put.task
+    }
+    override fun deleteDataItems(uri: Uri, filter: Int): Task<Int> {
+      deleted = uri to filter
+      return Tasks.forResult(1)
+    }
+    override fun deleteDataItems(uri: Uri): Task<Int> {
+      deleted = uri to null
+      return Tasks.forResult(1)
+    }
+    override fun getDataItem(uri: Uri) = error("get")
+    override fun getDataItems() = error("get")
+    override fun getDataItems(uri: Uri) = error("get")
+    override fun getDataItems(uri: Uri, filter: Int) = error("get")
+    override fun getFdForAsset(asset: Asset) = error("asset")
+    override fun getFdForAsset(asset: DataItemAsset) = error("asset")
+    override fun addListener(listener: OnDataChangedListener) = error("listener")
+    override fun addListener(listener: OnDataChangedListener, uri: Uri, filter: Int) = error("listener")
+    override fun removeListener(listener: OnDataChangedListener) = error("listener")
   }
 
   @Test fun senzaNodiConLaCapabilityNessunInvio() {
