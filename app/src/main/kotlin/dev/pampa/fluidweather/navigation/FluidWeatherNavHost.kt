@@ -864,7 +864,7 @@ private fun rememberHomeAriaPageProvider(
       activeWidget != null -> AppDestination.Widget(activeWidget, ctx.placeId)
       else -> AppDestination.Home(ctx.placeId)
     }
-    AppDeepLink.uri(destination).toString()
+    AppDeepLink.ariaPageAddress(destination)
   }
   val pageTitle = remember(ctx.placeName, temperatureText) {
     listOfNotNull(ctx.placeName.trim().ifEmpty { "FluidWeather" }, temperatureText?.takeIf { it.isNotBlank() })

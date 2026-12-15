@@ -60,20 +60,26 @@ object AppDeepLink {
 
   const val HOST: String = "open"
 
-  // FW-16 · Il ponte usa "gps". I PendingIntent dei widget gia' sul launcher portano ancora -1.
+  // FW-16 · Leggiamo sia "gps" sia il -1 dei PendingIntent gia' sul launcher.
   private const val GPS = "gps"
 
   private fun parsePlaceId(value: String?): Long? =
     if (value == GPS) Place.GPS_ID else value?.toLongOrNull()
 
-  fun uri(destination: AppDestination): Uri =
+  /** AiAssistPage invia a PampAI l'indirizzo della pagina corrente nel formato numerico precedente alla R38. */
+  fun ariaPageAddress(destination: AppDestination): String = buildUri(destination, Place.GPS_ID.toString()).toString()
+
+  /** Intent diretti a FluidWeather, compresi quelli di widget e tile. */
+  fun uri(destination: AppDestination): Uri = buildUri(destination, GPS)
+
+  private fun buildUri(destination: AppDestination, gpsValue: String): Uri =
     Uri.parse("$SCHEME://$HOST/${idOf(destination)}").buildUpon().apply {
       val placeId = when (destination) {
         is AppDestination.Home -> destination.placeId
         is AppDestination.Widget -> destination.placeId
         is AppDestination.Screen -> null
       }
-      placeId?.let { appendQueryParameter("placeId", if (it == Place.GPS_ID) GPS else it.toString()) }
+      placeId?.let { appendQueryParameter("placeId", if (it == Place.GPS_ID) gpsValue else it.toString()) }
     }.build()
 
   fun idOf(destination: AppDestination): String = when (destination) {

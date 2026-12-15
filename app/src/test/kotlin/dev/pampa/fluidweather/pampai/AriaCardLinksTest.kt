@@ -34,8 +34,8 @@ import org.robolectric.annotation.Config
 
 /**
  * Ondata 2c-4b · R36 FW-05 · Il tocco su una scheda meteo in PampAI arriva all'app come gli altri ingressi F8.12. Qui si
- * prova il giro intero: l'indirizzo che scrivono gli strumenti (`core-ai`) e' quello che `AppDeepLink` (`core-ui`) scrive
- * e legge, sul posto giusto; e le 16 pagine che l'engine ammette per le schede meteo sono tutte pagine vere dell'app.
+ * verifica che il ponte mantenga la pagina e l'eventuale id salvato. Per il GPS la scheda lascia la selezione
+ * all'app finche' ci sono clienti R36/R37 (FW-23). Le 16 pagine ammesse sono tutte raggiungibili.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -82,7 +82,7 @@ class AriaCardLinksTest {
     val wire = BridgeProtocol.withResult(BridgeProtocol.resultResponse(output.text, false, emptyList()), output, agreement.toJson())
     val result = BridgeProtocol.resultOf(wire) as RemoteResult.Done
     assertEquals(card, result.result?.card)
-    assertEquals("fluidweather://open/home?placeId=gps", result.result?.card?.open)
+    assertEquals("fluidweather://open/home", result.result?.card?.open)
   }
 
   @Test fun `il GPS canonico e il vecchio id numerico portano entrambi alla posizione attuale`() {
@@ -94,9 +94,20 @@ class AriaCardLinksTest {
     }
   }
 
-  @Test fun `l'indirizzo delle schede e' quello dell'app, sul posto e sulla pagina giusti`() {
+  @Test fun `gli intent interni usano gps e il contesto pagina di PampAI conserva il formato precedente`() {
     for (page in WeatherCardPage.entries) {
-      for ((place, placeId) in listOf(saved to 7L, gps to Place.GPS_ID)) {
+      val destination = expected(page, Place.GPS_ID)
+      val address = "fluidweather://open/${page.id}"
+      assertEquals("$address?placeId=gps", AppDeepLink.uri(destination).toString())
+      assertEquals("$address?placeId=-1", AppDeepLink.ariaPageAddress(destination))
+      assertEquals("$address?placeId=7", AppDeepLink.ariaPageAddress(expected(page, 7L)))
+      assertEquals(address, AppDeepLink.ariaPageAddress(expected(page, null)))
+    }
+  }
+
+  @Test fun `le schede aprono la pagina e selezionano solo i posti salvati`() {
+    for (page in WeatherCardPage.entries) {
+      for ((place, placeId) in listOf(saved to 7L, gps to null)) {
         val open = WeatherCardLinks.open(page, place)
         assertNotNull("$page", open)
         val destination = expected(page, placeId)

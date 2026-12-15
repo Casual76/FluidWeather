@@ -1,6 +1,5 @@
 package dev.pampa.fluidweather.core.ai.tools
 
-import dev.antigravity.fluidengine.ai.tools.ToolCard
 import dev.pampa.fluidweather.core.ai.data.ResolvedPlace
 
 /**
@@ -17,28 +16,25 @@ enum class WeatherCardPage(val id: String) {
   MOON("moon"),
 }
 
-/**
- * FW-05/16 · L'indirizzo canonico di una scheda meteo: `fluidweather://open/<id>?placeId=<n|gps>`, lo stesso che
- * `AppDeepLink.uri` scrive e `AppDeepLink.parse` legge (lo prova `AriaCardLinksTest` in `:app`). Toccando la scheda in
- * PampAI si apre FluidWeather su quella pagina e su quel posto.
- */
+/** FW-05 · Gli indirizzi di apertura delle schede meteo inviate a PampAI. */
 object WeatherCardLinks {
 
   const val PREFIX: String = "fluidweather://open/"
 
   /**
-   * Nel ponte v2 e' FluidWeather a dichiarare le viste e i prefissi ammessi. Ogni scheda meteo
-   * porta il posto esatto anche se la selezione cambia prima del tocco. Un posto cercato al volo
-   * non ha una pagina nell'app, quindi la scheda resta senza `open`.
+   * R36/R37 scartano l'intera scheda con `placeId=gps`, quindi per il GPS apriamo la sola pagina sulla
+   * selezione corrente. Passare a "?placeId=gps" quando arriva FW-23 o tutti i client usano almeno R38.
    */
+  private const val GPS_QUERY = ""
+
   fun open(page: WeatherCardPage, place: ResolvedPlace?): String? {
     place ?: return null
     val id = place.placeId
-    val value = when {
-      place.isGps -> ToolCard.WEATHER_PLACE_GPS
-      place.isSaved && id != null && id > 0L -> id.toString()
-      else -> return null
+    val address = PREFIX + page.id
+    return when {
+      place.isGps -> address + GPS_QUERY
+      place.isSaved && id != null && id > 0L -> "$address?placeId=$id"
+      else -> null // Un posto cercato al volo non ha una pagina nell'app.
     }
-    return "$PREFIX${page.id}?placeId=$value"
   }
 }
