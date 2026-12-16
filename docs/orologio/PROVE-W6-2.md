@@ -3,11 +3,15 @@
 **Bozza del 16/12**, da completare con hash, byte e SHA-256 quando le correzioni sono riviste. APK e copione arrivano
 all'engine **entro le 18:00 del 17/12**.
 
-**Finestra:** 17/12/2026, 19:00–19:45, tenuta dall'engine. L'orario lo conferma Alessio. Valgono tutte le regole della
+**Finestra:** 17/12/2026, 19:00–19:45, **confermata da Alessio** il 16/12. Alle 18:40 l'orologio è di ClasseViva per
+cinque minuti. Il VIA lo scrive l'engine all'operatore dopo aver controllato i dispositivi. Entro le 18:00 servono
+all'engine cartella, byte, SHA-256, `versionCode`, certificato, copione e thread dell'operatore. Valgono tutte le regole della
 finestra di [PROVE-W6.md](PROVE-W6.md). Difetti e decisioni in [ESITI.md](ESITI.md). Se il tempo finisce si salta la coda,
 mai il ripristino.
 
 ## Ordine
+
+D3 è la prima prova vera: la preparazione serve a metterle davanti dati e quadrante, e intanto verifica D1 e D4.
 
 | Ora | Prova | Esito atteso |
 |---|---|---|
