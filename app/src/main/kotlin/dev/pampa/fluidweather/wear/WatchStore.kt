@@ -10,12 +10,11 @@ internal const val WATCH_STORE_ENABLED = false
 
 internal fun openWatchStore(
   appId: String = BuildConfig.APPLICATION_ID,
-  debug: Boolean = BuildConfig.DEBUG,
   launch: (Intent) -> Unit,
 ) {
   try {
     launch(Intent(Intent.ACTION_VIEW, Uri.parse("pampastore://watch/$appId"))
-      .setPackage(if (debug) "com.pampa.store.debug" else "com.pampa.store"))
+      .setPackage(if (appId.endsWith(".debug")) "com.pampa.store.debug" else "com.pampa.store"))
   } catch (_: ActivityNotFoundException) {
     try {
       launch(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Casual76/Pampa-store/releases/latest")))

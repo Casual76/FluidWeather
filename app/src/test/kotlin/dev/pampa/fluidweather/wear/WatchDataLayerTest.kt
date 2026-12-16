@@ -180,12 +180,24 @@ class WatchDataLayerTest {
     assertEquals(WatchStatus.INSTALLED, watchStatus(setOf("a", "b"), setOf("b")))
   }
 
+  @Test fun storeDellaVarianteAncheInStagingNonDebuggabile() {
+    val store = when (BuildConfig.BUILD_TYPE) {
+      "debug", "staging" -> "com.pampa.store.debug"
+      "release" -> "com.pampa.store"
+      else -> error(BuildConfig.BUILD_TYPE)
+    }
+    openWatchStore {
+      assertEquals(store, it.`package`)
+      assertEquals("pampastore://watch/${BuildConfig.APPLICATION_ID}", it.dataString)
+    }
+  }
+
   @Test fun collegamentiStoreDebugEReleaseConRipiegoLibero() {
     assertFalse(WATCH_STORE_ENABLED)
     for (debug in listOf(false, true)) {
       val suffix = if (debug) ".debug" else ""
       val intents = mutableListOf<Intent>()
-      openWatchStore("dev.pampa.fluidweather$suffix", debug) {
+      openWatchStore("dev.pampa.fluidweather$suffix") {
         intents += it
         if (intents.size == 1) throw ActivityNotFoundException()
       }
