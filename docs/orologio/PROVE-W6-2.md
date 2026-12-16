@@ -32,6 +32,8 @@ D3 è la prima prova vera: la preparazione serve a metterle davanti dati e quadr
 - **Il dato nuovo sì, la scadenza no:** tre cause da distinguere. L'allarme non è partito (`dumpsys alarm`, solo le righe
   dell'app `.debug`). L'allarme è partito ma il quadrante non ha ricevuto niente (`lastComplicationUpdate` fermo). Il
   quadrante ha ricevuto ma non ha ridisegnato (`lastComplicationUpdate` nuovo, `lastDrawTimeMillis` fermo).
+  Cercare anche «Aggiornamento diretto delle complicazioni non riuscito» nelle righe `FluidWeather` del logcat dell'orologio
+  (`logcat -d -T`, filtrato dentro `adb shell`): vuol dire che il gestore di Wear OS ha rifiutato e che si è passati ad AndroidX.
 
 ## Punti della prima sessione che questa finestra può chiudere
 
