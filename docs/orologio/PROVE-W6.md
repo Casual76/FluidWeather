@@ -44,10 +44,13 @@ Il collegamento allo Store dalle Impostazioni del telefono resta disabilitato fi
 Quando sarà abilitato, sia debug sia staging devono aprire `com.pampa.store.debug`.
 
 ## Dalla review di W2 (telefono che manda i dati)
-1. Primo contatto nei due ordini di installazione; `CAPABILITY_CHANGED` consegnato al servizio del manifest a processo
-   morto, anche al ritorno del Bluetooth.
+1. Provare entrambi gli ordini di installazione. Finito l’onboarding, con permesso di posizione, aprire
+   solo la Home. Cronometrare il primo meteo senza Impostazioni o tiro dal polso. Ripetere dopo «Cancella
+   tutti i dati». Verificare anche la consegna di `CAPABILITY_CHANGED` a processo morto e al ritorno del Bluetooth.
 2. Consegna ad app chiusa e latenza degli elementi urgenti; dopo il riavvio del telefono (Play services lento all'avvio).
-3. Ritiro con l'orologio scollegato che arriva al polso; ordine fra un put andato in timeout e il delete successivo.
+3. Verificare il ritiro a orologio scollegato e l’ordine fra un put tardivo e il delete successivo.
+   Dopo la cancellazione a telefono isolato, annotare separatamente il ritorno del polso, quello della rete,
+   la prima posizione e la prima temperatura. Provare sia con Home aperta sia riaprendola, senza tirare.
 4. «Aggiorna» dal polso (TTL 60 s): lavoro a schermo spento, in Doze, con risparmio energetico, con l'app in un bucket
    di standby ristretto; fix GPS in background senza `ACCESS_BACKGROUND_LOCATION`; cosa mostra il polso se dopo
    «Registrato» il giro non parte.
@@ -60,18 +63,21 @@ Quando sarà abilitato, sia debug sia staging devono aprire `com.pampa.store.deb
 11. Versione di Wear OS del Galaxy Watch 7 (Galaxy Wearable) e comportamento della capability.
 
 ## Dall'engine (R39-V)
-12. Sensibilità della ghiera nel tirare per aggiornare, vibrazione, icone delle complicazioni.
+12. La ghiera scorre soltanto. Verificare vibrazione al rilascio del dito e icone delle complicazioni.
 
 ## Dalla review di W4 (app sull'orologio)
 13. Con tre elementi di prova, verificare che la pulizia usi solo `wear://*/` e percorsi letterali per evento e
     ricevuta, lasciando intatto il meteo. «Cancella tutti i dati» svuota il polso anche ad app chiusa e dopo un riavvio.
 14. Consegna ad app chiusa: primo avvio con l'elemento già presente, ritorno dopo una disconnessione Bluetooth, ritiro
     fatto a orologio scollegato.
-15. Ghiera: `rotaryencoder.lowres` sul Watch 7? tre scatti alla soglia giusta, nessun falso avvio risalendo in fretta.
+15. In cima provare uno scatto, poi molti scatti veloci e una risalita rapida da metà elenco.
+    Non deve apparire l’arco e non devono partire vibrazione o aggiornamento.
 16. Tocco: tirare per aggiornare contro scorrimento, swipe-to-dismiss e trascinamento in diagonale; fluidità dell'arco.
-17. Esiti: vibrazione al rilascio; telefono lontano, posizione revocata («Non registrato»), giro GPS oltre 60 s.
+17. Con posizione revocata o risposta senza meteo l’attesa finisce con il solo avviso in pagina.
+    Provare anche il telefono lontano e il giro oltre 60 secondi. Verificare «Non riuscito» alla scadenza.
 18. TalkBack: azione «Aggiorna» raggiungibile, ordine di lettura, intestazioni, annunci, ghiera con TalkBack.
-19. Testo grande al massimo di One UI Watch, contrasto reale sul pannello.
+19. Provare il testo grande al massimo di One UI Watch e il contrasto reale sul pannello.
+    Nelle ore di domani e nelle date degli avvisi verificare «17 dic» in italiano e «17 Dec» in inglese.
 20. Ambient: entrata e uscita, aggiornamento al minuto, burn-in, low-bit, consumo, avvio del processo a ogni `DATA_CHANGED`.
 21. Dopo l’installazione via `adb` dell’APK staging (R8) verificare la capability `fluidweather_wear` dal telefono.
 
@@ -82,7 +88,7 @@ Quando sarà abilitato, sia debug sia staging devono aprire `com.pampa.store.deb
     prossime ore» e «Allerte meteo». Verificare i campioni 15°, 60% e «Vento» con triangolo pieno e due
     punti esclamativi. Senza dati, dopo la scelta devono sparire i campioni e comparire i trattini. Nessuna Tile.
 23. Controllare temperatura con solo il grado, icone giorno e notte, leggibilità a colori e in ambient,
-    tinta scelta dal quadrante, eventuali spazi per sola icona e immagine piccola. Provare temperatura
+    tinta scelta dal quadrante. Su Sporty Classic deve arrivare `SHORT_TEXT` con gradi e icona. Provare temperatura
     negativa e cambio a °F. Verificare che il tocco apra l’app Wear anche a processo chiuso e su «—».
 24. Confrontare la pioggia con il massimo delle tre finestre sul telefono. Provare anello da 0 a 100,
     gradiente dell’accento e spazio per solo testo. Distinguere lo 0% con nuvola dal dato mancante con nuvola barrata,
@@ -90,17 +96,22 @@ Quando sarà abilitato, sia debug sia staging devono aprire `com.pampa.store.deb
     Annotare se il quadrante nasconde testo, rampa o icona.
 25. A telefono scollegato attendere la prima scadenza fra osservazione e previsione, poi quella del
     nowcast (un’ora dal verdetto), o viceversa. Annotare orari previsti, passaggio effettivo a «—» e
-    latenza a schermo acceso e in ambient. Verificare la ripresa al ritorno del collegamento.
+    latenza a schermo acceso e in ambient. Attivare l’always-on dal menu. A schermo spento confrontare
+    scadenza arrotondata, consegna dell’allarme, `lastComplicationUpdate` e `lastDrawTimeMillis`. Al ritorno
+    del collegamento verificare anche se un cambio °C → °F ridisegna il quadrante senza accenderlo.
 26. Con avvisi di prova a inizio e fine noti, verificare «Nessuna» solo durante il controllo valido,
     triangolo e sintesi dell’avviso più grave durante le sovrapposizioni, ritorno all’avviso residuo
     e «—» alla scadenza del controllo. Triangolo vuoto per «Nessuna» e dato scaduto, triangolo barrato
     per «Spente» e «—» da zona non coperta. TalkBack deve distinguere tutte e quattro le situazioni.
 27. Con TalkBack sentire una sola descrizione per spazio, unità di temperatura, evento completo e gravità,
-    stato della copertura e controllo scaduto. Cambiare lingua sul telefono lasciando invariata la lingua
+    stato della copertura e controllo scaduto. Per «Nessuna» ascoltare l’ora di fine validità in italiano
+    e in inglese americano. Cambiare lingua sul telefono lasciando invariata la lingua
     del polso. Controllare anche la leggibilità dei sette caratteri su spazi stretti.
 28. Ritirare il dato a processo chiuso e durante una disconnessione. Verificare che tutte le complicazioni
     si svuotino e non riappaiano alla vecchia scadenza CAP. Dopo cambio account e invio tardivo del precedente
     deve tornare il nuovo dato anche a meteo invariato. Contare i risvegli senza nuovi payload.
+    Verificare che resti un solo allarme per il prossimo cambio e nessuno dopo il ritiro, l’ultima
+    scadenza o la rimozione di tutti gli spazi. Controllare il ripristino dopo aggiornamento e riavvio.
 29. Nell’elenco distinguere l’arco pieno prima del rilascio dai tre segmenti fissi dopo 2,5 s di attesa.
     Verificare ora locale del polso in ambient anche con allerta e testo grande. Con TalkBack trovare
     «Aggiorna» una volta sola su «Adesso» o sull’avviso vuoto. Interrompere la pulizia dopo una ricevuta
