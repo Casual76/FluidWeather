@@ -200,16 +200,40 @@ class ComplicationTest {
       val barred = status == WatchAlertsStatus.OFF || status == WatchAlertsStatus.NOT_COVERED
       assertEquals(if (barred) "complication_alert_disabled" else "complication_alert_outline", short.iconName())
     }
-    check(WatchAlertsStatus.OK, "Nessuna", "Nessuna allerta meteo in vigore")
+    check(WatchAlertsStatus.OK, "Nessuna", "Nessuna allerta meteo in vigore. Controllo valido fino alle 15:00")
     check(WatchAlertsStatus.OFF, "Spente", "Allerte meteo spente nelle impostazioni")
     check(WatchAlertsStatus.NOT_COVERED, "—", "Allerte meteo: zona non coperta")
     check(WatchAlertsStatus.UNAVAILABLE, "—", "Allerte meteo non disponibili")
-    check(WatchAlertsStatus.OK, "None", "No weather alerts in effect", "en")
+    check(WatchAlertsStatus.OK, "None", "No weather alerts in effect. Check valid until 15:00", "en-GB")
     check(WatchAlertsStatus.OFF, "Off", "Weather alerts turned off in settings", "en")
     check(WatchAlertsStatus.NOT_COVERED, "—", "Weather alerts: area not covered", "en")
     check(WatchAlertsStatus.UNAVAILABLE, "—", "Weather alerts unavailable", "en")
     val unchecked = weather.copy(location = place.copy(alertsCheckedAtMillis = null, alerts = listOf(alert)))
     assertEquals("—", warnings.timeline(SHORT_TEXT, unchecked, now).short().text.read())
+  }
+
+  @Test fun noAlertsSpeechUsesThePhoneClockAndTheEndOfTheVisibleInterval() {
+    val future = alert.copy(onsetMillis = now + 90_000)
+    val sample = weather.copy(languageTag = "en-US", location = place.copy(alerts = listOf(future)))
+    val speech = warnings.timeline(SHORT_TEXT, sample, now).short().contentDescription!!.read()
+    assertEquals("No weather alerts in effect. Check valid until 2:31 PM", speech.replace('\u202f', ' '))
+  }
+
+  @Test fun nextRedrawTracksVisibleIntervalsIncludingPartialMinutesAndClockRollback() {
+    val future = alert.copy(onsetMillis = now + 60_001, expiresMillis = now + 239_999)
+    val sample = weather.copy(staleAfterMillis = now + 499_999, location = place.copy(
+      alerts = listOf(future), alertsValidUntilMillis = now + 315_001,
+      hours = listOf(place.hours.first().copy(timestampMillis = now + 360_000, night = true))))
+    var at = now - 1
+    for (minute in listOf(0, 1, 2, 3, 4, 5, 6, 8, 60)) {
+      val next = now + minute * 60_000
+      assertEquals("minuto $minute", next, app.nextComplicationChange(sample, at))
+      at = next
+    }
+    assertNull(app.nextComplicationChange(sample, at))
+    assertNull(app.nextComplicationChange(weather.copy(location = null), now))
+    val capped = weather.copy(location = place.copy(alerts = List(WatchWeather.MAX_ALERTS) { future }))
+    assertEquals(now + 120_000, app.nextComplicationChange(capped, now))
   }
 
   @Test fun futureAndOverlappingAlertsChangeWithoutAnotherRequest() {

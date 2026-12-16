@@ -53,13 +53,18 @@ class StoreManifestTest {
 
   @Test fun minimalPermissionsAndNoInstaller() {
     val permissions = root.nodes("*").filter { it.tagName.startsWith("uses-permission") }.map { it.name() }.toSet()
-    assertEquals(setOf("android.permission.VIBRATE", "$id.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"), permissions)
+    assertEquals(setOf("android.permission.VIBRATE", "android.permission.RECEIVE_BOOT_COMPLETED",
+      "$id.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"), permissions)
     val prefix = "android.support.wearable.complications."
     assertTrue(app.nodes("*").none {
       it.name().contains("update", ignoreCase = true) &&
         it.name() !in setOf(prefix + "ACTION_COMPLICATION_UPDATE_REQUEST", prefix + "UPDATE_PERIOD_SECONDS")
     })
-    assertTrue(app.nodes("receiver").all { it.name() == "androidx.profileinstaller.ProfileInstallReceiver" })
+    val receiver = app.nodes("receiver").single { it.name() != "androidx.profileinstaller.ProfileInstallReceiver" }
+    assertEquals("dev.pampa.fluidweather.wear.ComplicationReceiver", receiver.name())
+    assertEquals("false", receiver.android("exported"))
+    assertEquals(setOf("BOOT_COMPLETED", "MY_PACKAGE_REPLACED", "TIME_SET", "TIMEZONE_CHANGED"),
+      receiver.nodes("action").map { it.name().removePrefix("android.intent.action.") }.toSet())
     assertTrue(root.nodes("queries").isEmpty())
     assertEquals(5, app.nodes("service").size)
     assertTrue(app.nodes("property").isEmpty())

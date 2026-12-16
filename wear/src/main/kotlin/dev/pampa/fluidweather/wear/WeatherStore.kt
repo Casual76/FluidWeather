@@ -55,7 +55,10 @@ class WatchBridge : WearableListenerService() {
 }
 
 /** R38. Il JSON resta quello del telefono anche nel file, senza un secondo formato. */
-internal class WeatherStore(private val context: Context) {
+internal class WeatherStore(
+  private val context: Context,
+  private val clock: () -> Long = System::currentTimeMillis,
+) {
   private val file = AtomicFile(File(context.noBackupFilesDir, "meteo-v1.json"))
   private val current = MutableStateFlow(try {
     decode(file.readFully())
@@ -64,6 +67,27 @@ internal class WeatherStore(private val context: Context) {
   })
   val weather = current.asStateFlow()
   private var revision = 0L
+
+  private val slots = context.getSharedPreferences("complication-slots", Context.MODE_PRIVATE)
+
+  @Synchronized fun setActive(key: String, id: Int, active: Boolean) {
+    val slot = "$key/$id"
+    if (slots.contains(slot) == active) return
+    val change = slots.edit()
+    if (active) change.putBoolean(slot, true) else change.remove(slot)
+    change.apply()
+    schedule()
+  }
+
+  @Synchronized fun redraw() {
+    schedule()
+    refreshComplications(context)
+  }
+
+  private fun schedule() {
+    val next = if (slots.all.isEmpty()) null else context.nextComplicationChange(current.value, clock())
+    context.scheduleComplications(next)
+  }
 
   @Synchronized fun beginRead(): Long = ++revision
 
@@ -93,7 +117,7 @@ internal class WeatherStore(private val context: Context) {
   private fun clear() {
     file.delete()
     current.value = null
-    refreshComplications(context)
+    redraw()
   }
 
   private fun decode(bytes: ByteArray) = (WatchWeatherCodec.decode(bytes) as? WatchWeatherCodec.Ok)?.value
@@ -122,6 +146,6 @@ internal class WeatherStore(private val context: Context) {
       return
     }
     current.value = next
-    refreshComplications(context)
+    redraw()
   }
 }

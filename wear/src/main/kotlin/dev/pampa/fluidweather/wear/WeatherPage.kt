@@ -78,14 +78,16 @@ internal fun ZonedDateTime.watchDateTime(formatter: DateTimeFormatter): String {
   return if (formatter.locale.language == "it") text.lowercase(formatter.locale) else text
 }
 
+internal fun WatchLocation?.watchZone(): ZoneId = try {
+  this?.zoneId?.let(ZoneId::of) ?: ZoneId.systemDefault()
+} catch (_: DateTimeException) {
+  ZoneId.systemDefault()
+}
+
 private class WeatherText(private val context: Context, private val data: WatchWeather?, private val now: Long) {
   private val locale = context.resources.configuration.locales[0]
   private val place = data?.location
-  private val zone = try {
-    place?.zoneId?.let(ZoneId::of) ?: ZoneId.systemDefault()
-  } catch (_: DateTimeException) {
-    ZoneId.systemDefault()
-  }
+  private val zone = place.watchZone()
   private val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
   val timePattern: String = DateTimeFormatterBuilder.getLocalizedDateTimePattern(
     null, FormatStyle.SHORT, IsoChronology.INSTANCE, locale)

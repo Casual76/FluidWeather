@@ -29,8 +29,22 @@ La ghiera scorre soltanto. Per chiedere il giro GPS, tirare con il dito dalla ci
 
 Le tre sorgenti di `WeatherComplications.kt` leggono la stessa copia di W4. Quando cambia il dato o viene
 ritirato, `WeatherStore` chiede il ridisegno tramite `FluidWearSurfaces.refresh`. L’intervallo periodico è
-zero e non servono allarmi, rete o un servizio per le Tile. I filtri Data Layer restano quelli di W4.
-Un tocco su ciascuno spazio apre `WatchActivity` anche in assenza del dato.
+zero. Un tocco su ciascuno spazio apre `WatchActivity` anche in assenza del dato.
+
+Sul Watch 7 in always-on il quadrante Sporty Classic può lasciare visibile una voce scaduta.
+Se è attivo almeno uno spazio, il polso programma un solo allarme per il primo inizio o termine futuro
+delle tre timeline. Registra gli spazi per sorgente e identificativo nelle preferenze locali.
+Anche una richiesta di dati conferma lo spazio, per recuperare quelli configurati prima dell’aggiornamento.
+Alla rimozione dell’ultimo spazio, al ritiro dei dati o quando finiscono le voci future, annulla l’allarme.
+A ogni scatto, riavvio, aggiornamento dell’app, cambio di ora o fuso, `ComplicationReceiver` rilegge
+lo stato, programma il prossimo confine e chiede il ridisegno delle tre sorgenti.
+
+[`setAndAllowWhileIdle`](https://developer.android.com/reference/android/app/AlarmManager#setAndAllowWhileIdle(int,long,android.app.PendingIntent))
+con `RTC_WAKEUP` può risvegliare il polso in Doze. Il ricevitore usa solo dati locali, senza rete o timer
+periodici. Android può raggruppare o ritardare gli allarmi. [La consegna](https://developer.android.com/develop/background-work/services/alarms)
+avviene a partire dall’istante richiesto, normalmente entro un’ora e anche più tardi con restrizioni
+energetiche. Il quadrante decide quando disegnare. Per «Nessuna» TalkBack legge anche il termine
+dell’intervallo visibile, nel fuso del posto e nel formato orario della lingua del telefono.
 
 | Chiave | Formati | Dato |
 |---|---|---|

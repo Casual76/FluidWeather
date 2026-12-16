@@ -1,10 +1,16 @@
 package dev.pampa.fluidweather.wear
 
+import android.app.AlarmManager
 import android.app.Application
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import androidx.wear.watchface.complications.data.ComplicationType.SHORT_TEXT
+import androidx.wear.watchface.complications.datasource.ComplicationRequest
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataEvent
@@ -13,11 +19,13 @@ import com.google.android.gms.wearable.DataItemAsset
 import com.google.android.gms.wearable.PutDataMapRequest
 import dev.antigravity.fluidengine.wear.sync.*
 import dev.pampa.fluidweather.wear.contract.*
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -26,7 +34,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class WeatherStoreTest {
   private val context = ApplicationProvider.getApplicationContext<Context>()
-  private val store = WeatherStore(context)
+  private val store = (context as WatchApplication).store
 
   private val sync = FluidWearSync(FluidWearRole.Watch, FluidWearMemoryStore(), clock = { now }, newId = { "ev-7" })
   private val reads = mutableListOf<Pair<String, Int>>()
@@ -120,6 +128,77 @@ class WeatherStoreTest {
       Event(Item(Uri.parse("wear://phone/fluid-wear/receipt/other"), request.data))))
     assertEquals(FluidWearDeliveryState.Queued, sync.outbox.get(event.id)?.state)
     assertTrue(deletes.isEmpty())
+  }
+
+  private val alarms get() = shadowOf(context.getSystemService(AlarmManager::class.java))
+  private val operation get() = requireNotNull(PendingIntent.getBroadcast(context, 0,
+    Intent(context, ComplicationReceiver::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE))
+  private val start = System.currentTimeMillis() / 60_000 * 60_000
+  private val sample = weather.copy(generatedAtMillis = start, fetchedAtMillis = start, staleAfterMillis = start + 299_999,
+    location = place.copy(hours = emptyList(), nowcast = null, alertsCheckedAtMillis = start,
+      alertsValidUntilMillis = start + 600_000))
+  private val current by lazy { Robolectric.buildService(CurrentComplicationService::class.java).create().get() }
+
+  @Test fun schedulesOnlyTheNextVisibleExpiryAndCancelsOnWithdrawal() {
+    current.onComplicationActivated(1, SHORT_TEXT)
+    store.receive(listOf(Event(item(sample))))
+    val alarm = alarms.scheduledAlarms.singleOrNull()
+    assertEquals(start + 240_000, alarm?.triggerAtMs)
+    assertEquals(AlarmManager.RTC_WAKEUP, alarm!!.getType())
+    assertTrue(alarm.isAllowWhileIdle)
+    assertTrue(operation.isImmutable)
+    store.receive(listOf(Event(item(sample.copy(generatedAtMillis = start + 1, staleAfterMillis = start + 660_000)))))
+    assertEquals(start + 600_000, alarms.scheduledAlarms.single().triggerAtMs)
+    store.receive(listOf(Event(item(), DataEvent.TYPE_DELETED)))
+    assertTrue(alarms.scheduledAlarms.isEmpty())
+  }
+
+  @Test fun noWakeupsUntilActiveAndNoneAfterTheLastSlotIsRemoved() = runBlocking {
+    store.receive(listOf(Event(item(sample))))
+    assertTrue(alarms.scheduledAlarms.isEmpty())
+    current.onComplicationActivated(1, SHORT_TEXT)
+    current.onComplicationRequest(ComplicationRequest(2, SHORT_TEXT, false))
+    current.onComplicationDeactivated(1)
+    assertEquals(start + 240_000, alarms.scheduledAlarms.single().triggerAtMs)
+    current.onComplicationDeactivated(2)
+    assertTrue(alarms.scheduledAlarms.isEmpty())
+  }
+
+  private fun deliver(intent: Intent) {
+    // Robolectric non avvia i receiver del manifest. La consegna ordinata crea il PendingResult di goAsync.
+    val receiver = ComplicationReceiver()
+    context.sendOrderedBroadcast(intent, null, receiver, null, 0, null, null)
+    shadowOf(Looper.getMainLooper()).idle()
+    val pending = requireNotNull(shadowOf(receiver).originalPendingResult)
+    shadowOf(pending).future.get(10, TimeUnit.SECONDS)
+  }
+
+  @Test fun alarmRedrawsAllThreeWhileClosedAndRearmsUntilNothingIsLeft() {
+    current.onComplicationActivated(1, SHORT_TEXT)
+    store.receive(listOf(Event(item(sample))))
+    val app = shadowOf(context as Application)
+    fun redrawCount() = app.broadcastIntents.count { it.action?.endsWith("ACTION_REQUEST_UPDATE_ALL") == true }
+    val before = redrawCount()
+    deliver(shadowOf(operation).savedIntent)
+    assertEquals(before + 3, redrawCount())
+    assertEquals(start + 240_000, alarms.scheduledAlarms.single().triggerAtMs)
+    WeatherStore(context) { start + 240_000 }.redraw()
+    assertEquals(start + 600_000, alarms.scheduledAlarms.single().triggerAtMs)
+    WeatherStore(context) { start + 600_000 }.redraw()
+    assertEquals(before + 9, redrawCount())
+    assertTrue(alarms.scheduledAlarms.isEmpty())
+  }
+
+  @Test fun bootClockZoneAndUpgradeRestoreTheAlarmFromDisk() {
+    current.onComplicationActivated(1, SHORT_TEXT)
+    store.receive(listOf(Event(item(sample))))
+    for (action in listOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED,
+      Intent.ACTION_MY_PACKAGE_REPLACED)) {
+      context.getSystemService(AlarmManager::class.java)!!.cancel(operation)
+      assertTrue(alarms.scheduledAlarms.isEmpty())
+      deliver(Intent(action))
+      assertEquals(action, start + 240_000, alarms.scheduledAlarms.singleOrNull()?.triggerAtMs)
+    }
   }
 
   @Test fun acceptedPayloadAndWithdrawalRefreshAllThreeProviders() {
