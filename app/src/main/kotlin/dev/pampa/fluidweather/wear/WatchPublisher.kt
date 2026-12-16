@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.wear
 
 import dev.pampa.fluidweather.wear.contract.WatchWeather
 import dev.pampa.fluidweather.wear.contract.WatchWeatherCodec
+import java.io.IOException
 import java.security.MessageDigest
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -15,6 +16,12 @@ internal class WatchPublisher(
   private val scheduleWithdrawal: () -> Unit = {},
 ) {
   private val mutex = Mutex()
+
+  fun hasDeliveredWeather() = try {
+    archive.stamp()?.let { Stamp.read(it)?.deliveredWeather } == true
+  } catch (_: IOException) {
+    false
+  }
 
   /** Restituisce i millisecondi di attesa se c'è un cambiamento da inviare più tardi. */
   suspend fun update(
@@ -51,7 +58,10 @@ internal class WatchPublisher(
           // Il listener è eseguito da Play services dopo il ritorno da update.
           runCatching { if (archive.latePut(generation)) scheduleWithdrawal() }
         }
-        val saved = if (weather.locationAvailable && stamp.locality == null) stamp.copy(locality = last?.locality) else stamp
+        val saved = stamp.copy(
+          locality = stamp.locality ?: last?.locality?.takeIf { weather.locationAvailable },
+          deliveredWeather = stamp.deliveredWeather || last?.deliveredWeather == true,
+        )
         archive.saveStamp(saved.serialize(), generation)
         null
       }
@@ -81,14 +91,18 @@ internal class WatchPublisher(
     }
   }
 
-  private data class Stamp(val at: Long, val content: String, val urgent: String, val locality: String?) {
-    fun serialize() = listOfNotNull(at.toString(), content, urgent, locality).joinToString(" ")
+  private data class Stamp(
+    val at: Long, val content: String, val urgent: String, val locality: String?, val deliveredWeather: Boolean,
+  ) {
+    fun serialize() = listOf(at, content, urgent, locality ?: "-", deliveredWeather).joinToString(" ")
 
     companion object {
       fun read(text: String): Stamp? {
         val fields = text.split(' ')
-        if (fields.size !in 3..4) return null
-        return Stamp(fields[0].toLongOrNull() ?: return null, fields[1], fields[2], fields.getOrNull(3))
+        if (fields.size !in 3..5) return null
+        // Le impronte precedenti a W6 testimoniano già un invio.
+        return Stamp(fields[0].toLongOrNull() ?: return null, fields[1], fields[2],
+          fields.getOrNull(3)?.takeUnless { it == "-" }, fields.getOrNull(4) != "false")
       }
 
       private fun digest(text: String) =
@@ -105,7 +119,7 @@ internal class WatchPublisher(
         }
         val locality = place?.name?.trim()?.takeIf { it.isNotEmpty() }?.let { digest(it) }
         val content = weather.copy(location = place?.copy(name = null)).fingerprint()
-        return Stamp(weather.generatedAtMillis, content, digest(state), locality)
+        return Stamp(weather.generatedAtMillis, content, digest(state), locality, place?.weatherAvailable == true)
       }
     }
   }

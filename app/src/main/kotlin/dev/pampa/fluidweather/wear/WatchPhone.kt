@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.wear
 
 import android.content.Context
+import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.pampa.fluidweather.AppGraph
 import dev.pampa.fluidweather.pampai.StorageGuardToken
 import dev.pampa.fluidweather.core.cycle.GpsCycle
@@ -43,12 +44,16 @@ internal class WatchPhone(
   private val updates = Mutex()
   @Volatile private var last: GpsCycle? = null
   private var deferred: Job? = null
+  private var absentGeneration: Long? = null
 
-  /** Il primo contatto arriva dal manifest, dalla pagina Impostazioni o da «aggiorna». */
   fun install() {
     scope.launch(Dispatchers.IO) {
       afterWipe()
-      if (archive.known()) detect()
+      if (archive.known() && publisher.hasDeliveredWeather()) observer.value = WatchStatus.INSTALLED
+      launch {
+        combine(graph.appVisibility.inForeground, graph.onboardingStore.done) { visible, done -> visible && done }
+          .distinctUntilChanged().collectLatest { ready -> if (ready) followHome() }
+      }
       followWatch(
         observer, graph.backgroundCycle.gpsUpdates,
         running = { graph.backgroundCycle.running },
@@ -59,7 +64,10 @@ internal class WatchPhone(
             graph.notificationSettingsStore.settings.map { it.officialAlerts }.distinctUntilChanged(),
           )
         },
-        publish = { update(it) },
+        publish = {
+          // Il primo segnale del bus alla scoperta del polso può precedere il giro della Home.
+          if (it != null || last != null || publisher.hasDeliveredWeather()) update(it)
+        },
       )
     }
   }
@@ -81,6 +89,53 @@ internal class WatchPhone(
     if (result == WatchStatus.INSTALLED) {
       observer.value = result
       withContext(Dispatchers.IO) { runCatching { archive.remember(true) } }
+    }
+  }
+
+  private suspend fun followHome() {
+    var alreadyOnline = FluidDeviceConditions.current.online
+    foreground()
+    // Solo con un polso noto serve osservare il ritorno della rete, anche durante il primo giro.
+    observer.collectLatest { watch ->
+      if (watch != WatchStatus.INSTALLED) {
+        alreadyOnline = false
+        return@collectLatest
+      }
+      FluidDeviceConditions.state.map { it.online }.distinctUntilChanged()
+        .drop(if (alreadyOnline) 1 else 0).filter { it }.collect { foreground() }
+    }
+  }
+
+  internal suspend fun foreground() {
+    // L’installazione o il ritorno di un nodo risveglia il listener della capability.
+    if (state.value != WatchStatus.INSTALLED && absentGeneration == archive.generation) return
+    try {
+      if (!graph.locationProvider.hasPermission() || !graph.onboardingStore.done.first()) return
+      withWeatherWipeEpoch(graph.wipeGuard) { origin ->
+        val epoch = requireNotNull(origin)
+        if (publisher.hasDeliveredWeather()) return@withWeatherWipeEpoch
+        val token = captureToken() ?: return@withWeatherWipeEpoch
+        if (state.value != WatchStatus.INSTALLED || archive.stamp().isNullOrBlank()) detect()
+        epoch.checkCurrent()
+        if (state.value != WatchStatus.INSTALLED) {
+          if (!archive.known()) absentGeneration = archive.generation
+          return@withWeatherWipeEpoch
+        }
+        absentGeneration = null
+        if (!validToken(token) || !graph.locationProvider.hasPermission()) return@withWeatherWipeEpoch
+        // Un giro offline, anche recente, può aver prodotto solo il fix. Riusa soltanto
+        // un giro finito mentre aspettavamo il mutex del ciclo.
+        val before = last
+        val cycle = manual {
+          epoch.checkCurrent()
+          if (last !== before) reusable(epoch.observed) else null
+        }
+        epoch.checkCurrent()
+        if (cycle != null && validToken(token) && graph.locationProvider.hasPermission()) update(cycle)
+      }
+    } catch (_: Exception) {
+      // Un wipe invalida questo tentativo, senza interrompere i prossimi rientri.
+      currentCoroutineContext().ensureActive()
     }
   }
 

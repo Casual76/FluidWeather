@@ -3,16 +3,24 @@ package dev.pampa.fluidweather.wear
 import android.Manifest
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import dev.antigravity.fluidengine.foundation.FluidConditions
+import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.wear.sync.FluidWearEvent
 import dev.pampa.fluidweather.AppGraph
 import dev.pampa.fluidweather.core.cycle.GpsCycle
 import dev.pampa.fluidweather.core.cycle.PointSource
 import dev.pampa.fluidweather.core.cycle.ResolvedPoint
+import dev.pampa.fluidweather.core.model.FusedForecast
+import dev.pampa.fluidweather.core.model.FusedHour
+import dev.pampa.fluidweather.core.model.FusedValue
+import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.LastFix
 import dev.pampa.fluidweather.core.model.NotificationSettings
 import dev.pampa.fluidweather.core.model.TemperatureUnit
+import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.weather.AlertCoverage
 import dev.pampa.fluidweather.core.weather.CapResolution
+import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.pampai.StorageGuardToken
 import dev.pampa.fluidweather.wear.contract.WatchAlertsStatus
 import dev.pampa.fluidweather.wear.contract.WatchWeatherCodec
@@ -37,18 +45,24 @@ class WatchPhoneTest {
   private val point = ResolvedPoint("gps", 43.8, 11.2, PointSource.LAST_FIX)
   private var valid = true
   private var rounds = 0
+  private var onRound: suspend () -> Unit = {}
   private var onManualWait: suspend () -> Unit = {}
   private var onCapture: suspend () -> Unit = {}
   private fun cycle() = GpsCycle(graph.wipeGuard.generation(), point, "Firenze",
     alerts = CapResolution(emptyList(), coverage = AlertCoverage.COVERED, downloadedAtMillis = clock),
     cadenceMillis = 900_000L, startedAtMillis = clock)
 
-  private fun phone() = WatchPhone(app, graph, sender, { clock }, scope, captureToken = {
+  private fun phone(transport: WatchPayloadTransport = sender) = WatchPhone(app, graph, transport, { clock }, scope, captureToken = {
     onCapture()
     StorageGuardToken(null, graph.wipeGuard.generation(), 0, 0)
   }, validToken = { valid }, manual = { reuse ->
     onManualWait()
-    graph.backgroundCycle.manualGps { reuse() ?: cycle().also { rounds++ } }
+    graph.backgroundCycle.manualGps {
+      reuse() ?: cycle().also {
+        rounds++
+        onRound()
+      }
+    }
   })
 
   private fun decoded() = (WatchWeatherCodec.decode(sender.sent.last().encodeToByteArray()) as WatchWeatherCodec.Ok).value
@@ -63,6 +77,139 @@ class WatchPhoneTest {
   @After fun close() {
     scope.cancel()
     graph.applicationScope.cancel()
+  }
+
+  private suspend fun download() {
+    val hour = FusedHour(clock, mapOf(FusionVariables.TEMPERATURE to FusedValue(15.0, emptyList())), WeatherKind.CLOUDY)
+    graph.weatherSnapshotStore.write(WeatherSnapshot(WeatherSnapshot.GPS_KEY, point.latitude, point.longitude,
+      clock, emptyList(), FusedForecast(listOf(hour), emptyMap()), null))
+  }
+
+  @Test fun installSegueLaHomeAncheSeOnboardingFinisceInPrimoPiano() = runBlocking {
+    val phone = phone()
+    val sent = CompletableDeferred<Boolean>()
+    graph.onboardingStore.setDone(false)
+    graph.appVisibility.set(true)
+    onRound = { download() }
+    sender.onPublish = { if (rounds == 1) sent.complete(true) }
+    phone.install()
+    graph.onboardingStore.setDone(true)
+    assertEquals(true, withTimeoutOrNull(5_000) { sent.await() })
+    assertEquals(1, rounds)
+    assertEquals(1, sender.searches)
+  }
+
+  @Test fun laHomeCercaUnaVoltaEInviaIlPrimoMeteoAncheDopoIlWipe() = runBlocking {
+    val phone = phone()
+    graph.onboardingStore.setDone(true)
+    onRound = { download() }
+    phone.foreground()
+    assertEquals(1, sender.searches)
+    assertEquals(1, rounds)
+    assertTrue(decoded().location!!.weatherAvailable)
+    phone.foreground()
+    phone().foreground()
+    assertEquals(1, sender.searches)
+    assertEquals(1, rounds)
+    graph.wipeGuard.wipe {
+      phone.clear()
+      graph.weatherSnapshotStore.clear()
+    }
+    clock += 1_000
+    phone.foreground()
+    assertEquals(1, sender.deletes)
+    assertEquals(2, rounds)
+    assertEquals(2, sender.sent.size)
+    assertTrue(decoded().location!!.weatherAvailable)
+  }
+
+  @Test fun primaDiOnboardingEPermessoNessunaRicercaPoiUnaSolaSeAssente() = runBlocking {
+    val phone = phone()
+    sender.available = false
+    graph.onboardingStore.setDone(false)
+    phone.foreground()
+    graph.onboardingStore.setDone(true)
+    shadowOf(app).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+    phone.foreground()
+    assertEquals(0, sender.searches)
+    shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+    repeat(4) { phone.foreground() }
+    assertEquals(1, sender.searches)
+    assertEquals(0, rounds)
+    assertTrue(sender.sent.isEmpty())
+    sender.available = true
+    phone.detect()
+    phone.foreground()
+    assertEquals(1, rounds)
+  }
+
+  @Test fun senzaPlayServicesIProssimiIngressiNonRipetonoLaRicerca() = runBlocking {
+    graph.onboardingStore.setDone(true)
+    var attempts = 0
+    val phone = phone(DataLayerWatchTransport(app, dataClient = { throw AssertionError("DataClient") },
+      available = {
+        attempts++
+        false
+      }))
+    repeat(4) { phone.foreground() }
+    assertEquals(1, attempts)
+    assertEquals(0, rounds)
+    assertEquals(WatchStatus.NONE, phone.status.value)
+  }
+
+  @Test fun alRientroIlGiroOfflineDopoIlWipeNonValeComePrimoMeteo() = runBlocking {
+    val phone = phone()
+    graph.onboardingStore.setDone(true)
+    phone.detect()
+    phone.update(cycle())
+    sender.available = false
+    phone.detect(confirmedChange = true)
+    graph.wipeGuard.wipe { phone.clear() }
+    clock += 1_000
+    phone.rememberGps(cycle())
+    sender.available = true
+    phone.detect()
+    phone.update()
+    assertEquals(1, sender.deletes)
+    assertFalse(decoded().location!!.weatherAvailable)
+    val searches = sender.searches
+    clock += 61_000
+    onRound = { download() }
+    phone.foreground()
+    assertEquals(1, rounds)
+    assertEquals(searches, sender.searches)
+    assertTrue(decoded().location!!.weatherAvailable)
+  }
+
+  @Test fun laReteTornaDuranteIlGiroOfflineConLaHomeAncoraAperta() = runBlocking {
+    val previous = FluidDeviceConditions.measured
+    try {
+      FluidDeviceConditions.publish(FluidConditions(online = false, connected = false))
+      graph.onboardingStore.setDone(true)
+      graph.appVisibility.set(true)
+      val phone = phone()
+      val sent = CompletableDeferred<Boolean>()
+      onRound = {
+        if (rounds == 1) FluidDeviceConditions.publish(FluidConditions()) else download()
+      }
+      sender.onPublish = { if (rounds == 2) sent.complete(true) }
+      phone.install()
+      assertEquals(true, withTimeoutOrNull(5_000) { sent.await() })
+      assertEquals(2, rounds)
+      assertEquals(1, sender.searches)
+    } finally {
+      FluidDeviceConditions.publish(previous)
+    }
+  }
+
+  @Test fun ilWipeDuranteIlPrimoGiroLasciaChiusoIlBlocco() = runBlocking {
+    val phone = phone()
+    graph.onboardingStore.setDone(true)
+    onManualWait = { graph.wipeGuard.wipe { phone.clear() } }
+    phone.foreground()
+    assertEquals(1, sender.searches)
+    assertFalse(phone.archive.canPublish())
+    assertTrue(sender.sent.isEmpty())
   }
 
   @Test fun avvioAFreddoNonSostituisceIlControlloValidoConDatiParziali() = runBlocking {

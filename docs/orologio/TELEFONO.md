@@ -35,9 +35,19 @@ JSON. Durante il passaggio servirà ritirare anche il vecchio elemento R38.
 
 ## Invio e ritiro
 
-Il telefono scopre l’app del polso dagli eventi della capability, dalla pagina Impostazioni o da una
-richiesta di aggiornamento. Se ha già comunicato con il polso, verifica la connessione anche alla
-ripartenza del processo. Ogni giro lascia in memoria l’ultimo risultato GPS, anche a orologio
+Dopo l’onboarding, con permesso di posizione e archivio pronto, portare l’app in primo piano
+avvia la ricerca del primo meteo. Se il polso è presente parte un giro manuale GPS. In assenza
+di un orologio noto o di Play services basta una ricerca per processo e generazione.
+Gli eventi della capability, le Impostazioni e «Aggiorna» possono sempre segnalare la presenza del polso.
+Con la Home aperta, il ritorno del polso o della rete può completare il primo invio.
+
+L’impronta registra anche se al Data Layer è già stato consegnato almeno un messaggio con meteo.
+Un giro offline può avere un fix valido e nessuna previsione GPS. Quell’invio lascia aperta
+la ricerca del primo meteo e al rientro si rifà il giro anche se il fix ha meno di tre minuti.
+Le impronte precedenti a W6 contano come consegnate. A processo freddo il telefono riprende
+l’osservazione per il polso noto senza cercarlo di nuovo.
+
+Ogni giro lascia in memoria l’ultimo risultato GPS, anche a orologio
 scollegato. La cancellazione lo azzera. Solo con l’app collegata il telefono osserva il bus dei
 widget, compone il messaggio e verifica la capability prima di inviarlo. Un singolo esito negativo
 salta l’invio. Alla scomparsa confermata della capability il telefono interrompe l’osservazione e

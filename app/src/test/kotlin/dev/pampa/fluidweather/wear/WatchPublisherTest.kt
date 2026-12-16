@@ -23,7 +23,11 @@ internal class FakeWatchTransport : WatchPayloadTransport {
   var onPublish: suspend () -> Unit = {}
   var fail = false
   val sent = mutableListOf<String>()
-  override suspend fun status() = if (available) WatchStatus.INSTALLED else WatchStatus.NONE
+  var searches = 0
+  override suspend fun status(): WatchStatus {
+    searches++
+    return if (available) WatchStatus.INSTALLED else WatchStatus.NONE
+  }
   override suspend fun reachable(): Boolean {
     checks++
     return available
@@ -59,6 +63,36 @@ class WatchPublisherTest {
     transport.available = true
     publisher.update(connected = true) { weather }
     assertEquals(WatchWeatherCodec.encode(weather).decodeToString(), transport.sent.single())
+  }
+
+  @Test fun soloIlPrimoMeteoConsegnatoChiudeLaRicercaFinoAlWipe() = runTest {
+    fun delivered() = WatchPublisher(WatchArchive(folder.root), transport).hasDeliveredWeather()
+    val current = WatchCurrent(15.0, null, null, false, null, null, null, null)
+    val full = weather.copy(fetchedAtMillis = time, staleAfterMillis = time + 900_000,
+      location = place.copy(current = current))
+    publisher.update(true) { weather }
+    assertFalse(delivered())
+    transport.fail = true
+    publisher.update(true) { full }
+    assertFalse(delivered())
+    transport.fail = false
+    publisher.update(true) { full }
+    assertTrue(delivered())
+    publisher.update(true) { weather }
+    assertTrue(delivered())
+    storage.clear()
+    assertFalse(delivered())
+    publisher.update(true, newCycle = true) { full }
+    assertTrue(delivered())
+    assertTrue(storage.latePut(0))
+    assertFalse(delivered())
+  }
+
+  @Test fun leImprontePrecedentiConOSenzaLocalitaNonRiattivanoLaRicerca() {
+    for (old in listOf("100 content urgent", "100 content urgent place")) {
+      storage.saveStamp(old, storage.generation)
+      assertTrue(publisher.hasDeliveredWeather())
+    }
   }
 
   @Test fun improntaEFrenoSopravvivonoAlRiavvioConRecuperoDelCambioUnita() = runTest {
