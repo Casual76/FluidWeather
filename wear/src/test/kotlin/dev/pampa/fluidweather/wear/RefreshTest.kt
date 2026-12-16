@@ -33,6 +33,22 @@ class RefreshTest {
     assertEquals(RefreshState.Updated, refresh.state.value)
   }
 
+  @Test fun responseWithoutWeatherEndsTheWaitSilently() = runTest {
+    for (location in listOf(null, place.copy(current = null))) {
+      val sync = FluidWearSync(FluidWearRole.Watch, FluidWearMemoryStore(), clock = { now + currentTime })
+      val data = MutableStateFlow(weather)
+      val refresh = RefreshController(this, sync, data, flush = {})
+      refresh.request()
+      runCurrent()
+      assertEquals(RefreshState.Queued, refresh.state.value)
+      data.value = weather.copy(generatedAtMillis = now + 1, location = location)
+      runCurrent()
+      assertEquals(RefreshState.Idle, refresh.state.value)
+      advanceTimeBy(60_001)
+      assertEquals(RefreshState.Idle, refresh.state.value)
+    }
+  }
+
   @Test fun refusedOrExpiredAreFailures() = runTest {
     for (outcome in listOf(FluidWearReceiptOutcome.Refused, FluidWearReceiptOutcome.Expired)) {
       val sync = FluidWearSync(FluidWearRole.Watch, FluidWearMemoryStore(), clock = { now })

@@ -88,13 +88,15 @@ internal class RefreshController(
           event.isExpired(sync.now()) || delivery == null ||
             delivery.state == FluidWearDeliveryState.Expired ||
             delivery.state == FluidWearDeliveryState.Refused -> RefreshState.Failed
-          weather != null && (previous == null || weather.generatedAtMillis > previous) -> RefreshState.Updated
+          weather != null && (previous == null || weather.generatedAtMillis > previous) ->
+            if (weather.location?.weatherAvailable == true) RefreshState.Updated else RefreshState.Idle
           else -> null
         }
       }.filterNotNull().first()
     } ?: RefreshState.Failed
     result.value = outcome
     expire()
+    if (outcome == RefreshState.Idle) return
     // Evita di annunciare di nuovo l'esito al risveglio dello schermo.
     delay(3_000)
     if (sync.outbox.deliveries.value.lastOrNull()?.event?.id == event.id) {
