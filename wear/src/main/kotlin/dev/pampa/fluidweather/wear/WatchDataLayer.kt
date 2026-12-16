@@ -1,12 +1,14 @@
 package dev.pampa.fluidweather.wear
 
 import android.net.Uri
+import android.util.LruCache
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataItemBuffer
 import dev.antigravity.fluidengine.wear.sync.FluidWearDataLayer
+import dev.antigravity.fluidengine.wear.sync.FluidWearOutbox
 import dev.antigravity.fluidengine.wear.sync.FluidWearPaths
 import dev.antigravity.fluidengine.wear.sync.FluidWearRouted
 import dev.antigravity.fluidengine.wear.sync.FluidWearSync
@@ -24,6 +26,9 @@ internal class WatchDataLayer(
   private val read: (Uri, Int) -> Task<DataItemBuffer>,
   private val delete: (Uri, Int) -> Task<Int>,
 ) {
+  // Condivisa da WatchBridge e resume() per la vita del processo. Un timeout resta ritentabile.
+  private val cleaned = LruCache<String, Boolean>(FluidWearOutbox.MaxDeliveries)
+
   private fun allNodes(path: String): Uri = Uri.Builder().scheme("wear").authority("*").path(path).build()
 
   /** Anche un risultato tardivo viene chiuso, indipendentemente dalla vita dell'attività. */
@@ -56,20 +61,27 @@ internal class WatchDataLayer(
       val bytes = FluidWearDataLayer.bytesOf(item) ?: return@mapNotNull null
       (sync.route(path, bytes) as? FluidWearRouted.DeliverySettled)?.delivery?.event?.id
     }
-    closed.forEach { forget(it) }
+    for (id in closed) {
+      // Una ricevuta tardiva può arrivare dopo la pulizia per scadenza locale.
+      cleaned.remove(id)
+      forget(id)
+    }
   }
 
   /** Sia per le ricevute sia per la scadenza locale. Nessuna cancellazione per prefisso. */
-  suspend fun forget(id: String) = withContext(Dispatchers.IO) {
+  suspend fun forget(id: String) {
     require(FluidWearPaths.isSafeSegment(id))
-    try {
-      val event = delete(allNodes(FluidWearPaths.event(id)), DataClient.FILTER_LITERAL)
-      val receipt = delete(allNodes(FluidWearPaths.receipt(id)), DataClient.FILTER_LITERAL)
-      Tasks.await(Tasks.whenAll(event, receipt), 5, TimeUnit.SECONDS)
-    } catch (_: Exception) {
-      // Un Task annullato da Play services non annulla il servizio. La coda è già aggiornata.
-      currentCoroutineContext().ensureActive()
+    if (cleaned[id] == true) return
+    withContext(Dispatchers.IO) {
+      try {
+        val event = delete(allNodes(FluidWearPaths.event(id)), DataClient.FILTER_LITERAL)
+        val receipt = delete(allNodes(FluidWearPaths.receipt(id)), DataClient.FILTER_LITERAL)
+        Tasks.await(Tasks.whenAll(event, receipt), 5, TimeUnit.SECONDS)
+        cleaned.put(id, true)
+      } catch (_: Exception) {
+        // Un Task annullato da Play services non annulla il servizio. La coda è già aggiornata.
+        currentCoroutineContext().ensureActive()
+      }
     }
-    Unit
   }
 }

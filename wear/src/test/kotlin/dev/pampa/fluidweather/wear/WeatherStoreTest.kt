@@ -81,6 +81,35 @@ class WeatherStoreTest {
     assertEquals(weather, store.weather.value)
   }
 
+  @Test fun resumeRetriesFailedDeletesAndRemembersSuccessInThisProcess() = runBlocking {
+    val event = sync.outbox.enqueue(WatchProtocol.REFRESH, "", WatchProtocol.REFRESH_TTL_MILLIS)
+    sync.outbox.markSent(event.id)
+    sync.outbox.onReceipt(FluidWearReceipt(event.id, FluidWearReceiptOutcome.Refused, now))
+    var calls = 0
+    val flaky = WatchDataLayer(sync, read = { _, _ -> error("read") }, delete = { _, _ ->
+      calls++
+      if (calls == 1) Tasks.forException(IllegalStateException("offline")) else Tasks.forResult(1)
+    })
+    repeat(3) { attempt ->
+      coroutineScope {
+        RefreshController(this, sync, store.weather, flush = { fail() }, forget = flaky::forget).resume()
+      }
+      assertEquals(if (attempt == 0) 2 else 4, calls)
+    }
+  }
+
+  @Test fun aLateReceiptAfterLocalCleanupStillDeletesTheNewPair() = runBlocking {
+    val event = sync.outbox.enqueue(WatchProtocol.REFRESH, "", WatchProtocol.REFRESH_TTL_MILLIS)
+    sync.outbox.markSent(event.id)
+    layer.forget(event.id)
+    val receipt = FluidWearReceipt(event.id, FluidWearReceiptOutcome.Registered, now)
+    val request = FluidWearDataLayer.requestFor(FluidWearPaths.receipt(event.id), FluidWearFormat.encode(receipt))
+    layer.receive(listOf(Event(Item(request.uri, request.data))))
+    assertEquals(4, deletes.size)
+    layer.forget(event.id)
+    assertEquals(4, deletes.size)
+  }
+
   @Test fun ignoresDeletedCorruptAndUnrelatedReceipts() = runBlocking {
     val event = sync.outbox.enqueue(WatchProtocol.REFRESH)
     val receipt = FluidWearReceipt(event.id, FluidWearReceiptOutcome.Refused, now)

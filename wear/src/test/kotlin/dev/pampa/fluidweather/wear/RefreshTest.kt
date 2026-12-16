@@ -102,12 +102,9 @@ class RefreshTest {
     val sync = FluidWearSync(FluidWearRole.Watch, storage, clock = { now + 2 })
     val forgotten = mutableListOf<String>()
     val refresh = RefreshController(this, sync, MutableStateFlow(weather), flush = {}, forget = { forgotten += it })
-    repeat(2) {
-      refresh.resume()
-      runCurrent()
-      assertEquals(sent, forgotten)
-      forgotten.clear()
-    }
+    refresh.resume()
+    runCurrent()
+    assertEquals(sent, forgotten)
   }
 
   @Test fun pullOnlyArmsAtTopAndReleasesOnce() {

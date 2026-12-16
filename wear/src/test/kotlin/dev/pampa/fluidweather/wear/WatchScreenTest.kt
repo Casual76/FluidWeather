@@ -21,6 +21,9 @@ import androidx.compose.ui.unit.Density
 import dev.antigravity.fluidengine.wear.ambient.FluidAmbientState
 import dev.pampa.fluidweather.wear.contract.WatchWeather
 import java.io.File
+import java.util.TimeZone
+import org.junit.After
+import org.junit.Before
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -42,6 +45,16 @@ class WatchScreenTest {
   private var refresh by mutableStateOf(RefreshState.Idle)
   private var requests = 0
   private lateinit var activity: ComponentActivity
+
+  private val deviceZone = TimeZone.getDefault()
+
+  @Before fun matchWatchAndPhoneZone() {
+    TimeZone.setDefault(TimeZone.getTimeZone(place.zoneId))
+  }
+
+  @After fun restoreDeviceZone() {
+    TimeZone.setDefault(deviceZone)
+  }
 
   private fun show() {
     val host = Robolectric.buildActivity(ComponentActivity::class.java)
@@ -97,7 +110,7 @@ class WatchScreenTest {
     snapshot = weather.copy(location = place.copy(alerts = listOf(alert)))
     ambient = true
     show()
-    compose.onNodeWithText(android.text.format.DateFormat.format("HH:mm", now).toString()).assertIsDisplayed()
+    compose.onNodeWithText("14:30").assertIsDisplayed()
     compose.onNodeWithContentDescription("Allerta, Grave. Vento forte").assertIsDisplayed()
   }
 
