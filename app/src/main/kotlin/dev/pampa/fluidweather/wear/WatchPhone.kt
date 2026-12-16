@@ -42,17 +42,28 @@ internal class WatchPhone(
   private val publisher = WatchPublisher(archive, sender) { scheduleWatchWithdrawal(context) }
   private val detection = Mutex()
   private val updates = Mutex()
+  private val firstContact = Mutex()
   @Volatile private var last: GpsCycle? = null
   private var deferred: Job? = null
-  private var absentGeneration: Long? = null
+  @Volatile private var searchedGeneration: Long? = null
 
   fun install() {
     scope.launch(Dispatchers.IO) {
       afterWipe()
-      if (archive.known() && publisher.hasDeliveredWeather()) observer.value = WatchStatus.INSTALLED
+      if (archive.known()) observer.value = WatchStatus.INSTALLED
+      launch {
+        observer.collectLatest { watch ->
+          if (watch != WatchStatus.INSTALLED) return@collectLatest
+          // Durante il wipe la generazione è dispari. Un polso noto può invece tornare
+          // raggiungibile a generazione invariata, anche dopo un avvio in sfondo.
+          combine(graph.wipeGuard.generationFlow, FluidDeviceConditions.state, state) { generation, device, found ->
+            if (generation % 2L == 0L && device.online) generation to found else null
+          }.distinctUntilChanged().filterNotNull().collect { startFirstContact().join() }
+        }
+      }
       followWatch(
         observer, graph.backgroundCycle.gpsUpdates,
-        running = { graph.backgroundCycle.running },
+        running = { graph.backgroundCycle.running || firstContact.isLocked },
         sources = {
           listOf(
             graph.lastFixStore.fixes,
@@ -62,7 +73,10 @@ internal class WatchPhone(
         },
         publish = {
           // Il primo segnale del bus alla scoperta del polso può precedere il giro della Home.
-          if (it != null || last != null || publisher.hasDeliveredWeather()) update(it)
+          if (publisher.hasDeliveredWeather() ||
+            ((it != null || last != null) && graph.locationProvider.hasPermission() && graph.onboardingStore.done.first())) {
+            update(it)
+          }
         },
       )
     }
@@ -74,64 +88,57 @@ internal class WatchPhone(
       observer.value = WatchStatus.NONE
       withContext(Dispatchers.IO) { runCatching { archive.remember(false) } }
     }
+    val generation = archive.generation
     val result = try {
       sender.status()
     } catch (_: Exception) {
       currentCoroutineContext().ensureActive()
+      // Un timeout non dimostra l’assenza del polso.
+      searchedGeneration = null
       state.value = WatchStatus.NONE
       return@withLock
     }
     state.value = result
+    searchedGeneration = generation
     if (result == WatchStatus.INSTALLED) {
       observer.value = result
       withContext(Dispatchers.IO) { runCatching { archive.remember(true) } }
     }
   }
 
-  internal suspend fun followHome() {
-    var alreadyOnline = FluidDeviceConditions.current.online
-    foreground()
-    // Solo con un polso noto serve osservare il ritorno della rete, anche durante il primo giro.
-    observer.collectLatest { watch ->
-      if (watch != WatchStatus.INSTALLED) {
-        alreadyOnline = false
-        return@collectLatest
-      }
-      FluidDeviceConditions.state.map { it.online }.distinctUntilChanged()
-        .drop(if (alreadyOnline) 1 else 0).filter { it }.collect { foreground() }
-    }
-  }
+  /** Uscire dalla Home interrompe solo l’attesa dell’Activity. */
+  internal suspend fun foreground() = startFirstContact().join()
 
-  internal suspend fun foreground() {
-    // L’installazione o il ritorno di un nodo risveglia il listener della capability.
-    if (state.value != WatchStatus.INSTALLED && absentGeneration == archive.generation) return
-    try {
-      if (!graph.locationProvider.hasPermission()) return
-      withWeatherWipeEpoch(graph.wipeGuard) { origin ->
-        val epoch = requireNotNull(origin)
-        if (publisher.hasDeliveredWeather()) return@withWeatherWipeEpoch
-        val token = captureToken() ?: return@withWeatherWipeEpoch
-        if (state.value != WatchStatus.INSTALLED || archive.stamp().isNullOrBlank()) detect()
-        epoch.checkCurrent()
-        if (state.value != WatchStatus.INSTALLED) {
-          if (!archive.known()) absentGeneration = archive.generation
-          return@withWeatherWipeEpoch
+  private fun startFirstContact(): Job {
+    val generation = archive.generation
+    return scope.launch(Dispatchers.IO) {
+      firstContact.withLock {
+        if (generation != archive.generation || publisher.hasDeliveredWeather()) return@withLock
+        if (searchedGeneration == generation && state.value != WatchStatus.INSTALLED) return@withLock
+        try {
+          withWeatherWipeEpoch(graph.wipeGuard) { origin ->
+            val epoch = requireNotNull(origin)
+            if (generation != archive.generation || !graph.locationProvider.hasPermission() ||
+              !graph.onboardingStore.done.first()) return@withWeatherWipeEpoch
+            val token = captureToken() ?: return@withWeatherWipeEpoch
+            if (searchedGeneration != generation) detect()
+            epoch.checkCurrent()
+            if (state.value != WatchStatus.INSTALLED || !FluidDeviceConditions.current.online ||
+              !validToken(token) || !graph.locationProvider.hasPermission()) return@withWeatherWipeEpoch
+            // Un giro offline recente può avere solo il fix. Riusa soltanto un giro
+            // finito durante l’attesa del mutex, nella stessa generazione.
+            val before = last
+            val cycle = manual {
+              epoch.checkCurrent()
+              if (last !== before) reusable(epoch.observed) else null
+            }
+            epoch.checkCurrent()
+            if (cycle != null && validToken(token) && graph.locationProvider.hasPermission()) update(cycle)
+          }
+        } catch (_: Exception) {
+          currentCoroutineContext().ensureActive()
         }
-        absentGeneration = null
-        if (!validToken(token) || !graph.locationProvider.hasPermission()) return@withWeatherWipeEpoch
-        // Un giro offline, anche recente, può aver prodotto solo il fix. Riusa soltanto
-        // un giro finito mentre aspettavamo il mutex del ciclo.
-        val before = last
-        val cycle = manual {
-          epoch.checkCurrent()
-          if (last !== before) reusable(epoch.observed) else null
-        }
-        epoch.checkCurrent()
-        if (cycle != null && validToken(token) && graph.locationProvider.hasPermission()) update(cycle)
       }
-    } catch (_: Exception) {
-      // Un wipe invalida questo tentativo, senza interrompere i prossimi rientri.
-      currentCoroutineContext().ensureActive()
     }
   }
 

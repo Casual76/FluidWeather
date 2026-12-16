@@ -77,6 +77,7 @@ class WatchPhoneTest {
 
   @Before fun init() = runBlocking {
     shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+    graph.onboardingStore.setDone(true)
     graph.lastFixStore.record(LastFix(point.latitude, point.longitude, now))
     graph.notificationSettingsStore.replace(NotificationSettings(officialAlerts = true))
     graph.unitsStore.setTemperature(TemperatureUnit.CELSIUS)
@@ -205,24 +206,132 @@ class WatchPhoneTest {
     assertTrue(decoded().location!!.weatherAvailable)
   }
 
-  @Test fun laReteTornaDuranteIlGiroOfflineConLaHomeAncoraAperta() = runBlocking {
+  @Test fun senzaReteNessunGiroFincheLaHomeRiceveIlRitornoDellaRete() = runBlocking {
     val jobs = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val previous = FluidDeviceConditions.measured
     try {
       FluidDeviceConditions.publish(FluidConditions(online = false, connected = false))
       val phone = phone(jobs = jobs)
-      onRound = {
-        if (rounds == 1) FluidDeviceConditions.publish(FluidConditions()) else download()
-      }
+      onRound = { download() }
       phone.install()
-      jobs.launch { phone.followHome() }
+      repeat(5) { phone.foreground() }
+      assertEquals(0, rounds)
+      FluidDeviceConditions.publish(FluidConditions())
       awaitFirstDelivery(phone)
-      assertEquals(2, rounds)
+      assertEquals(1, rounds)
       assertEquals(1, sender.searches)
     } finally {
       jobs.coroutineContext.job.cancelAndJoin()
       FluidDeviceConditions.publish(previous)
     }
+  }
+
+  @Test fun ilWipeConHomeSempreApertaFaRipartireIlPrimoContatto() = runBlocking {
+    val phone = phone(jobs = graph.applicationScope)
+    onRound = {
+      graph.lastFixStore.record(LastFix(point.latitude, point.longitude, clock))
+      download()
+    }
+    phone.install()
+    phone.foreground()
+    awaitFirstDelivery(phone)
+    clock += 1_000
+    graph.wipeGuard.wipe {
+      phone.clear()
+      graph.weatherSnapshotStore.clear()
+      graph.lastFixStore.clear()
+    }
+    phone.afterWipe()
+    awaitFirstDelivery(phone)
+    assertEquals(2, rounds)
+    assertEquals(2, sender.sent.size)
+    assertEquals(1, sender.deletes)
+    assertTrue(phone.archive.canPublish())
+  }
+
+  @Test fun ilPrimoContattoSopravviveAllUscitaEAccorpaGliIngressi() = runBlocking {
+    val phone = phone(jobs = graph.applicationScope)
+    val started = CompletableDeferred<Unit>()
+    val resume = CompletableDeferred<Unit>()
+    onRound = {
+      started.complete(Unit)
+      resume.await()
+      download()
+    }
+    phone.install()
+    val activity = launch { phone.foreground() }
+    withTimeout(5_000) { started.await() }
+    activity.cancelAndJoin()
+    val second = launch(start = CoroutineStart.UNDISPATCHED) { phone.foreground() }
+    resume.complete(Unit)
+    second.join()
+    awaitFirstDelivery(phone)
+    assertEquals(1, rounds)
+    assertEquals(1, sender.sent.size)
+  }
+
+  @Test fun unTimeoutDiPlayServicesNonMemorizzaUnAssenza() = runBlocking {
+    val phone = phone()
+    sender.onSearch = { if (sender.searches == 1) throw java.util.concurrent.TimeoutException() }
+    onRound = { download() }
+    repeat(5) { phone.foreground() }
+    assertEquals(2, sender.searches)
+    assertEquals(1, rounds)
+    assertEquals(1, sender.sent.size)
+  }
+
+  @Test fun ilPolsoNotoAlRiavvioInSfondoRiceveIlGiroDopoIlWipe() = runBlocking {
+    val first = phone()
+    first.detect()
+    first.update(cycle())
+    graph.wipeGuard.wipe { first.clear() }
+    assertTrue(first.retryWithdrawal())
+    sender.sent.clear()
+    val cold = phone(jobs = graph.applicationScope)
+    onRound = { download() }
+    cold.install()
+    awaitFirstDelivery(cold)
+    assertTrue(cold.archive.canPublish())
+    assertEquals(WatchAlertsStatus.OK, decoded().location!!.alertsStatus)
+  }
+
+  @Test fun alRiavvioIlPolsoNotoPuoTornareDopoLaPrimaRicercaVuota() = runBlocking {
+    val phone = phone(jobs = graph.applicationScope)
+    phone.archive.remember(true)
+    sender.available = false
+    val searched = CompletableDeferred<Unit>()
+    sender.onSearch = { searched.complete(Unit) }
+    onRound = { download() }
+    phone.install()
+    withTimeout(5_000) { searched.await() }
+    phone.detect()
+    assertEquals(0, rounds)
+    sender.available = true
+    phone.detect()
+    awaitFirstDelivery(phone)
+    assertEquals(1, rounds)
+  }
+
+  @Test fun laCapabilityInSfondoCompletaAncheLeAllertePrimaDelPrimoInvio() = runBlocking {
+    download()
+    val phone = phone(jobs = graph.applicationScope)
+    phone.install()
+    phone.detect()
+    awaitFirstDelivery(phone)
+    assertEquals(1, rounds)
+    assertEquals(1, sender.sent.size)
+    assertEquals(WatchAlertsStatus.OK, decoded().location!!.alertsStatus)
+  }
+
+  @Test fun unPolsoNotoNonAvviaUnGiroPrimaDellOnboarding() = runBlocking {
+    graph.onboardingStore.setDone(false)
+    val phone = phone(jobs = graph.applicationScope)
+    phone.archive.remember(true)
+    phone.install()
+    phone.foreground()
+    assertEquals(0, sender.searches)
+    assertEquals(0, rounds)
+    assertTrue(sender.sent.isEmpty())
   }
 
   @Test fun ilWipeDuranteIlPrimoGiroLasciaChiusoIlBlocco() = runBlocking {

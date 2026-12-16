@@ -24,8 +24,10 @@ internal class FakeWatchTransport : WatchPayloadTransport {
   var fail = false
   val sent = mutableListOf<String>()
   var searches = 0
+  var onSearch: suspend () -> Unit = {}
   override suspend fun status(): WatchStatus {
     searches++
+    onSearch()
     return if (available) WatchStatus.INSTALLED else WatchStatus.NONE
   }
   override suspend fun reachable(): Boolean {

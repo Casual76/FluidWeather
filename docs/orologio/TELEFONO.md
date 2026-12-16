@@ -35,17 +35,26 @@ JSON. Durante il passaggio servirà ritirare anche il vecchio elemento R38.
 
 ## Invio e ritiro
 
-Dopo l’onboarding, con permesso di posizione e archivio pronto, portare l’app in primo piano
-avvia la ricerca del primo meteo. Se il polso è presente parte un giro manuale GPS. In assenza
-di un orologio noto o di Play services basta una ricerca per processo e generazione.
-Gli eventi della capability, le Impostazioni e «Aggiorna» possono sempre segnalare la presenza del polso.
-Con la Home aperta, il ritorno del polso o della rete può completare il primo invio.
+Il primo contatto parte dalla Home dopo l’onboarding, con permesso di posizione e archivio pronto.
+Lo stesso percorso serve al ritorno della rete, quando l’app sul polso diventa raggiungibile,
+al riavvio del processo con polso noto e al termine di una cancellazione, anche se il telefono
+resta nella stessa Activity. Il lavoro vive nello scope dell’app. Uscire dalla Home interrompe
+solo l’attesa dell’interfaccia. I tentativi sono serializzati e ricontrollano la generazione e
+l’impronta prima di iniziare. Il giro precedente al wipe resta vincolato alla sua epoca.
+
+La ricerca con esito negativo vale per il processo e per la generazione correnti. Un errore
+temporaneo di Play services lascia riprovare al prossimo ingresso. Gli eventi della capability,
+le Impostazioni e «Aggiorna» possono sempre segnalare la presenza del polso.
+Senza rete il telefono aspetta prima di avviare un giro GPS per l’orologio. Alla scoperta del
+polso il segnale iniziale del bus non consuma il primo invio con una previsione parziale.
+Il giro GPS completa anche il controllo delle allerte. I giri ordinari continuano a essere
+osservati con un polso noto anche se il primo meteo non è ancora arrivato.
 
 L’impronta registra anche se al Data Layer è già stato consegnato almeno un messaggio con meteo.
 Un giro offline può avere un fix valido e nessuna previsione GPS. Quell’invio lascia aperta
 la ricerca del primo meteo e al rientro si rifà il giro anche se il fix ha meno di tre minuti.
-Le impronte precedenti a W6 contano come consegnate. A processo freddo il telefono riprende
-l’osservazione per il polso noto senza cercarlo di nuovo.
+Le impronte precedenti a W6 contano come consegnate. Se esiste già una consegna con meteo,
+a processo freddo il telefono riprende l’osservazione per il polso noto senza cercarlo di nuovo.
 
 Ogni giro lascia in memoria l’ultimo risultato GPS, anche a orologio
 scollegato. La cancellazione lo azzera. Solo con l’app collegata il telefono osserva il bus dei

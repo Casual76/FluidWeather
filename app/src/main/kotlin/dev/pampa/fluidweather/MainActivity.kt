@@ -428,7 +428,7 @@ internal fun WatchHomeEffect(onboardingDone: Boolean, watch: WatchPhone) {
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   LaunchedEffect(lifecycle, watch) {
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-      withContext(Dispatchers.IO) { watch.followHome() }
+      watch.foreground()
     }
   }
 }
