@@ -54,7 +54,7 @@ class StoreManifestTest {
   @Test fun minimalPermissionsAndNoInstaller() {
     val permissions = root.nodes("*").filter { it.tagName.startsWith("uses-permission") }.map { it.name() }.toSet()
     assertEquals(setOf("android.permission.VIBRATE", "android.permission.RECEIVE_BOOT_COMPLETED",
-      "$id.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"), permissions)
+      "android.permission.USE_EXACT_ALARM", "$id.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"), permissions)
     val prefix = "android.support.wearable.complications."
     assertTrue(app.nodes("*").none {
       it.name().contains("update", ignoreCase = true) &&

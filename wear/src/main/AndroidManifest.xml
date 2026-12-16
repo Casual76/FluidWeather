@@ -1,6 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <!-- Concesso all'installazione, senza chiedere nulla. Google Play lo riserva a sveglie e calendari,
+       ma questa app arriva solo dal Pampa Store. Serve a togliere dal quadrante un'allerta scaduta. -->
+  <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
   <uses-feature android:name="android.hardware.type.watch" />
 
   <!-- Lo Store è il solo responsabile dell'installazione. Niente condivisione né Tile sul polso. -->

@@ -28,6 +28,10 @@ internal fun Context.scheduleComplications(next: Long?) {
   val flags = PendingIntent.FLAG_IMMUTABLE or (if (next == null) PendingIntent.FLAG_NO_CREATE else 0)
   val operation = PendingIntent.getBroadcast(this, 0, intent, flags) ?: return
   // La stessa identità sostituisce sempre la scadenza precedente, anche a processo freddo.
-  if (next == null) alarms.cancel(operation)
-  else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, operation)
+  when {
+    next == null -> alarms.cancel(operation)
+    // Un allarme approssimato può slittare di un'ora. «Nessuna» allerta non può restare scritto così a lungo.
+    alarms.canScheduleExactAlarms() -> alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, operation)
+    else -> alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, operation)
+  }
 }

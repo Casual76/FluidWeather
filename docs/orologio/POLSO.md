@@ -39,11 +39,12 @@ Alla rimozione dell’ultimo spazio, al ritiro dei dati o quando finiscono le vo
 A ogni scatto, riavvio, aggiornamento dell’app, cambio di ora o fuso, `ComplicationReceiver` rilegge
 lo stato, programma il prossimo confine e chiede il ridisegno delle tre sorgenti.
 
-[`setAndAllowWhileIdle`](https://developer.android.com/reference/android/app/AlarmManager#setAndAllowWhileIdle(int,long,android.app.PendingIntent))
-con `RTC_WAKEUP` può risvegliare il polso in Doze. Il ricevitore usa solo dati locali, senza rete o timer
-periodici. Android può raggruppare o ritardare gli allarmi. [La consegna](https://developer.android.com/develop/background-work/services/alarms)
-avviene a partire dall’istante richiesto, normalmente entro un’ora e anche più tardi con restrizioni
-energetiche. Il quadrante decide quando disegnare. Per «Nessuna» TalkBack legge anche il termine
+L’allarme è esatto (`setExactAndAllowWhileIdle`, `RTC_WAKEUP`) e può risvegliare il polso in Doze. Uno
+approssimato può slittare di un’ora, troppo per un «Nessuna» scaduto. Usa `USE_EXACT_ALARM`, concesso
+all’installazione senza chiedere nulla. Google Play lo riserva a sveglie e calendari: se un giorno l’app
+andasse anche lì, la scelta va rivista. Senza il permesso resta l’allarme approssimato. Con il telefono
+vicino ogni dato nuovo sposta l’allarme in avanti, quindi scatta soprattutto a telefono lontano. Il ricevitore
+usa solo dati locali, senza rete o timer periodici. Il quadrante decide quando disegnare. Per «Nessuna» TalkBack legge anche il termine
 dell’intervallo visibile, nel fuso del posto e nel formato orario della lingua del telefono.
 
 | Chiave | Formati | Dato |

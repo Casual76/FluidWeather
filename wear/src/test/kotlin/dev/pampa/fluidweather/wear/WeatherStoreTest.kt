@@ -29,6 +29,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAlarmManager
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -140,17 +141,29 @@ class WeatherStoreTest {
   private val current by lazy { Robolectric.buildService(CurrentComplicationService::class.java).create().get() }
 
   @Test fun schedulesOnlyTheNextVisibleExpiryAndCancelsOnWithdrawal() {
+    ShadowAlarmManager.setCanScheduleExactAlarms(true)
     current.onComplicationActivated(1, SHORT_TEXT)
     store.receive(listOf(Event(item(sample))))
     val alarm = alarms.scheduledAlarms.singleOrNull()
     assertEquals(start + 240_000, alarm?.triggerAtMs)
     assertEquals(AlarmManager.RTC_WAKEUP, alarm!!.getType())
     assertTrue(alarm.isAllowWhileIdle)
+    assertEquals("Un allarme approssimato può lasciare «Nessuna» scritto fino a un'ora", 0L, alarm.windowLengthMs)
     assertTrue(operation.isImmutable)
     store.receive(listOf(Event(item(sample.copy(generatedAtMillis = start + 1, staleAfterMillis = start + 660_000)))))
     assertEquals(start + 600_000, alarms.scheduledAlarms.single().triggerAtMs)
     store.receive(listOf(Event(item(), DataEvent.TYPE_DELETED)))
     assertTrue(alarms.scheduledAlarms.isEmpty())
+  }
+
+  @Test fun withoutExactAlarmsTheRedrawIsStillScheduled() {
+    ShadowAlarmManager.setCanScheduleExactAlarms(false)
+    current.onComplicationActivated(1, SHORT_TEXT)
+    store.receive(listOf(Event(item(sample))))
+    val alarm = alarms.scheduledAlarms.single()
+    assertEquals(start + 240_000, alarm.triggerAtMs)
+    assertTrue(alarm.isAllowWhileIdle)
+    assertNotEquals(0L, alarm.windowLengthMs)
   }
 
   @Test fun noWakeupsUntilActiveAndNoneAfterTheLastSlotIsRemoved() = runBlocking {
