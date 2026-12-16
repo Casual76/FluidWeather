@@ -50,10 +50,6 @@ internal class WatchPhone(
     scope.launch(Dispatchers.IO) {
       afterWipe()
       if (archive.known() && publisher.hasDeliveredWeather()) observer.value = WatchStatus.INSTALLED
-      launch {
-        combine(graph.appVisibility.inForeground, graph.onboardingStore.done) { visible, done -> visible && done }
-          .distinctUntilChanged().collectLatest { ready -> if (ready) followHome() }
-      }
       followWatch(
         observer, graph.backgroundCycle.gpsUpdates,
         running = { graph.backgroundCycle.running },
@@ -92,7 +88,7 @@ internal class WatchPhone(
     }
   }
 
-  private suspend fun followHome() {
+  internal suspend fun followHome() {
     var alreadyOnline = FluidDeviceConditions.current.online
     foreground()
     // Solo con un polso noto serve osservare il ritorno della rete, anche durante il primo giro.
@@ -110,7 +106,7 @@ internal class WatchPhone(
     // L’installazione o il ritorno di un nodo risveglia il listener della capability.
     if (state.value != WatchStatus.INSTALLED && absentGeneration == archive.generation) return
     try {
-      if (!graph.locationProvider.hasPermission() || !graph.onboardingStore.done.first()) return
+      if (!graph.locationProvider.hasPermission()) return
       withWeatherWipeEpoch(graph.wipeGuard) { origin ->
         val epoch = requireNotNull(origin)
         if (publisher.hasDeliveredWeather()) return@withWeatherWipeEpoch

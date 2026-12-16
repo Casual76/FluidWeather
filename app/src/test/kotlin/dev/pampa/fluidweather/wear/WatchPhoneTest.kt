@@ -2,11 +2,16 @@ package dev.pampa.fluidweather.wear
 
 import android.Manifest
 import android.app.Application
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableStateOf
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.foundation.FluidConditions
 import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.wear.sync.FluidWearEvent
 import dev.pampa.fluidweather.AppGraph
+import dev.pampa.fluidweather.WatchHomeEffect
 import dev.pampa.fluidweather.core.cycle.GpsCycle
 import dev.pampa.fluidweather.core.cycle.PointSource
 import dev.pampa.fluidweather.core.cycle.ResolvedPoint
@@ -24,11 +29,13 @@ import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.pampai.StorageGuardToken
 import dev.pampa.fluidweather.wear.contract.WatchAlertsStatus
 import dev.pampa.fluidweather.wear.contract.WatchWeatherCodec
+import java.time.Duration
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.TestScope
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -52,18 +59,19 @@ class WatchPhoneTest {
     alerts = CapResolution(emptyList(), coverage = AlertCoverage.COVERED, downloadedAtMillis = clock),
     cadenceMillis = 900_000L, startedAtMillis = clock)
 
-  private fun phone(transport: WatchPayloadTransport = sender) = WatchPhone(app, graph, transport, { clock }, scope, captureToken = {
-    onCapture()
-    StorageGuardToken(null, graph.wipeGuard.generation(), 0, 0)
-  }, validToken = { valid }, manual = { reuse ->
-    onManualWait()
-    graph.backgroundCycle.manualGps {
-      reuse() ?: cycle().also {
-        rounds++
-        onRound()
+  private fun phone(transport: WatchPayloadTransport = sender, jobs: CoroutineScope = scope) =
+    WatchPhone(app, graph, transport, { clock }, jobs, captureToken = {
+      onCapture()
+      StorageGuardToken(null, graph.wipeGuard.generation(), 0, 0)
+    }, validToken = { valid }, manual = { reuse ->
+      onManualWait()
+      graph.backgroundCycle.manualGps {
+        reuse() ?: cycle().also {
+          rounds++
+          onRound()
+        }
       }
-    }
-  })
+    })
 
   private fun decoded() = (WatchWeatherCodec.decode(sender.sent.last().encodeToByteArray()) as WatchWeatherCodec.Ok).value
 
@@ -85,23 +93,44 @@ class WatchPhoneTest {
       clock, emptyList(), FusedForecast(listOf(hour), emptyMap()), null))
   }
 
+  private suspend fun awaitFirstDelivery(phone: WatchPhone) {
+    // Il callback di publish precede il salvataggio dell’impronta e il rilascio del mutex.
+    val publisher = WatchPublisher(phone.archive, sender)
+    val delivered = withTimeoutOrNull(5_000) {
+      while (!publisher.hasDeliveredWeather()) delay(10)
+      true
+    }
+    assertEquals("Stato ${phone.status.value}, ricerche ${sender.searches}, giri $rounds, invii ${sender.sent.size}",
+      true, delivered)
+    assertTrue(decoded().location!!.weatherAvailable)
+  }
+
   @Test fun installSegueLaHomeAncheSeOnboardingFinisceInPrimoPiano() = runBlocking {
-    val phone = phone()
-    val sent = CompletableDeferred<Boolean>()
-    graph.onboardingStore.setDone(false)
-    graph.appVisibility.set(true)
-    onRound = { download() }
-    sender.onPublish = { if (rounds == 1) sent.complete(true) }
-    phone.install()
-    graph.onboardingStore.setDone(true)
-    assertEquals(true, withTimeoutOrNull(5_000) { sent.await() })
-    assertEquals(1, rounds)
-    assertEquals(1, sender.searches)
+    val jobs = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val host = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+    fun frame() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+    try {
+      val phone = phone(jobs = jobs)
+      val done = mutableStateOf(false)
+      onRound = { download() }
+      phone.install()
+      host.get().setContent { WatchHomeEffect(done.value, phone) }
+      frame()
+      assertEquals(0, sender.searches)
+      done.value = true
+      frame()
+      awaitFirstDelivery(phone)
+      assertEquals(1, rounds)
+      assertEquals(1, sender.searches)
+    } finally {
+      host.pause().stop().destroy()
+      frame()
+      jobs.coroutineContext.job.cancelAndJoin()
+    }
   }
 
   @Test fun laHomeCercaUnaVoltaEInviaIlPrimoMeteoAncheDopoIlWipe() = runBlocking {
     val phone = phone()
-    graph.onboardingStore.setDone(true)
     onRound = { download() }
     phone.foreground()
     assertEquals(1, sender.searches)
@@ -123,12 +152,9 @@ class WatchPhoneTest {
     assertTrue(decoded().location!!.weatherAvailable)
   }
 
-  @Test fun primaDiOnboardingEPermessoNessunaRicercaPoiUnaSolaSeAssente() = runBlocking {
+  @Test fun senzaPermessoNessunaRicercaPoiUnaSolaSeAssente() = runBlocking {
     val phone = phone()
     sender.available = false
-    graph.onboardingStore.setDone(false)
-    phone.foreground()
-    graph.onboardingStore.setDone(true)
     shadowOf(app).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
     phone.foreground()
     assertEquals(0, sender.searches)
@@ -144,7 +170,6 @@ class WatchPhoneTest {
   }
 
   @Test fun senzaPlayServicesIProssimiIngressiNonRipetonoLaRicerca() = runBlocking {
-    graph.onboardingStore.setDone(true)
     var attempts = 0
     val phone = phone(DataLayerWatchTransport(app, dataClient = { throw AssertionError("DataClient") },
       available = {
@@ -159,7 +184,6 @@ class WatchPhoneTest {
 
   @Test fun alRientroIlGiroOfflineDopoIlWipeNonValeComePrimoMeteo() = runBlocking {
     val phone = phone()
-    graph.onboardingStore.setDone(true)
     phone.detect()
     phone.update(cycle())
     sender.available = false
@@ -182,29 +206,27 @@ class WatchPhoneTest {
   }
 
   @Test fun laReteTornaDuranteIlGiroOfflineConLaHomeAncoraAperta() = runBlocking {
+    val jobs = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val previous = FluidDeviceConditions.measured
     try {
       FluidDeviceConditions.publish(FluidConditions(online = false, connected = false))
-      graph.onboardingStore.setDone(true)
-      graph.appVisibility.set(true)
-      val phone = phone()
-      val sent = CompletableDeferred<Boolean>()
+      val phone = phone(jobs = jobs)
       onRound = {
         if (rounds == 1) FluidDeviceConditions.publish(FluidConditions()) else download()
       }
-      sender.onPublish = { if (rounds == 2) sent.complete(true) }
       phone.install()
-      assertEquals(true, withTimeoutOrNull(5_000) { sent.await() })
+      jobs.launch { phone.followHome() }
+      awaitFirstDelivery(phone)
       assertEquals(2, rounds)
       assertEquals(1, sender.searches)
     } finally {
+      jobs.coroutineContext.job.cancelAndJoin()
       FluidDeviceConditions.publish(previous)
     }
   }
 
   @Test fun ilWipeDuranteIlPrimoGiroLasciaChiusoIlBlocco() = runBlocking {
     val phone = phone()
-    graph.onboardingStore.setDone(true)
     onManualWait = { graph.wipeGuard.wipe { phone.clear() } }
     phone.foreground()
     assertEquals(1, sender.searches)
