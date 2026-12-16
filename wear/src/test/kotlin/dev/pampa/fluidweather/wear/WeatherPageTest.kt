@@ -239,6 +239,13 @@ class WeatherPageTest {
     val date = ZonedDateTime.parse("2026-12-17T14:30:00+01:00")
     assertEquals("17 dic, 14:30", date.watchDateTime(DateTimeFormatter.ofPattern("d 'Dic', HH:mm", Locale.ITALY)))
     assertEquals("17 Dec, 2:30 PM", date.watchDateTime(DateTimeFormatter.ofPattern("d MMM, h:mm a", Locale.US)))
+    val at = date.toInstant().toEpochMilli()
+    val sample = weather.copy(location = place.copy(hours = listOf(place.hours.first().copy(timestampMillis = at))))
+    val it = page(sample).line("hour-$at")
+    val en = page(sample.copy(languageTag = "en-US")).line("hour-$at")
+    assertTrue(it.text, it.text.startsWith("17 dic, 14:30"))
+    assertTrue(it.speech, it.speech.startsWith("17 dic, 14:30"))
+    assertTrue(en.text, en.text.startsWith("17 Dec, 2:30"))
   }
 
   @Test fun naturalSpeechAndLocalizedTimeFormats() {
