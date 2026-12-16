@@ -332,6 +332,7 @@ class ComplicationTest {
     for ((service, types) in supported) for (type in types) {
       var at = now - 60_000
       var previous = service.timeline(type, sample, at)
+      assertEquals(if (type == SHORT_TEXT) ShortTextType else RangedValueType, previous.wire().type)
       var changes = 0
       while (true) {
         val next = app.nextComplicationChange(sample, at) ?: break

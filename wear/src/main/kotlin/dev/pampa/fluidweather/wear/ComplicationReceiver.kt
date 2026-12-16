@@ -5,19 +5,44 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
-class ComplicationReceiver : BroadcastReceiver() {
+class ComplicationReceiver internal constructor(
+  private val request: (Context) -> Job = ::redraw,
+  private val waitMillis: Long = 8_000,
+) : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val pending = goAsync()
-    CoroutineScope(Dispatchers.IO).launch {
+    CoroutineScope(Dispatchers.Default).launch(start = CoroutineStart.UNDISPATCHED) {
       try {
-        (context.applicationContext as WatchApplication).store.redraw()
+        val update = request(context.applicationContext)
+        if (withTimeoutOrNull(waitMillis) { update.join() } == null) update.cancel()
       } finally {
         pending.finish()
       }
+    }
+  }
+}
+
+private fun redraw(context: Context) = CoroutineScope(Dispatchers.IO).launch {
+  val store = (context as WatchApplication).store
+  if (Build.VERSION.SDK_INT < 36) {
+    store.redraw()
+  } else {
+    store.schedule()
+    try {
+      updateWearSlots(context, store)
+    } catch (failure: Exception) {
+      ensureActive()
+      Log.w("FluidWeather", "Aggiornamento delle complicazioni non riuscito", failure)
     }
   }
 }

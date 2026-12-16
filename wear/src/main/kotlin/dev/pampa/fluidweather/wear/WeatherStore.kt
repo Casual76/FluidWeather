@@ -84,7 +84,7 @@ internal class WeatherStore(
     refreshComplications(context)
   }
 
-  private fun schedule() {
+  @Synchronized fun schedule() {
     val keys = slots.all.filterValues { it == true }.keys.mapTo(mutableSetOf()) { it.substringBefore('/') }
     context.scheduleComplications(context.nextComplicationChange(current.value, clock(), keys))
   }

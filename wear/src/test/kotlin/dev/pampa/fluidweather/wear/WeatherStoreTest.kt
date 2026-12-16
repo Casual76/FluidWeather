@@ -19,7 +19,10 @@ import com.google.android.gms.wearable.DataItemAsset
 import com.google.android.gms.wearable.PutDataMapRequest
 import dev.antigravity.fluidengine.wear.sync.*
 import dev.pampa.fluidweather.wear.contract.*
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -200,13 +203,40 @@ class WeatherStoreTest {
     assertEquals(start + 240_000, alarms.scheduledAlarms.single().triggerAtMs)
   }
 
-  private fun deliver(intent: Intent) {
+  private fun broadcast(receiver: ComplicationReceiver, intent: Intent): Future<*> {
     // Robolectric non avvia i receiver del manifest. La consegna ordinata crea il PendingResult di goAsync.
-    val receiver = ComplicationReceiver()
     context.sendOrderedBroadcast(intent, null, receiver, null, 0, null, null)
     shadowOf(Looper.getMainLooper()).idle()
     val pending = requireNotNull(shadowOf(receiver).originalPendingResult)
-    shadowOf(pending).future.get(10, TimeUnit.SECONDS)
+    return shadowOf(pending).future
+  }
+
+  private fun deliver(intent: Intent) {
+    broadcast(ComplicationReceiver(), intent).get(10, TimeUnit.SECONDS)
+  }
+
+  @Test @Config(sdk = [36])
+  fun receiverWaitsForTheLastAsyncUpdate() {
+    val update = Job()
+    val first = Job(update)
+    val last = Job(update)
+    update.complete()
+    first.complete()
+    val pending = broadcast(ComplicationReceiver({ update }), Intent(Intent.ACTION_TIME_CHANGED))
+    try {
+      assertThrows(TimeoutException::class.java) { pending.get(150, TimeUnit.MILLISECONDS) }
+    } finally {
+      last.complete()
+    }
+    pending.get(2, TimeUnit.SECONDS)
+  }
+
+  @Test @Config(sdk = [36])
+  fun receiverStopsWaitingForAnUnresponsiveProvider() {
+    val update = Job()
+    val pending = broadcast(ComplicationReceiver({ update }, 100), Intent(Intent.ACTION_TIME_CHANGED))
+    pending.get(2, TimeUnit.SECONDS)
+    assertTrue(update.isCancelled)
   }
 
   @Test fun alarmRedrawsAllThreeWhileClosedAndRearmsUntilNothingIsLeft() {

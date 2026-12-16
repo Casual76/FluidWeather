@@ -67,22 +67,36 @@ internal abstract class WeatherComplicationService(
   /** Solo le voci a termine possono affermare che c'è un dato, inclusa l'assenza di allerte. */
   internal fun timeline(type: ComplicationType, weather: WatchWeather?, nowMillis: Long): ComplicationDataTimeline {
     if (type !in types) return ComplicationDataTimeline(NoDataComplicationData(), emptyList())
-    val local = weatherContext(weather)
-    val tap = PendingIntent.getActivity(this, 0, Intent(this, WatchActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-    val initial = weather?.complications(nowMillis)?.single { it.key == key }
-    val fallback = local.fallback(key, initial?.code, type)
-    val now = Instant.ofEpochMilli(nowMillis)
-    val entries = mutableListOf<TimelineEntry>()
-    if (weather != null) local.forEachEntry(key, weather, nowMillis) { interval, content ->
-      // Anche l’inizio dopo un vuoto deve cambiare i dati di filo. Riutilizzare la stessa
-      // istanza del fallback creerebbe una timeline ricorsiva nella conversione AndroidX.
-      if (entries.isEmpty() && interval.start > now) {
-        entries += TimelineEntry(TimeInterval(now, interval.start), fallback.dataFor(local, type, tap))
-      }
-      entries += TimelineEntry(interval, content.dataFor(local, type, tap))
-    }
-    return ComplicationDataTimeline(fallback.dataFor(local, type, tap), entries)
+    val page = weatherTimeline(key, type, weather, nowMillis)
+    // I dati della voce iniziale e del fallback devono essere istanze distinte.
+    // AndroidX inserisce la timeline nel fallback e altrimenti creerebbe un ciclo.
+    return ComplicationDataTimeline(page.fallback.dataFor(this, type, page.tap), page.entries.map { (interval, content) ->
+      TimelineEntry(interval, content.dataFor(this, type, page.tap))
+    })
   }
+}
+
+internal data class WeatherTimeline(
+  val tap: PendingIntent,
+  val fallback: Content,
+  val entries: List<Pair<TimeInterval, Content>>,
+)
+
+internal fun Context.weatherTimeline(
+  key: String, type: ComplicationType, weather: WatchWeather?, nowMillis: Long,
+): WeatherTimeline {
+  val local = weatherContext(weather)
+  val tap = PendingIntent.getActivity(this, 0, Intent(this, WatchActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+  val initial = weather?.complications(nowMillis)?.single { it.key == key }
+  val fallback = local.fallback(key, initial?.code, type)
+  val now = Instant.ofEpochMilli(nowMillis)
+  val entries = mutableListOf<Pair<TimeInterval, Content>>()
+  if (weather != null) local.forEachEntry(key, weather, nowMillis) { interval, content ->
+    // Anche l’inizio dopo un vuoto deve cambiare i dati di filo.
+    if (entries.isEmpty() && interval.start > now) entries += TimeInterval(now, interval.start) to fallback
+    entries += interval to content
+  }
+  return WeatherTimeline(tap, fallback, entries)
 }
 
 /** Il ridisegno usa gli stessi confini del quadrante, inclusi i minuti lasciati vuoti. */
@@ -219,7 +233,7 @@ private fun Context.warning(level: WatchSeverity, event: String): Content {
 }
 
 /** Adattatore FW-20 per R38. Il quadrante decide la tinta delle immagini monocromatiche. */
-private data class Content(
+internal data class Content(
   val value: String,
   val speech: String,
   @param:DrawableRes val icon: Int? = null,

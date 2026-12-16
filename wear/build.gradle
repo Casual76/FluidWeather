@@ -15,6 +15,7 @@ def phoneConfig = project(':app').android.defaultConfig
 android {
   namespace 'dev.pampa.fluidweather.wear'
   compileSdk engine.compileSdk
+  useLibrary 'wear-sdk', false
 
   defaultConfig {
     applicationId 'dev.pampa.fluidweather'
@@ -96,6 +97,8 @@ androidComponents.onVariants(androidComponents.selector().all()) { variant ->
   def merged = variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.MERGED_MANIFEST.INSTANCE)
   tasks.withType(Test).configureEach {
     if (name == "test${variant.name.capitalize()}UnitTest") {
+      // Robolectric su SDK 36 inizializza la memoria condivisa tramite FileDescriptor.
+      jvmArgs '--add-opens=java.base/jdk.internal.access=ALL-UNNAMED'
       inputs.file(merged)
       inputs.file(rootProject.file('app/build.gradle'))
       inputs.file(rootProject.file('core-weather/src/test/resources/meteoalarm-italy.xml'))
