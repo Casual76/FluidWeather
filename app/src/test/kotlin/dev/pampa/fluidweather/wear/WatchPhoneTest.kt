@@ -49,13 +49,16 @@ class WatchPhoneTest {
   private val sender = FakeWatchTransport()
   private val scope = TestScope()
   private val now = 1_800_000_000_000L
-  private var clock = now
+  @Volatile private var clock = now
   private val point = ResolvedPoint("gps", 43.8, 11.2, PointSource.LAST_FIX)
   private var valid = true
-  private var rounds = 0
+  @Volatile private var rounds = 0
   private var onRound: suspend () -> Unit = {}
   private var onManualWait: suspend () -> Unit = {}
   private var onCapture: suspend () -> Unit = {}
+  // Un cambio di account chiude l'archivio. Una sincronizzazione ne cambia la sequenza.
+  @Volatile private var closed = false
+  @Volatile private var sequence = 0L
   private fun cycle() = GpsCycle(graph.wipeGuard.generation(), point, "Firenze",
     alerts = CapResolution(emptyList(), coverage = AlertCoverage.COVERED, downloadedAtMillis = clock),
     cadenceMillis = 900_000L, startedAtMillis = clock)
@@ -63,8 +66,8 @@ class WatchPhoneTest {
   private fun phone(transport: WatchPayloadTransport = sender, jobs: CoroutineScope = scope) =
     WatchPhone(app, graph, transport, { clock }, jobs, captureToken = {
       onCapture()
-      StorageGuardToken(null, graph.wipeGuard.generation(), 0, 0)
-    }, validToken = { valid }, manual = { reuse ->
+      if (closed) null else StorageGuardToken(null, graph.wipeGuard.generation(), 0, sequence)
+    }, validToken = { valid && it.combinedProvisionalSeq == sequence }, manual = { reuse ->
       onManualWait()
       graph.backgroundCycle.manualGps {
         reuse() ?: cycle().also {
@@ -200,7 +203,7 @@ class WatchPhoneTest {
     phone.detect()
     phone.update(cycle())
     sender.available = false
-    phone.detect(confirmedChange = true)
+    phone.detect(announced = false)
     graph.wipeGuard.wipe { phone.clear() }
     clock += 1_000
     phone.rememberGps(cycle())
@@ -259,6 +262,127 @@ class WatchPhoneTest {
     assertEquals(2, sender.sent.size)
     assertEquals(1, sender.deletes)
     assertTrue(phone.archive.canPublish())
+  }
+
+  @Test fun lArchivioCheSiRiapreDopoIlWipeNonPerdeIlPrimoInvio() = runBlocking {
+    val phone = phone(jobs = graph.applicationScope)
+    onRound = { download() }
+    phone.install()
+    phone.foreground()
+    awaitFirstDelivery(phone)
+    closed = true
+    graph.wipeGuard.wipe {
+      phone.clear()
+      graph.weatherSnapshotStore.clear()
+    }
+    phone.afterWipe()
+    delay(300)
+    assertEquals(1, sender.sent.size)
+    closed = false
+    awaitFirstDelivery(phone)
+    assertEquals(2, sender.sent.size)
+  }
+
+  @Test fun leSincronizzazioniDuranteLaRicercaEIlGiroNonPerdonoLInvio() = runBlocking {
+    val phone = phone(jobs = graph.applicationScope)
+    sender.onSearch = { sequence += 2 }
+    onRound = {
+      download()
+      phone.rememberGps(cycle())
+      sequence += 2
+    }
+    phone.install()
+    phone.foreground()
+    awaitFirstDelivery(phone)
+    assertEquals(1, rounds)
+    assertEquals(1, sender.sent.size)
+  }
+
+  @Test fun conIlServerFermoUnAvvioCostaUnSoloGiroEIlSuccessivoAspetta() = runBlocking {
+    val phone = phone(jobs = graph.applicationScope)
+    phone.archive.remember(true)
+    phone.install()
+    val home = launch { phone.foreground() }
+    val limit = withTimeoutOrNull(5_000) { while (rounds == 0) delay(10) }
+    assertNotNull(limit)
+    delay(500)
+    assertEquals(1, rounds)
+    home.cancelAndJoin()
+    // Prima che scada il minuto nessun rientro ne avvia un altro, poi ne basta uno.
+    clock += 59_000
+    val entries = List(5) { launch { phone.foreground() } }
+    delay(200)
+    assertEquals(1, rounds)
+    clock += 1_000
+    onRound = { download() }
+    awaitFirstDelivery(phone)
+    assertEquals(2, rounds)
+    entries.forEach { it.cancel() }
+  }
+
+  @Test fun laReteCheVaEVieneNonRipeteIlGiro() = runBlocking {
+    val previous = FluidDeviceConditions.measured
+    try {
+      val phone = phone(jobs = graph.applicationScope)
+      phone.archive.remember(true)
+      phone.install()
+      assertNotNull(withTimeoutOrNull(5_000) { while (rounds == 0) delay(10) })
+      repeat(10) {
+        FluidDeviceConditions.publish(FluidConditions(online = false, connected = false))
+        delay(50)
+        FluidDeviceConditions.publish(FluidConditions())
+        delay(50)
+      }
+      assertEquals(1, rounds)
+    } finally {
+      FluidDeviceConditions.publish(previous)
+    }
+  }
+
+  @Test fun unInvioFallitoSiRipeteSenzaUnAltroGiro() = runBlocking {
+    val phone = phone(jobs = graph.applicationScope)
+    onRound = { download() }
+    sender.fail = true
+    phone.foreground()
+    assertEquals(1, rounds)
+    assertTrue(sender.sent.isEmpty())
+    sender.fail = false
+    phone.foreground()
+    awaitFirstDelivery(phone)
+    assertEquals(1, rounds)
+    assertEquals(1, sender.sent.size)
+  }
+
+  @Test fun lEventoConUnPolsoValeAncheSeLaRicercaScade() = runBlocking {
+    val phone = phone(jobs = graph.applicationScope)
+    onRound = { download() }
+    sender.onSearch = { throw java.util.concurrent.TimeoutException() }
+    phone.install()
+    phone.detect(announced = true)
+    awaitFirstDelivery(phone)
+    assertTrue(phone.archive.known())
+    assertEquals(WatchStatus.INSTALLED, phone.status.value)
+    assertEquals(1, sender.searches)
+  }
+
+  @Test fun unPermessoToltoDuranteLaRicercaFermaIlGiro() = runBlocking {
+    val phone = phone()
+    sender.onSearch = { shadowOf(app).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION) }
+    phone.foreground()
+    assertEquals(1, sender.searches)
+    assertEquals(0, rounds)
+  }
+
+  @Test fun ilPrimoContattoRiusaIlGiroFinitoDuranteLAttesa() = runBlocking {
+    val phone = phone()
+    download()
+    onManualWait = {
+      onManualWait = {}
+      phone.rememberGps(cycle())
+    }
+    phone.foreground()
+    assertEquals(0, rounds)
+    assertTrue(decoded().location!!.weatherAvailable)
   }
 
   @Test fun ilPrimoContattoSopravviveAllUscitaEAccorpaGliIngressi() = runBlocking {
@@ -339,8 +463,11 @@ class WatchPhoneTest {
     graph.onboardingStore.setDone(false)
     val phone = phone(jobs = graph.applicationScope)
     phone.archive.remember(true)
+    download()
+    phone.rememberGps(cycle())
     phone.install()
     phone.foreground()
+    delay(300)
     assertEquals(0, sender.searches)
     assertEquals(0, rounds)
     assertTrue(sender.sent.isEmpty())
@@ -415,7 +542,7 @@ class WatchPhoneTest {
     phone.detect()
     phone.update(cycle())
     sender.available = false
-    phone.detect(confirmedChange = true)
+    phone.detect(announced = false)
     val checks = sender.checks
     clock += 1_800_000
     onCapture = { throw AssertionError("lavoro a polso assente") }
@@ -436,7 +563,7 @@ class WatchPhoneTest {
     phone.detect()
     phone.update(cycle())
     sender.available = false
-    phone.detect(confirmedChange = true)
+    phone.detect(announced = false)
     val old = cycle()
     phone.rememberGps(old)
     graph.wipeGuard.wipe { phone.clear() }
@@ -488,7 +615,7 @@ class WatchPhoneTest {
     phone.update(cycle())
     assertTrue(phone.archive.known())
     sender.available = false
-    phone.detect(confirmedChange = true)
+    phone.detect(announced = false)
     assertFalse(WatchArchive(app.noBackupFilesDir).known())
     assertEquals(WatchStatus.NONE, phone.status.value)
     // L'impronta serve ancora per il ritiro se l'utente cancella i dati a orologio assente.

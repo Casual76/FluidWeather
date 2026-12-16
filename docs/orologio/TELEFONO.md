@@ -44,7 +44,14 @@ l’impronta prima di iniziare. Il giro precedente al wipe resta vincolato alla 
 
 La ricerca con esito negativo vale per il processo e per la generazione correnti. Un errore
 temporaneo di Play services lascia riprovare al prossimo ingresso. Gli eventi della capability,
-le Impostazioni e «Aggiorna» possono sempre segnalare la presenza del polso.
+le Impostazioni e «Aggiorna» possono sempre segnalare la presenza del polso. Un evento che elenca
+il polso vale anche se la ricerca dei nodi scade.
+
+Se l’archivio è ancora chiuso, per esempio subito dopo un cambio di account, il primo contatto
+riprova per circa un minuto. Un giro che finisce senza consegnare il meteo mette in pausa i successivi
+per 1, 2, 4, 8 e poi 15 minuti: rientri e ritorni della rete aspettano la scadenza e ne fanno uno solo.
+Se il giro era riuscito e mancava soltanto l’invio, il tentativo seguente rispedisce senza altro GPS.
+
 Senza rete il telefono aspetta prima di avviare un giro GPS per l’orologio. Alla scoperta del
 polso il segnale iniziale del bus non consuma il primo invio con una previsione parziale.
 Il giro GPS completa anche il controllo delle allerte. I giri ordinari continuano a essere

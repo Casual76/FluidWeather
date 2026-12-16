@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.view.PixelCopy
 import android.view.Window
 import androidx.activity.ComponentActivity
@@ -163,15 +162,14 @@ class WatchSkyPixelsTest {
     })
     val failures = mutableListOf<String>()
     val still = setOf(WeatherKind.CLEAR, WeatherKind.MOSTLY_CLEAR, WeatherKind.PARTLY_CLOUDY, WeatherKind.CLOUDY, WeatherKind.FOG)
-    for (kind in WeatherKind.entries - WeatherKind.UNKNOWN) for (moment in moments) for (day in 0..2) {
-      // Le nuvole cambiano forma con la data: tre date, tre forme.
-      SystemClock.setCurrentTimeMillis(at("2026-12-16T12:00") + day * 86_400_000L)
+    for (kind in WeatherKind.entries - WeatherKind.UNKNOWN) for (moment in moments) {
+      // La forma delle nuvole è quella del giorno in cui gira il test. Il velo si calcola sulla nuvola piena.
       val shown = pageAt(moment.time, kind, moment.rises, moment.sets)
       page = shown
       val body = requireNotNull(shown.sky).body
       val image = if (shader) window() else fallbackSky()
       assertEquals("Disegno scelto", !shader, shaderFailed.value)
-      if (day == 0) save("$dp-${if (shader) "agsl" else "canvas"}-${kind.name.lowercase()}-${moment.name}", image)
+      save("$dp-${if (shader) "agsl" else "canvas"}-${kind.name.lowercase()}-${moment.name}", image)
       val w = image.width
       val pixels = IntArray(w * w).also { image.getPixels(it, 0, w, 0, 0, w, w) }
       // Il disco del sole si allarga da 0,046 a 0,07 quando scende sotto i 25°. La corona è 3,6 volte tanto.
@@ -203,8 +201,8 @@ class WatchSkyPixelsTest {
       }
       // Le stelle, le gocce e i fiocchi vicini sono punti: contano solo se coprono una zona.
       val allowed = if (kind in still && moment.name != "notte") 0f else 0.01f
-      val line = String.format(Locale.ROOT, "%s %s %d: minimo %.2f in %s, sotto soglia %.2f%%",
-        kind, moment.name, day, worst, where, under * 100f / all)
+      val line = String.format(Locale.ROOT, "%s %s: minimo %.2f in %s, sotto soglia %.2f%%",
+        kind, moment.name, worst, where, under * 100f / all)
       println("Pixel $dp $line")
       if (under > all * allowed) failures += line
     }

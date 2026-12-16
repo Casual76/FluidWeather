@@ -222,7 +222,7 @@ class WeatherStoreTest {
     val last = Job(update)
     update.complete()
     first.complete()
-    val pending = broadcast(ComplicationReceiver({ update }), Intent(Intent.ACTION_TIME_CHANGED))
+    val pending = broadcast(ComplicationReceiver({ _, _ -> update }), Intent(Intent.ACTION_TIME_CHANGED))
     try {
       assertThrows(TimeoutException::class.java) { pending.get(150, TimeUnit.MILLISECONDS) }
     } finally {
@@ -234,22 +234,9 @@ class WeatherStoreTest {
   @Test @Config(sdk = [36])
   fun receiverStopsWaitingForAnUnresponsiveProvider() {
     val update = Job()
-    val pending = broadcast(ComplicationReceiver({ update }, 100), Intent(Intent.ACTION_TIME_CHANGED))
+    val pending = broadcast(ComplicationReceiver({ _, _ -> update }, 100), Intent(Intent.ACTION_TIME_CHANGED))
     pending.get(2, TimeUnit.SECONDS)
-    assertTrue(update.isCancelled)
-  }
-
-  /** La libreria di Wear OS è facoltativa e il gestore può rifiutare: il quadrante non deve restare fermo. */
-  @Test fun aFailingWearManagerFallsBackToTheUsualRequest() = runBlocking {
-    current.onComplicationActivated(1, SHORT_TEXT)
-    store.receive(listOf(Event(item(sample))))
-    val app = shadowOf(context as Application)
-    for (failure in listOf(NoClassDefFoundError("com.google.wear.Sdk"), IllegalStateException("rifiutato"))) {
-      val before = app.broadcastIntents.count { it.action?.endsWith("ACTION_REQUEST_UPDATE_ALL") == true }
-      redrawAndWait(context, store) { _, _ -> throw failure }
-      assertEquals("$failure", before + 3,
-        app.broadcastIntents.count { it.action?.endsWith("ACTION_REQUEST_UPDATE_ALL") == true })
-    }
+    assertTrue("Una risposta tardiva deve poter ancora ridisegnare", update.isActive)
   }
 
   @Test fun alarmRedrawsAllThreeWhileClosedAndRearmsUntilNothingIsLeft() {

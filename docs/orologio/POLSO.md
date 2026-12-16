@@ -40,11 +40,17 @@ le voci future, il polso annulla l’allarme.
 
 A ogni scatto, riavvio, aggiornamento dell’app, cambio di ora o fuso, `ComplicationReceiver` rilegge
 lo stato e programma il prossimo confine. Fino a SDK 35 usa le richieste AndroidX. Da SDK 36
-AndroidX avvia l’invio in una coroutine separata. Il ricevitore usa quindi direttamente
+AndroidX avvia l’invio in una coroutine separata e senza protezione: se il gestore di sistema rifiuta, cade
+l’app. Ogni ridisegno, anche all’arrivo di un dato, usa quindi direttamente
 [`ComplicationsManager`](https://developer.android.com/reference/com/google/wear/services/complications/ComplicationsManager)
 per leggere gli spazi attivi e inviare a ciascuno la stessa sequenza di testi, icone e intervalli.
-Attende le risposte del sistema per un massimo complessivo di otto secondi. La conferma indica
-che il sistema ha elaborato la richiesta. L’ora del disegno effettivo si verifica sul quadrante.
+Il ricevitore attende le risposte per un massimo complessivo di otto secondi, ma una risposta più tarda
+ridisegna ancora. La conferma indica che il sistema ha elaborato la richiesta. L’ora del disegno effettivo
+si verifica sul quadrante.
+
+Prima di ogni ridisegno è già armata una riprova dopo un minuto, che si annulla quando tutti gli spazi hanno
+risposto. Copre il rifiuto, il silenzio e il processo fermato a metà. I tentativi sono quattro, dopo 1, 2, 4 e 8
+minuti. Poi si aspetta il prossimo confine o il prossimo dato del telefono.
 
 L’allarme è esatto (`setExactAndAllowWhileIdle`, `RTC_WAKEUP`) e può risvegliare il polso in Doze. Uno
 approssimato può slittare di un’ora, troppo per un «Nessuna» scaduto. Usa `USE_EXACT_ALARM`, concesso

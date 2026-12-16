@@ -46,6 +46,7 @@ internal class WatchPhone(
   @Volatile private var last: GpsCycle? = null
   private var deferred: Job? = null
   @Volatile private var searchedGeneration: Long? = null
+  @Volatile private var failed = Failed()
 
   fun install() {
     scope.launch(Dispatchers.IO) {
@@ -58,7 +59,7 @@ internal class WatchPhone(
           // raggiungibile a generazione invariata, anche dopo un avvio in sfondo.
           combine(graph.wipeGuard.generationFlow, FluidDeviceConditions.state, state) { generation, device, found ->
             if (generation % 2L == 0L && device.online) generation to found else null
-          }.distinctUntilChanged().filterNotNull().collect { startFirstContact().join() }
+          }.distinctUntilChanged().filterNotNull().collect { startFirstContact() }
         }
       }
       followWatch(
@@ -82,8 +83,9 @@ internal class WatchPhone(
     }
   }
 
-  suspend fun detect(confirmedChange: Boolean = false): Unit = detection.withLock {
-    if (confirmedChange) {
+  /** [announced] dice che cosa riporta l'evento della capability, null per una ricerca chiesta da noi. */
+  suspend fun detect(announced: Boolean? = null): Unit = detection.withLock {
+    if (announced == false) {
       // Un evento con insieme vuoto resta valido anche se la lettura dei nodi fallisce.
       observer.value = WatchStatus.NONE
       withContext(Dispatchers.IO) { runCatching { archive.remember(false) } }
@@ -93,10 +95,13 @@ internal class WatchPhone(
       sender.status()
     } catch (_: Exception) {
       currentCoroutineContext().ensureActive()
-      // Un timeout non dimostra l’assenza del polso.
-      searchedGeneration = null
-      state.value = WatchStatus.NONE
-      return@withLock
+      // Un timeout non dimostra l’assenza del polso, e non smentisce un evento che ne elenca uno.
+      if (announced != true) {
+        searchedGeneration = null
+        state.value = WatchStatus.NONE
+        return@withLock
+      }
+      WatchStatus.INSTALLED
     }
     state.value = result
     searchedGeneration = generation
@@ -112,34 +117,77 @@ internal class WatchPhone(
   private fun startFirstContact(): Job {
     val generation = archive.generation
     return scope.launch(Dispatchers.IO) {
-      firstContact.withLock {
-        if (generation != archive.generation || publisher.hasDeliveredWeather()) return@withLock
-        if (searchedGeneration == generation && state.value != WatchStatus.INSTALLED) return@withLock
-        try {
-          withWeatherWipeEpoch(graph.wipeGuard) { origin ->
-            val epoch = requireNotNull(origin)
-            if (generation != archive.generation || !graph.locationProvider.hasPermission() ||
-              !graph.onboardingStore.done.first()) return@withWeatherWipeEpoch
-            val token = captureToken() ?: return@withWeatherWipeEpoch
-            if (searchedGeneration != generation) detect()
-            epoch.checkCurrent()
-            if (state.value != WatchStatus.INSTALLED || !FluidDeviceConditions.current.online ||
-              !validToken(token) || !graph.locationProvider.hasPermission()) return@withWeatherWipeEpoch
-            // Un giro offline recente può avere solo il fix. Riusa soltanto un giro
-            // finito durante l’attesa del mutex, nella stessa generazione.
-            val before = last
-            val cycle = manual {
-              epoch.checkCurrent()
-              if (last !== before) reusable(epoch.observed) else null
-            }
-            epoch.checkCurrent()
-            if (cycle != null && validToken(token) && graph.locationProvider.hasPermission()) update(cycle)
+      var closed = 0
+      var waited = false
+      while (true) {
+        val next = firstContact.withLock { tryFirstContact(generation) }
+        when {
+          // Dopo il wipe di un cambio di account la generazione è già pari, ma l'archivio si riapre poco dopo.
+          // Lo stesso vale per i dati di un altro dispositivo applicati durante il giro.
+          next == FirstContact.CLOSED && closed < CLOSED_RETRIES -> delay(CLOSED_MILLIS shl closed++)
+          // Chi ha già atteso una pausa non ne attende altre: basta un giro a ogni scadenza.
+          next == FirstContact.PAUSED && !waited -> {
+            waited = true
+            delay(failed.remaining(generation))
           }
-        } catch (_: Exception) {
-          currentCoroutineContext().ensureActive()
+          else -> return@launch
         }
       }
     }
+  }
+
+  private enum class FirstContact { DONE, CLOSED, PAUSED }
+
+  private suspend fun tryFirstContact(generation: Long): FirstContact {
+    if (generation != archive.generation || publisher.hasDeliveredWeather()) return FirstContact.DONE
+    if (searchedGeneration == generation && state.value != WatchStatus.INSTALLED) return FirstContact.DONE
+    return try {
+      withWeatherWipeEpoch(graph.wipeGuard) { origin ->
+        val epoch = requireNotNull(origin)
+        if (generation != archive.generation || !graph.locationProvider.hasPermission() ||
+          !graph.onboardingStore.done.first()) return@withWeatherWipeEpoch FirstContact.DONE
+        val token = captureToken() ?: return@withWeatherWipeEpoch FirstContact.CLOSED
+        if (searchedGeneration != generation) detect()
+        epoch.checkCurrent()
+        if (!validToken(token)) return@withWeatherWipeEpoch FirstContact.CLOSED
+        if (state.value != WatchStatus.INSTALLED || !FluidDeviceConditions.current.online ||
+          !graph.locationProvider.hasPermission()) return@withWeatherWipeEpoch FirstContact.DONE
+        // Se il giro è riuscito ma l'invio no, basta rispedire. Se mancava il meteo non cambia nulla e non parte nulla.
+        val paused = failed.remaining(generation) > 0
+        val cycle = if (paused) reusable(epoch.observed) else {
+          // Un giro offline recente può avere solo il fix. Riusa soltanto un giro
+          // finito durante l’attesa del mutex, nella stessa generazione.
+          val before = last
+          try {
+            manual {
+              epoch.checkCurrent()
+              if (last !== before) reusable(epoch.observed) else null
+            }
+          } finally {
+            // Fino alla consegna il giro è andato a vuoto, anche se si interrompe.
+            failed = failed.next(generation)
+          }
+        }
+        epoch.checkCurrent()
+        if (!validToken(token)) return@withWeatherWipeEpoch FirstContact.CLOSED
+        if (cycle != null && graph.locationProvider.hasPermission()) update(cycle)
+        if (paused && !publisher.hasDeliveredWeather()) FirstContact.PAUSED else FirstContact.DONE
+      }
+    } catch (_: Exception) {
+      currentCoroutineContext().ensureActive()
+      FirstContact.DONE
+    }
+  }
+
+  /** Con il server fermo ogni rientro o ritorno della rete costerebbe un giro GPS. La pausa cresce a ogni giro a vuoto. */
+  private inner class Failed(val generation: Long = -1, val count: Int = 0, val at: Long = 0) {
+    private val pause = minOf(PAUSE_MILLIS shl (count - 1).coerceIn(0, 4), MAX_PAUSE_MILLIS)
+
+    fun next(current: Long) = Failed(current, if (current == generation) count + 1 else 1, clock())
+
+    // Con l'orologio spostato indietro l'attesa non supera comunque la pausa.
+    fun remaining(current: Long) =
+      if (count == 0 || current != generation) 0 else (at + pause - clock()).coerceIn(0, pause)
   }
 
   suspend fun refresh(id: String) {
@@ -280,6 +328,11 @@ internal class WatchPhone(
   private companion object {
     // I tiri ravvicinati riusano lo stesso giro, sempre entro il passo di campionamento più breve.
     const val REUSE_MILLIS = 3 * 60_000L
+    const val PAUSE_MILLIS = 60_000L
+    const val MAX_PAUSE_MILLIS = 15 * 60_000L
+    // Da un quarto di secondo a mezzo minuto, un minuto in tutto.
+    const val CLOSED_MILLIS = 250L
+    const val CLOSED_RETRIES = 8
   }
 }
 

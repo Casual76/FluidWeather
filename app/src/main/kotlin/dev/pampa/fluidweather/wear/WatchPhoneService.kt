@@ -38,7 +38,7 @@ class WatchPhoneService : FluidWearListenerService() {
 
   override fun onCapabilityChanged(info: CapabilityInfo) {
     if (info.name == WatchProtocol.CAPABILITY && playServicesAvailable(this)) {
-      runBlocking { watch.detect(confirmedChange = info.nodes.isEmpty()) }
+      runBlocking { watch.detect(announced = info.nodes.isNotEmpty()) }
     }
   }
 

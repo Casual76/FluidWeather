@@ -2,7 +2,9 @@ package dev.pampa.fluidweather.wear
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
 import android.util.AtomicFile
+import android.util.Log
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataItem
@@ -17,8 +19,11 @@ import dev.pampa.fluidweather.wear.contract.WatchWeatherCodec
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -70,18 +75,50 @@ internal class WeatherStore(
 
   private val slots = context.getSharedPreferences("complication-slots", Context.MODE_PRIVATE)
 
+  /** Cresce a ogni attivazione o rimozione annunciata dal sistema. */
+  @Volatile var slotChanges = 0
+    private set
+
   @Synchronized fun setActive(key: String, id: Int, active: Boolean, fromRequest: Boolean = false) {
+    if (!fromRequest) slotChanges++
+    mark(key, id, active, onlyNew = fromRequest)
+  }
+
+  /** L'elenco del sistema corregge una rimozione vecchia, non quella arrivata mentre lo si leggeva. */
+  @Synchronized fun confirmActive(key: String, id: Int, seen: Int) =
+    mark(key, id, true, onlyNew = slotChanges != seen)
+
+  private fun mark(key: String, id: Int, active: Boolean, onlyNew: Boolean) {
     val slot = "$key/$id"
     // Una richiesta già in volo può arrivare dopo la disattivazione. Solo una nuova
     // attivazione esplicita può riaprire quello spazio.
-    if (slots.contains(slot) && (fromRequest || slots.getBoolean(slot, false) == active)) return
+    if (slots.contains(slot) && (onlyNew || slots.getBoolean(slot, false) == active)) return
     slots.edit().putBoolean(slot, active).apply()
     schedule()
   }
 
-  @Synchronized fun redraw() {
+  private var redraws = 0
+
+  /** Da Wear OS 6 restituisce il lavoro da attendere. Prima la richiesta passa al sistema e non dice quando finisce. */
+  @Synchronized fun redraw(failed: Int = 0): Job? {
     schedule()
-    refreshComplications(context)
+    if (Build.VERSION.SDK_INT < 36) {
+      refreshComplications(context)
+      return null
+    }
+    val turn = ++redraws
+    // Armata prima di chiedere: vale anche se il gestore non risponde o il processo si ferma a metà.
+    context.scheduleRetry(failed)
+    return CoroutineScope(Dispatchers.IO).launch {
+      try {
+        updateWearSlots(context, this@WeatherStore)
+        synchronized(this@WeatherStore) { if (turn == redraws) context.scheduleRetry(null) }
+      } catch (failure: Throwable) {
+        ensureActive()
+        // La libreria del sistema è facoltativa: può mancare anche la classe.
+        Log.w("FluidWeather", "Aggiornamento diretto delle complicazioni non riuscito", failure)
+      }
+    }
   }
 
   @Synchronized fun schedule() {

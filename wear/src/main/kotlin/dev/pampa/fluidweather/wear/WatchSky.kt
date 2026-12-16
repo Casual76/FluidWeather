@@ -69,7 +69,8 @@ internal fun watchSky(data: WatchWeather, at: Long): WatchSky? {
 /**
  * Fase e tratto percorso del giorno (o della notte) in corso, senza coordinate. Gli estremi si leggono dalle ore, a metà
  * fra le due che cambiano fase. Quello che manca si ricava per simmetria dal mezzogiorno, che nell'ora solare del
- * posto cade vicino alle 12. Se il cambio è oltre l'ultima ora, quell'ora è il minimo.
+ * posto cade vicino alle 12. Se il cambio è oltre l'ultima ora, quell'ora è il minimo. Dove l'ora ufficiale è lontana
+ * da quella solare (Galizia, Cina occidentale) l'astro può stare fino a un terzo di arco fuori posto: è un disegno.
  */
 private fun WatchLocation.light(night: Boolean, at: Long): Pair<DayPhase, Double> {
   val offset = watchZone().rules.getStandardOffset(Instant.ofEpochMilli(at)).totalSeconds * 1000L

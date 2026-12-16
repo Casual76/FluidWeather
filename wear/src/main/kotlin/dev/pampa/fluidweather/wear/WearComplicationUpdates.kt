@@ -18,44 +18,56 @@ import dev.pampa.fluidweather.wear.contract.WatchComplicationSpec.Companion.CURR
 import dev.pampa.fluidweather.wear.contract.WatchComplicationSpec.Companion.RAIN_KEY
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 // ComplicationSlotConfig usa i codici di filo, non gli ordinali di ComplicationType.
 internal const val ShortTextType = 3
 internal const val RangedValueType = 5
 
-/** Su Wear OS 6 AndroidX avvia una coroutine senza restituire un Job. Il receiver deve
- * poter attendere il completamento di tutte le chiamate al gestore di sistema. */
+private val sending = Any()
+
+/**
+ * Su Wear OS 6 AndroidX aggiorna dentro una coroutine senza protezione e senza un Job: se il gestore di
+ * sistema rifiuta, cade l'app. Qui si attendono tutte le risposte e un rifiuto arriva a chi ha chiesto.
+ */
 @RequiresApi(36)
 internal suspend fun updateWearSlots(context: Context, store: WeatherStore) = coroutineScope {
   val manager = Sdk.getWearManager(context, ComplicationsManager::class.java)
   val executor = Dispatchers.IO.asExecutor()
+  val seen = store.slotChanges
   val active = suspendCancellableCoroutine<List<ActiveComplicationConfig>> {
     manager.getActiveComplicationConfigsAsync(executor, it.asOutcomeReceiver())
   }
-  for (slot in active.map { it.config }) {
+  val results = active.map { it.config }.mapNotNull { slot ->
     val key = when (slot.providerComponent?.className) {
       CurrentComplicationService::class.java.name -> CURRENT_KEY
       RainComplicationService::class.java.name -> RAIN_KEY
       AlertComplicationService::class.java.name -> ALERT_KEY
-      else -> continue
+      else -> return@mapNotNull null
     }
     val type = when {
       slot.dataType == ShortTextType -> SHORT_TEXT
       slot.dataType == RangedValueType && key == RAIN_KEY -> RANGED_VALUE
-      else -> continue
+      else -> return@mapNotNull null
     }
-    store.setActive(key, slot.id, true, fromRequest = true)
-    launch {
-      val timeline = context.weatherTimeline(key, type, store.weather.value, System.currentTimeMillis())
-      val data = timeline.toWearData(context, slot.dataType)
-      suspendCancellableCoroutine<Void?> {
-        manager.updateComplication(slot.id, data, executor, it.asOutcomeReceiver())
+    store.confirmActive(key, slot.id, seen)
+    // Uno spazio rifiutato non ferma gli altri.
+    async {
+      runCatching {
+        suspendCancellableCoroutine<Void?> {
+          // Fra due ridisegni vicini l'ultimo a leggere il meteo è anche l'ultimo a spedirlo.
+          synchronized(sending) {
+            val timeline = context.weatherTimeline(key, type, store.weather.value, System.currentTimeMillis())
+            manager.updateComplication(slot.id, timeline.toWearData(context, slot.dataType), executor, it.asOutcomeReceiver())
+          }
+        }
       }
     }
-  }
+  }.awaitAll()
+  results.forEach { it.getOrThrow() }
 }
 
 @RequiresApi(36)
