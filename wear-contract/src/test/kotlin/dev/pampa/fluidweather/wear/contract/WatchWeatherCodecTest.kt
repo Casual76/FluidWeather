@@ -296,6 +296,22 @@ class WatchWeatherCodecTest {
     assertTrue(decoded.hours.isEmpty())
   }
 
+  @Test fun seiAvvisiTroncatiNonPossonoConfermareNessunaAllerta() {
+    val future = List(WatchWeather.MAX_ALERTS) {
+      alert.copy(event = "Vento $it", onsetMillis = time + 60_000, expiresMillis = time + 120_000)
+    }
+    val sixth = alert.copy(event = "Gelo", severity = WatchSeverity.MINOR, expiresMillis = null)
+    val decoded = read(bytes(weather.copy(location = location.copy(alerts = future + sixth))))
+    assertEquals(future, decoded.location!!.alerts)
+    val before = decoded.complications(time).last()
+    assertEquals("unavailable", before.code)
+    assertEquals("alert-unavailable", before.iconCode)
+    assertEquals(time + 60_000, before.staleAfterMillis)
+    assertEquals("severe", decoded.complications(time + 60_000).last().code)
+    assertEquals("unavailable", decoded.complications(time + 120_000).last().code)
+    assertEquals("none", weather.copy(location = location.copy(alerts = future.dropLast(1))).complications(time).last().code)
+  }
+
   @Test fun inVigoreSoloFraInizioEFineEScadenzaAlProssimoCambio() {
     val future = alert.copy(severity = WatchSeverity.EXTREME, onsetMillis = time + 2000, expiresMillis = time + 3000)
     val open = alert.copy(onsetMillis = null, expiresMillis = null)

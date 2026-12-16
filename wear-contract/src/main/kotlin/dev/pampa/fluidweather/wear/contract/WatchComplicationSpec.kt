@@ -58,7 +58,13 @@ private fun WatchLocation?.alertSpec(nowMillis: Long): WatchComplicationSpec {
     return WatchComplicationSpec(WatchComplicationSpec.ALERT_KEY, null, code = code, iconCode = "alert-$code")
   }
   val active = alerts.filter { it.inForce(nowMillis) }.maxByOrNull { it.severity.rank }
-  val code = active?.let { WatchCodes.severity.encode(it.severity) } ?: "none"
+  // A elenco pieno un avviso in vigore potrebbe essere rimasto sul telefono.
+  // Mantieni il prossimo cambio anche nei vuoti, per poter mostrare gli avvisi futuri.
+  val code = when {
+    active != null -> WatchCodes.severity.encode(active.severity)
+    alerts.size >= WatchWeather.MAX_ALERTS -> "unavailable"
+    else -> "none"
+  }
   val expiry = alerts.flatMap { listOfNotNull(it.onsetMillis, it.expiresMillis) }
     .filter { it > nowMillis }.fold(expiryMillis, ::minOf)
   return WatchComplicationSpec(WatchComplicationSpec.ALERT_KEY, expiry, code = code, iconCode = "alert-$code")
