@@ -55,6 +55,25 @@ class WatchSkyTest {
     assertTrue(dawn.body.y > noon.body.y && dusk.body.y > noon.body.y)
   }
 
+  @Test fun noonAndMidnightLeaveRoomForTimeAndHeading() {
+    for (night in listOf(false, true)) {
+      val body = sky(WeatherKind.CLEAR, night)!!.body
+      assertTrue(body.x < 0.26f || body.x > 0.74f)
+      assertTrue(body.y in 0.17f..0.23f)
+      assertTrue(kotlin.math.hypot(body.x - 0.5f, body.y - 0.5f) + 0.046f < 0.5f)
+    }
+  }
+
+  @Test fun blueDaylightStaysBrightAndNightNeedsNoVeil() {
+    val day = sky(WeatherKind.CLEAR, false)!!.state
+    val raw = SkyPalette.sky(day).stops[1].second
+    val blue = watchSkyScrim(day).first().second.compositeOver(raw)
+    // A un terzo del cielo si conserva almeno metà della luce del blu originale e la sua saturazione.
+    assertTrue("$blue", blue.luminance() >= raw.luminance() * 0.5f)
+    assertTrue((blue.blue - blue.red) / blue.blue >= 0.65f)
+    assertTrue(watchSkyScrim(sky(WeatherKind.CLEAR, true)!!.state).all { it.second.alpha == 0f })
+  }
+
   @Test fun onlyPrecipitationGetsThirtyFramesAndClearSkiesStayStill() {
     val nominal = FluidConditions()
     for (kind in WeatherKind.entries - WeatherKind.UNKNOWN) {
@@ -77,42 +96,63 @@ class WatchSkyTest {
       watchFrameMillis(sky(WeatherKind.RAIN, true)!!.state, nominal.copy(thermal = FluidThermal.Fair), true, true))
   }
 
-  @Test fun textContrastEvenUnderTheSunOrAWaterDrop() {
+  @Test fun contrastAcrossAllSkiesAndPhases() {
     val base = fluidWearColorScheme(fluidColorScheme(FluidWearDefaults.settings, isDark = true))
-    val overSky = watchSkyColors(base)
-    var minimum = Float.MAX_VALUE
-    var worst = ""
-    for (kind in WeatherKind.entries) {
-      val colors = if (kind == WeatherKind.UNKNOWN) base else overSky
-      val ink = mapOf("onSurface" to colors.onSurface, "onBackground" to colors.onBackground,
-        "onSurfaceVariant" to colors.onSurfaceVariant, "primary" to colors.primary, "error" to colors.error)
+    val colors = watchSkyColors(base)
+    val ink = listOf(colors.primary, colors.onSurface, colors.onSurfaceVariant, colors.onBackground, colors.error)
+    val failures = mutableListOf<String>()
+    for (kind in WeatherKind.entries - WeatherKind.UNKNOWN) {
       for (phase in DayPhase.entries) {
         val state = SkyState(phase, kind, null)
         val sky = SkyPalette.sky(state)
-        val tint = LiveSkyTinting.of(sky, state, LiveSkyPrecipitationPolicy.forScene(state))
-        // Il bianco limita anche le somme additive della corona, le stelle e i fiocchi.
-        val backgrounds = sky.stops.map { it.second } + listOf(tint.cloudLit, tint.cloudShadow,
-          tint.haze, tint.drop, SkyPalette.SunCoreHigh, SkyPalette.MoonColor, Color.White)
-        for (source in backgrounds) {
-          val background = if (kind == WeatherKind.UNKNOWN) base.background else WatchSkyScrim.compositeOver(source)
-          fun check(role: String, color: Color, under: Color) {
-            val ratio = (color.compositeOver(under).luminance() + 0.05f) / (under.luminance() + 0.05f)
+        val rain = LiveSkyPrecipitationPolicy.forScene(state)
+        val tint = LiveSkyTinting.of(sky, state, rain)
+        val veil = watchSkyScrim(state)
+        var minimum = Float.MAX_VALUE
+        var worst = ""
+        fun check(y: Float, color: Color, alpha: Float) {
+          val background = Color.Black.copy(alpha = alpha).compositeOver(color)
+          val opacity = if (y >= 0.85f) 0.53f else 1f
+          for (text in ink + colors.onSurfaceVariant.copy(alpha = opacity)) {
+            val ratio = (text.compositeOver(background).luminance() + 0.05f) / (background.luminance() + 0.05f)
             if (ratio < minimum) {
               minimum = ratio
-              worst = "$role $kind $phase $source"
+              worst = "$y $color ${text.alpha}"
             }
           }
-          for ((role, color) in ink) check(role, color, background)
-          // Opacità di «Adesso» a 225 dp e della condizione a 192 dp misurate negli scatti R38.
-          if (kind != WeatherKind.UNKNOWN) {
-            check("primary 225 dp", colors.primary.copy(alpha = 0.74f), background)
-            check("onSurfaceVariant 192 dp", colors.onSurfaceVariant.copy(alpha = 0.53f),
-              WatchSkyScrim.compositeOver(background))
+        }
+        for (i in 0..100) {
+          val y = i / 100f
+          val index = sky.stops.indexOfLast { it.first <= y }.coerceAtMost(3)
+          val (lo, a) = sky.stops[index]
+          val (hi, b) = sky.stops[index + 1]
+          fun mix(x: Float, z: Float) = x + (z - x) * ((y - lo) / (hi - lo))
+          val gradient = Color(mix(a.red, b.red), mix(a.green, b.green), mix(a.blue, b.blue))
+          val below = veil.firstOrNull { it.first >= y } ?: veil.last()
+          val above = veil.lastOrNull { it.first <= y } ?: veil.first()
+          val t = if (below == above) 0f else (y - above.first) / (below.first - above.first)
+          val alpha = above.second.alpha + (below.second.alpha - above.second.alpha) * t
+          val backgrounds = mutableListOf(gradient)
+          if (kind == WeatherKind.FOG) backgrounds += tint.haze
+          else if (kind != WeatherKind.CLEAR && y < 0.64f) {
+            val factor = LiveSkyTinting.headerCloudPeak(tint) / LiveSkyTinting.canvasHeaderCloudPeak(sky)
+            val lit = tint.cloudLit
+            backgrounds += listOf(sky.cloudShadow, lit, Color(lit.red * factor, lit.green * factor, lit.blue * factor))
+          }
+          for (source in backgrounds) {
+            check(y, source, alpha)
+            if (rain.intensity > 0f) {
+              var wet = tint.haze.copy(alpha = 1.25f * tint.hazeAmount).compositeOver(source)
+              if (rain.snow < 1f) wet = tint.drop.copy(alpha = 0.20f).compositeOver(wet)
+              if (rain.snow > 0f) wet = Color.White.copy(alpha = 0.35f).compositeOver(wet)
+              check(y, wet, alpha)
+            }
           }
         }
+        println("Cielo $kind $phase $minimum $worst")
+        if (minimum < 4.5f) failures += "$kind $phase $minimum $worst"
       }
     }
-    println("Contrasto minimo $minimum ($worst)")
-    assertTrue("$minimum ($worst)", minimum >= 4.5f)
+    assertTrue(failures.joinToString("\n"), failures.isEmpty())
   }
 }

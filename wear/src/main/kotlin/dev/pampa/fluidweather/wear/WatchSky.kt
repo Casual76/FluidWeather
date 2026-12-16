@@ -5,27 +5,27 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.PowerManager
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.wear.compose.material3.ColorScheme
-import androidx.wear.compose.material3.ScreenScaffoldDefaults
+import androidx.wear.compose.material3.Typography
 import dev.antigravity.fluidengine.foundation.FluidConditions
 import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.foundation.FluidThermal
 import dev.antigravity.fluidengine.foundation.FluidWork
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
-import dev.antigravity.fluidengine.wear.theme.FluidWearDimens
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.ui.*
@@ -55,7 +55,14 @@ internal fun watchSky(place: WatchLocation, at: Long): WatchSky? {
     hoursLeft != null -> 1.0 - hoursLeft / 12.0
     else -> 0.5
   }
-  return WatchSky(SkyState(phase, kind, null), Celestial.approximate(!current.night, progress))
+  // Sul quadrante l'ora e il titolo stanno in cima al centro. Restano liberi i due lati dell'arco.
+  val body = Celestial.approximate(!current.night, progress)
+  val height = (1f - kotlin.math.abs(2f * progress.toFloat() - 1f)).coerceAtLeast(0f)
+  val x = 0.10f + 0.11f * height * height * height
+  return WatchSky(SkyState(phase, kind, null), body.copy(
+    x = if (body.x < 0.5f) x else 1f - x,
+    y = 0.39f - 0.20f * height,
+  ))
 }
 
 internal fun watchFrameMillis(state: SkyState, conditions: FluidConditions, resumed: Boolean, motion: Boolean): Long =
@@ -67,15 +74,79 @@ internal fun watchFrameMillis(state: SkyState, conditions: FluidConditions, resu
     else -> SceneBudgetPolicy.FPS_30_MILLIS
   }
 
-internal val WatchSkyScrim = Color.Black.copy(alpha = 0.72f)
+// Il Canvas arriva al colore pieno della nuvola. In AGSL lo stesso colore è attenuato da headerVeil.
+// Le gocce e i fiocchi lontani formano un velo. Quelli vicini, gli astri e i bordi accesi sono locali.
+internal fun watchSkyScrim(state: SkyState): List<Pair<Float, Color>> {
+  val palette = SkyPalette.sky(state)
+  val u = LiveSkyUniforms.of(palette, state, null, null, LiveSkyWind.Calm, SceneQuality.REDUCED)
+  fun peakAbove(color: Color): Color {
+    var peak = color
+    fun include(layer: Color) {
+      val composite = layer.compositeOver(peak)
+      if (composite.luminance() > peak.luminance()) peak = composite
+    }
+    if (u.hazeAmount > 0f) {
+      val haze = if (state.kind == WeatherKind.FOG) 1f else 1.25f * u.hazeAmount
+      include(u.haze.copy(alpha = haze))
+    }
+    if (u.precipitation > 0f) {
+      if (u.snow < 1f) include(u.drop.copy(alpha = 0.20f))
+      if (u.snow > 0f) include(Color.White.copy(alpha = 0.35f))
+    }
+    return peak
+  }
 
-// AppScaffold e FluidWearList leggono entrambi background. Schiarire i ruoli secondari salva luce nel cielo.
+  val field = palette.stops.take(3).map { it.second }.toMutableList()
+  if (u.cover > 0f) field += listOf(u.cloudLit, u.cloudShadow)
+  val top = field.maxOf { minimumScrim(peakAbove(it), 1f) }
+  // L'ora curva è semitrasparente e non usa l'ombra dei caratteri della lista.
+  val clock = maxOf(top, minimumScrim(peakAbove(field.first()), 0.75f))
+  // Il fondo ha un limite proprio: a 192 dp la condizione è già al 53% di opacità.
+  val bottom = palette.stops.takeLast(2).maxOf { minimumScrim(peakAbove(it.second), 0.53f) }
+  // Pendenza nulla alle due estremità per non lasciare linee orizzontali.
+  return listOf(0.08f to Color.Black.copy(alpha = clock)) + (0..10).map { step ->
+    val t = step / 10f
+    val alpha = top + (bottom - top) * t * t * (3f - 2f * t)
+    (0.46f + 0.39f * t) to Color.Black.copy(alpha = alpha)
+  }
+}
+
+private fun minimumScrim(peak: Color, opacity: Float): Float {
+  val ink = Color.White.copy(alpha = opacity)
+  var low = 0
+  var high = 255
+  while (low < high) {
+    val mid = (low + high) / 2
+    val background = Color.Black.copy(alpha = mid / 255f).compositeOver(peak)
+    val ratio = (ink.compositeOver(background).luminance() + 0.05f) / (background.luminance() + 0.05f)
+    if (ratio >= 4.5f) high = mid else low = mid + 1
+  }
+  return low / 255f
+}
+
 internal fun watchSkyColors(colors: ColorScheme) = colors.copy(
   background = Color.Transparent,
-  primary = lerp(colors.primary, Color.White, 0.72f),
-  error = lerp(colors.error, colors.onSurface, 0.5f),
-  onSurfaceVariant = lerp(colors.onSurfaceVariant, Color.White, 0.8f),
+  primary = Color.White,
+  onBackground = Color.White,
+  onSurface = Color.White,
+  onSurfaceVariant = Color.White,
+  error = Color.White,
 )
+
+// L'ombra segue i glifi anche quando la lista scorre davanti al disco del sole. Nessuna lettura dei pixel.
+internal fun Typography.overSky(density: Float): Typography {
+  val shadow = Shadow(Color.Black, blurRadius = 1.25f * density)
+  return copy(
+    labelLarge = labelLarge.copy(shadow = shadow),
+    titleLarge = titleLarge.copy(shadow = shadow),
+    titleMedium = titleMedium.copy(shadow = shadow),
+    bodyMedium = bodyMedium.copy(shadow = shadow),
+    bodySmall = bodySmall.copy(shadow = shadow),
+    numeralMedium = numeralMedium.copy(shadow = shadow),
+    numeralSmall = numeralSmall.copy(shadow = shadow),
+    numeralExtraSmall = numeralExtraSmall.copy(shadow = shadow),
+  )
+}
 
 @Composable
 internal fun WatchSkyScene(sky: WatchSky) {
@@ -96,19 +167,11 @@ internal fun WatchSkyScene(sky: WatchSky) {
       bodyOverride = sky.body,
     )
   }
-  val margin = ScreenScaffoldDefaults.contentPadding.calculateLeftPadding(LocalLayoutDirection.current) + FluidWearDimens.TransportGap
-  Spacer(Modifier.fillMaxSize().drawWithCache {
-    // Solo i margini esterni al testo lasciano passare più luce, anche in RTL.
-    val inset = margin.toPx() / size.width
-    val edge = Color.Black.copy(alpha = 0.30f)
-    val veil = Brush.horizontalGradient(0f to edge, inset to WatchSkyScrim, 1f - inset to WatchSkyScrim, 1f to edge)
-    // FluidWearList attenua la condizione già nella prima schermata piccola.
-    val bottom = Brush.verticalGradient(0.68f to Color.Transparent, 0.85f to WatchSkyScrim)
-    onDrawBehind {
-      drawRect(veil)
-      drawRect(bottom)
-    }
-  })
+  val veil = remember(sky.state) {
+    val stops = watchSkyScrim(sky.state)
+    if (stops.all { it.second.alpha == 0f }) null else Brush.verticalGradient(*stops.toTypedArray())
+  }
+  if (veil != null) Spacer(Modifier.fillMaxSize().background(veil))
 }
 
 @Composable

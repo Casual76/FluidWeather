@@ -9,12 +9,20 @@ import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -24,9 +32,16 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.wear.compose.foundation.LocalReduceMotion
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.Text
 import dev.antigravity.fluidengine.wear.ambient.FluidAmbientState
 import dev.antigravity.fluidengine.wear.components.FluidWearListScope
+import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.ui.SceneQuality
+import dev.pampa.fluidweather.core.ui.SkyFrame
+import dev.pampa.fluidweather.core.ui.SkyPalette
+import dev.pampa.fluidweather.core.ui.SkyState
 import dev.pampa.fluidweather.wear.contract.WatchWeather
 import java.io.File
 import java.util.TimeZone
@@ -233,6 +248,85 @@ class WatchScreenTest {
     assertArrayEquals(sample(), sample())
   }
 
+  private fun save(name: String, image: Bitmap) {
+    val dir = File(requireNotNull(System.getProperty("wear.captures"))).apply { mkdirs() }
+    File(dir, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+  }
+
+  // Il Canvas prepara i pennelli fuori dal filo principale. Sul gradiente da solo ogni riga è uniforme.
+  private fun awaitSky() {
+    compose.waitUntil(5_000) {
+      val frame = bitmap()
+      val w = frame.width
+      (14..40 step 3).any { y ->
+        (w / 6..w * 5 / 6 step 3).map { frame.getPixel(it, w * y / 100) }.distinct().size > 5
+      }
+    }
+  }
+
+  @Test fun skiesOnTheirOwn() {
+    reduced = true
+    show(object : RefreshList {
+      @Composable override fun Content(
+        timePattern: String,
+        onRefresh: () -> Unit,
+        content: FluidWearListScope.() -> Unit,
+      ) = Unit
+    })
+    for (night in listOf(false, true)) {
+      for (kind in WeatherKind.entries - WeatherKind.UNKNOWN) {
+        snapshot = condition(kind, night)
+        compose.waitForIdle()
+        awaitSky()
+        val phase = if (night) "night" else "day"
+        save("sky-$phase-${kind.name.lowercase()}", bitmap())
+      }
+    }
+    // Come il banco tools/skypreview, col formato del telefono e senza velo o elenco.
+    val moon = android.graphics.BitmapFactory.decodeResource(activity.resources,
+      dev.pampa.fluidweather.core.ui.R.drawable.moon_nearside).asImageBitmap()
+    for ((name, kind) in listOf("sereno" to WeatherKind.CLEAR, "pioggia" to WeatherKind.RAIN,
+      "notte" to WeatherKind.CLEAR)) {
+      val night = name == "notte"
+      val phone = Bitmap.createBitmap(540, 1170, Bitmap.Config.ARGB_8888)
+      val canvas = androidx.compose.ui.graphics.Canvas(phone.asImageBitmap())
+      CanvasDrawScope().draw(Density(1.5f), LayoutDirection.Ltr, canvas, Size(540f, 1170f)) {
+        SkyFrame.draw(this, SkyState(if (night) DayPhase.NIGHT else DayPhase.DAY, kind, null),
+          now - (if (night) 14 else 2) * 3_600_000L, SceneQuality.FULL, moon = moon)
+      }
+      save("telefono-$name", phone)
+    }
+  }
+
+  @Test fun textOverLocalHighlights() {
+    snapshot = condition(WeatherKind.CLEAR)
+    val sun = watchSkyScrim(SkyState(DayPhase.DAY, WeatherKind.CLEAR, null)).first().second
+      .compositeOver(SkyPalette.SunCoreHigh)
+    var highlight by mutableStateOf(sun)
+    show(object : RefreshList {
+      @Composable override fun Content(
+        timePattern: String,
+        onRefresh: () -> Unit,
+        content: FluidWearListScope.() -> Unit,
+      ) {
+        Box(Modifier.fillMaxSize().background(highlight), contentAlignment = Alignment.Center) {
+          Text("Adesso", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+        }
+      }
+    })
+    for (paper in listOf(sun, SkyPalette.MoonColor, Color.White.copy(alpha = 0.90f).compositeOver(Color(0xff172236)))) {
+      highlight = paper
+      val image = bitmap()
+      val w = image.width
+      val colors = (w / 2 - 22..w / 2 + 22).flatMap { y ->
+        (w / 3..w * 2 / 3).map { x -> Color(image.getPixel(x, y)).luminance() }
+      }
+      val ratio = (colors.max() + 0.05f) / (colors.min() + 0.05f)
+      println("Dettaglio $paper, contrasto sul contorno $ratio")
+      assertTrue("Contorno sul dettaglio $paper", ratio >= 4.5f)
+    }
+  }
+
   @Test fun smallRound() = captures(192)
 
   @Test
@@ -243,17 +337,9 @@ class WatchScreenTest {
     show()
     fun capture(name: String) {
       compose.waitForIdle()
-      // Il pittore Canvas viene preparato fuori dal filo principale, dopo il primo gradiente.
-      if (name.startsWith("cielo-") || name == "completo") {
-        compose.waitUntil(5_000) {
-          val frame = bitmap()
-          val y = (frame.height * 0.145f).toInt()
-          (frame.width / 3..frame.width * 2 / 3).map { frame.getPixel(it, y) }.distinct().size > 3
-        }
-      }
+      if (name.startsWith("cielo-") || name == "completo") awaitSky()
       val image = bitmap()
-      val dir = File(requireNotNull(System.getProperty("wear.captures"))).apply { mkdirs() }
-      File(dir, "$dp-$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+      save("$dp-$name", image)
       assertEquals(dp * 2, image.width)
       assertEquals(dp * 2, image.height)
       val pixels = IntArray(image.width * image.height)
@@ -274,6 +360,13 @@ class WatchScreenTest {
       capture("cielo-$name")
     }
     fontScale = 2f
+    snapshot = condition(WeatherKind.CLEAR)
+    capture("cielo-200-sereno")
+    snapshot = weather.copy(location = place.copy(
+      current = place.current!!.copy(kind = WeatherKind.CLEAR),
+      hours = listOf(place.hours.first().copy(timestampMillis = now + 3_600_000L, night = true)),
+    ))
+    capture("cielo-200-tramonto")
     snapshot = condition(WeatherKind.SNOW)
     capture("cielo-200-it")
     snapshot = condition(WeatherKind.RAIN).copy(languageTag = "en-US")

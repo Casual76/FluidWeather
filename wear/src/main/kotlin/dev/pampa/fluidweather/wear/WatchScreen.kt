@@ -52,7 +52,12 @@ internal fun WatchScreen(
             val scheme = remember(colors, page.sky != null) {
               if (page.sky == null) colors else watchSkyColors(colors)
             }
-            MaterialTheme(colorScheme = scheme) { InteractivePage(page, list, onRefresh) }
+            val type = MaterialTheme.typography
+            val density = LocalDensity.current.density
+            val typography = remember(type, density, page.sky != null) {
+              if (page.sky == null) type else type.overSky(density)
+            }
+            MaterialTheme(colorScheme = scheme, typography = typography) { InteractivePage(page, list, onRefresh) }
           }
         }
       }
