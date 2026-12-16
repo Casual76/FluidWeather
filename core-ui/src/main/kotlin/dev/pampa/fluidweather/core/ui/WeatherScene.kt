@@ -106,6 +106,8 @@ fun WeatherScene(
    * le pagine Sole e Luna. Di serie quello del telefono, come prima.
    */
   zone: ZoneId = ZoneId.systemDefault(),
+  /** Per chi riceve giorno e notte senza coordinate e aggiorna già l'astro insieme al dato. */
+  bodyOverride: CelestialBody? = null,
 ) {
   // Lo shader si chiede solo per il cielo vivo: null sotto Android 13 o se il compilatore lo rifiuta.
   val shader = if (liveSky) rememberFluidRuntimeShader(LiveSkyShader.SOURCE) else null
@@ -114,8 +116,9 @@ fun WeatherScene(
   // L'astro e l'altezza solare si ricalcolano a ogni minuto di orologio, non a ogni fotogramma.
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   val lifecycleState by lifecycle.currentStateAsState()
-  val minute by produceState(System.currentTimeMillis() / 60_000L, running, lifecycle) {
-    if (!running) return@produceState
+  val trackSun = running && bodyOverride == null
+  val minute by produceState(System.currentTimeMillis() / 60_000L, trackSun, lifecycle) {
+    if (!trackSun) return@produceState
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
       while (isActive) { value = System.currentTimeMillis() / 60_000L; delay(60_000L) }
     }
@@ -161,7 +164,7 @@ fun WeatherScene(
   val previewAt = preview?.atMillis
   // Albe e tramonti una volta per giorno: lo scrub passa per molte ore dello stesso giorno.
   val days = remember(state.latitude, state.longitude, zone) { CelestialDays() }
-  val body = remember(state.latitude, state.longitude, minute, previewAt, zone) {
+  val body = bodyOverride ?: remember(state.latitude, state.longitude, minute, previewAt, zone) {
     Celestial.at(previewAt ?: System.currentTimeMillis(), state.latitude, state.longitude, zone, days)
   }
   // Le uniform del cielo vivo: un oggetto per ogni cambio di cielo, mai uno per fotogramma.
@@ -223,7 +226,7 @@ fun WeatherScene(
   }
 
   // La fotografia della luna: `imageResource` la decodifica una volta e la ricorda.
-  val moon = ImageBitmap.imageResource(R.drawable.moon_nearside)
+  val moon = if (body?.kind == CelestialBody.Kind.MOON) ImageBitmap.imageResource(R.drawable.moon_nearside) else null
   val seed = remember(minute / (24 * 60)) { SkyVariation.seedFor(System.currentTimeMillis()) }
 
   if (path == SkyRenderPath.SHADER && shader != null && animator != null) {
@@ -291,7 +294,7 @@ private fun LiveSkyLayers(
   cloudShadow: State<Color>,
   haze: State<Color>,
   body: CelestialBody?,
-  moon: ImageBitmap,
+  moon: ImageBitmap?,
   quality: SceneQuality,
   seed: Int,
   seconds: () -> Float,

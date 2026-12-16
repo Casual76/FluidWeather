@@ -114,7 +114,12 @@ object Celestial {
     val hour = Instant.ofEpochMilli(nowMillis).atZone(zone).hour
     val day = hour in 7..18
     // Quanto si e' avanti nell'arco, da 0 (appena sorto) a 1 (sta per tramontare).
-    val span = (if (day) (hour - 7) / 11.0 else ((hour + 5) % 24) / 12.0).coerceIn(0.0, 1.0)
+    return approximate(day, if (day) (hour - 7) / 11.0 else ((hour + 5) % 24) / 12.0)
+  }
+
+  /** Senza coordinate il giorno e il tratto dell'arco possono arrivare anche dalle ore del meteo. */
+  fun approximate(day: Boolean, progress: Double): CelestialBody {
+    val span = progress.coerceIn(0.0, 1.0)
     // Una mezza campana: basso agli estremi, alto a meta' corsa.
     val altitude = MAX_FAKE_ALTITUDE_DEG * sin(span * PI)
     return CelestialBody(
