@@ -60,7 +60,7 @@ class ComplicationTest {
   }
 
   @Test fun observationCanExpireBeforeTheForecastInAllThreeFormats() {
-    val expiry = now + 15_000
+    val expiry = now + 60_000
     val early = weather.copy(location = place.copy(current = place.current!!.copy(staleAfterMillis = expiry)))
     for (sample in listOf(early, weather.copy(staleAfterMillis = expiry))) {
       val timeline = current.timeline(SHORT_TEXT, sample, now)
@@ -114,6 +114,8 @@ class ComplicationTest {
       val ranged = rain.timeline(RANGED_VALUE, payload, now).at(now) as RangedValueComplicationData
       val short = rain.timeline(SHORT_TEXT, payload, now).short()
       val expected = chance?.let { "$it%" } ?: "—"
+      assertEquals(if (chance == null) R.drawable.complication_rain_unavailable else R.drawable.weather_rain_day,
+        ranged.monochromaticImage!!.image.resId)
       assertEquals(expected, ranged.text!!.read())
       assertEquals(expected, short.text.read())
       assertEquals(ranged.contentDescription!!.read(), short.contentDescription!!.read())
@@ -138,22 +140,87 @@ class ComplicationTest {
     }
   }
 
+  private fun warning(event: String, language: String, severity: WatchSeverity = WatchSeverity.MODERATE): ShortTextComplicationData {
+    val sample = weather.copy(languageTag = language, location = place.copy(alerts = listOf(alert.copy(
+      event = event, severity = severity))))
+    return warnings.timeline(SHORT_TEXT, sample, now).short()
+  }
+
+  private fun ShortTextComplicationData.iconName() =
+    app.resources.getResourceEntryName(monochromaticImage!!.image.resId)
+
+  @Test fun italianMeteoAlarmEventsUseTheHazardInBothLanguages() {
+    val events = italianAlertEvents()
+    assertEquals(setOf("Yellow High-temperature Warning"), events.toSet())
+    for (event in events) {
+      val it = warning(event, "it")
+      assertEquals("Caldo", it.text.read())
+      assertEquals("complication_alert", it.iconName())
+      assertEquals("Allerta moderata in vigore: $event", it.contentDescription!!.read())
+      val en = warning(event, "en")
+      assertEquals("Heat", en.text.read())
+      assertEquals("Moderate weather alert in effect: $event", en.contentDescription!!.read())
+    }
+  }
+
+  @Test fun nwsAndItalianEventsFitInSevenCharactersInBothLanguages() {
+    val cases = listOf(
+      Triple("Vento", "Wind", listOf("High Wind Warning", "Wind Advisory", "Allerta rossa per venti forti")),
+      Triple("Pioggia", "Rain", listOf("Heavy Rain Warning", "Avviso arancione per piogge intense")),
+      Triple("Neve", "Snow", listOf("Blizzard Warning", "Snow Squall Warning", "Winter Storm Watch", "Nevicate")),
+      Triple("Gelo", "Ice", listOf("Frost Advisory", "Ice Storm Warning", "Freezing Rain Advisory", "Gelo")),
+      Triple("Tempor.", "Storm", listOf("Severe Thunderstorm Watch", "Allerta gialla per temporali")),
+      Triple("Nebbia", "Fog", listOf("Dense Fog Advisory", "Nebbia fitta")),
+      Triple("Caldo", "Heat", listOf("Excessive Heat Warning", "Caldo estremo")),
+      Triple("Freddo", "Cold", listOf("Extreme Cold Watch", "Low-temperature Warning", "Wind Chill Advisory", "Freddo")),
+      Triple("Mare", "Coast", listOf("Storm Surge Warning", "Coastal Warning", "Mareggiate")),
+      Triple("Incendi", "Fire", listOf("Fire Weather Watch", "Red Flag Warning", "Forest Fire", "Incendi boschivi")),
+      Triple("Piena", "Flood", listOf("Flash Flood Warning", "Flood Statement", "Piena del fiume", "Alluvione")),
+      Triple("Valanga", "Aval.", listOf("Avalanche Warning", "Pericolo valanghe")),
+    )
+    for ((italian, english, events) in cases) for (event in events) {
+      for ((language, expected) in listOf("it-IT" to italian, "en-US" to english)) {
+        val value = warning(event, language, WatchSeverity.SEVERE)
+        assertEquals(event, expected, value.text.read())
+        assertTrue(value.text.read().length in 1..7)
+        assertTrue(value.contentDescription!!.read().endsWith(event))
+        assertEquals("complication_alert_urgent", value.iconName())
+      }
+    }
+  }
+
+  @Test fun unrecognizedEventFallsBackToSeverityAndKeepsOriginalSpeech() {
+    val event = "Orange  Train Disruption Statement"
+    val it = listOf("Allerta", "Lieve", "Moder.", "Grave", "Estrema")
+    val en = listOf("Alert", "Minor", "Moder.", "Severe", "Extreme")
+    for ((lang, expected) in listOf("it" to it, "en" to en)) {
+      for ((index, severity) in WatchSeverity.entries.withIndex()) {
+        val value = warning(event, lang, severity)
+        assertEquals(expected[index], value.text.read())
+        assertTrue(value.text.read().length in 1..7)
+        assertTrue(value.contentDescription!!.read().endsWith(event))
+        assertEquals(if (index >= 3) "complication_alert_urgent" else "complication_alert", value.iconName())
+      }
+    }
+  }
+
   @Test fun onlyAValidCheckCanSayNoAlerts() {
     fun check(status: WatchAlertsStatus, text: String, speech: String, lang: String = "it") {
       val sample = weather.copy(languageTag = lang, location = place.copy(current = null, alertsStatus = status))
       val short = warnings.timeline(SHORT_TEXT, sample, now).short()
       assertEquals(text, short.text.read())
       assertEquals(speech, short.contentDescription!!.read())
-      assertEquals(R.drawable.complication_alert_outline, short.monochromaticImage!!.image.resId)
+      val barred = status == WatchAlertsStatus.OFF || status == WatchAlertsStatus.NOT_COVERED
+      assertEquals(if (barred) "complication_alert_disabled" else "complication_alert_outline", short.iconName())
     }
-    check(WatchAlertsStatus.OK, "Nessuna", "Nessuna allerta")
-    check(WatchAlertsStatus.OFF, "Spente", "Allerte spente")
-    check(WatchAlertsStatus.NOT_COVERED, "Fuori", "Zona non coperta")
-    check(WatchAlertsStatus.UNAVAILABLE, "—", "Allerte non disponibili")
-    check(WatchAlertsStatus.OK, "None", "No alerts", "en")
-    check(WatchAlertsStatus.OFF, "Off", "Alerts off", "en")
-    check(WatchAlertsStatus.NOT_COVERED, "Outside", "Area not covered", "en")
-    check(WatchAlertsStatus.UNAVAILABLE, "—", "Alerts unavailable", "en")
+    check(WatchAlertsStatus.OK, "Nessuna", "Nessuna allerta meteo in vigore")
+    check(WatchAlertsStatus.OFF, "Spente", "Allerte meteo spente nelle impostazioni")
+    check(WatchAlertsStatus.NOT_COVERED, "—", "Allerte meteo: zona non coperta")
+    check(WatchAlertsStatus.UNAVAILABLE, "—", "Allerte meteo non disponibili")
+    check(WatchAlertsStatus.OK, "None", "No weather alerts in effect", "en")
+    check(WatchAlertsStatus.OFF, "Off", "Weather alerts turned off in settings", "en")
+    check(WatchAlertsStatus.NOT_COVERED, "—", "Weather alerts: area not covered", "en")
+    check(WatchAlertsStatus.UNAVAILABLE, "—", "Weather alerts unavailable", "en")
     val unchecked = weather.copy(location = place.copy(alertsCheckedAtMillis = null, alerts = listOf(alert)))
     assertEquals("—", warnings.timeline(SHORT_TEXT, unchecked, now).short().text.read())
   }
@@ -167,54 +234,104 @@ class ComplicationTest {
     assertEquals("—", timeline.short(now - 1).text.read())
     assertEquals("Nessuna", timeline.short(now).text.read())
     val first = timeline.short(wind.onsetMillis!!)
-    assertEquals("G Vento", first.text.read())
-    assertEquals("Allerta grave per Vento forte", first.contentDescription!!.read())
-    assertEquals(R.drawable.complication_alert, first.monochromaticImage!!.image.resId)
-    assertEquals("E Neve", timeline.short(snow.onsetMillis!!).text.read())
-    assertEquals("G Vento", timeline.short(snow.expiresMillis!!).text.read())
+    assertEquals("Vento", first.text.read())
+    assertEquals("Allerta grave in vigore: Vento forte", first.contentDescription!!.read())
+    assertEquals("complication_alert_urgent", first.iconName())
+    assertEquals("Neve", timeline.short(snow.onsetMillis!!).text.read())
+    assertEquals("Vento", timeline.short(snow.expiresMillis!!).text.read())
     assertEquals("Nessuna", timeline.short(wind.expiresMillis!!).text.read())
     assertEquals("—", timeline.short(place.alertsValidUntilMillis!!).text.read())
-    assertEquals("Allerte non disponibili", timeline.short(place.alertsValidUntilMillis!!).contentDescription!!.read())
+    assertEquals("Allerte meteo non disponibili", timeline.short(place.alertsValidUntilMillis!!).contentDescription!!.read())
     assertEquals("—", warnings.timeline(SHORT_TEXT, sample, now + 2_000_000).short(now + 2_000_000).text.read())
   }
 
   @Test fun theCheckExpiresEvenWithAnAlertStillInForce() {
     val sample = weather.copy(languageTag = "en-GB", location = place.copy(
-      alerts = listOf(alert.copy(event = "Strong wind", expiresMillis = null)), alertsValidUntilMillis = now + 30_000))
+      alerts = listOf(alert.copy(event = "Strong wind", expiresMillis = null)), alertsValidUntilMillis = now + 60_000))
     val timeline = warnings.timeline(SHORT_TEXT, sample, now)
-    assertEquals("S Stro…", timeline.short().text.read())
-    assertEquals("Weather alert, severe, Strong wind", timeline.short().contentDescription!!.read())
-    assertEquals("—", timeline.short(now + 30_000).text.read())
-    assertEquals("Alerts unavailable", timeline.short(now + 30_000).contentDescription!!.read())
+    assertEquals("Wind", timeline.short().text.read())
+    assertEquals("Severe weather alert in effect: Strong wind", timeline.short().contentDescription!!.read())
+    assertEquals("—", timeline.short(now + 60_000).text.read())
+    assertEquals("Weather alerts unavailable", timeline.short(now + 60_000).contentDescription!!.read())
     assertEquals("Chance of rain in the next few hours, 70%",
       rain.timeline(SHORT_TEXT, sample, now).short().contentDescription!!.read())
   }
 
-  @Test fun partialSecondsAreNeverRoundedIntoFalseCertainty() {
-    val future = alert.copy(onsetMillis = now + 1234, expiresMillis = now + 3456)
-    val sample = weather.copy(location = place.copy(alerts = listOf(future), alertsValidUntilMillis = now + 3520))
+  @Test fun partialMinutesAreNeverRoundedIntoFalseCertainty() {
+    val future = alert.copy(onsetMillis = now + 60_001, expiresMillis = now + 239_999)
+    val sample = weather.copy(location = place.copy(alerts = listOf(future), alertsValidUntilMillis = now + 315_001))
     val timeline = warnings.timeline(SHORT_TEXT, sample, now)
-    assertEquals("Nessuna", timeline.short(now + 999).text.read())
-    assertEquals("—", timeline.short(now + 1000).text.read())
-    assertEquals("G Vento", timeline.short(now + 2000).text.read())
-    assertEquals("—", timeline.short(now + 3000).text.read())
-    assertTrue(timeline.timelineEntries.all { it.validity.start.epochSecond < it.validity.end.epochSecond })
+    assertEquals("Nessuna", timeline.short(now + 59_999).text.read())
+    assertEquals("—", timeline.short(now + 60_000).text.read())
+    assertEquals("—", timeline.short(now + 119_999).text.read())
+    assertEquals("Vento", timeline.short(now + 120_000).text.read())
+    assertEquals("—", timeline.short(now + 180_000).text.read())
+    assertEquals("Nessuna", timeline.short(now + 240_000).text.read())
+    assertEquals("—", timeline.short(now + 300_000).text.read())
+    assertTrue(timeline.timelineEntries.all {
+      it.validity.start.epochSecond % 60 == 0L && it.validity.end.epochSecond % 60 == 0L
+    })
+    val short = future.copy(expiresMillis = now + 119_999)
+    val gap = warnings.timeline(SHORT_TEXT, weather.copy(location = place.copy(alerts = listOf(short))), now)
+    assertEquals("—", gap.short(now + 60_000).text.read())
+    assertEquals("Nessuna", gap.short(now + 120_000).text.read())
   }
 
-  @Test fun allSeveritiesKeepCompleteSpeechAndFitSevenCharacters() {
-    val event = "Gelo🥶 nella notte"
-    for (lang in listOf("it", "en")) {
-      val labels = WatchSeverity.entries.map { severity ->
-        val sample = weather.copy(languageTag = lang,
-          location = place.copy(alerts = listOf(alert.copy(event = event, severity = severity))))
-        val value = warnings.timeline(SHORT_TEXT, sample, now).short()
-        assertTrue(value.contentDescription!!.read().contains(event))
-        val label = value.text.read()
-        assertTrue(label.length in 1..7)
-        assertEquals(label, label.encodeToByteArray().decodeToString())
-        label
-      }
-      assertEquals(WatchSeverity.entries.size, labels.distinct().size)
+  @Test fun ambientDropsCurrentAndNowcastBeforeTheLastPartialMinute() {
+    val cast = place.nowcast!!.copy(atMillis = now + 1)
+    val sample = weather.copy(staleAfterMillis = now + 119_999, location = place.copy(nowcast = cast))
+    val temperature = current.timeline(SHORT_TEXT, sample, now)
+    assertEquals("15°", temperature.short(now + 59_999).text.read())
+    assertEquals("—", temperature.short(now + 60_000).text.read())
+    val chance = rain.timeline(SHORT_TEXT, sample, now)
+    assertEquals("—", chance.short(now + 59_999).text.read())
+    assertEquals("70%", chance.short(now + 60_000).text.read())
+    assertEquals("—", chance.short(now + WatchNowcast.VALID_MILLIS).text.read())
+  }
+
+  @Test fun clockRollbackKeepsTheOriginalValidityIncludingPastCapChanges() {
+    val requested = now + 1_200_000
+    val currentTimeline = current.timeline(SHORT_TEXT, weather, requested)
+    assertEquals("—", currentTimeline.short(weather.fetchedAtMillis!! - 1).text.read())
+    assertEquals("15°", currentTimeline.short(weather.fetchedAtMillis!!).text.read())
+    val rainTimeline = rain.timeline(SHORT_TEXT, weather, requested)
+    assertEquals("—", rainTimeline.short(now - 1).text.read())
+    assertEquals("70%", rainTimeline.short(now).text.read())
+    for ((checked, generated) in listOf(now to now + 60_000, now + 60_000 to now)) {
+      val data = weather.copy(generatedAtMillis = generated,
+        location = place.copy(alertsCheckedAtMillis = checked, alerts = listOf(alert)))
+      val timeline = warnings.timeline(SHORT_TEXT, data, requested)
+      assertEquals("—", timeline.short(now + 59_999).text.read())
+      assertEquals("Vento", timeline.short(now + 60_000).text.read())
+      assertEquals("Nessuna", timeline.short(requested).text.read())
+    }
+  }
+
+  @Test fun cappedListGapsStayUnknownButLaterWarningsStillAppear() {
+    val future = List(WatchWeather.MAX_ALERTS) { alert.copy(onsetMillis = now + 60_000) }
+    val timeline = warnings.timeline(SHORT_TEXT, weather.copy(location = place.copy(alerts = future)), now)
+    assertEquals("—", timeline.short(now).text.read())
+    assertEquals("Vento", timeline.short(now + 60_000).text.read())
+    assertEquals("—", timeline.short(alert.expiresMillis!!).text.read())
+  }
+
+  @Test fun firstDayNightTransitionChangesOnlyTheIcon() {
+    for (night in listOf(false, true)) {
+      val turn = now + 120_000
+      val condition = place.current!!.copy(night = night)
+      val hours = listOf(place.hours.first().copy(timestampMillis = now - 60_000, night = !night),
+        place.hours.first().copy(timestampMillis = now + 60_000, night = night),
+        place.hours.first().copy(timestampMillis = turn, night = !night))
+      val sample = weather.copy(location = place.copy(current = condition, hours = hours))
+      val timeline = current.timeline(SHORT_TEXT, sample, now)
+      val symbol = conditionFor(condition.kind)
+      assertEquals(symbol.icon(night), timeline.short(turn - 1).monochromaticImage!!.image.resId)
+      assertEquals(symbol.icon(!night), timeline.short(turn).monochromaticImage!!.image.resId)
+      assertEquals("15°", timeline.short(turn).text.read())
+      assertEquals("—", timeline.short(weather.staleAfterMillis!!).text.read())
+      val after = current.timeline(MONOCHROMATIC_IMAGE, sample, turn + 1)
+      assertEquals(symbol.icon(!night), (after.at(turn) as MonochromaticImageComplicationData).monochromaticImage.image.resId)
+      assertEquals(1, current.timeline(SHORT_TEXT, sample.copy(staleAfterMillis = turn), now).timelineEntries.size)
     }
   }
 
@@ -236,7 +353,7 @@ class ComplicationTest {
     }
     assertEquals("15°", (current.getPreviewData(SHORT_TEXT) as ShortTextComplicationData).text.read())
     assertEquals("60%", (rain.getPreviewData(SHORT_TEXT) as ShortTextComplicationData).text.read())
-    assertEquals("G Vento", (warnings.getPreviewData(SHORT_TEXT) as ShortTextComplicationData).text.read())
+    assertEquals("Vento", (warnings.getPreviewData(SHORT_TEXT) as ShortTextComplicationData).text.read())
   }
 
   @Test fun serviceReadsTheFileAtWatchTimeWithoutLaunchingActivity() = runBlocking {

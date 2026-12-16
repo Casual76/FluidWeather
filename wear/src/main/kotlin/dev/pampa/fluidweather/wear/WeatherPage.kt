@@ -92,7 +92,9 @@ private class WeatherText(private val context: Context, private val data: WatchW
   private val temperatureUnit = data?.units?.temperature ?: TemperatureUnit.CELSIUS
   private val specs = data?.complications(now).orEmpty().associateBy { it.key }
   private val alertCode = specs[WatchComplicationSpec.ALERT_KEY]?.code
-  private val checked = alertCode !in listOf(null, "unavailable", "off", "not-covered")
+  // A elenco pieno "unavailable" riguarda l'assenza di allerte adesso.
+  // Se il controllo ha ancora una scadenza, i singoli avvisi futuri restano leggibili.
+  private val checked = specs[WatchComplicationSpec.ALERT_KEY]?.staleAfterMillis != null
   private val missing = string(R.string.missing)
 
   private fun string(@StringRes id: Int, vararg args: Any) = context.getString(id, *args)

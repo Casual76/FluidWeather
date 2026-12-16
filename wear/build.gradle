@@ -98,6 +98,7 @@ androidComponents.onVariants(androidComponents.selector().all()) { variant ->
     if (name == "test${variant.name.capitalize()}UnitTest") {
       inputs.file(merged)
       inputs.file(rootProject.file('app/build.gradle'))
+      inputs.file(rootProject.file('core-weather/src/test/resources/meteoalarm-italy.xml'))
       systemProperty 'merged.manifest', merged.get().asFile.absolutePath
       systemProperty 'wear.phoneCode', phoneConfig.versionCode
       systemProperty 'wear.phoneName', phoneConfig.versionName

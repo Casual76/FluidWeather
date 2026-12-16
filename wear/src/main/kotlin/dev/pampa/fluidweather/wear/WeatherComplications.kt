@@ -4,7 +4,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
-import android.icu.text.BreakIterator
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.wear.watchface.complications.data.*
@@ -18,6 +17,7 @@ import dev.pampa.fluidweather.wear.contract.WatchComplicationSpec.Companion.ALER
 import dev.pampa.fluidweather.wear.contract.WatchComplicationSpec.Companion.CURRENT_KEY
 import dev.pampa.fluidweather.wear.contract.WatchComplicationSpec.Companion.RAIN_KEY
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -58,51 +58,69 @@ internal abstract class WeatherComplicationService(
     val tap = PendingIntent.getActivity(this, 0, Intent(this, WatchActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
     val place = weather?.location
     val initial = weather?.complications(nowMillis)?.single { it.key == key }
-    val fallback = local.fallback(key, initial?.code).dataFor(local, type, tap)
+    val fallback = local.fallback(key, initial?.code, type).dataFor(local, type, tap)
     if (place == null || initial == null) return ComplicationDataTimeline(fallback, emptyList())
 
-    // Una lieve differenza tra gli orologi può far arrivare il controllo prima del suo inizio.
+    // Ricostruiamo anche la parte già trascorsa, se il polso viene riportato indietro.
+    // Il telefono esclude gli avvisi già terminati all'ora di generazione.
     val start = when (key) {
       RAIN_KEY -> place.nowcast?.atMillis
-      ALERT_KEY -> place.alertsCheckedAtMillis
-      else -> null
-    }
-    var at = maxOf(nowMillis, start ?: nowMillis)
+      ALERT_KEY -> place.alertsCheckedAtMillis?.let { maxOf(it, weather.generatedAtMillis) }
+      else -> weather.fetchedAtMillis
+    } ?: return ComplicationDataTimeline(fallback, emptyList())
     val entries = mutableListOf<TimelineEntry>()
+
+    // In ambient può passare un minuto prima del prossimo disegno. Lascia «—» nei
+    // minuti parziali fra due stati, senza anticipare gli inizi ancora futuri.
+    fun add(at: Long, end: Long, content: Content?) {
+      if (content == null) return
+      val startTime = Instant.ofEpochMilli(at)
+      val minute = startTime.truncatedTo(ChronoUnit.MINUTES)
+      val from = if (at > nowMillis && minute < startTime) minute.plusSeconds(60) else startTime
+      val until = Instant.ofEpochMilli(end).truncatedTo(ChronoUnit.MINUTES)
+      if (from < until) entries += TimelineEntry(TimeInterval(from, until), content.dataFor(local, type, tap))
+    }
+
+    var at = start
     while (true) {
       val spec = if (at == nowMillis) initial else weather.complications(at).single { it.key == key }
       val end = spec.staleAfterMillis ?: break
-      if (end <= at || spec.code == "unavailable") break
-      // AndroidX trasmette secondi interi. Per una transizione fra due secondi
-      // il secondo incerto resta al valore di ripiego, mai al dato scaduto o futuro.
-      val from = Instant.ofEpochMilli(at).let {
-        Instant.ofEpochSecond(it.epochSecond + if (at > nowMillis && it.nano != 0) 1 else 0)
-      }
-      val until = Instant.ofEpochSecond(Instant.ofEpochMilli(end).epochSecond)
-      if (from < until) {
+      if (end <= at) break
+      if (spec.code != "unavailable") {
         val content = local.content(spec, place, weather.units.temperature, at)
-        if (content != null) entries += TimelineEntry(TimeInterval(from, until), content.dataFor(local, type, tap))
+        val current = place.current
+        // La fase della testata si riferisce alla generazione. Le ore possono
+        // includere anche l'ultima mezz'ora precedente, già superata dal telefono.
+        val change = if (key == CURRENT_KEY && current != null) place.hours.firstOrNull {
+          it.timestampMillis > weather.generatedAtMillis && it.timestampMillis in at until end && it.night != current.night
+        } else null
+        add(at, change?.timestampMillis ?: end, content)
+        if (change != null && current != null) {
+          add(change.timestampMillis, end, content?.copy(icon = conditionFor(current.kind).icon(change.night)))
+        }
       }
+      // A elenco saturo anche un intervallo senza conferma può precedere un avviso.
       if (key != ALERT_KEY) break
-      // La scadenza della specifica è il prossimo confine CAP o la fine del controllo.
       at = end
     }
     return ComplicationDataTimeline(fallback, entries)
   }
 }
 
-private fun Context.fallback(key: String, code: String?): Content = when (key) {
+private fun Context.fallback(key: String, code: String?, type: ComplicationType): Content = when (key) {
   CURRENT_KEY -> Content("—", getString(R.string.no_weather))
-  RAIN_KEY -> Content("—", getString(R.string.no_rain), R.drawable.weather_rain_day)
+  RAIN_KEY -> Content("—", getString(R.string.no_rain),
+    if (type == RANGED_VALUE) R.drawable.complication_rain_unavailable else R.drawable.weather_rain_day)
   else -> when (code) {
-    "off" -> alertStatus(R.string.complication_off, R.string.alerts_off)
-    "not-covered" -> alertStatus(R.string.complication_uncovered, R.string.alerts_uncovered)
-    else -> alertStatus(null, R.string.alerts_unavailable)
+    "off" -> alertStatus(R.string.complication_off, R.string.complication_off_speech, barred = true)
+    "not-covered" -> alertStatus(null, R.string.complication_uncovered_speech, barred = true)
+    else -> alertStatus(null, R.string.complication_unavailable_speech)
   }
 }
 
-private fun Context.alertStatus(@StringRes label: Int?, @StringRes description: Int) =
-  Content(label?.let(::getString) ?: "—", getString(description), R.drawable.complication_alert_outline)
+private fun Context.alertStatus(@StringRes label: Int?, @StringRes description: Int, barred: Boolean = false) =
+  Content(label?.let(::getString) ?: "—", getString(description),
+    if (barred) R.drawable.complication_alert_disabled else R.drawable.complication_alert_outline)
 
 private fun Context.content(
   spec: WatchComplicationSpec,
@@ -117,7 +135,7 @@ private fun Context.content(
   }
   RAIN_KEY -> spec.number?.let { rainChance(it.toInt()) }
   else -> if (spec.code == "none") {
-    alertStatus(R.string.complication_none, R.string.alerts_none)
+    alertStatus(R.string.complication_none, R.string.complication_none_speech)
   } else {
     place.alerts.filter { it.inForce(at) }.maxByOrNull { it.severity.rank }?.let { warning(it.severity, it.event) }
   }
@@ -138,26 +156,13 @@ private fun Context.rainChance(chance: Int) = Content(
 )
 
 private fun Context.warning(level: WatchSeverity, event: String): Content {
-  val severity = getString(severityLabel(level)).lowercase(resources.configuration.locales[0])
-  val code = when (level) {
-    WatchSeverity.UNKNOWN -> "?"
-    WatchSeverity.MINOR -> getString(R.string.complication_minor)
-    WatchSeverity.MODERATE -> getString(R.string.complication_moderate)
-    else -> severity.take(1).uppercase()
-  }
-  val name = event.trim().replace(Regex("\\s+"), " ")
-  val room = FluidComplications.ShortTextMaxChars - code.length - 1
-  val short = when {
-    name.length <= room -> name
-    name[room].isWhitespace() -> name.take(room)
-    else -> {
-      val boundaries = BreakIterator.getCharacterInstance().apply { setText(name) }
-      name.take(boundaries.preceding(room)).trimEnd() + "…"
-    }
-  }
-  val speech = if (level == WatchSeverity.UNKNOWN) getString(R.string.complication_unknown_level, name)
-    else getString(R.string.complication_warning, severity, name)
-  return Content("$code $short".trimEnd(), speech, R.drawable.complication_alert)
+  val locale = resources.configuration.locales[0]
+  val severity = getString(severityLabel(level)).let { if (locale.language == "it") it.lowercase(locale) else it }
+  val speech = if (level == WatchSeverity.UNKNOWN) getString(R.string.complication_unknown_level, event)
+    else getString(R.string.complication_warning, severity, event)
+  val icon = if (level.rank >= WatchSeverity.SEVERE.rank) R.drawable.complication_alert_urgent
+    else R.drawable.complication_alert
+  return Content(getString(hazardLabel(event, level)), speech, icon)
 }
 
 /** Adattatore FW-20 per R38. Il quadrante decide la tinta delle immagini monocromatiche. */

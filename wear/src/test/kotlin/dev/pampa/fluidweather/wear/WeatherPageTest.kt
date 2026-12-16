@@ -76,6 +76,17 @@ class WeatherPageTest {
     assertTrue(rows.any { it.speech.contains(alert.area!!) })
   }
 
+  @Test fun cappedListStillDisplaysKnownFutureAlertsUntilTheCheckExpires() {
+    val future = List(WatchWeather.MAX_ALERTS) { alert.copy(onsetMillis = now + 60_000, event = "Vento $it") }
+    val sample = weather.copy(location = place.copy(alerts = future))
+    val rows = page(sample).rows
+    assertFalse(rows.any { it.key == "highlight" || it.text == "Nessuna allerta" })
+    assertEquals(WatchWeather.MAX_ALERTS, rows.count { it.style == LineStyle.Warning })
+    assertTrue(page(sample, now + 60_000).rows.any { it.key == "highlight" })
+    assertEquals("Allerte non disponibili", page(sample, alert.expiresMillis!!).line("alerts-status").text)
+    assertEquals("Allerte non disponibili", page(sample, place.alertsValidUntilMillis!!).line("alerts-status").text)
+  }
+
   @Test fun phoneLanguageAndUnitsWinOverWatch() {
     val en = page(weather.copy(languageTag = "en-US", units = UnitPreferences.forCountry("US")))
     assertEquals("Now", en.rows.first { it.style == LineStyle.Section }.text)

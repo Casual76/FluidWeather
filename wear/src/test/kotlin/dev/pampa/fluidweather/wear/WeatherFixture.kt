@@ -3,6 +3,8 @@ package dev.pampa.fluidweather.wear
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.wear.contract.*
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 import java.time.Instant
 import java.time.LocalDate
 
@@ -18,3 +20,11 @@ internal val place = WatchLocation(
   emptyList(), WatchAlertsStatus.OK, now, now + 1_800_000,
 )
 internal val weather = WatchWeather(now, now - 600_000, UnitPreferences.METRIC, "it-IT", place, now + 3_600_000)
+
+/** Gli stessi cap:event del feed salvato dal client sul telefono. */
+internal fun italianAlertEvents(): List<String> {
+  val feed = File("../core-weather/src/test/resources/meteoalarm-italy.xml")
+  val events = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+    .parse(feed).getElementsByTagName("cap:event")
+  return List(events.length) { events.item(it).textContent }
+}

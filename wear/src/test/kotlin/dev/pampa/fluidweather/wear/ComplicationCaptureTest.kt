@@ -8,6 +8,7 @@ import androidx.wear.watchface.complications.data.*
 import androidx.wear.watchface.complications.data.ComplicationType.*
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.wear.contract.WatchAlertsStatus
+import dev.pampa.fluidweather.wear.contract.WatchSeverity
 import dev.pampa.fluidweather.wear.contract.WatchWeather
 import java.io.File
 import java.time.Instant
@@ -37,13 +38,19 @@ class ComplicationCaptureTest {
       timeline.timelineEntries.singleOrNull { instant >= it.validity.start && instant < it.validity.end }
         ?.complicationData ?: timeline.defaultComplicationData
     }
+    val heat = alert.copy(event = italianAlertEvents().first(), severity = WatchSeverity.MODERATE)
+    val flood = alert.copy(event = "Flash Flood Warning", source = "NWS")
+    val dry = place.nowcast!!.copy(percent01 = 0, percent13 = 0, percent36 = 0)
     val night = weather.copy(languageTag = "en-US", units = UnitPreferences.forCountry("US"),
-      location = place.copy(current = place.current!!.copy(night = true)))
+      location = place.copy(current = place.current!!.copy(night = true), nowcast = dry, alerts = listOf(flood)))
     val rows = listOf(
       "Editor" to slots.map { (service, type) -> requireNotNull(service.getPreviewData(type)) },
-      "IT · giorno" to row(weather.copy(location = place.copy(alerts = listOf(alert)))),
+      "IT · giorno" to row(weather.copy(location = place.copy(alerts = listOf(heat)))),
       "EN · notte" to row(night),
       "Scadenza" to row(weather, now + 3_600_000),
+      "NWS · IT" to listOf("Flash Flood Warning", "Severe Thunderstorm Watch", "Red Flag Warning").map {
+        row(weather.copy(location = place.copy(alerts = listOf(flood.copy(event = it))))).last()
+      },
       "Allerte" to listOf(WatchAlertsStatus.OK, WatchAlertsStatus.OFF, WatchAlertsStatus.NOT_COVERED).map {
         row(weather.copy(location = place.copy(alertsStatus = it))).last()
       },
