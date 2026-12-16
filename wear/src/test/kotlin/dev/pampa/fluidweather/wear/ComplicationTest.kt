@@ -165,18 +165,18 @@ class ComplicationTest {
 
   @Test fun nwsAndItalianEventsFitInSevenCharactersInBothLanguages() {
     val cases = listOf(
-      Triple("Vento", "Wind", listOf("High Wind Warning", "Wind Advisory", "Allerta rossa per venti forti")),
+      Triple("Vento", "Wind", listOf("High Wind Warning", "Wind Advisory", "Allerta rossa per venti forti", "Gale", "gale-force gusts")),
       Triple("Pioggia", "Rain", listOf("Heavy Rain Warning", "Avviso arancione per piogge intense")),
       Triple("Neve", "Snow", listOf("Blizzard Warning", "Snow Squall Warning", "Winter Storm Watch", "Nevicate")),
-      Triple("Gelo", "Ice", listOf("Frost Advisory", "Ice Storm Warning", "Freezing Rain Advisory", "Gelo")),
+      Triple("Gelo", "Ice", listOf("Frost Advisory", "Ice Storm Warning", "Freezing Rain Advisory", "Gelo", "icy surfaces", "Moderate icing on ships")),
       Triple("Tempor.", "Storm", listOf("Severe Thunderstorm Watch", "Allerta gialla per temporali")),
       Triple("Nebbia", "Fog", listOf("Dense Fog Advisory", "Nebbia fitta")),
       Triple("Caldo", "Heat", listOf("Excessive Heat Warning", "Caldo estremo")),
       Triple("Freddo", "Cold", listOf("Extreme Cold Watch", "Low-temperature Warning", "Wind Chill Advisory", "Freddo")),
-      Triple("Mare", "Coast", listOf("Storm Surge Warning", "Coastal Warning", "Mareggiate")),
+      Triple("Mare", "Coast", listOf("Storm Surge Warning", "Coastal Warning", "Mareggiate", "Moderate coastalevent warning", "Coastal Flood Warning")),
       Triple("Incendi", "Fire", listOf("Fire Weather Watch", "Red Flag Warning", "Forest Fire", "Incendi boschivi")),
       Triple("Piena", "Flood", listOf("Flash Flood Warning", "Flood Statement", "Piena del fiume", "Alluvione")),
-      Triple("Valanga", "Aval.", listOf("Avalanche Warning", "Pericolo valanghe")),
+      Triple("Valanga", "Aval.", listOf("Avalanche Warning", "Pericolo valanghe", "Moderate avalanches warning")),
     )
     for ((italian, english, events) in cases) for (event in events) {
       for ((language, expected) in listOf("it-IT" to italian, "en-US" to english)) {

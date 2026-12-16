@@ -13,9 +13,14 @@ nella finestra, segnare la prova come pendente. Nessuna pubblicazione.
 - Il quadrante è di Alessio. Prima annotare nome, spazi e complicazioni presenti. Solo Alessio mette e
   toglie le complicazioni. Anche «orologio scollegato» è un gesto suo. Nessun comando su Bluetooth,
   rete o modalità aereo.
-- Prima di ogni variazione leggere e verbalizzare i valori di TalkBack, dimensione del testo e ambient.
-  Nel `finally`, anche se la prova si interrompe, ripristinare i valori e verificare con Alessio che abbia
-  rimesso ogni complicazione al suo posto. Disinstallare solo le copie `.debug` di prova. **Come ultimo
+- Prima di ogni variazione leggere e verbalizzare i valori di TalkBack, dimensione del testo e ambient,
+  e sull’S25 anche risparmio energetico, stato di Doze, bucket di standby dell’app `.debug` e lingua
+  dell’app `.debug`. La lingua si cambia **solo per l’app di prova** (lingua per app di Android 13+,
+  `cmd locale set-app-locales dev.pampa.fluidweather.debug …`), mai per tutto il sistema dell’S25.
+  Doze e bucket si forzano solo sull’app `.debug` e si riportano allo stato annotato. Il riavvio del
+  telefono (punto 2) o dell’orologio si fa **solo con il consenso esplicito di Alessio**, chiesto al momento.
+  Nel `finally`, anche se la prova si interrompe, ripristinare tutti i valori annotati e verificare con
+  Alessio che abbia rimesso ogni complicazione al suo posto. Disinstallare solo le copie `.debug` di prova. **Come ultimo
   comando spegnere il debug senza fili**.
 - Sull’S25 usare sempre `--user 0`. Mai `wm`, mai gli utenti 10 e 150, niente `dumpsys notification`.
   Non aprire la FluidWeather release di Alessio né il foglio di condivisione. Tutti i ritiri, le cancellazioni
@@ -115,3 +120,11 @@ Quando sarà abilitato, sia debug sia staging devono aprire `com.pampa.store.deb
 33. Riaprire più volte l’app nello stesso processo dopo un aggiornamento. Dopo la prima pulizia riuscita
     non devono ripartire le stesse cancellazioni. Un errore deve restare ritentabile e una ricevuta tardiva
     deve essere eliminata anche dopo la scadenza locale.
+
+## Note sulla tabella dei pericoli (review W5 R2)
+
+- Riconosciuti anche i nomi reali MeteoAlarm fuori dall’Italia: «Moderate coastalevent warning» (ES) → Mare,
+  «Moderate avalanches warning» (FR) → Valanga, «icy surfaces» (DE) e «Moderate icing on ships» (NO) → Gelo,
+  «Gale» e «gale-force gusts» (NO, DE) → Vento.
+- Casi accettati e da ricordare: «Freezing Fog» → Nebbia; «Freezing Spray», «Storm», «Tropical Storm»,
+  «Hurricane» e «Tornado» → la gravità (nessun pericolo indovinato).
