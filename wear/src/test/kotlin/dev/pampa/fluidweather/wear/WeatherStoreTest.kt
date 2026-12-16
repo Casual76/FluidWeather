@@ -239,6 +239,19 @@ class WeatherStoreTest {
     assertTrue(update.isCancelled)
   }
 
+  /** La libreria di Wear OS è facoltativa e il gestore può rifiutare: il quadrante non deve restare fermo. */
+  @Test fun aFailingWearManagerFallsBackToTheUsualRequest() = runBlocking {
+    current.onComplicationActivated(1, SHORT_TEXT)
+    store.receive(listOf(Event(item(sample))))
+    val app = shadowOf(context as Application)
+    for (failure in listOf(NoClassDefFoundError("com.google.wear.Sdk"), IllegalStateException("rifiutato"))) {
+      val before = app.broadcastIntents.count { it.action?.endsWith("ACTION_REQUEST_UPDATE_ALL") == true }
+      redrawAndWait(context, store) { _, _ -> throw failure }
+      assertEquals("$failure", before + 3,
+        app.broadcastIntents.count { it.action?.endsWith("ACTION_REQUEST_UPDATE_ALL") == true })
+    }
+  }
+
   @Test fun alarmRedrawsAllThreeWhileClosedAndRearmsUntilNothingIsLeft() {
     alerts.onComplicationActivated(10, SHORT_TEXT)
     current.onComplicationActivated(1, SHORT_TEXT)

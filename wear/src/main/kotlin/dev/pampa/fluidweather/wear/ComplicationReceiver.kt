@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -34,16 +35,22 @@ class ComplicationReceiver internal constructor(
 
 private fun redraw(context: Context) = CoroutineScope(Dispatchers.IO).launch {
   val store = (context as WatchApplication).store
-  if (Build.VERSION.SDK_INT < 36) {
-    store.redraw()
-  } else {
-    store.schedule()
-    try {
-      updateWearSlots(context, store)
-    } catch (failure: Exception) {
-      ensureActive()
-      Log.w("FluidWeather", "Aggiornamento delle complicazioni non riuscito", failure)
-    }
+  if (Build.VERSION.SDK_INT < 36) store.redraw() else redrawAndWait(context, store)
+}
+
+internal suspend fun redrawAndWait(
+  context: Context,
+  store: WeatherStore,
+  update: suspend (Context, WeatherStore) -> Unit = ::updateWearSlots,
+) {
+  store.schedule()
+  try {
+    update(context, store)
+  } catch (failure: Throwable) {
+    currentCoroutineContext().ensureActive()
+    Log.w("FluidWeather", "Aggiornamento diretto delle complicazioni non riuscito", failure)
+    // AndroidX chiede lo stesso aggiornamento senza dire quando finisce. Meglio di un quadrante fermo.
+    refreshComplications(context)
   }
 }
 

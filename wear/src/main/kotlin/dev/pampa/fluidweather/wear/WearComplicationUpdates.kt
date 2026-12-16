@@ -2,7 +2,6 @@ package dev.pampa.fluidweather.wear
 
 import android.content.Context
 import android.graphics.drawable.Icon
-import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.os.asOutcomeReceiver
 import androidx.wear.watchface.complications.data.ComplicationType.RANGED_VALUE
@@ -20,7 +19,6 @@ import dev.pampa.fluidweather.wear.contract.WatchComplicationSpec.Companion.RAIN
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 
@@ -51,15 +49,10 @@ internal suspend fun updateWearSlots(context: Context, store: WeatherStore) = co
     }
     store.setActive(key, slot.id, true, fromRequest = true)
     launch {
-      try {
-        val timeline = context.weatherTimeline(key, type, store.weather.value, System.currentTimeMillis())
-        val data = timeline.toWearData(context, slot.dataType)
-        suspendCancellableCoroutine<Void?> {
-          manager.updateComplication(slot.id, data, executor, it.asOutcomeReceiver())
-        }
-      } catch (failure: Exception) {
-        ensureActive()
-        Log.w("FluidWeather", "Aggiornamento dello spazio non riuscito", failure)
+      val timeline = context.weatherTimeline(key, type, store.weather.value, System.currentTimeMillis())
+      val data = timeline.toWearData(context, slot.dataType)
+      suspendCancellableCoroutine<Void?> {
+        manager.updateComplication(slot.id, data, executor, it.asOutcomeReceiver())
       }
     }
   }

@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.wear
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import androidx.wear.watchface.complications.data.ComplicationType
 import dev.antigravity.fluidengine.wear.components.FluidWearListStatus
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.Moon
@@ -95,8 +96,12 @@ class WeatherPageTest {
     assertFalse(data.location!!.current!!.night)
     assertEquals(R.drawable.weather_clear_day, page(data, sunset - 1).line("temperature").icon)
     assertNotEquals(DayPhase.NIGHT, page(data, sunset - 1).sky!!.state.phase)
+    fun dial(at: Long) = context.weatherTimeline(WatchComplicationSpec.CURRENT_KEY, ComplicationType.SHORT_TEXT, data, at)
+      .entries.first().second.icon
+    assertEquals(dial(sunset - 60_000L), page(data, sunset - 60_000L).line("temperature").icon)
     for (at in listOf(sunset, sunset + 7 * 60_000L)) {
       val page = page(data, at)
+      assertEquals(dial(at), page.line("temperature").icon)
       assertEquals(R.drawable.weather_clear_night, page.line("temperature").icon)
       assertEquals(page.line("hour-$sunset").icon, page.line("temperature").icon)
       assertEquals(DayPhase.NIGHT, page.sky!!.state.phase)
