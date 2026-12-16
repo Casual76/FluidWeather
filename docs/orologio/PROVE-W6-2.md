@@ -29,7 +29,9 @@ D3 è la prima prova vera: la preparazione serve a metterle davanti dati e quadr
 
 - **Il dato nuovo non viene ridisegnato in always-on:** la richiesta alla scadenza non basta. «Nessuna» va scritta con
   l'ora fino a cui vale. Annotare che cosa mostra il quadrante fra icona, testo e titolo.
-- **Il dato nuovo sì, la scadenza no:** guardare se l'allarme è partito (`dumpsys alarm`, solo le righe dell'app `.debug`).
+- **Il dato nuovo sì, la scadenza no:** tre cause da distinguere. L'allarme non è partito (`dumpsys alarm`, solo le righe
+  dell'app `.debug`). L'allarme è partito ma il quadrante non ha ricevuto niente (`lastComplicationUpdate` fermo). Il
+  quadrante ha ricevuto ma non ha ridisegnato (`lastComplicationUpdate` nuovo, `lastDrawTimeMillis` fermo).
 
 ## Punti della prima sessione che questa finestra può chiudere
 
