@@ -12,6 +12,7 @@ import dev.pampa.fluidweather.wear.contract.*
 import java.time.DateTimeException
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.chrono.IsoChronology
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeFormatterBuilder
@@ -72,6 +73,11 @@ internal fun weatherPage(
   )
 }
 
+internal fun ZonedDateTime.watchDateTime(formatter: DateTimeFormatter): String {
+  val text = format(formatter)
+  return if (formatter.locale.language == "it") text.lowercase(formatter.locale) else text
+}
+
 private class WeatherText(private val context: Context, private val data: WatchWeather?, private val now: Long) {
   private val locale = context.resources.configuration.locales[0]
   private val place = data?.location
@@ -101,7 +107,7 @@ private class WeatherText(private val context: Context, private val data: WatchW
 
   private fun time(instant: Long): String {
     val local = Instant.ofEpochMilli(instant).atZone(zone)
-    return local.format(if (local.toLocalDate() == today) clock else dateTime)
+    return if (local.toLocalDate() == today) local.format(clock) else local.watchDateTime(dateTime)
   }
 
   private fun stamp(at: Long, stale: Boolean = false): String {

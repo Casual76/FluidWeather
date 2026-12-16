@@ -8,6 +8,9 @@ import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.model.WindUnit
 import dev.pampa.fluidweather.wear.contract.*
 import java.io.File
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.TimeZone
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.*
@@ -141,6 +144,12 @@ class WeatherPageTest {
     assertEquals("hour-$now", page(at = end).rows.first { it.key.startsWith("hour-") }.key)
     assertEquals(end + 1, nextChange(weather, end))
     assertEquals("hour-${now + 3_600_000}", page(at = end + 1).rows.first { it.key.startsWith("hour-") }.key)
+  }
+
+  @Test fun uppercaseMonthFromDeviceIsLowercasedOnlyInItalian() {
+    val date = ZonedDateTime.parse("2026-12-17T14:30:00+01:00")
+    assertEquals("17 dic, 14:30", date.watchDateTime(DateTimeFormatter.ofPattern("d 'Dic', HH:mm", Locale.ITALY)))
+    assertEquals("17 Dec, 2:30 PM", date.watchDateTime(DateTimeFormatter.ofPattern("d MMM, h:mm a", Locale.US)))
   }
 
   @Test fun naturalSpeechAndLocalizedTimeFormats() {
