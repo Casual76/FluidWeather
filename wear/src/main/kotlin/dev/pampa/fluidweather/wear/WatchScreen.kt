@@ -47,7 +47,12 @@ internal fun WatchScreen(
           if (ambient.isAmbient) {
             AmbientNow(page, ambient)
           } else {
-            InteractivePage(page, list, onRefresh)
+            page.sky?.let { WatchSkyScene(it) }
+            val colors = MaterialTheme.colorScheme
+            val scheme = remember(colors, page.sky != null) {
+              if (page.sky == null) colors else watchSkyColors(colors)
+            }
+            MaterialTheme(colorScheme = scheme) { InteractivePage(page, list, onRefresh) }
           }
         }
       }

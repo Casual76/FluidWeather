@@ -1,7 +1,10 @@
 package dev.pampa.fluidweather.wear
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Looper
+import android.os.PowerManager
 import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -13,15 +16,21 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.wear.compose.foundation.LocalReduceMotion
 import dev.antigravity.fluidengine.wear.ambient.FluidAmbientState
+import dev.antigravity.fluidengine.wear.components.FluidWearListScope
+import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.wear.contract.WatchWeather
 import java.io.File
 import java.util.TimeZone
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Before
 import org.junit.Assert.*
@@ -30,6 +39,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -41,6 +51,8 @@ class WatchScreenTest {
   @get:Rule val compose = createEmptyComposeRule()
   private var snapshot by mutableStateOf<WatchWeather?>(weather)
   private var fontScale by mutableFloatStateOf(1f)
+  private var direction by mutableStateOf(LayoutDirection.Ltr)
+  private var reduced by mutableStateOf(false)
   private var ambient by mutableStateOf(false)
   private var refresh by mutableStateOf(RefreshState.Idle)
   private var requests = 0
@@ -56,16 +68,20 @@ class WatchScreenTest {
     TimeZone.setDefault(deviceZone)
   }
 
-  private fun show() {
+  private fun show(list: RefreshList = R38RefreshList) {
     val host = Robolectric.buildActivity(ComponentActivity::class.java)
     host.get().requestWindowFeature(Window.FEATURE_NO_TITLE)
     activity = host.setup().get()
     activity.enableEdgeToEdge()
     activity.setContent {
-      CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+      CompositionLocalProvider(
+        LocalDensity provides Density(LocalDensity.current.density, fontScale),
+        LocalLayoutDirection provides direction,
+        LocalReduceMotion provides reduced,
+      ) {
         Box(Modifier.fillMaxSize().clip(CircleShape).testTag("round")) {
           val page = weatherPage(activity, snapshot, now, refresh)
-          WatchScreen(page, FluidAmbientState.preview(ambient, burnInProtectionRequired = true)) { requests++ }
+          WatchScreen(page, FluidAmbientState.preview(ambient, burnInProtectionRequired = true), list) { requests++ }
         }
       }
     }
@@ -152,6 +168,71 @@ class WatchScreenTest {
     }
   }
 
+  private fun bitmap() = compose.runOnIdle {
+    val content = activity.findViewById<android.view.View>(android.R.id.content)
+    Bitmap.createBitmap(content.width, content.height, Bitmap.Config.ARGB_8888).also {
+      content.draw(Canvas(it))
+    }
+  }
+
+  private fun condition(kind: WeatherKind, night: Boolean = false) =
+    weather.copy(location = place.copy(current = place.current!!.copy(kind = kind, night = night), hours = emptyList()))
+
+  @Test fun rainMovesWithoutRecomposingTheListAndRespectsPowerAndMotion() {
+    var compositions = 0
+    snapshot = condition(WeatherKind.HEAVY_RAIN)
+    show(object : RefreshList {
+      @Composable override fun Content(
+        timePattern: String,
+        onRefresh: () -> Unit,
+        content: FluidWearListScope.() -> Unit,
+      ) {
+        SideEffect { compositions++ }
+        R38RefreshList.Content(timePattern, onRefresh, content)
+      }
+    })
+    val main = shadowOf(Looper.getMainLooper())
+    fun sample(): IntArray {
+      main.idleFor(150, TimeUnit.MILLISECONDS)
+      compose.mainClock.advanceTimeBy(150)
+      // Solo cielo, lontano dall'ora di sistema e dall'indicatore di scorrimento.
+      val image = bitmap()
+      val width = image.width / 12
+      val height = image.height / 2
+      return IntArray(width * height).also {
+        image.getPixels(it, 0, width, width / 2, height / 2, width, height)
+      }
+    }
+    fun powerSave(enabled: Boolean) {
+      shadowOf(activity.getSystemService(PowerManager::class.java)).setIsPowerSaveMode(enabled)
+      activity.sendBroadcast(Intent(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+      main.idle()
+      compose.waitForIdle()
+    }
+    // Il Choreographer di Android e la preparazione del Canvas non seguono l'orologio di Compose.
+    fun awaitMovement() {
+      val first = sample()
+      compose.waitUntil(5_000) { !first.contentEquals(sample()) }
+    }
+    awaitMovement()
+    val before = compositions
+    repeat(3) { awaitMovement() }
+    println("Pioggia: 3 cambi, ${compositions - before} ricomposizioni elenco")
+    assertTrue(before > 0)
+    assertEquals(before, compositions)
+    val power = shadowOf(activity.getSystemService(PowerManager::class.java))
+    power.setCurrentThermalStatus(PowerManager.THERMAL_STATUS_SEVERE)
+    assertArrayEquals(sample(), sample())
+    power.setCurrentThermalStatus(PowerManager.THERMAL_STATUS_NONE)
+    awaitMovement()
+    powerSave(true)
+    assertArrayEquals(sample(), sample())
+    powerSave(false)
+    awaitMovement()
+    reduced = true
+    assertArrayEquals(sample(), sample())
+  }
+
   @Test fun smallRound() = captures(192)
 
   @Test
@@ -162,12 +243,15 @@ class WatchScreenTest {
     show()
     fun capture(name: String) {
       compose.waitForIdle()
-      val image = compose.runOnIdle {
-        val content = activity.findViewById<android.view.View>(android.R.id.content)
-        Bitmap.createBitmap(content.width, content.height, Bitmap.Config.ARGB_8888).also {
-          content.draw(Canvas(it))
+      // Il pittore Canvas viene preparato fuori dal filo principale, dopo il primo gradiente.
+      if (name.startsWith("cielo-") || name == "completo") {
+        compose.waitUntil(5_000) {
+          val frame = bitmap()
+          val y = (frame.height * 0.145f).toInt()
+          (frame.width / 3..frame.width * 2 / 3).map { frame.getPixel(it, y) }.distinct().size > 3
         }
       }
+      val image = bitmap()
       val dir = File(requireNotNull(System.getProperty("wear.captures"))).apply { mkdirs() }
       File(dir, "$dp-$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
       assertEquals(dp * 2, image.width)
@@ -175,8 +259,30 @@ class WatchScreenTest {
       val pixels = IntArray(image.width * image.height)
       image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
       assertTrue("Scatto vuoto: $name", pixels.count { it and 0xffffff != 0 } > dp)
+      val edge = image.getPixel(dp / 10, dp) and 0xffffff
+      if (ambient || name == "vecchio" || name == "vuoto") assertEquals(name, 0, edge)
+      else if (name.startsWith("cielo-") && direction == LayoutDirection.Ltr) assertNotEquals(name, 0, edge)
     }
     capture("completo")
+    for ((name, kind) in listOf(
+      "sereno" to WeatherKind.CLEAR, "notte" to WeatherKind.CLEAR, "pioggia" to WeatherKind.RAIN,
+      "neve" to WeatherKind.SNOW, "nebbia" to WeatherKind.FOG, "temporale" to WeatherKind.THUNDERSTORM,
+    )) {
+      snapshot = condition(kind, night = name == "notte")
+      compose.waitForIdle()
+      compose.mainClock.advanceTimeBy(300)
+      capture("cielo-$name")
+    }
+    fontScale = 2f
+    snapshot = condition(WeatherKind.SNOW)
+    capture("cielo-200-it")
+    snapshot = condition(WeatherKind.RAIN).copy(languageTag = "en-US")
+    capture("cielo-200-en")
+    direction = LayoutDirection.Rtl
+    capture("cielo-200-rtl")
+    direction = LayoutDirection.Ltr
+    fontScale = 1f
+    snapshot = weather
     refresh = RefreshState.Queued
     compose.waitForIdle()
     compose.mainClock.advanceTimeBy(4000)

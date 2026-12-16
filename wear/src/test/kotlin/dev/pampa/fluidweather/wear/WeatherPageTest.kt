@@ -27,6 +27,15 @@ class WeatherPageTest {
   private fun WeatherPage.line(key: String) = rows.single { it.key == key }
   private val WeatherPage.notice get() = (status as FluidWearListStatus.Notice).text
 
+  @Test fun skyDisappearsWithTheFirstExpiryOrLossOfPosition() {
+    val early = weather.copy(location = place.copy(current = place.current!!.copy(staleAfterMillis = now + 1)))
+    assertNotNull(page(early).sky)
+    assertNull(page(early, now + 1).sky)
+    assertNull(page(weather, weather.staleAfterMillis!!).sky)
+    assertNull(page(weather.copy(location = null)).sky)
+    assertNull(page(null).sky)
+  }
+
   @Test fun noDataNoFixAndNoWeatherAreDifferent() {
     assertEquals("Apri Fluid Weather sul telefono", page(null).notice)
     assertTrue(page(weather.copy(location = null)).notice.contains("Posizione non disponibile"))

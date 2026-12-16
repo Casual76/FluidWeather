@@ -158,6 +158,7 @@ dependencies {
   implementation project(':engine-wear')
   implementation project(':engine-wear-sync')
   implementation project(':wear-contract')
+  implementation(project(':core-ui')) { exclude module: 'core-strings' }
   implementation "com.google.android.gms:play-services-wearable:${engine.playServicesWearable}"
 
   testImplementation "junit:junit:${engine.junit}"

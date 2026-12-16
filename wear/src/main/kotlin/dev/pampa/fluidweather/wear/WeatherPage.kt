@@ -41,6 +41,7 @@ internal data class WeatherPage(
   val alreadyQueued: String?,
   val timePattern: String,
   val watchTime: String,
+  val sky: WatchSky?,
 )
 
 internal fun Context.weatherContext(data: WatchWeather?): Context {
@@ -70,6 +71,7 @@ internal fun weatherPage(
     status, text.lines(status), local.getString(R.string.refresh), message?.let(local::getString),
     if (refresh == RefreshState.Queued) local.getString(R.string.already_queued) else null,
     text.timePattern, text.watchTime,
+    if (status == FluidWearListStatus.Ready) data?.location?.let { watchSky(it, data.generatedAtMillis) } else null,
   )
 }
 
