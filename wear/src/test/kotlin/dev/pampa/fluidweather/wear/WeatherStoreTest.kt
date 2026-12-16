@@ -138,10 +138,12 @@ class WeatherStoreTest {
   private val sample = weather.copy(generatedAtMillis = start, fetchedAtMillis = start, staleAfterMillis = start + 299_999,
     location = place.copy(hours = emptyList(), nowcast = null, alertsCheckedAtMillis = start,
       alertsValidUntilMillis = start + 600_000))
+  private val alerts by lazy { Robolectric.buildService(AlertComplicationService::class.java).create().get() }
   private val current by lazy { Robolectric.buildService(CurrentComplicationService::class.java).create().get() }
 
   @Test fun schedulesOnlyTheNextVisibleExpiryAndCancelsOnWithdrawal() {
     ShadowAlarmManager.setCanScheduleExactAlarms(true)
+    alerts.onComplicationActivated(10, SHORT_TEXT)
     current.onComplicationActivated(1, SHORT_TEXT)
     store.receive(listOf(Event(item(sample))))
     val alarm = alarms.scheduledAlarms.singleOrNull()
@@ -154,6 +156,16 @@ class WeatherStoreTest {
     assertEquals(start + 600_000, alarms.scheduledAlarms.single().triggerAtMs)
     store.receive(listOf(Event(item(), DataEvent.TYPE_DELETED)))
     assertTrue(alarms.scheduledAlarms.isEmpty())
+  }
+
+  @Test fun onlyActiveSourcesDetermineTheAlarm() {
+    alerts.onComplicationActivated(10, SHORT_TEXT)
+    store.receive(listOf(Event(item(sample))))
+    assertEquals(start + 600_000, alarms.scheduledAlarms.single().triggerAtMs)
+    current.onComplicationActivated(1, SHORT_TEXT)
+    assertEquals(start + 240_000, alarms.scheduledAlarms.single().triggerAtMs)
+    current.onComplicationDeactivated(1)
+    assertEquals(start + 600_000, alarms.scheduledAlarms.single().triggerAtMs)
   }
 
   @Test fun withoutExactAlarmsTheRedrawIsStillScheduled() {
@@ -177,6 +189,17 @@ class WeatherStoreTest {
     assertTrue(alarms.scheduledAlarms.isEmpty())
   }
 
+  @Test fun lateRequestCannotReactivateARemovedSlot() = runBlocking {
+    store.receive(listOf(Event(item(sample))))
+    current.onComplicationActivated(1, SHORT_TEXT)
+    current.onComplicationDeactivated(1)
+    current.onComplicationRequest(ComplicationRequest(1, SHORT_TEXT, false))
+    WeatherStore(context).redraw()
+    assertTrue(alarms.scheduledAlarms.isEmpty())
+    current.onComplicationActivated(1, SHORT_TEXT)
+    assertEquals(start + 240_000, alarms.scheduledAlarms.single().triggerAtMs)
+  }
+
   private fun deliver(intent: Intent) {
     // Robolectric non avvia i receiver del manifest. La consegna ordinata crea il PendingResult di goAsync.
     val receiver = ComplicationReceiver()
@@ -187,6 +210,7 @@ class WeatherStoreTest {
   }
 
   @Test fun alarmRedrawsAllThreeWhileClosedAndRearmsUntilNothingIsLeft() {
+    alerts.onComplicationActivated(10, SHORT_TEXT)
     current.onComplicationActivated(1, SHORT_TEXT)
     store.receive(listOf(Event(item(sample))))
     val app = shadowOf(context as Application)

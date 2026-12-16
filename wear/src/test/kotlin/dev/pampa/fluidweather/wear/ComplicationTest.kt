@@ -1,5 +1,7 @@
 package dev.pampa.fluidweather.wear
 
+import android.os.Parcel
+import android.support.wearable.complications.ComplicationData as WireData
 import androidx.test.core.app.ApplicationProvider
 import androidx.wear.watchface.complications.data.*
 import androidx.wear.watchface.complications.data.ComplicationType.*
@@ -8,6 +10,8 @@ import androidx.wear.watchface.complications.datasource.ComplicationRequest
 import dev.antigravity.fluidengine.wear.tiles.FluidComplications
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.wear.contract.*
+import java.lang.invoke.MethodHandles
+import java.lang.invoke.MethodType
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -200,11 +204,11 @@ class ComplicationTest {
       val barred = status == WatchAlertsStatus.OFF || status == WatchAlertsStatus.NOT_COVERED
       assertEquals(if (barred) "complication_alert_disabled" else "complication_alert_outline", short.iconName())
     }
-    check(WatchAlertsStatus.OK, "Nessuna", "Nessuna allerta meteo in vigore. Controllo valido fino alle 15:00")
+    check(WatchAlertsStatus.OK, "Nessuna", "Nessuna allerta meteo in vigore. Informazione valida fino alle 15:00")
     check(WatchAlertsStatus.OFF, "Spente", "Allerte meteo spente nelle impostazioni")
     check(WatchAlertsStatus.NOT_COVERED, "—", "Allerte meteo: zona non coperta")
     check(WatchAlertsStatus.UNAVAILABLE, "—", "Allerte meteo non disponibili")
-    check(WatchAlertsStatus.OK, "None", "No weather alerts in effect. Check valid until 15:00", "en-GB")
+    check(WatchAlertsStatus.OK, "None", "No weather alerts in effect. Valid until 15:00", "en-GB")
     check(WatchAlertsStatus.OFF, "Off", "Weather alerts turned off in settings", "en")
     check(WatchAlertsStatus.NOT_COVERED, "—", "Weather alerts: area not covered", "en")
     check(WatchAlertsStatus.UNAVAILABLE, "—", "Weather alerts unavailable", "en")
@@ -216,7 +220,7 @@ class ComplicationTest {
     val future = alert.copy(onsetMillis = now + 90_000)
     val sample = weather.copy(languageTag = "en-US", location = place.copy(alerts = listOf(future)))
     val speech = warnings.timeline(SHORT_TEXT, sample, now).short().contentDescription!!.read()
-    assertEquals("No weather alerts in effect. Check valid until 2:31 PM", speech.replace('\u202f', ' '))
+    assertEquals("No weather alerts in effect. Valid until 2:31 PM", speech.replace('\u202f', ' '))
   }
 
   @Test fun nextRedrawTracksVisibleIntervalsIncludingPartialMinutesAndClockRollback() {
@@ -300,22 +304,61 @@ class ComplicationTest {
     assertEquals("—", chance.short(now + WatchNowcast.VALID_MILLIS).text.read())
   }
 
-  @Test fun clockRollbackKeepsTheOriginalValidityIncludingPastCapChanges() {
-    val requested = now + 1_200_000
-    val currentTimeline = current.timeline(SHORT_TEXT, weather, requested)
-    assertEquals("—", currentTimeline.short(weather.fetchedAtMillis!! - 1).text.read())
-    assertEquals("15°", currentTimeline.short(weather.fetchedAtMillis!!).text.read())
-    val rainTimeline = rain.timeline(SHORT_TEXT, weather, requested)
-    assertEquals("—", rainTimeline.short(now - 1).text.read())
-    assertEquals("70%", rainTimeline.short(now).text.read())
-    for ((checked, generated) in listOf(now to now + 60_000, now + 60_000 to now)) {
-      val data = weather.copy(generatedAtMillis = generated,
-        location = place.copy(alertsCheckedAtMillis = checked, alerts = listOf(alert)))
-      val timeline = warnings.timeline(SHORT_TEXT, data, requested)
-      assertEquals("—", timeline.short(now + 59_999).text.read())
-      assertEquals("Vento", timeline.short(now + 60_000).text.read())
-      assertEquals("Nessuna", timeline.short(requested).text.read())
+  // Il quadrante confronta i dati dopo il passaggio fra processi. AndroidX non espone il convertitore.
+  private fun ComplicationDataTimeline.wire(): WireData {
+    val convert = MethodHandles.publicLookup().findVirtual(ComplicationDataTimeline::class.java,
+      "asWireComplicationData\$watchface_complications_data_source", MethodType.methodType(WireData::class.java))
+    val parcel = Parcel.obtain()
+    try {
+      (convert.invokeWithArguments(this) as WireData).writeToParcel(parcel, 0)
+      parcel.setDataPosition(0)
+      return WireData.CREATOR.createFromParcel(parcel)
+    } finally {
+      parcel.recycle()
     }
+  }
+
+  private fun ComplicationData.visible() = when (this) {
+    is ShortTextComplicationData -> text.read() to monochromaticImage?.image?.resId
+    is RangedValueComplicationData -> text!!.read() to value
+    else -> error(type)
+  }
+
+  @Test fun everyVisibleTransitionChangesTheWireDataIncludingTheFirstAlertAfterAGap() {
+    val future = alert.copy(onsetMillis = now + 60_001, expiresMillis = now + 239_999)
+    val sample = weather.copy(staleAfterMillis = now + 499_999, location = place.copy(
+      alerts = listOf(future), alertsValidUntilMillis = now + 315_001,
+      hours = listOf(place.hours.first().copy(timestampMillis = now + 360_000, night = true))))
+    for ((service, types) in supported) for (type in types) {
+      var at = now - 60_000
+      var previous = service.timeline(type, sample, at)
+      var changes = 0
+      while (true) {
+        val next = app.nextComplicationChange(sample, at) ?: break
+        val updated = service.timeline(type, sample, next)
+        if (previous.at(next - 1).visible() != updated.at(next).visible()) {
+          assertNotEquals("${service.javaClass.simpleName} $type a $next", previous.wire(), updated.wire())
+          changes++
+        }
+        at = next
+        previous = updated
+      }
+      assertEquals(if (service == warnings) 6 else 2, changes)
+    }
+  }
+
+  @Test fun clockRollbackRebuildsTheTimelineFromTheNewTime() {
+    val sample = weather.copy(location = place.copy(alerts = listOf(alert)))
+    val requested = now + 1_200_000
+    val later = warnings.timeline(SHORT_TEXT, sample, requested)
+    assertEquals("Nessuna", later.short(requested).text.read())
+    assertTrue(later.timelineEntries.all { it.validity.start.toEpochMilli() >= requested })
+    val earlier = warnings.timeline(SHORT_TEXT, sample, now - 60_000)
+    assertEquals("—", earlier.short(now - 1).text.read())
+    assertNotSame(earlier.defaultComplicationData, earlier.at(now - 1))
+    assertEquals("Vento", earlier.short().text.read())
+    assertEquals("15°", current.timeline(SHORT_TEXT, weather, weather.fetchedAtMillis!!).short(weather.fetchedAtMillis!!).text.read())
+    assertEquals("70%", rain.timeline(SHORT_TEXT, weather, now).short().text.read())
   }
 
   @Test fun cappedListGapsStayUnknownButLaterWarningsStillAppear() {
@@ -341,7 +384,7 @@ class ComplicationTest {
       assertEquals("15°", timeline.short(turn).text.read())
       assertEquals("—", timeline.short(weather.staleAfterMillis!!).text.read())
       val after = current.timeline(SHORT_TEXT, sample, turn + 1)
-      assertEquals(symbol.icon(!night), after.short(turn).monochromaticImage!!.image.resId)
+      assertEquals(symbol.icon(!night), after.short(turn + 1).monochromaticImage!!.image.resId)
       assertEquals(1, current.timeline(SHORT_TEXT, sample.copy(staleAfterMillis = turn), now).timelineEntries.size)
     }
   }

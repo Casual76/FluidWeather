@@ -74,7 +74,7 @@
   <string name="complication_sample_event">Wind</string>
   <string name="complication_none">None</string>
   <string name="complication_off">Off</string>
-  <string name="complication_none_speech">No weather alerts in effect. Check valid until %1$s</string>
+  <string name="complication_none_speech">No weather alerts in effect. Valid until %1$s</string>
   <string name="complication_off_speech">Weather alerts turned off in settings</string>
   <string name="complication_uncovered_speech">Weather alerts: area not covered</string>
   <string name="complication_unavailable_speech">Weather alerts unavailable</string>

@@ -70,12 +70,12 @@ internal class WeatherStore(
 
   private val slots = context.getSharedPreferences("complication-slots", Context.MODE_PRIVATE)
 
-  @Synchronized fun setActive(key: String, id: Int, active: Boolean) {
+  @Synchronized fun setActive(key: String, id: Int, active: Boolean, fromRequest: Boolean = false) {
     val slot = "$key/$id"
-    if (slots.contains(slot) == active) return
-    val change = slots.edit()
-    if (active) change.putBoolean(slot, true) else change.remove(slot)
-    change.apply()
+    // Una richiesta già in volo può arrivare dopo la disattivazione. Solo una nuova
+    // attivazione esplicita può riaprire quello spazio.
+    if (slots.contains(slot) && (fromRequest || slots.getBoolean(slot, false) == active)) return
+    slots.edit().putBoolean(slot, active).apply()
     schedule()
   }
 
@@ -85,8 +85,8 @@ internal class WeatherStore(
   }
 
   private fun schedule() {
-    val next = if (slots.all.isEmpty()) null else context.nextComplicationChange(current.value, clock())
-    context.scheduleComplications(next)
+    val keys = slots.all.filterValues { it == true }.keys.mapTo(mutableSetOf()) { it.substringBefore('/') }
+    context.scheduleComplications(context.nextComplicationChange(current.value, clock(), keys))
   }
 
   @Synchronized fun beginRead(): Long = ++revision

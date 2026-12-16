@@ -50,7 +50,7 @@ internal abstract class WeatherComplicationService(
 
   override suspend fun onComplicationRequest(request: ComplicationRequest) = withContext(Dispatchers.IO) {
     // Dopo un aggiornamento dell’app lo spazio può essere già attivo senza una nuova attivazione.
-    store.setActive(key, request.complicationInstanceId, true)
+    store.setActive(key, request.complicationInstanceId, true, fromRequest = true)
     timeline(request.complicationType, store.weather.value, System.currentTimeMillis())
   }
 
@@ -70,24 +70,34 @@ internal abstract class WeatherComplicationService(
     val local = weatherContext(weather)
     val tap = PendingIntent.getActivity(this, 0, Intent(this, WatchActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
     val initial = weather?.complications(nowMillis)?.single { it.key == key }
-    val fallback = local.fallback(key, initial?.code, type).dataFor(local, type, tap)
+    val fallback = local.fallback(key, initial?.code, type)
+    val now = Instant.ofEpochMilli(nowMillis)
     val entries = mutableListOf<TimelineEntry>()
     if (weather != null) local.forEachEntry(key, weather, nowMillis) { interval, content ->
+      // Anche l’inizio dopo un vuoto deve cambiare i dati di filo. Riutilizzare la stessa
+      // istanza del fallback creerebbe una timeline ricorsiva nella conversione AndroidX.
+      if (entries.isEmpty() && interval.start > now) {
+        entries += TimelineEntry(TimeInterval(now, interval.start), fallback.dataFor(local, type, tap))
+      }
       entries += TimelineEntry(interval, content.dataFor(local, type, tap))
     }
-    return ComplicationDataTimeline(fallback, entries)
+    return ComplicationDataTimeline(fallback.dataFor(local, type, tap), entries)
   }
 }
 
 /** Il ridisegno usa gli stessi confini del quadrante, inclusi i minuti lasciati vuoti. */
-internal fun Context.nextComplicationChange(weather: WatchWeather?, nowMillis: Long): Long? {
+internal fun Context.nextComplicationChange(
+  weather: WatchWeather?,
+  nowMillis: Long,
+  keys: Set<String> = setOf(CURRENT_KEY, RAIN_KEY, ALERT_KEY),
+): Long? {
   if (weather?.location == null) return null
   var next: Long? = null
   fun consider(time: Instant) {
     val at = time.toEpochMilli()
     if (at > nowMillis && at < (next ?: Long.MAX_VALUE)) next = at
   }
-  for (key in listOf(CURRENT_KEY, RAIN_KEY, ALERT_KEY)) {
+  for (key in keys) {
     forEachEntry(key, weather, nowMillis) { interval, _ ->
       consider(interval.start)
       consider(interval.end)
@@ -103,8 +113,7 @@ private fun Context.forEachEntry(
   emit: (TimeInterval, Content) -> Unit,
 ) {
   val place = weather.location ?: return
-  // Ricostruiamo anche la parte già trascorsa, se il polso viene riportato indietro.
-  // Il telefono esclude gli avvisi già terminati all'ora di generazione.
+  // TIME_SET ricostruisce le voci dal nuovo istante anche se l’ora torna indietro.
   val start = when (key) {
     RAIN_KEY -> place.nowcast?.atMillis
     ALERT_KEY -> place.alertsCheckedAtMillis?.let { maxOf(it, weather.generatedAtMillis) }
@@ -117,7 +126,9 @@ private fun Context.forEachEntry(
     if (content == null) return
     val startTime = Instant.ofEpochMilli(at)
     val minute = startTime.truncatedTo(ChronoUnit.MINUTES)
-    val from = if (at > nowMillis && minute < startTime) minute.plusSeconds(60) else startTime
+    // Il quadrante scarta timeline uguali. A ogni ridisegno togli la parte trascorsa.
+    val from = if (at <= nowMillis) Instant.ofEpochMilli(nowMillis)
+      else if (minute < startTime) minute.plusSeconds(60) else startTime
     val until = Instant.ofEpochMilli(end).truncatedTo(ChronoUnit.MINUTES)
     if (from < until) emit(TimeInterval(from, until), content)
   }

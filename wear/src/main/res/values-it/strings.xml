@@ -74,7 +74,7 @@
   <string name="complication_sample_event">Vento</string>
   <string name="complication_none">Nessuna</string>
   <string name="complication_off">Spente</string>
-  <string name="complication_none_speech">Nessuna allerta meteo in vigore. Controllo valido fino alle %1$s</string>
+  <string name="complication_none_speech">Nessuna allerta meteo in vigore. Informazione valida fino alle %1$s</string>
   <string name="complication_off_speech">Allerte meteo spente nelle impostazioni</string>
   <string name="complication_uncovered_speech">Allerte meteo: zona non coperta</string>
   <string name="complication_unavailable_speech">Allerte meteo non disponibili</string>
