@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -140,8 +141,12 @@ private fun WeatherRow(line: WeatherLine, action: CustomAccessibilityAction) {
     LineStyle.Place -> Text(line.text, modifier, style = type.titleLarge, textAlign = TextAlign.Center)
     LineStyle.Notice -> Text(line.text, modifier, color = colors.primary,
       style = type.bodyMedium, textAlign = TextAlign.Center)
-    LineStyle.Warning -> Text(line.text, modifier.padding(vertical = Size.RingInset), color = colors.error,
-      style = if (line.key == "highlight") type.titleMedium else type.labelLarge, textAlign = TextAlign.Center)
+    // Sul cielo il solo colore del testo non basta a distinguere un'allerta dalle altre righe.
+    LineStyle.Warning -> Text(line.text, modifier.padding(vertical = Size.RingInset)
+      .background(severityColor(line.severity), MaterialTheme.shapes.large)
+      .padding(Size.RingInset), color = Color.Black,
+      style = (if (line.key == "highlight") type.titleMedium else type.labelLarge).copy(shadow = null),
+      textAlign = TextAlign.Center)
     LineStyle.Body -> Text(line.text, modifier.padding(vertical = Size.RingInset), style = type.bodyMedium,
       textAlign = TextAlign.Start)
     LineStyle.Emphasis -> Text(line.text, modifier, style = type.titleMedium, textAlign = TextAlign.Center)

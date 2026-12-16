@@ -31,6 +31,7 @@ internal data class WeatherLine(
   val speech: String = text,
   @param:DrawableRes val icon: Int? = null,
   val detail: String? = null,
+  val severity: WatchSeverity? = null,
 )
 
 internal data class WeatherPage(
@@ -189,7 +190,7 @@ private class WeatherText(private val context: Context, private val data: WatchW
     if (checked) place.alerts.firstOrNull { it.inForce(now) }?.let {
       val severity = string(severityLabel(it.severity))
       add(WeatherLine("highlight", "$severity · ${it.event}", LineStyle.Warning,
-        string(R.string.alert_level, severity, it.event), detail = string(R.string.alert_short, severity)))
+        string(R.string.alert_level, severity, it.event), detail = string(R.string.alert_short, severity), severity = it.severity))
     }
     if (current != null) {
       current.apparentC?.let {
@@ -272,7 +273,8 @@ private class WeatherText(private val context: Context, private val data: WatchW
     for ((index, alert) in relevant.withIndex()) {
       val key = "alert-$index"
       val severity = string(severityLabel(alert.severity))
-      add(WeatherLine(key, "$severity · ${alert.event}", LineStyle.Warning, string(R.string.alert_level, severity, alert.event)))
+      add(WeatherLine(key, "$severity · ${alert.event}", LineStyle.Warning, string(R.string.alert_level, severity, alert.event),
+        severity = alert.severity))
       alert.onsetMillis?.let { add(WeatherLine("$key-start", string(R.string.from_time, time(it)))) }
       alert.expiresMillis?.let { add(WeatherLine("$key-end", string(R.string.to_time, time(it)))) }
       alert.area?.let { add(WeatherLine("$key-area", it, LineStyle.Body, string(R.string.area, it))) }

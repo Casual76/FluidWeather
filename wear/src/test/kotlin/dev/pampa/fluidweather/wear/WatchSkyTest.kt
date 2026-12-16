@@ -99,7 +99,7 @@ class WatchSkyTest {
   @Test fun contrastAcrossAllSkiesAndPhases() {
     val base = fluidWearColorScheme(fluidColorScheme(FluidWearDefaults.settings, isDark = true))
     val colors = watchSkyColors(base)
-    val ink = listOf(colors.primary, colors.onSurface, colors.onSurfaceVariant, colors.onBackground, colors.error)
+    val ink = listOf(colors.primary, colors.onSurface, colors.onSurfaceVariant, colors.onBackground)
     val failures = mutableListOf<String>()
     for (kind in WeatherKind.entries - WeatherKind.UNKNOWN) {
       for (phase in DayPhase.entries) {

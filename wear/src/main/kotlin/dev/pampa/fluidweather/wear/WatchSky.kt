@@ -130,7 +130,6 @@ internal fun watchSkyColors(colors: ColorScheme) = colors.copy(
   onBackground = Color.White,
   onSurface = Color.White,
   onSurfaceVariant = Color.White,
-  error = Color.White,
 )
 
 // L'ombra segue i glifi anche quando la lista scorre davanti al disco del sole. Nessuna lettura dei pixel.

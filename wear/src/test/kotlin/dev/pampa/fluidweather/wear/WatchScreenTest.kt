@@ -42,10 +42,12 @@ import dev.pampa.fluidweather.core.ui.SceneQuality
 import dev.pampa.fluidweather.core.ui.SkyFrame
 import dev.pampa.fluidweather.core.ui.SkyPalette
 import dev.pampa.fluidweather.core.ui.SkyState
+import dev.pampa.fluidweather.wear.contract.WatchSeverity
 import dev.pampa.fluidweather.wear.contract.WatchWeather
 import java.io.File
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 import org.junit.After
 import org.junit.Before
 import org.junit.Assert.*
@@ -296,6 +298,28 @@ class WatchScreenTest {
       }
       save("telefono-$name", phone)
     }
+  }
+
+  @Test fun anAlertStandsOutFromTheSkyWithTheColorOfItsLevel() {
+    reduced = true
+    val sky = condition(WeatherKind.CLEAR)
+    show()
+    val papers = WatchSeverity.entries.associateWith { level ->
+      snapshot = sky.copy(location = sky.location!!.copy(alerts = listOf(alert.copy(severity = level))))
+      val image = bitmap()
+      val pixels = IntArray(image.width * image.height)
+      image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
+      val paper = severityColor(level)
+      save("192-allerta-${level.name.lowercase()}", image)
+      val marked = pixels.count {
+        val color = Color(it)
+        maxOf(abs(color.red - paper.red), abs(color.green - paper.green), abs(color.blue - paper.blue)) < 0.02f
+      }
+      assertTrue("$level: $marked pixel", marked > pixels.size / 50)
+      assertTrue("$level", (paper.luminance() + 0.05f) / 0.05f >= 4.5f)
+      paper
+    }
+    assertEquals(3, setOf(papers[WatchSeverity.MODERATE], papers[WatchSeverity.SEVERE], papers[WatchSeverity.EXTREME]).size)
   }
 
   @Test fun textOverLocalHighlights() {
