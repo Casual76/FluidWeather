@@ -35,9 +35,20 @@ internal fun watchStatus(connected: Set<String>, capable: Set<String>): WatchSta
   else -> WatchStatus.MISSING
 }
 
+/** Solo un’assenza stabile può essere ricordata per tutta la generazione. */
+internal fun usablePlayServices(result: Int): Boolean = when (result) {
+  ConnectionResult.SUCCESS -> true
+  ConnectionResult.SERVICE_MISSING, ConnectionResult.SERVICE_DISABLED, ConnectionResult.SERVICE_INVALID,
+  ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED -> false
+  else -> error("Play services temporaneamente non disponibili ($result)")
+}
+
 /** La variante Light controlla soltanto la disponibilità, senza richiedere interventi all'utente. */
+private fun availability(context: Context) =
+  GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(context)
+
 internal fun playServicesAvailable(context: Context): Boolean = try {
-  GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
+  availability(context) == ConnectionResult.SUCCESS
 } catch (_: RuntimeException) {
   false
 }
@@ -45,7 +56,7 @@ internal fun playServicesAvailable(context: Context): Boolean = try {
 internal class DataLayerWatchTransport(
   private val context: Context,
   private val dataClient: () -> DataClient = { Wearable.getDataClient(context) },
-  private val available: () -> Boolean = { playServicesAvailable(context) },
+  private val available: () -> Boolean = { usablePlayServices(availability(context)) },
   private val mutationTimeoutMillis: Long = 60_000L,
 ) : WatchPayloadTransport {
   private suspend fun capable() = Wearable.getCapabilityClient(context)

@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
 import androidx.test.core.app.ApplicationProvider
+import com.google.android.gms.common.ConnectionResult
 import dev.antigravity.fluidengine.foundation.FluidConditions
 import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.wear.sync.FluidWearEvent
@@ -181,6 +182,17 @@ class WatchPhoneTest {
     assertEquals(1, attempts)
     assertEquals(0, rounds)
     assertEquals(WatchStatus.NONE, phone.status.value)
+  }
+
+  @Test fun playServicesInAggiornamentoNonEquivaleAlPacchettoAssente() = runBlocking {
+    var attempts = 0
+    val phone = phone(DataLayerWatchTransport(app, available = {
+      attempts++
+      usablePlayServices(if (attempts == 1) ConnectionResult.SERVICE_UPDATING else ConnectionResult.SERVICE_MISSING)
+    }))
+    repeat(4) { phone.foreground() }
+    assertEquals(2, attempts)
+    assertEquals(0, rounds)
   }
 
   @Test fun alRientroIlGiroOfflineDopoIlWipeNonValeComePrimoMeteo() = runBlocking {
