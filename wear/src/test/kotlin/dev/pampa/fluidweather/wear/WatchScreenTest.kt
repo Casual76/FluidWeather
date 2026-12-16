@@ -125,13 +125,16 @@ class WatchScreenTest {
     compose.runOnIdle { assertEquals(1, requests) }
   }
 
-  @Test fun rotaryPull() {
+  @Test fun rotaryAtTopNeverArmsOrRefreshes() {
     show()
-    compose.onNodeWithTag("round").performRotaryScrollInput {
-      repeat(3) { rotateToScrollVertically(-100f) }
+    val screen = compose.onNodeWithTag("round")
+    for (delta in listOf(-1f, -100f, -1000f)) {
+      screen.performRotaryScrollInput { repeat(6) { rotateToScrollVertically(delta) } }
+      compose.mainClock.advanceTimeByFrame()
+      compose.onNodeWithTag("pull-arc").assertDoesNotExist()
+      compose.mainClock.advanceTimeBy(600)
+      compose.runOnIdle { assertEquals(0, requests) }
     }
-    compose.mainClock.advanceTimeBy(600)
-    compose.runOnIdle { assertEquals(1, requests) }
   }
 
   @Test fun longOfficialAlertIsReadableThroughTheLastInstruction() {

@@ -123,9 +123,8 @@ class RefreshTest {
     assertEquals(sent, forgotten)
   }
 
-  @Test fun pullOnlyArmsAtTopAndReleasesOnce() {
-    val pull = PullGesture(80f, lowRes = false)
-    assertFalse(pull.rotate(-90f, atTop = false))
+  @Test fun touchPullReleasesOnce() {
+    val pull = PullGesture(80f)
     assertFalse(pull.release())
     assertEquals(40f, pull.drag(40f), 0f)
     assertEquals(.5f, pull.progress, 0f)
@@ -135,32 +134,6 @@ class RefreshTest {
     assertFalse(pull.release())
     pull.drag(80f)
     assertTrue(pull.release())
-    assertFalse(pull.release())
-    assertTrue(pull.rotate(-45f, atTop = true))
-    assertTrue(pull.rotate(-40f, atTop = true))
-    assertTrue(pull.release())
-    assertFalse(pull.rotate(20f, atTop = true))
-  }
-
-  @Test fun reachingTheTopMidRotationCannotTriggerRefresh() {
-    for (lowRes in listOf(false, true)) {
-      val pull = PullGesture(80f, lowRes)
-      assertFalse(pull.rotate(-120f, atTop = false))
-      repeat(5) { assertFalse(pull.rotate(-120f, atTop = true)) }
-      assertFalse(pull.release())
-      repeat(3) { assertTrue(pull.rotate(-120f, atTop = true)) }
-      assertTrue(pull.release())
-    }
-  }
-
-  @Test fun bezelCountsDetentsAndReversingCancels() {
-    val pull = PullGesture(80f, lowRes = true)
-    repeat(2) { assertTrue(pull.rotate(-100f, atTop = true)) }
-    assertFalse(pull.release())
-    repeat(3) { pull.rotate(-1f, atTop = true) }
-    assertTrue(pull.release())
-    repeat(3) { pull.rotate(-1f, atTop = true) }
-    assertFalse(pull.rotate(1f, atTop = true))
     assertFalse(pull.release())
   }
 }

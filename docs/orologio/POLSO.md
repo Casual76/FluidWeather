@@ -21,7 +21,7 @@ Le scadenze della testata e del controllo delle allerte sono quelle di `weather.
 
 ## Aggiornamento
 
-Per chiedere il giro GPS, tirare dalla cima oppure girare la ghiera oltre l’inizio. Con TalkBack l’azione «Aggiorna» è disponibile anche su «Adesso» e sul messaggio di stato vuoto. La soglia del dito e della corona continua è `FluidWearDimens.DiscMedium`. Una ghiera a scatti richiede tre scatti. Dopo 300 ms senza altri movimenti il polso considera conclusa la rotazione. Se la rotazione inizia a metà elenco, il ritorno in cima resta parte dello scorrimento. Per aggiornare occorre una nuova rotazione dalla cima. L’arco segue il gesto e il feedback aptico scatta al rilascio.
+La ghiera scorre soltanto. Per chiedere il giro GPS, tirare con il dito dalla cima. La soglia è `FluidWearDimens.DiscMedium`. L’arco segue il gesto e il feedback aptico scatta al rilascio. Con TalkBack l’azione «Aggiorna» è disponibile anche su «Adesso» e sul messaggio di stato vuoto.
 
 `RefreshController` accoda `aggiorna` vuoto e chiama `flush()`. Finché resta in coda, tre segmenti fissi segnalano l’attesa anche dopo la scomparsa dell’avviso. Un nuovo gesto mostra «Aggiornamento già in corso». La ricevuta «Registrato» lascia la richiesta in attesa di un’istantanea con ora di generazione più recente. Una risposta senza meteo conclude l’attesa e lascia il solo avviso in pagina. Il rifiuto o la scadenza dopo 60 secondi producono «Non riuscito». Dopo una riapertura un evento ancora valido conserva la scadenza originaria. In R39 si potrà sostituire `R38RefreshList` con l’implementazione FW-22 senza toccare la pagina o il controller.
 
