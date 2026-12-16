@@ -81,7 +81,7 @@ class StoreManifestTest {
       it.name().substringAfterLast('.') to meta[prefix + "SUPPORTED_TYPES"]
     }
     assertEquals(mapOf(
-      "CurrentComplicationService" to "SHORT_TEXT,ICON,SMALL_IMAGE",
+      "CurrentComplicationService" to "SHORT_TEXT",
       "RainComplicationService" to "RANGED_VALUE,SHORT_TEXT",
       "AlertComplicationService" to "SHORT_TEXT",
     ), types)

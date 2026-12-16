@@ -22,7 +22,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal class CurrentComplicationService : WeatherComplicationService(CURRENT_KEY, SHORT_TEXT, MONOCHROMATIC_IMAGE, SMALL_IMAGE)
+internal class CurrentComplicationService : WeatherComplicationService(CURRENT_KEY, SHORT_TEXT)
 internal class RainComplicationService : WeatherComplicationService(RAIN_KEY, RANGED_VALUE, SHORT_TEXT)
 internal class AlertComplicationService : WeatherComplicationService(ALERT_KEY, SHORT_TEXT)
 
@@ -175,18 +175,14 @@ private data class Content(
   fun dataFor(context: Context, type: ComplicationType, tap: PendingIntent?): ComplicationData {
     val text = PlainComplicationText.Builder(value).build()
     val spoken = PlainComplicationText.Builder(speech).build()
-    val image = Icon.createWithResource(context, icon ?: R.drawable.complication_dash)
-    val mono = MonochromaticImage.Builder(image).build()
+    val mono = icon?.let { MonochromaticImage.Builder(Icon.createWithResource(context, it)).build() }
     return when (type) {
       SHORT_TEXT -> ShortTextComplicationData.Builder(text, spoken)
-        .setMonochromaticImage(mono.takeIf { icon != null }).setTapAction(tap).build()
+        .setMonochromaticImage(mono).setTapAction(tap).build()
       RANGED_VALUE -> RangedValueComplicationData.Builder(percent?.toFloat() ?: 0f, 0f, 100f, spoken)
         .apply { if (percent != null) setValueType(RangedValueComplicationData.TYPE_PERCENTAGE) }
         .setText(text).setMonochromaticImage(mono)
         .setColorRamp(FluidComplications.accentRamp()).setTapAction(tap).build()
-      MONOCHROMATIC_IMAGE -> MonochromaticImageComplicationData.Builder(mono, spoken).setTapAction(tap).build()
-      SMALL_IMAGE -> SmallImageComplicationData.Builder(SmallImage.Builder(image, SmallImageType.ICON).build(), spoken)
-        .setTapAction(tap).build()
       else -> NoDataComplicationData()
     }
   }

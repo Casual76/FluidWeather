@@ -34,12 +34,11 @@ Un tocco su ciascuno spazio apre `WatchActivity` anche in assenza del dato.
 
 | Chiave | Formati | Dato |
 |---|---|---|
-| `meteo-adesso` | `SHORT_TEXT`, `ICON`, `SMALL_IMAGE` | Numero nell’unità del telefono con il solo grado e icona giorno/notte. TalkBack legge la condizione e la temperatura con °C o °F. |
+| `meteo-adesso` | `SHORT_TEXT` | Numero nell’unità del telefono con il solo grado e icona giorno/notte. TalkBack legge la condizione e la temperatura con °C o °F. |
 | `meteo-pioggia` | `RANGED_VALUE`, `SHORT_TEXT` | Massimo delle tre finestre da 0 a 100, con rampa dell’accento Fluid. Zero valido mostra «0%». Se manca il verdetto l’anello mostra una nuvola barrata, anche quando il quadrante nasconde il testo. |
 | `meteo-allerta` | `SHORT_TEXT` | Il triangolo pieno identifica un avviso in vigore, con due punti esclamativi per grave ed estrema. Il triangolo vuoto accompagna «Nessuna» o «—» (dato non disponibile). Il triangolo barrato distingue «Spente» e «—» per zona non coperta. |
 
-Nel [manifest AndroidX](https://developer.android.com/reference/androidx/wear/watchface/complications/datasource/ComplicationDataSourceService)
-`ICON` indica `MONOCHROMATIC_IMAGE`. L’editor usa esempi fissi nella lingua dell’orologio. I dati reali
+L’editor usa esempi fissi nella lingua dell’orologio. I dati reali
 seguono la lingua del telefono. Il testo breve dell’allerta indica il pericolo in sette caratteri al massimo.
 Ad esempio «Yellow High-temperature Warning» diventa «Caldo» o «Heat» e «Flash Flood Warning» diventa
 «Piena» o «Flood». Se il nome non è riconosciuto, si mostra la gravità. Se manca anche la gravità si legge

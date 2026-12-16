@@ -1,6 +1,5 @@
 package dev.pampa.fluidweather.wear
 
-import android.graphics.drawable.Icon
 import androidx.test.core.app.ApplicationProvider
 import androidx.wear.watchface.complications.data.*
 import androidx.wear.watchface.complications.data.ComplicationType.*
@@ -27,7 +26,7 @@ class ComplicationTest {
   private val rain by lazy { Robolectric.buildService(RainComplicationService::class.java).create().get() }
   private val warnings by lazy { Robolectric.buildService(AlertComplicationService::class.java).create().get() }
   private val supported get() = mapOf(
-    current to listOf(SHORT_TEXT, MONOCHROMATIC_IMAGE, SMALL_IMAGE),
+    current to listOf(SHORT_TEXT),
     rain to listOf(RANGED_VALUE, SHORT_TEXT),
     warnings to listOf(SHORT_TEXT),
   )
@@ -59,7 +58,7 @@ class ComplicationTest {
     assertEquals("—", current.timeline(SHORT_TEXT, large, now).short().text.read())
   }
 
-  @Test fun observationCanExpireBeforeTheForecastInAllThreeFormats() {
+  @Test fun observationCanExpireBeforeTheForecast() {
     val expiry = now + 60_000
     val early = weather.copy(location = place.copy(current = place.current!!.copy(staleAfterMillis = expiry)))
     for (sample in listOf(early, weather.copy(staleAfterMillis = expiry))) {
@@ -67,16 +66,6 @@ class ComplicationTest {
       assertEquals("15°", timeline.short(expiry - 1).text.read())
       assertEquals("—", timeline.short(expiry).text.read())
       assertEquals("—", current.timeline(SHORT_TEXT, sample, expiry).short(expiry).text.read())
-      fun icon(value: ComplicationData): Icon = when (value) {
-        is MonochromaticImageComplicationData -> value.monochromaticImage.image
-        is SmallImageComplicationData -> value.smallImage.image
-        else -> error(value.type)
-      }
-      for (type in listOf(MONOCHROMATIC_IMAGE, SMALL_IMAGE)) {
-        val images = current.timeline(type, sample, now)
-        assertEquals(R.drawable.weather_mostly_clear_day, icon(images.at(expiry - 1)).resId)
-        assertEquals(R.drawable.complication_dash, icon(images.at(expiry)).resId)
-      }
       assertEquals("70%", rain.timeline(SHORT_TEXT, sample, expiry).short(expiry).text.read())
       assertEquals("Nessuna", warnings.timeline(SHORT_TEXT, sample, expiry).short(expiry).text.read())
     }
@@ -132,8 +121,6 @@ class ComplicationTest {
         when (val value = timeline.defaultComplicationData) {
           is ShortTextComplicationData -> assertEquals("—", value.text.read())
           is RangedValueComplicationData -> assertEquals("—", value.text!!.read())
-          is MonochromaticImageComplicationData -> assertEquals(R.drawable.complication_dash, value.monochromaticImage.image.resId)
-          is SmallImageComplicationData -> assertEquals(R.drawable.complication_dash, value.smallImage.image.resId)
           else -> fail(type.name)
         }
       }
@@ -329,8 +316,8 @@ class ComplicationTest {
       assertEquals(symbol.icon(!night), timeline.short(turn).monochromaticImage!!.image.resId)
       assertEquals("15°", timeline.short(turn).text.read())
       assertEquals("—", timeline.short(weather.staleAfterMillis!!).text.read())
-      val after = current.timeline(MONOCHROMATIC_IMAGE, sample, turn + 1)
-      assertEquals(symbol.icon(!night), (after.at(turn) as MonochromaticImageComplicationData).monochromaticImage.image.resId)
+      val after = current.timeline(SHORT_TEXT, sample, turn + 1)
+      assertEquals(symbol.icon(!night), after.short(turn).monochromaticImage!!.image.resId)
       assertEquals(1, current.timeline(SHORT_TEXT, sample.copy(staleAfterMillis = turn), now).timelineEntries.size)
     }
   }
