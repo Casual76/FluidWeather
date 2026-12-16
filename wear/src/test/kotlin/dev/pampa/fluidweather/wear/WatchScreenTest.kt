@@ -324,7 +324,7 @@ class WatchScreenTest {
 
   @Test fun textOverLocalHighlights() {
     snapshot = condition(WeatherKind.CLEAR)
-    val sun = watchSkyScrim(SkyState(DayPhase.DAY, WeatherKind.CLEAR, null)).first().second
+    val sun = watchSkyScrim(requireNotNull(watchSky(requireNotNull(snapshot), now))).first { it.first >= 0.2f }.second
       .compositeOver(SkyPalette.SunCoreHigh)
     var highlight by mutableStateOf(sun)
     show(object : RefreshList {

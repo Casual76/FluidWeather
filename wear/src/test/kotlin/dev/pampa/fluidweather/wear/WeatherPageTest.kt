@@ -3,9 +3,13 @@ package dev.pampa.fluidweather.wear
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.wear.components.FluidWearListStatus
+import dev.pampa.fluidweather.core.model.DayPhase
+import dev.pampa.fluidweather.core.model.Moon
+import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.model.WindUnit
+import dev.pampa.fluidweather.core.ui.CelestialBody
 import dev.pampa.fluidweather.wear.contract.*
 import java.io.File
 import java.time.ZonedDateTime
@@ -13,6 +17,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.TimeZone
 import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.math.asin
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,6 +39,81 @@ class WeatherPageTest {
     assertNull(page(weather, weather.staleAfterMillis!!).sky)
     assertNull(page(weather.copy(location = null)).sky)
     assertNull(page(null).sky)
+  }
+
+  /** Le ore che il telefono manda da Forlì, con giorno e notte calcolati dal sole vero. */
+  private fun atForli(at: Long): WatchWeather {
+    fun night(time: Long) = SolarEphemeris.elevationDegrees(time, 44.22, 12.04) < -0.83
+    val first = -Math.floorDiv(1_800_000L - at, 3_600_000L) * 3_600_000L
+    val hours = (0 until WatchWeather.MAX_HOURS).map { first + it * 3_600_000L }
+    return weather.copy(generatedAtMillis = at, fetchedAtMillis = at, staleAfterMillis = at + 3_600_000L,
+      location = place.copy(current = place.current!!.copy(kind = WeatherKind.CLEAR, night = night(at)), nowcast = null,
+        hours = hours.map { WatchHour(it, WeatherKind.CLEAR, night(it), 12.0, 20.0) }))
+  }
+
+  @Test fun theSunMovesForwardCloseToItsRealArcInEverySeason() {
+    for (date in listOf("2026-03-20", "2026-06-21", "2026-09-23", "2026-12-16")) {
+      val midnight = java.time.LocalDate.parse(date).atStartOfDay(java.time.ZoneId.of("Europe/Rome")).toInstant().toEpochMilli()
+      val day = (0 until 24 * 4).map { midnight + it * 900_000L }
+        .filter { !atForli(it).location!!.current!!.night }
+      var before = -1.0
+      for ((index, time) in day.withIndex()) {
+        val body = page(atForli(time), time).sky!!.body
+        assertEquals(CelestialBody.Kind.SUN, body.kind)
+        // L'altezza finta è mezza campana da 55°: se ne ricava il tratto dell'arco percorso.
+        val half = asin((body.altitudeDegrees / 55.0).coerceIn(0.0, 1.0)) / Math.PI
+        val progress = if (body.x < 0.5f) half else 1 - half
+        val real = index / (day.size - 1.0)
+        val clock = java.time.Instant.ofEpochMilli(time).atZone(java.time.ZoneId.of("Europe/Rome")).toLocalTime()
+        assertTrue("$date $clock torna indietro da $before a $progress", progress >= before - 0.001)
+        assertEquals("$date $clock", real, progress, 0.13)
+        before = progress
+      }
+    }
+  }
+
+  @Test fun dawnAndDuskOnlyTouchTheEndsOfTheDay() {
+    fun phase(time: String): DayPhase {
+      val at = ZonedDateTime.parse("$time[Europe/Rome]").toInstant().toEpochMilli()
+      return page(atForli(at), at).sky!!.state.phase
+    }
+    assertEquals(DayPhase.DAWN, phase("2026-06-21T05:45:00+02:00"))
+    assertEquals(DayPhase.DAY, phase("2026-06-21T07:30:00+02:00"))
+    assertEquals(DayPhase.DAY, phase("2026-06-21T19:15:00+02:00"))
+    assertEquals(DayPhase.DUSK, phase("2026-06-21T20:45:00+02:00"))
+    assertEquals(DayPhase.NIGHT, phase("2026-06-21T22:00:00+02:00"))
+    assertEquals(DayPhase.DAWN, phase("2026-12-16T08:00:00+01:00"))
+    assertEquals(DayPhase.DAY, phase("2026-12-16T12:00:00+01:00"))
+    assertEquals(DayPhase.DUSK, phase("2026-12-16T16:15:00+01:00"))
+  }
+
+  /** La complicazione cambia icona alla prima ora notturna: l'app aperta nello stesso minuto deve dire lo stesso. */
+  @Test fun afterSunsetTheIconTheSkyAndTheComplicationAgree() {
+    val sunset = ZonedDateTime.parse("2026-12-16T17:00:00+01:00").toInstant().toEpochMilli()
+    val sent = sunset - 40 * 60_000L
+    val data = atForli(sent)
+    assertFalse(data.location!!.current!!.night)
+    assertEquals(R.drawable.weather_clear_day, page(data, sunset - 1).line("temperature").icon)
+    assertNotEquals(DayPhase.NIGHT, page(data, sunset - 1).sky!!.state.phase)
+    for (at in listOf(sunset, sunset + 7 * 60_000L)) {
+      val page = page(data, at)
+      assertEquals(R.drawable.weather_clear_night, page.line("temperature").icon)
+      assertEquals(page.line("hour-$sunset").icon, page.line("temperature").icon)
+      assertEquals(DayPhase.NIGHT, page.sky!!.state.phase)
+      assertEquals(CelestialBody.Kind.MOON, page.sky.body.kind)
+    }
+  }
+
+  @Test fun theSkyMovesEveryQuarterOfAnHourWithTheRealMoon() {
+    val at = ZonedDateTime.parse("2026-12-16T22:00:00+01:00").toInstant().toEpochMilli()
+    val data = atForli(at)
+    assertEquals(page(data, at).sky, page(data, at + 14 * 60_000L).sky)
+    assertNotEquals(page(data, at).sky, page(data, at + 15 * 60_000L).sky)
+    for (day in 0L until 30L) {
+      val night = at + day * 86_400_000L
+      val body = page(atForli(night), night).sky!!.body
+      assertEquals("giorno $day", Moon.illuminatedFraction(night).toFloat().coerceAtLeast(0.06f), body.illuminated, 0.01f)
+    }
   }
 
   @Test fun noDataNoFixAndNoWeatherAreDifferent() {

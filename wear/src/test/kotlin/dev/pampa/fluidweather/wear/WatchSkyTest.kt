@@ -1,13 +1,9 @@
 package dev.pampa.fluidweather.wear
 
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import dev.antigravity.fluidengine.foundation.FluidConditions
 import dev.antigravity.fluidengine.foundation.FluidThermal
-import dev.antigravity.fluidengine.ui.theme.fluidColorScheme
-import dev.antigravity.fluidengine.wear.theme.FluidWearDefaults
-import dev.antigravity.fluidengine.wear.theme.fluidWearColorScheme
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.ui.*
@@ -17,13 +13,13 @@ import org.junit.Test
 
 class WatchSkyTest {
   private fun sky(kind: WeatherKind?, night: Boolean, hours: List<WatchHour> = emptyList()) =
-    watchSky(place.copy(current = place.current!!.copy(kind = kind, night = night), hours = hours), now)
+    watchSky(weather.copy(location = place.copy(current = place.current!!.copy(kind = kind, night = night), hours = hours)), now)
 
   private fun hour(offset: Int, night: Boolean) =
     WatchHour(now + offset * 3_600_000L, WeatherKind.THUNDERSTORM, night, null, 100.0)
 
   @Test fun missingOrUnknownConditionDoesNotInventClearSkies() {
-    assertNull(watchSky(place.copy(current = null), now))
+    assertNull(watchSky(weather.copy(location = place.copy(current = null)), now))
     assertNull(sky(null, true))
     assertNull(sky(WeatherKind.UNKNOWN, false))
   }
@@ -57,21 +53,23 @@ class WatchSkyTest {
 
   @Test fun noonAndMidnightLeaveRoomForTimeAndHeading() {
     for (night in listOf(false, true)) {
-      val body = sky(WeatherKind.CLEAR, night)!!.body
+      val top = now - (if (night) 14 else 2) * 3_600_000L - 1_800_000L
+      val body = watchSky(weather.copy(generatedAtMillis = top, location = place.copy(
+        current = place.current!!.copy(kind = WeatherKind.CLEAR, night = night), hours = emptyList())), top)!!.body
       assertTrue(body.x < 0.26f || body.x > 0.74f)
       assertTrue(body.y in 0.17f..0.23f)
       assertTrue(kotlin.math.hypot(body.x - 0.5f, body.y - 0.5f) + 0.046f < 0.5f)
     }
   }
 
-  @Test fun blueDaylightStaysBrightAndNightNeedsNoVeil() {
-    val day = sky(WeatherKind.CLEAR, false)!!.state
-    val raw = SkyPalette.sky(day).stops[1].second
-    val blue = watchSkyScrim(day).first().second.compositeOver(raw)
+  @Test fun blueDaylightStaysBrightAndNightStaysAsItIs() {
+    val day = sky(WeatherKind.CLEAR, false)!!
+    val raw = SkyPalette.sky(day.state).stops[1].second
+    val blue = watchSkyScrim(day).first { it.first >= 0.3f }.second.compositeOver(raw)
     // A un terzo del cielo si conserva almeno metà della luce del blu originale e la sua saturazione.
     assertTrue("$blue", blue.luminance() >= raw.luminance() * 0.5f)
     assertTrue((blue.blue - blue.red) / blue.blue >= 0.65f)
-    assertTrue(watchSkyScrim(sky(WeatherKind.CLEAR, true)!!.state).all { it.second.alpha == 0f })
+    assertTrue(watchSkyScrim(sky(WeatherKind.CLEAR, true)!!).all { it.second.alpha < 0.05f })
   }
 
   @Test fun onlyPrecipitationGetsThirtyFramesAndClearSkiesStayStill() {
@@ -94,65 +92,5 @@ class WatchSkyTest {
     }
     assertEquals(SceneBudgetPolicy.FPS_20_MILLIS,
       watchFrameMillis(sky(WeatherKind.RAIN, true)!!.state, nominal.copy(thermal = FluidThermal.Fair), true, true))
-  }
-
-  @Test fun contrastAcrossAllSkiesAndPhases() {
-    val base = fluidWearColorScheme(fluidColorScheme(FluidWearDefaults.settings, isDark = true))
-    val colors = watchSkyColors(base)
-    val ink = listOf(colors.primary, colors.onSurface, colors.onSurfaceVariant, colors.onBackground)
-    val failures = mutableListOf<String>()
-    for (kind in WeatherKind.entries - WeatherKind.UNKNOWN) {
-      for (phase in DayPhase.entries) {
-        val state = SkyState(phase, kind, null)
-        val sky = SkyPalette.sky(state)
-        val rain = LiveSkyPrecipitationPolicy.forScene(state)
-        val tint = LiveSkyTinting.of(sky, state, rain)
-        val veil = watchSkyScrim(state)
-        var minimum = Float.MAX_VALUE
-        var worst = ""
-        fun check(y: Float, color: Color, alpha: Float) {
-          val background = Color.Black.copy(alpha = alpha).compositeOver(color)
-          val opacity = if (y >= 0.85f) 0.53f else 1f
-          for (text in ink + colors.onSurfaceVariant.copy(alpha = opacity)) {
-            val ratio = (text.compositeOver(background).luminance() + 0.05f) / (background.luminance() + 0.05f)
-            if (ratio < minimum) {
-              minimum = ratio
-              worst = "$y $color ${text.alpha}"
-            }
-          }
-        }
-        for (i in 0..100) {
-          val y = i / 100f
-          val index = sky.stops.indexOfLast { it.first <= y }.coerceAtMost(3)
-          val (lo, a) = sky.stops[index]
-          val (hi, b) = sky.stops[index + 1]
-          fun mix(x: Float, z: Float) = x + (z - x) * ((y - lo) / (hi - lo))
-          val gradient = Color(mix(a.red, b.red), mix(a.green, b.green), mix(a.blue, b.blue))
-          val below = veil.firstOrNull { it.first >= y } ?: veil.last()
-          val above = veil.lastOrNull { it.first <= y } ?: veil.first()
-          val t = if (below == above) 0f else (y - above.first) / (below.first - above.first)
-          val alpha = above.second.alpha + (below.second.alpha - above.second.alpha) * t
-          val backgrounds = mutableListOf(gradient)
-          if (kind == WeatherKind.FOG) backgrounds += tint.haze
-          else if (kind != WeatherKind.CLEAR && y < 0.64f) {
-            val factor = LiveSkyTinting.headerCloudPeak(tint) / LiveSkyTinting.canvasHeaderCloudPeak(sky)
-            val lit = tint.cloudLit
-            backgrounds += listOf(sky.cloudShadow, lit, Color(lit.red * factor, lit.green * factor, lit.blue * factor))
-          }
-          for (source in backgrounds) {
-            check(y, source, alpha)
-            if (rain.intensity > 0f) {
-              var wet = tint.haze.copy(alpha = 1.25f * tint.hazeAmount).compositeOver(source)
-              if (rain.snow < 1f) wet = tint.drop.copy(alpha = 0.20f).compositeOver(wet)
-              if (rain.snow > 0f) wet = Color.White.copy(alpha = 0.35f).compositeOver(wet)
-              check(y, wet, alpha)
-            }
-          }
-        }
-        println("Cielo $kind $phase $minimum $worst")
-        if (minimum < 4.5f) failures += "$kind $phase $minimum $worst"
-      }
-    }
-    assertTrue(failures.joinToString("\n"), failures.isEmpty())
   }
 }

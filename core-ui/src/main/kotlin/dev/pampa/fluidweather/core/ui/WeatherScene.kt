@@ -214,8 +214,7 @@ fun WeatherScene(
       val startNanos = awaitFrame() - (frameSeconds * 1_000_000_000f).toLong()
       var lastWrite = 0L
       while (true) {
-        val now = awaitFrame()
-        if (now - lastWrite < frameNanos) continue
+        val now = LiveSkyMotion.nextFrame(lastWrite, frameNanos, ::delay, ::awaitFrame)
         lastWrite = now
         // F7.38b / C8b: segna il fotogramma come animazione d'ambiente cosi' WindowFrames
         // non lo scambia per uno scorrimento degradando l'ottica del vetro a pagina ferma.

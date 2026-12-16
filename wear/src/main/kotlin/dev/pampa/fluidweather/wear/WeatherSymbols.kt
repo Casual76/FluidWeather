@@ -63,7 +63,7 @@ internal fun conditionFor(kind: WeatherKind?) = conditions.getValue(kind ?: Weat
   WatchSeverity.EXTREME -> R.string.severity_extreme
 }
 
-/** La scala ufficiale di MeteoAlarm: giallo, arancione, rosso. Il testo sopra è sempre nero. */
+/** I colori di MeteoAlarm: giallo, arancione, rosso. Anche «minore» e «livello non indicato» usano il giallo. Testo nero. */
 internal fun severityColor(level: WatchSeverity?) = when (level) {
   WatchSeverity.EXTREME -> Color(0xFFFF6961)
   WatchSeverity.SEVERE -> Color(0xFFFF9F0A)

@@ -72,7 +72,7 @@ internal fun weatherPage(
     status, text.lines(status), local.getString(R.string.refresh), message?.let(local::getString),
     if (refresh == RefreshState.Queued) local.getString(R.string.already_queued) else null,
     text.timePattern, text.watchTime,
-    if (status == FluidWearListStatus.Ready) data?.location?.let { watchSky(it, data.generatedAtMillis) } else null,
+    if (status == FluidWearListStatus.Ready) data?.let { watchSky(it, at) } else null,
   )
 }
 
@@ -180,7 +180,7 @@ private class WeatherText(private val context: Context, private val data: WatchW
       val icon = conditionFor(current.kind)
       val value = temperature(current.temperatureC, unit = true)
       add(WeatherLine("temperature", value, LineStyle.Current,
-        string(R.string.temperature, spoken(value)), icon.icon(current.night)))
+        string(R.string.temperature, spoken(value)), icon.icon(data.nightAt(now))))
     }
     // La colonna mantiene al centro la temperatura quando si aggiorna. Una riga inserita
     // prima del titolo all'istante della scadenza finirebbe fuori schermo.

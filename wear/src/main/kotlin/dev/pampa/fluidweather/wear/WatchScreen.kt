@@ -3,10 +3,12 @@ package dev.pampa.fluidweather.wear
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -19,6 +21,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.wear.compose.foundation.LocalReduceMotion
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
@@ -93,7 +96,7 @@ private fun InteractivePage(page: WeatherPage, list: RefreshList, onRefresh: () 
             textAlign = TextAlign.Center)
         }
       } else {
-        statusItems(FluidWearListStatus.Ready, page.rows, key = { it.key }) { line -> WeatherRow(line, action) }
+        statusItems(FluidWearListStatus.Ready, page.rows, key = { it.key }) { line -> WeatherRow(line, action, onSky = page.sky != null) }
       }
     }
   }
@@ -126,7 +129,7 @@ private fun Heading(modifier: Modifier, title: String) {
 }
 
 @Composable
-private fun WeatherRow(line: WeatherLine, action: CustomAccessibilityAction) {
+private fun WeatherRow(line: WeatherLine, action: CustomAccessibilityAction, onSky: Boolean) {
   val type = MaterialTheme.typography
   val colors = MaterialTheme.colorScheme
   val modifier = Modifier.fillMaxWidth().padding(horizontal = Size.TransportGap).clearAndSetSemantics {
@@ -137,14 +140,14 @@ private fun WeatherRow(line: WeatherLine, action: CustomAccessibilityAction) {
   when (line.style) {
     LineStyle.Section -> Heading(modifier, line.text)
     LineStyle.Current -> Temperature(modifier, line)
-    LineStyle.Forecast -> Forecast(modifier, line)
+    LineStyle.Forecast -> Forecast(modifier, line, onSky)
     LineStyle.Place -> Text(line.text, modifier, style = type.titleLarge, textAlign = TextAlign.Center)
     LineStyle.Notice -> Text(line.text, modifier, color = colors.primary,
       style = type.bodyMedium, textAlign = TextAlign.Center)
     // Sul cielo il solo colore del testo non basta a distinguere un'allerta dalle altre righe.
     LineStyle.Warning -> Text(line.text, modifier.padding(vertical = Size.RingInset)
       .background(severityColor(line.severity), MaterialTheme.shapes.large)
-      .padding(Size.RingInset), color = Color.Black,
+      .padding(Size.TransportGap, Size.CapsulePaddingVertical), color = Color.Black,
       style = (if (line.key == "highlight") type.titleMedium else type.labelLarge).copy(shadow = null),
       textAlign = TextAlign.Center)
     LineStyle.Body -> Text(line.text, modifier.padding(vertical = Size.RingInset), style = type.bodyMedium,
@@ -172,7 +175,7 @@ private fun Temperature(modifier: Modifier, line: WeatherLine) {
 }
 
 @Composable
-private fun Forecast(modifier: Modifier, line: WeatherLine) {
+private fun Forecast(modifier: Modifier, line: WeatherLine, onSky: Boolean) {
   val measure = rememberTextMeasurer()
   val type = MaterialTheme.typography
   val symbol = painterResource(requireNotNull(line.icon))
@@ -184,16 +187,26 @@ private fun Forecast(modifier: Modifier, line: WeatherLine) {
       measure.measure(line.detail.orEmpty(), type.bodySmall).size.width <= room
     if (fits) {
       FluidWearListRow(title = line.text, subtitle = line.detail, leading = {
-        Image(symbol, null, Modifier.size(Size.IconLarge))
+        Symbol(symbol, Size.IconLarge, onSky)
       })
     } else {
       Column(Modifier.fillMaxWidth().padding(vertical = Size.RingInset), horizontalAlignment = Alignment.CenterHorizontally) {
-        Image(symbol, null, Modifier.size(Size.IconMedium))
+        Symbol(symbol, Size.IconMedium, onSky)
         Text(line.text, style = type.titleMedium, textAlign = TextAlign.Center)
         Text(line.detail.orEmpty(), style = type.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
           textAlign = TextAlign.Center)
       }
     }
+  }
+}
+
+/** Sul cielo chiaro il grigio della nebbia e l'azzurro delle gocce si perdono: un tondo scuro li stacca di almeno 3:1. */
+@Composable
+private fun Symbol(symbol: Painter, size: Dp, onSky: Boolean) {
+  Box(Modifier.size(size + Size.TimePillPaddingHorizontal)
+    .background(if (onSky) Color.Black.copy(alpha = 0.4f) else Color.Transparent, CircleShape),
+    contentAlignment = Alignment.Center) {
+    Image(symbol, null, Modifier.size(size))
   }
 }
 

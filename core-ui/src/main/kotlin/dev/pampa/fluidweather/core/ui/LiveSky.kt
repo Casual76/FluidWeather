@@ -545,6 +545,26 @@ object LiveSkyMotion {
   }
 
   /**
+   * Il prossimo fotogramma da disegnare, almeno [stepNanos] dopo [lastNanos]. In mezzo dorme: chiedere tutti i vsync per
+   * scartarne tre su quattro tiene svegli processore e schermo, e sul polso e' batteria. Si sveglia un po' prima, cosi'
+   * il primo vsync utile e' lo stesso di chi li guarda tutti.
+   */
+  suspend fun nextFrame(
+    lastNanos: Long,
+    stepNanos: Long,
+    sleep: suspend (Long) -> Unit,
+    frame: suspend () -> Long,
+  ): Long {
+    val nap = stepNanos / 1_000_000L - WAKE_EARLY_MILLIS
+    if (nap > 0L) sleep(nap)
+    var now = frame()
+    while (now - lastNanos < stepNanos) now = frame()
+    return now
+  }
+
+  private const val WAKE_EARLY_MILLIS = 8L
+
+  /**
    * Se il ciclo dei fotogrammi deve girare per cio' che c'e' in cielo: il cielo d'arrivo si muove, o il passaggio e' in
    * corso e quello di partenza si muoveva (la pioggia che sfuma verso il sereno continua a cadere finche' sfuma).
    */

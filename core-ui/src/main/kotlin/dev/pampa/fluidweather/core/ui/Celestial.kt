@@ -117,8 +117,11 @@ object Celestial {
     return approximate(day, if (day) (hour - 7) / 11.0 else ((hour + 5) % 24) / 12.0)
   }
 
-  /** Senza coordinate il giorno e il tratto dell'arco possono arrivare anche dalle ore del meteo. */
-  fun approximate(day: Boolean, progress: Double): CelestialBody {
+  /**
+   * Senza coordinate il giorno e il tratto dell'arco possono arrivare anche dalle ore del meteo. Con [moonAtMillis] la
+   * luna ha la fase di quel giorno, che non dipende dal luogo: alla luna nuova ne resta un filo, per dire che e' notte.
+   */
+  fun approximate(day: Boolean, progress: Double, moonAtMillis: Long? = null): CelestialBody {
     val span = progress.coerceIn(0.0, 1.0)
     // Una mezza campana: basso agli estremi, alto a meta' corsa.
     val altitude = MAX_FAKE_ALTITUDE_DEG * sin(span * PI)
@@ -126,14 +129,21 @@ object Celestial {
       kind = if (day) CelestialBody.Kind.SUN else CelestialBody.Kind.MOON,
       x = (0.12 + span * 0.76).toFloat(),
       y = arcY(altitude),
-      illuminated = if (day) 1f else 0.5f,
-      waxing = true,
+      illuminated = when {
+        day -> 1f
+        moonAtMillis == null -> 0.5f
+        else -> Moon.illuminatedFraction(moonAtMillis).toFloat().coerceAtLeast(THIN_MOON)
+      },
+      waxing = day || moonAtMillis == null ||
+        Moon.illuminatedFraction(moonAtMillis + 3_600_000L) > Moon.illuminatedFraction(moonAtMillis),
       altitudeDegrees = altitude,
     )
   }
 
   /** L'altezza che si finge a meta' arco quando non si sa dove si e': un cielo di mezza stagione. */
   private const val MAX_FAKE_ALTITUDE_DEG = 55.0
+
+  private const val THIN_MOON = 0.06f
 
   /** Da est a ovest lungo l'arco: 0,12 all'alba, 0,88 al tramonto. */
   private fun arcX(nowMillis: Long, riseSet: Pair<Long?, Long?>, zone: ZoneId): Float {

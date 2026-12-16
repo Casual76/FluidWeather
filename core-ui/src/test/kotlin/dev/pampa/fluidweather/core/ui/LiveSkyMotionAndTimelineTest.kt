@@ -15,6 +15,7 @@ import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.model.SunTimes
 import dev.pampa.fluidweather.core.model.WeatherKind
 import java.time.ZoneId
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -50,6 +51,29 @@ class LiveSkyMotionAndTimelineTest {
     assertEquals(14, fps(FluidConditions(powerSave = true, known = true)))
     assertEquals(0, fps(FluidConditions(thermal = FluidThermal.Critical, known = true)))
     assertEquals(0, fps(FluidConditions(known = true), decorative = false))
+  }
+
+  @Test
+  fun `il ciclo dorme fra due fotogrammi e ne disegna gli stessi`() {
+    for (hertz in listOf(60, 90, 120)) for (step in listOf(33L, 50L, 67L)) {
+      val vsync = 1_000_000_000L / hertz
+      fun frames(sleeps: Boolean): Pair<List<Long>, Int> = runBlocking {
+        var clock = 0L
+        var asked = 0
+        val drawn = mutableListOf<Long>()
+        repeat(40) {
+          drawn += LiveSkyMotion.nextFrame(drawn.lastOrNull() ?: 0L, step * 1_000_000L,
+            // Un risveglio arriva sempre un po' tardi.
+            sleep = { if (sleeps) clock += it * 1_000_000L + 400_000L },
+            frame = { asked++; clock = (clock / vsync + 1) * vsync; clock })
+        }
+        drawn to asked
+      }
+      val (every, allAsked) = frames(sleeps = false)
+      val (some, asked) = frames(sleeps = true)
+      assertEquals("$hertz Hz, $step ms", every, some)
+      assertTrue("$hertz Hz, $step ms: $asked richieste contro $allAsked", asked <= 2 * some.size && asked < allAsked)
+    }
   }
 
   @Test

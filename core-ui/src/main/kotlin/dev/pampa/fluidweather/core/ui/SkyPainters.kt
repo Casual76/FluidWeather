@@ -24,6 +24,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.Random
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -292,7 +293,7 @@ private fun DrawScope.softBlob(
 }
 
 /** Il colore del cielo a quella altezza della tela, dalle fermate del gradiente. */
-private fun skyColorAt(sky: SkyPalette.Sky, y: Float): Color {
+fun skyColorAt(sky: SkyPalette.Sky, y: Float): Color {
   val stops = sky.stops
   if (stops.isEmpty()) return Color.Black
   if (y <= stops.first().first) return stops.first().second
@@ -328,6 +329,59 @@ internal object SkyGradientPainter {
 // ------------------------------------------------------------------------------------------------
 // Il sole e la luna
 // ------------------------------------------------------------------------------------------------
+
+/**
+ * Quanta luce stende il sole nell'aria, oltre il disco e la corona.
+ *
+ * La dipinge [CelestialPainter] e la legge chi scrive in bianco su tutto il cielo: il velo dell'orologio deve contare la
+ * stessa luce, non una copia dei suoi numeri. Le misure sono in lati corti della tela.
+ */
+class SunLight(body: CelestialBody, sky: SkyPalette.Sky) {
+  /** 0 quando e' alto, 1 quando tocca l'orizzonte: guida colore, grandezza e fascia. */
+  val warmth: Float = (1.0 - (body.altitudeDegrees / 25.0).coerceIn(0.0, 1.0)).toFloat()
+  internal val glow: Color = lerp(SkyPalette.SunGlowHigh, SkyPalette.SunGlowLow, warmth)
+  internal val transmission: Float = sky.atmosphere?.let { 1f - it.cloudCoverage * it.cloudDepth } ?: 1f
+  internal val visibility: Float = ((1f - sky.gloom * 0.85f) * transmission).coerceIn(0.025f, 1f)
+  internal val discRadius: Float = lerp(0.046f, 0.07f, warmth)
+  internal val bloomRadius: Float = lerp(0.95f, 1.3f, warmth)
+  internal val horizon: Float = if (warmth > 0.15f) 0.4f * warmth * visibility else 0f
+  private val x = body.x
+  private val y = body.y
+
+  /** Fin dove brucia la corona: li' dentro il testo si legge per il suo contorno, non per il velo. */
+  val coronaRadius: Float = discRadius * CORONA
+
+  /** [paper] con la luce larga addosso, nel punto ([atX], [atY]) di una tela quadrata grande come uno schermo. */
+  fun over(paper: Color, atX: Float, atY: Float): Color {
+    val far = hypot(atX - x, atY - y) / bloomRadius
+    val low = hypot((atX - x) / HORIZON_WIDTH, (atY - HORIZON_Y) / HORIZON_HEIGHT)
+    val band = horizon * (1f - ((low - HORIZON_CORE) / (1f - HORIZON_CORE)).coerceIn(0f, 1f))
+    return screen(screen(paper, strengthAt(far) * visibility), band)
+  }
+
+  private fun strengthAt(far: Float): Float {
+    for (i in 1 until BLOOM.size) {
+      val (to, end) = BLOOM[i]
+      val (from, start) = BLOOM[i - 1]
+      if (far <= to) return lerp(start, end, (far - from) / (to - from))
+    }
+    return 0f
+  }
+
+  private fun screen(paper: Color, alpha: Float): Color {
+    fun mix(under: Float, light: Float) = under + light * alpha * (1f - under)
+    return Color(mix(paper.red, glow.red), mix(paper.green, glow.green), mix(paper.blue, glow.blue))
+  }
+
+  internal companion object {
+    val BLOOM = listOf(0f to 0.55f, 0.14f to 0.3f, 0.42f to 0.1f, 1f to 0f)
+    const val CORONA = 3.6f
+    const val HORIZON_Y = 0.98f
+    const val HORIZON_WIDTH = 0.95f
+    const val HORIZON_HEIGHT = 0.24f
+    const val HORIZON_CORE = 0.12f
+  }
+}
 
 /**
  * Il sole come luce, la luna come oggetto.
@@ -376,28 +430,22 @@ internal object CelestialPainter {
   private fun DrawScope.drawSun(body: CelestialBody, sky: SkyPalette.Sky) {
     val minSide = minOf(size.width, size.height)
     val center = Offset(body.x * size.width, skyY(body.y) * size.height)
-    // 0 quando e' alto, 1 quando tocca l'orizzonte: guida colore, grandezza e fascia.
-    val warmth = (1.0 - (body.altitudeDegrees / 25.0).coerceIn(0.0, 1.0)).toFloat()
+    val light = SunLight(body, sky)
+    val warmth = light.warmth
     val core = lerp(SkyPalette.SunCoreHigh, SkyPalette.SunCoreLow, warmth)
-    val glow = lerp(SkyPalette.SunGlowHigh, SkyPalette.SunGlowLow, warmth)
+    val glow = light.glow
     // Dietro una coltre il sole non ha alone e il disco e' appena un chiarore.
-    val optical = sky.atmosphere
-    val transmission = optical?.let { 1f - it.cloudCoverage * it.cloudDepth } ?: 1f
-    val diffusion = optical?.diffuseLight ?: 0f
-    val visibility = ((1f - sky.gloom * 0.85f) * transmission).coerceIn(0.025f, 1f)
-    val discRadius = minSide * lerp(0.046f, 0.07f, warmth)
+    val transmission = light.transmission
+    val diffusion = sky.atmosphere?.diffuseLight ?: 0f
+    val visibility = light.visibility
+    val discRadius = minSide * light.discRadius
     val wide = smallness
 
     // 1) La luce nel cielo: grande, debole, in `Screen`. E' quello che rende il sole un sole.
-    val bloom = minSide * lerp(0.95f, 1.3f, warmth)
+    val bloom = minSide * light.bloomRadius
     drawCircle(
       brush = Brush.radialGradient(
-        colorStops = arrayOf(
-          0f to glow.copy(alpha = 0.55f * visibility * wide),
-          0.14f to glow.copy(alpha = 0.3f * visibility * wide),
-          0.42f to glow.copy(alpha = 0.1f * visibility * wide),
-          1f to glow.copy(alpha = 0f),
-        ),
+        colorStops = SunLight.BLOOM.map { (at, strength) -> at to glow.copy(alpha = strength * visibility * wide) }.toTypedArray(),
         center = center,
         radius = bloom,
       ),
@@ -407,21 +455,21 @@ internal object CelestialPainter {
     )
 
     // 2) La fascia dell'orizzonte quando e' basso: l'aria si accende lungo tutta la linea.
-    if (warmth > 0.15f) {
+    if (light.horizon > 0f) {
       softBlob(
-        center = Offset(body.x * size.width, size.height * 0.98f),
-        radiusX = size.width * 0.95f,
-        radiusY = size.height * 0.24f,
+        center = Offset(body.x * size.width, size.height * SunLight.HORIZON_Y),
+        radiusX = size.width * SunLight.HORIZON_WIDTH,
+        radiusY = size.height * SunLight.HORIZON_HEIGHT,
         color = glow,
-        alpha = 0.4f * warmth * visibility * wide,
-        hardness = 0.12f,
+        alpha = light.horizon * wide,
+        hardness = SunLight.HORIZON_CORE,
         blendMode = BlendMode.Screen,
       )
     }
 
     // 3) La corona: la luce che il disco proietta subito intorno a se'. Fermate fitte, che
     // decrescono senza gomiti: un gomito nel gradiente si vede come un anello.
-    val coronaRadius = discRadius * 3.6f
+    val coronaRadius = discRadius * SunLight.CORONA
     val coronaStrength = visibility * (1f + 0.25f * warmth) * (1f - diffusion * 0.85f)
     drawCircle(
       brush = Brush.radialGradient(
