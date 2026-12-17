@@ -16,6 +16,15 @@ all'engine cartella, byte, SHA-256, `versionCode`, certificato, copione e thread
 finestra di [PROVE-W6.md](PROVE-W6.md). Difetti e decisioni in [ESITI.md](ESITI.md). Se il tempo finisce si salta la coda,
 mai il ripristino.
 
+**Precisazioni dell'engine (17/12, controllo preliminare superato):**
+
+- `dumpsys batterystats` si legge soltanto, **mai `--reset`**: azzererebbe le statistiche vere di Alessio.
+- Mai `logcat -c`, né sull'orologio né sul telefono: solo `logcat -d -T` con l'ora.
+- Prima di misurare i fotogrammi scrcpy dev'essere a 0 su tutti e due: `ps -A -o ARGS | grep -c "[g]enymobile.scrcpy"`.
+  `device_close` non ferma il server: ricontrollare alla fine.
+- Se D3 prende tutto il tempo si accorcia lo sfondo animato, non il ripristino. **Alle 19:45 l'orologio torna ad Alessio**,
+  anche con prove saltate, e l'ora di fine va comunicata all'engine: dopo può toccare a un'altra app sull'S25.
+
 ## Ordine
 
 D3 è la prima prova vera: la preparazione serve a metterle davanti dati e quadrante, e intanto verifica D1 e D4.
@@ -29,7 +38,7 @@ D3 è la prima prova vera: la preparazione serve a metterle davanti dati e quadr
 | 19:10 | **D3, prova decisiva: dato nuovo in always-on.** A schermo in always-on, spegnere le allerte ufficiali nell'app `.debug` del telefono. È un invio urgente, mentre un cambio di unità può aspettare 15 minuti. Alessio legge senza alzare il polso. Poi riaccenderle. Subito dopo, `dumpsys alarm` filtrato sull'app `.debug` dell'orologio. | L'allerta diventa «Spente» restando in always-on. Annotare `lastComplicationUpdate` e `lastDrawTimeMillis`. Nel logcat «Quadrante: 2 spazi aggiornati su 2» e nessun `ELAPSED_WAKEUP` rimasto. |
 | 19:15 | **D3, scadenza.** Fermare l'app `.debug` del telefono. Da qui alla scadenza **nessun tiro col dito**: riavvierebbe l'app e sposterebbe la scadenza. Riaccendere le allerte non la rinnova. | Vedi 19:33. |
 | 19:16 | **D2, ghiera.** In cima all'elenco, scatti singoli, ripetuti e veloci. | La ghiera scorre soltanto, nessun arco. |
-| 19:20 | **Sfondo animato.** Alessio giudica aspetto e leggibilità, anche delle icone in «Prossime ore». A quell'ora è notte: luna con la fase vera, e icona, cielo e quadrante concordi. Misurare i fotogrammi con `dumpsys gfxinfo dev.pampa.fluidweather.debug` ad app aperta e ferma, poi scorrendo, poi in always-on e a polso abbassato. Batteria con `dumpsys batterystats` sull'app di prova, prima e dopo. | Scorrimento fluido. **Nessun fotogramma** in always-on o a polso abbassato. |
+| 19:20 | **Sfondo animato.** Alessio giudica aspetto e leggibilità, anche delle icone in «Prossime ore». A quell'ora è notte: luna con la fase vera, e icona, cielo e quadrante concordi. Misurare i fotogrammi con `dumpsys gfxinfo dev.pampa.fluidweather.debug` ad app aperta e ferma, poi scorrendo, poi in always-on e a polso abbassato. Batteria con `dumpsys batterystats` sull'app di prova, prima e dopo, in sola lettura. | Scorrimento fluido. **Nessun fotogramma** in always-on o a polso abbassato. |
 | ≈19:33 | **D3, scadenza in always-on.** All'ora letta alle 19:08, che ha la precedenza su tutto. Schermo in always-on da almeno due minuti prima. | Il valore scaduto diventa «—» senza accendere lo schermo. Annotare il ritardo. |
 | 19:38 | **D5 e D7, se c'è tempo.** Posizione revocata e «Aggiorna»; «Cancella tutti i dati» nell'app di prova e ritorno alla Home. | Nessun «Aggiornato» senza meteo. Il polso si svuota e poi si riempie da solo. |
 | 19:40 | **Ripristino** come nella prima sessione, verificato. | Dispositivi come prima. |
