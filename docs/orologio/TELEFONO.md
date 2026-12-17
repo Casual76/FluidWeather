@@ -50,7 +50,7 @@ il polso vale anche se la ricerca dei nodi scade.
 Se l’archivio è ancora chiuso, per esempio subito dopo un cambio di account, il primo contatto
 riprova per circa un minuto. Un giro che finisce senza consegnare il meteo mette in pausa i successivi
 per 1, 2, 4, 8 e poi 15 minuti, misurati senza l’ora di sistema: rientri e ritorni della rete aspettano la scadenza e ne fanno uno solo.
-Se il giro era riuscito e mancava soltanto l’invio, il tentativo seguente rispedisce senza altro GPS.
+Se il giro era riuscito e mancava soltanto l’invio, durante la pausa il tentativo seguente rispedisce senza altro GPS.
 
 Senza rete il telefono aspetta prima di avviare un giro GPS per l’orologio. Alla scoperta del
 polso il segnale iniziale del bus non consuma il primo invio con una previsione parziale.

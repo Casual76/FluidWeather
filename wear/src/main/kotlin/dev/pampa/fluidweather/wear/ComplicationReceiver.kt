@@ -32,7 +32,13 @@ class ComplicationReceiver internal constructor(
 }
 
 private fun redraw(context: Context, attempt: Int) = CoroutineScope(Dispatchers.IO).launch {
-  (context as WatchApplication).store.redraw(attempt)?.join()
+  val store = (context as WatchApplication).store
+  var job = store.redraw(attempt)
+  // Un dato appena arrivato può sostituire il ridisegno. Il processo resta vivo per quello nuovo.
+  while (job != null) {
+    job.join()
+    job = store.running.takeIf { it !== job }
+  }
 }
 
 private const val Attempt = "attempt"

@@ -170,6 +170,8 @@ class WearComplicationUpdatesTest {
     fun wait() = (retry!!.triggerAtMs - SystemClock.elapsedRealtime()) / 60_000
     val waits = List(6) { wait().also { ring(retry!!, ComplicationReceiver()) } }
     assertEquals(listOf(1L, 2L, 4L, 8L, 15L, 15L), waits)
+    app.scheduleRetry(64)
+    assertEquals("Dopo un giorno di rifiuti", 15L, wait())
     ring(requireNotNull(expiry), ComplicationReceiver())
     assertEquals("Una scadenza nuova ricomincia da capo", 1L, wait())
     manager.refuseList = null
@@ -272,7 +274,6 @@ class WearComplicationUpdatesTest {
     manager.active = allSlots
     manager.refused += 1
     val store = store(live)
-    store.setActive(ALERT_KEY, 4, true)
     store.redrawNow()
     assertEquals(setOf(2, 3, 4), manager.sent.keys)
     manager.refused.clear()
@@ -291,6 +292,57 @@ class WearComplicationUpdatesTest {
     store.redrawNow()
     store.setActive(CURRENT_KEY, 1, false)
     assertNotNull(expiry)
+  }
+
+  /** Come dopo un aggiornamento dell'app: registro vuoto, dato già scaduto e nessun altro allarme. */
+  @Test fun aSlotFoundOnlyInTheListIsRetriedToo() {
+    manager.active = listOf(alertSlot)
+    manager.refused += 4
+    val store = store(live.moved(-24 * 3_600_000L))
+    store.redrawNow()
+    assertNull(expiry)
+    manager.refused.clear()
+    ring(requireNotNull(retry), receiver(store))
+    assertEquals(1, manager.sent.getValue(4).size)
+    assertNull(retry)
+  }
+
+  @Test fun theReceiverWaitsForTheRedrawThatReplacesItsOwn() {
+    app.noBackupFilesDir.resolve("meteo-v1.json").writeBytes(WatchWeatherCodec.encode(live))
+    manager.active = listOf(alertSlot)
+    manager.silent = true
+    val pending = send(Intent(Intent.ACTION_TIME_CHANGED), ComplicationReceiver())
+    await("Prima richiesta") { manager.asked == 1 }
+    app.store.receive(listOf(event(live.copy(generatedAtMillis = live.generatedAtMillis + 1))))
+    await("Seconda richiesta") { manager.asked == 2 }
+    assertThrows(TimeoutException::class.java) { pending.get(300, TimeUnit.MILLISECONDS) }
+    manager.answerLate()
+    pending.get(5, TimeUnit.SECONDS)
+    assertEquals(1, manager.sent.getValue(4).size)
+  }
+
+  /** Il ridisegno vecchio ha finito, ma non ha ancora annullato la riprova quando ne parte uno nuovo che fallisce. */
+  @Test fun aReplacedRedrawDoesNotCancelTheRetryOfTheNewOne() {
+    manager.active = listOf(alertSlot)
+    val store = store(live)
+    store.setActive(ALERT_KEY, 4, true)
+    val sending = CountDownLatch(1)
+    val go = CountDownLatch(1)
+    manager.beforeSend = Runnable {
+      sending.countDown()
+      go.await(5, TimeUnit.SECONDS)
+    }
+    store.redraw()
+    assertTrue(sending.await(5, TimeUnit.SECONDS))
+    val last = synchronized(store) {
+      go.countDown()
+      Thread.sleep(400)
+      manager.refuseList = IllegalStateException("rifiutato")
+      requireNotNull(store.redraw())
+    }
+    runBlocking { withTimeout(5_000) { last.join() } }
+    Thread.sleep(200)
+    assertNotNull(retry)
   }
 
   @Test fun aRemovalWhileTheListIsReadWins() {

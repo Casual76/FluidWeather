@@ -90,18 +90,24 @@ internal class WeatherStore(
   /** L'elenco del sistema corregge una rimozione vecchia, non quella arrivata mentre lo si leggeva. */
   @Synchronized fun confirmActive(key: String, id: Int, seen: Map<String, Int>) {
     val slot = "$key/$id"
-    mark(slot, true, onlyNew = changes[slot] != seen[slot])
+    // Uno spazio scoperto solo adesso, per esempio dopo un aggiornamento, non aveva ancora la riprova.
+    if (mark(slot, true, onlyNew = changes[slot] != seen[slot])) context.scheduleRetry(failures)
   }
 
-  private fun mark(slot: String, active: Boolean, onlyNew: Boolean) {
+  private fun mark(slot: String, active: Boolean, onlyNew: Boolean): Boolean {
     // Una richiesta già in volo può arrivare dopo la disattivazione. Solo una nuova
     // attivazione esplicita può riaprire quello spazio.
-    if (slots.contains(slot) && (onlyNew || slots.getBoolean(slot, false) == active)) return
+    if (slots.contains(slot) && (onlyNew || slots.getBoolean(slot, false) == active)) return false
     slots.edit().putBoolean(slot, active).apply()
     schedule()
+    return true
   }
 
-  private var running: Job? = null
+  private var failures = 0
+
+  /** Il ridisegno in corso, o l'ultimo finito. */
+  @Volatile var running: Job? = null
+    private set
 
   /** Da Wear OS 6 restituisce il lavoro da attendere. Prima la richiesta passa al sistema e non dice quando finisce. */
   @Synchronized fun redraw(failed: Int = 0): Job? {
@@ -112,6 +118,7 @@ internal class WeatherStore(
     }
     // Il nuovo ridisegno copre quello ancora in attesa: a gestore muto non si accumulano.
     running?.cancel()
+    failures = failed
     // Armata prima di chiedere: vale anche se il gestore non risponde o il processo si ferma a metà.
     if (active) context.scheduleRetry(failed)
     return CoroutineScope(Dispatchers.IO).launch {

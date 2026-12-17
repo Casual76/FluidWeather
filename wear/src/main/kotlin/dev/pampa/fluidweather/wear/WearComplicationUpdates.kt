@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.wear
 
 import android.content.Context
 import android.graphics.drawable.Icon
+import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.os.asOutcomeReceiver
 import androidx.wear.watchface.complications.data.ComplicationType.RANGED_VALUE
@@ -67,6 +68,7 @@ internal suspend fun updateWearSlots(context: Context, store: WeatherStore) = co
       }
     }
   }.awaitAll()
+  Log.i("FluidWeather", "Quadrante: ${results.count { it.isSuccess }} spazi aggiornati su ${results.size}")
   results.forEach { it.getOrThrow() }
 }
 

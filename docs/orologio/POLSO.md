@@ -50,7 +50,8 @@ si verifica sul quadrante.
 Prima di ogni ridisegno è già armata una riprova dopo un minuto, che si annulla quando tutti gli spazi hanno
 risposto. Copre il rifiuto, il silenzio e il processo fermato a metà. Le riprove seguono dopo 1, 2, 4 e 8 minuti,
 poi ogni quarto d’ora. Un nuovo confine o un nuovo dato ricomincia da un minuto e sostituisce il ridisegno ancora
-in attesa. Senza nostre complicazioni sul quadrante non si arma nulla.
+in attesa. Senza nostre complicazioni sul quadrante non si arma nulla. Uno spazio scoperto solo leggendo l’elenco
+del sistema riceve la riprova in quel momento, prima dell’invio.
 
 L’allarme è esatto (`setExactAndAllowWhileIdle`, `RTC_WAKEUP`) e può risvegliare il polso in Doze. Uno
 approssimato può slittare di un’ora, troppo per un «Nessuna» scaduto. Usa `USE_EXACT_ALARM`, concesso
