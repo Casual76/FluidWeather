@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectableGroup
@@ -34,9 +35,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -103,6 +109,7 @@ private val Dim = Color.White.copy(alpha = 0.7f)
 private val Faint = Color.White.copy(alpha = 0.5f)
 private val ConditionShape = ContinuousCornerShape(FluidRadius.Group)
 private const val SubmitOriginKey = "report_submit"
+internal const val ReportActionsTag = "report_actions"
 
 /** Dove e quando: risolto una volta all'apertura, legato alla generazione di wipe corrente. */
 private data class ReportPlace(
@@ -222,7 +229,16 @@ internal fun ReportContent(deps: ReportDependencies) {
   ) {
     Column(Modifier.fillMaxWidth()) {
       val done = sent
-      if (done != null) {
+      // La conferma prende il posto delle condizioni **e la loro altezza**: i tasti sotto restano dov'e' il dito e si aprono
+      // li'. Se salissero con la pagina, per il contenitore del vetro sarebbero fermi e il morph partirebbe dal posto sbagliato.
+      var askHeightPx by remember { mutableIntStateOf(0) }
+      if (done != null) Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = with(LocalDensity.current) { askHeightPx.toDp() })
+          .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.Center,
+      ) {
         BlackSheetSectionTitle(stringResource(R.string.report_done))
         Row(verticalAlignment = Alignment.CenterVertically) {
           AnimatedObservedConditionIcon(done.condition, size = 48.dp)
@@ -238,7 +254,7 @@ internal fun ReportContent(deps: ReportDependencies) {
         }
         Spacer(Modifier.height(12.dp))
         BlackSheetNote(stringResource(R.string.report_thanks))
-      } else {
+      } else Column(Modifier.fillMaxWidth().onSizeChanged { askHeightPx = it.height }) {
         Text(
           stringResource(R.string.report_question),
           style = MaterialTheme.typography.headlineSmall,
@@ -281,14 +297,13 @@ internal fun ReportContent(deps: ReportDependencies) {
             Spacer(Modifier.height(10.dp))
           }
         }
-
       }
 
       // Un vetro solo per tutta la pagina: «Segnala» resta lui, si apre in «Un'altra» e «Annulla» quando la segnalazione
       // e' partita, e torna uno. Per questo il tasto sta fuori dai due rami. L'onda parte dal contenitore: scala lui, non
       // il contenuto di un vetro che disegna lui.
-      Spacer(Modifier.height(if (done != null) 12.dp else 6.dp))
-      FluidGlassContainer(Modifier.fillMaxWidth().fluidSweepOrigin(sweep, key = SubmitOriginKey)) {
+      Spacer(Modifier.height(6.dp))
+      FluidGlassContainer(Modifier.fillMaxWidth().fluidSweepOrigin(sweep, key = SubmitOriginKey).testTag(ReportActionsTag)) {
         GlassActionRow(
           primary = if (done != null) {
             GlassAction(stringResource(R.string.report_another)) { sent = null; selected = null }

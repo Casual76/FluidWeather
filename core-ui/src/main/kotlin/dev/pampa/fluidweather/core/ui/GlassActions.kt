@@ -8,6 +8,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
@@ -105,22 +106,30 @@ fun GlassActionRow(
   }
 }
 
+/**
+ * Un'azione spenta e' vetro chiaro e non tinto: dentro un contenitore l'engine R38 sbiadisce la scritta ma non il vetro
+ * (FW-27), e una capsula d'accento piena sembrerebbe accesa. Quando si accende, la tinta arriva col morph. Mentre lavora
+ * resta invece se stessa, con la rotella: e' occupata, non spenta.
+ */
 @Composable
 private fun ActionButton(action: GlassAction, style: FluidGlassButtonStyle, grip: FluidPressGrip, modifier: Modifier) {
   FluidGlassButton(
     text = action.label,
-    onClick = action.onClick,
-    enabled = action.enabled && !action.loading,
+    onClick = { if (!action.loading) action.onClick() },
+    enabled = action.enabled,
     size = FluidGlassSize.Large,
     sizing = FluidButtonSizing.Flexible,
     grip = grip,
-    style = style,
+    style = if (action.enabled) style else FluidGlassButtonStyle.Glass,
     leading = if (action.loading) {
       { FluidSpinner(size = 18.dp, color = LocalContentColor.current) }
     } else {
       null
     },
-    modifier = (if (action.loading) Modifier.semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate } else Modifier)
-      .then(modifier),
+    modifier = if (action.loading) {
+      Modifier.semantics { disabled(); progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }.then(modifier)
+    } else {
+      modifier
+    },
   )
 }

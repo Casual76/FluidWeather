@@ -101,7 +101,7 @@ class ReportActionsTest {
     return "nessun viaggio"
   }
 
-  @Test fun sendingSplitsTheButtonAndUndoingBringsItBack() {
+  private fun scene() {
     val context = RuntimeEnvironment.getApplication()
     compose.setContent {
       FluidTheme(settings = EngineSettings(themeMode = ThemeMode.DARK), systemBars = false) {
@@ -118,6 +118,50 @@ class ReportActionsTest {
     }
     compose.mainClock.autoAdvance = false
     advance(1_500)
+  }
+
+  private fun top() = compose.onNodeWithTag(GlassActionTags.Primary).fetchSemanticsNode().positionInRoot.y / 2f
+
+  /** Il tasto non si deve muovere: e' li' che sta il dito, ed e' da li' che il vetro si apre e si richiude. */
+  private fun assertStill(ms: Long, what: String) {
+    val start = top()
+    repeat((ms / 16).toInt()) {
+      advance(16)
+      // Il micro-affondo dell'onda rimpicciolisce il tasto di un paio di dp: e' voluto.
+      assertEquals(what, start, top(), 4f)
+    }
+  }
+
+  @Test fun theButtonStaysUnderTheFingerWhileItSplitsAndComesBack() {
+    scene()
+    compose.onNodeWithTag(GlassActionTags.Primary).performScrollTo()
+    compose.onNodeWithText(RuntimeEnvironment.getApplication().getString(ObservedCondition.RAIN.labelRes())).performClick()
+    advance(600)
+    compose.onNodeWithTag(GlassActionTags.Primary).performClick()
+    assertStill(3_000, "invio")
+    compose.onNodeWithTag(GlassActionTags.Secondary).assertIsDisplayed().performClick()
+    assertStill(1_500, "annulla")
+    compose.onNodeWithTag(GlassActionTags.Secondary).assertDoesNotExist()
+  }
+
+  /** L'onda nasce dal tasto: mentre parte, e' lui che affonda. Senza origine partirebbe dal centro della pagina. */
+  @Test fun theWaveStartsFromTheButton() {
+    scene()
+    val rest = width()
+    compose.onNodeWithText(RuntimeEnvironment.getApplication().getString(ObservedCondition.RAIN.labelRes())).performClick()
+    advance(600)
+    compose.onNodeWithTag(GlassActionTags.Primary).performScrollTo().performClick()
+    var smallest = rest
+    repeat(40) { advance(16); smallest = minOf(smallest, width()) }
+    assertTrue("$rest -> $smallest", smallest < rest - 1f)
+  }
+
+  // Il contenitore e non il tasto: il tasto si stringe anche solo perche' lo si preme.
+  private fun width() = compose.onNodeWithTag(ReportActionsTag).fetchSemanticsNode().boundsInRoot.width
+
+  @Test fun sendingSplitsTheButtonAndUndoingBringsItBack() {
+    val context = RuntimeEnvironment.getApplication()
+    scene()
     val main = compose.onNodeWithTag(GlassActionTags.Primary)
     main.performScrollTo().assertIsNotEnabled()
     compose.onNodeWithTag(GlassActionTags.Secondary).assertDoesNotExist()

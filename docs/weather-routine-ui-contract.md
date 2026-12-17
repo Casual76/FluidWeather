@@ -15,8 +15,14 @@
 full localized weekday chips, FluidListRow time controls and FluidButtons. Platform time picker
 matches the existing notifications editor convention and local clock format. Every control has
 text; time values and overnight meaning are visible. No fixed text height or one-line subtitle
-cap is introduced. At 2x, the chips wrap and all actions remain in scrollable content; actual
-device verification is still required.
+cap is introduced. At 2x the chips wrap; actual device verification is still required.
+
+Since 2026-12-17 (D-13) Add, Save, Delete and Close live only in the page toolbar: Add and Save are
+one glass button (`routine_main`) and Delete is born from it. The full-width Add button stays only
+while the list is empty. After each change of mode the toolbar ignores taps for 400 ms, so a quick
+second tap cannot fall on the button that took its place. Problems appear at the top of the editor
+as a polite live region, and the list scrolls there; editor items have stable keys so the name field
+keeps focus and keyboard.
 
 The store begins empty (A's responsibility). Add creates an unsaved stable UUID draft with no
 name, selected days or chosen endpoints. A time picker's initial midnight value is only a picker
@@ -25,7 +31,7 @@ at least one day and different valid minute endpoints. End before start is allow
 described as next day. Updating and removing use the original ID. Draft fields use
 rememberSaveable; recomposition does not reset them. Save/delete serialize through a busy state,
 surface errors without clearing the draft, and rethrow cancellation. Read failures are visible.
-Back during editing dismisses the draft; Cancel does the same. Successful saves alone exit edit.
+Back during editing dismisses the draft; Close in the toolbar does the same. Successful saves alone exit edit.
 
 ## Structured consumer and race protections
 

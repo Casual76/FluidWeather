@@ -142,6 +142,8 @@ dependencies {
   testImplementation "org.robolectric:robolectric:${engine.robolectric}"
   testImplementation "androidx.work:work-testing:${engine.work}"
   testImplementation "androidx.test:core:${appVersions.androidxTestRunner}"
+  testImplementation platform("androidx.compose:compose-bom:${engine.composeBom}")
+  testImplementation "androidx.compose.ui:ui-test-junit4"
 
   androidTestImplementation platform("androidx.compose:compose-bom:${engine.composeBom}")
   androidTestImplementation "androidx.compose.ui:ui-test-junit4"

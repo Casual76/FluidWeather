@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.feature.settings
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -34,6 +35,10 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+/** Lo stesso vetro per «+» e per la spunta: cosi' uno diventa l'altra. */
+private const val MainActionId = "routine_main"
+private const val BarSettleMillis = 400L
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
@@ -59,8 +64,19 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
   val haptics = rememberFluidHaptics()
   val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
 
+  // La barra cambia sotto il dito: il secondo di due tocchi svelti su «+» cadrebbe su Salva, e quello su Salva aprirebbe un
+  // momento nuovo. Dopo ogni cambio i suoi tasti aspettano che il vetro sia arrivato.
+  val barChangedAt = remember { longArrayOf(-BarSettleMillis) }
+  fun show(id: String?) {
+    editingId = id
+    barChangedAt[0] = SystemClock.uptimeMillis()
+  }
+  fun fromBar(action: () -> Unit) {
+    if (!busy && SystemClock.uptimeMillis() - barChangedAt[0] >= BarSettleMillis) action()
+  }
+
   BackHandler(enabled = editingId != null && !confirmDelete && pickingStart == null) {
-    if (!busy) editingId = null
+    if (!busy) show(null)
   }
   LaunchedEffect(store) {
     try { store.windows.collect { windows = it; readError = false } }
@@ -68,7 +84,7 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
     catch (_: Exception) { readError = true }
   }
   fun edit(window: RoutineWindow?) {
-    editingId = window?.id ?: UUID.randomUUID().toString()
+    show(window?.id ?: UUID.randomUUID().toString())
     existing = window != null
     existingName = window?.name.orEmpty()
     name = window?.name.orEmpty()
@@ -95,7 +111,7 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
     scope.launch {
       try {
         if (remove) store.remove(id) else store.upsert(requireNotNull(rule))
-        editingId = null
+        show(null)
       } catch (cancelled: CancellationException) { throw cancelled }
       catch (_: Exception) { writeError = true; showProblem() }
       finally {
@@ -115,14 +131,10 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
   FluidScreen(
     title = stringResource(R.string.routines_title),
     listState = listState,
-    onBack = {
-      if (!busy) {
-        if (editingId != null) editingId = null else onBack()
-      }
-    },
+    onBack = { fromBar { if (editingId != null) show(null) else onBack() } },
     toolbar = {
       if (editingId != null) {
-        close(onClick = { if (!busy) editingId = null })
+        close(onClick = { fromBar { show(null) } })
         if (existing) {
           button(
             id = "delete_routine",
@@ -130,39 +142,41 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
             label = deleteLabel,
             role = FluidButtonRole.Destructive,
             enabled = !busy,
-            onClick = { confirmDelete = true },
+            onClick = { fromBar { confirmDelete = true } },
           )
         }
         confirm(
-          onClick = { change(false) },
+          onClick = { fromBar { change(false) } },
           label = saveLabel,
+          id = MainActionId,
           enabled = !busy,
           action = FluidActionPreset.Save,
           state = saveActionState,
         )
       } else if (windows != null && !readError) {
         primary(
-          id = "add_routine",
+          id = MainActionId,
           icon = FluidIcons.Add,
           label = addLabel,
-          onClick = { edit(null) },
+          onClick = { fromBar { edit(null) } },
         )
       }
     },
   ) {
-    item { Text(stringResource(R.string.routines_description), style = MaterialTheme.typography.bodyMedium) }
+    // Chiavi ferme: quando l'errore entra in cima il campo del nome resta lui, col fuoco e la tastiera.
+    item(key = "routine_description") { Text(stringResource(R.string.routines_description), style = MaterialTheme.typography.bodyMedium) }
     if (readError) item { Text(stringResource(R.string.routines_read_error), color = MaterialTheme.colorScheme.error) }
     if (editingId != null) {
       // Si salva dalla barra, in alto: l'errore sta in cima, dove si torna, e TalkBack lo dice da se'.
       val problem = if (invalid) R.string.routines_invalid else if (writeError) R.string.routines_error else null
-      if (problem != null) item {
+      if (problem != null) item(key = "routine_problem") {
         Text(
           stringResource(problem),
           color = MaterialTheme.colorScheme.error,
           modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
       }
-      item {
+      item(key = "routine_name") {
         FluidTextField(
           value = name,
           onValueChange = { name = it },
@@ -172,7 +186,7 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
           isError = invalid && name.isBlank(),
         )
       }
-      item {
+      item(key = "routine_days") {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(stringResource(R.string.routines_days), style = MaterialTheme.typography.titleSmall)
           FluidListGroup {
@@ -198,7 +212,7 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
           }
         }
       }
-      item {
+      item(key = "routine_times") {
         FluidListGroup {
           listOf(true, false).forEachIndexed { index, isStart ->
             if (index > 0) FluidListDivider()
@@ -211,7 +225,7 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
           }
         }
       }
-      if (start >= 0 && end >= 0 && end < start) item { Text(stringResource(R.string.routines_overnight)) }
+      if (start >= 0 && end >= 0 && end < start) item(key = "routine_overnight") { Text(stringResource(R.string.routines_overnight)) }
     } else if (windows != null && !readError) {
       // Le azioni stanno solo nella barra, dove il piu' diventa la spunta e il cestino nasce da lei (Alessio, 2026-12-17).
       // A elenco vuoto resta il tasto per esteso: li' e' l'unica cosa da fare.

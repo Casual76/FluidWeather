@@ -119,6 +119,9 @@ class HomeHeaderUiTest {
       advance(1_000)
       val pill = compose.onNodeWithText("Bologna  ·  7°").assertIsDisplayed().getUnclippedBoundsInRoot()
       assertTrue("centrata: $pill", abs((pill.left + pill.right).value / 2 - 180f) < 1f)
+      // Il contenitore e' largo quanto la Home: chi se ne va resta disegnato dov'era, non nell'angolo di un riquadro vuoto.
+      val glass = FluidGlassContainerDiagnostics.lastRest.single().bounds
+      assertEquals(pill.left.value, glass.left / compose.density.density, 1f)
       hidden = true
       Snapshot.sendApplyNotifications()
       advance(64)

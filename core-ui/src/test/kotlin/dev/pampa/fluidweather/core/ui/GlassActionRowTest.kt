@@ -15,7 +15,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertRangeInfoEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -34,6 +36,7 @@ import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -164,7 +167,29 @@ class GlassActionRowTest {
   @Test fun aLoadingActionCannotBePressed() {
     primary = GlassAction("Invio", loading = true) { primaryTaps++ }
     scene()
+    compose.onNodeWithTag(GlassActionTags.Primary).assertIsNotEnabled()
+      .assertRangeInfoEquals(ProgressBarRangeInfo.Indeterminate).performClick()
+    assertEquals(0, primaryTaps)
+  }
+
+  /** Dentro un contenitore l'engine non sbiadisce il vetro di un tasto spento: la tinta d'accento lo farebbe sembrare acceso. */
+  @Test fun aDisabledActionIsNotTintedAndGetsItsTintWhenItTurnsOn() {
+    fun tint() = FluidGlassContainerDiagnostics.lastRest.single { it.id == GlassActionTags.Primary }.drawnTint
+    secondary = GlassAction("No") { secondaryTaps++ }
+    primary = GlassAction("Scegli", enabled = false) { primaryTaps++ }
+    scene()
+    val off = tint()
+    val plain = FluidGlassContainerDiagnostics.lastRest.single { it.id == GlassActionTags.Secondary }.drawnTint
+    assertEquals("spento e' vetro chiaro come quello accanto", plain, off)
     compose.onNodeWithTag(GlassActionTags.Primary).assertIsNotEnabled().performClick()
     assertEquals(0, primaryTaps)
+
+    change { primary = GlassAction("Segnala") { primaryTaps++ } }
+    advance(1_000)
+    val on = tint()
+    assertNotEquals(off, on)
+    change { primary = GlassAction("Segnala", loading = true) { primaryTaps++ } }
+    advance(1_000)
+    assertEquals("al lavoro non e' spento", on, tint())
   }
 }

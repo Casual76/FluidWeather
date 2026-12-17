@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.feature.settings
 
 import android.content.Context
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -10,10 +11,12 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -24,6 +27,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassContainerDiagnostics
+import dev.antigravity.fluidengine.ui.glass.backdrop.FluidGlassDiagnostics
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.data.RoutineWindowStore
 import dev.pampa.fluidweather.core.model.RoutineWindow
@@ -65,6 +70,12 @@ class RoutineWindowsBarTest {
     }
   }
 
+  /** Una pausa del dito, misurata sull'orologio dell'app: un passo di [advance] lo muove di circa 30 ms, non di 16. */
+  private fun pauseFor(ms: Long) {
+    val end = SystemClock.uptimeMillis() + ms
+    while (SystemClock.uptimeMillis() < end) advance(16)
+  }
+
   private fun until(condition: () -> Boolean) {
     repeat(200) {
       if (condition()) return
@@ -90,6 +101,102 @@ class RoutineWindowsBarTest {
   }
 
   private fun shown(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+
+  private fun inBar(id: Int) = compose.onNodeWithContentDescription(label(id))
+
+  /** Che cosa offre la barra adesso. Il testo della pagina non basta: l'elenco tiene da parte le voci appena uscite. */
+  private fun barHas(id: Int) = compose.onAllNodesWithContentDescription(label(id)).fetchSemanticsNodes().isNotEmpty()
+
+  @Test fun twoQuickTapsOnTheBarCountOnce() {
+    for (pause in listOf(60L, 160L, 300L)) {
+      if (pause == 60L) scene(saved = arrayOf(window)) else runBlocking { store.clear(); store.upsert(window) }
+      until { shown("Passeggiata") }
+      advance(800)
+      inBar(R.string.routines_add).performClick()
+      pauseFor(pause)
+      compose.onNodeWithContentDescription(label(R.string.routines_save)).performClick()
+      advance(800)
+      assertTrue("$pause ms: nessun errore appena aperto", !shown(label(R.string.routines_invalid)))
+      compose.onNodeWithContentDescription(label(R.string.common_close)).performClick()
+      advance(800)
+
+      compose.onNodeWithText("Passeggiata").performClick()
+      advance(800)
+      inBar(R.string.routines_save).performClick()
+      pauseFor(pause)
+      // Il secondo tocco cade su quello che c'e' in quel posto: ancora la spunta, o gia' il piu'.
+      inBar(if (barHas(R.string.routines_add)) R.string.routines_add else R.string.routines_save).performClick()
+      until { barHas(R.string.routines_add) }
+      advance(800)
+      assertTrue("$pause ms: dopo il salvataggio resta l'elenco", !barHas(R.string.routines_save))
+    }
+  }
+
+  /** «+» e spunta sono un vetro solo, che resta dov'e' e cambia icona. Il cestino nasce da lui. */
+  @Test fun thePlusIsTheCheckmarkAndTheBinIsBornFromIt() {
+    FluidGlassDiagnostics.resetForTesting()
+    FluidGlassContainerDiagnostics.resetForTesting()
+    FluidGlassDiagnostics.forceShaderVerdictsForTesting(accept = true)
+    try {
+      fun main() = FluidGlassContainerDiagnostics.lastRest.single { "routine_main" in "${it.id}" }.bounds
+      scene(saved = arrayOf(window))
+      until { shown("Passeggiata") }
+      advance(800)
+      val plus = main()
+      val before = FluidGlassContainerDiagnostics.totalJourneys
+      inBar(R.string.routines_add).performClick()
+      advance(800)
+      assertTrue(barHas(R.string.routines_save))
+      assertEquals(plus, main())
+      assertEquals("nessun vetro parte o arriva", before, FluidGlassContainerDiagnostics.totalJourneys)
+      inBar(R.string.common_close).performClick()
+      advance(800)
+
+      compose.onNodeWithText("Passeggiata").performClick()
+      until { FluidGlassContainerDiagnostics.totalJourneys > before }
+      val journey = FluidGlassContainerDiagnostics.lastJourney
+      assertTrue("$journey", journey.any {
+        "delete_routine" in "${it.toId}" && it.change == "BornFromNeighbour" && "routine_main" in "${it.bornFromId}"
+      })
+    } finally {
+      FluidGlassDiagnostics.resetForTesting()
+      FluidGlassContainerDiagnostics.resetForTesting()
+    }
+  }
+
+  @Test fun theProblemDoesNotTakeTheKeyboardAway() {
+    scene()
+    until { shown(label(R.string.routines_add)) }
+    compose.onNodeWithText(label(R.string.routines_add)).performClick()
+    advance(800)
+    val name = compose.onNode(hasSetTextAction())
+    name.performClick()
+    name.performTextReplacement("Corsa")
+    advance(200)
+    name.assertIsFocused()
+    inBar(R.string.routines_save).performClick()
+    advance(1_000)
+    compose.onNodeWithText(label(R.string.routines_invalid)).assertIsDisplayed()
+    compose.onNode(hasSetTextAction()).assertIsFocused()
+  }
+
+  /** Un nome che l'archivio rifiuta (mezza coppia surrogata): la bozza resta, e l'errore si vede dal fondo. */
+  @Config(qualifiers = "w360dp-h420dp-xhdpi")
+  @Test fun aFailedWriteShowsTheProblemAtTheTopAndKeepsTheDraft() {
+    scene(fontScale = 2f, window)
+    until { shown("Passeggiata") }
+    compose.onNodeWithText("Passeggiata").performClick()
+    advance(800)
+    compose.onNode(hasSetTextAction()).performTextReplacement("Corsa\uD800")
+    advance(200)
+    compose.onNode(hasScrollToIndexAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }
+    advance(1_000)
+    inBar(R.string.routines_save).performClick()
+    until { shown(label(R.string.routines_error)) }
+    advance(1_000)
+    compose.onNodeWithText(label(R.string.routines_error)).assertIsDisplayed()
+    assertEquals(listOf("Passeggiata"), runBlocking { store.current().map { it.name } })
+  }
 
   /** Schermo diviso a meta' e testo al 200%: dal fondo il campo del nome non si vede piu'. */
   @Config(qualifiers = "w360dp-h420dp-xhdpi")

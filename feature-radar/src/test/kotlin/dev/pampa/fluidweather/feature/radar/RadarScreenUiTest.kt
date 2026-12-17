@@ -665,7 +665,8 @@ class RadarScreenUiTest {
     try {
       val renderer = FakeRadarMapRenderer()
       val owmKey = MutableStateFlow<String?>("test-owm-key")
-      mountRadar(renderer = renderer, dataSource = makeDataSource(owmKey = owmKey))
+      val sample = sampleFrames()
+      mountRadar(renderer = renderer, dataSource = makeDataSource(frames = sample, owmKey = owmKey))
       fun frames(ms: Long) = repeat((ms / 16).toInt()) {
         compose.mainClock.advanceTimeBy(16)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
@@ -679,6 +680,10 @@ class RadarScreenUiTest {
       )
       val still = compose.onNodeWithTag(RadarTags.TimelineBar).getUnclippedBoundsInRoot()
 
+      // Il contenitore e' grande quanto la mappa: cosi' la colonna puo' crescere verso l'alto senza spostarne l'origine.
+      assertEquals(still.top.value,
+        FluidGlassContainerDiagnostics.lastRest.single { it.id == RadarGlass.Timeline }.bounds.top / compose.density.density, 1f)
+
       compose.runOnIdle { renderer.longPressCallback?.invoke(43.77, 11.25) }
       frames(64)
       assertTrue("${journey()}", journey().any { it.toId == RadarGlass.Probe && it.change == "BornFromNeighbour" })
@@ -691,6 +696,14 @@ class RadarScreenUiTest {
       assertTrue("${journey()}", journey().any { it.fromId == RadarGlass.Probe && it.change == "MergeIntoNeighbour" })
       frames(1_200)
       compose.onNodeWithTag(RadarTags.ProbeCard).assertDoesNotExist()
+
+      val visible = RadarRasterLayers.frameLayerId(sample.all[sample.nowIndex])
+      compose.runOnIdle {
+        renderer.failCallback?.invoke(FluidMapLoadFailure(FluidMapLoadFailureKind.RasterLayer, "", visible))
+      }
+      frames(64)
+      assertTrue("${journey()}", journey().any { it.toId == RadarGlass.Note && it.change == "BornFromNeighbour" })
+      frames(1_200)
 
       compose.onNodeWithTag(RadarTags.LayersButton).performClick()
       frames(1_200)

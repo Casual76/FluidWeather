@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,10 +31,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.offset
 import dev.antigravity.fluidengine.ui.fluid.FluidIcon
+import dev.antigravity.fluidengine.ui.fluid.FluidMotion
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidCanvasBackdrop
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidSurfaceSide
 import dev.antigravity.fluidengine.ui.fluid.LocalGlassBackdrop
@@ -74,6 +79,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidGlassContainer
 import dev.antigravity.fluidengine.ui.fluid.FluidPagerDots
 import dev.antigravity.fluidengine.ui.fluid.FluidSwitch
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.pampa.fluidweather.core.ai.AiAssistant
 import dev.pampa.fluidweather.core.data.AppearanceSettingsStore
 import dev.pampa.fluidweather.feature.assistant.AiOnboardingPage
@@ -104,6 +110,7 @@ import dev.pampa.fluidweather.core.ui.rememberBackgroundAccess
 import dev.pampa.fluidweather.core.ui.deviceGlassTier
 import dev.pampa.fluidweather.core.ui.toSceneQuality
 import java.time.LocalTime
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import dev.pampa.fluidweather.strings.R
@@ -134,6 +141,21 @@ private enum class OnboardingPage { WELCOME, LOCATION, NOTIFICATIONS, ACTIVITY, 
 private fun pagesFor(barometer: Boolean): List<OnboardingPage> = OnboardingPage.entries.filter { page ->
   barometer || page !in setOf(OnboardingPage.ACTIVITY, OnboardingPage.SAMPLING, OnboardingPage.BACKGROUND)
 }
+
+@Composable
+private fun OnboardingPage.title(barometer: Boolean): String = stringResource(
+  when (this) {
+    OnboardingPage.WELCOME -> R.string.onb_welcome_title
+    OnboardingPage.LOCATION -> R.string.onb_location_title
+    OnboardingPage.NOTIFICATIONS -> R.string.onb_notifications_title
+    OnboardingPage.ACTIVITY -> R.string.onb_activity_title
+    OnboardingPage.GLASS -> R.string.onb_glass_title
+    OnboardingPage.SAMPLING -> R.string.onb_sampling_title
+    OnboardingPage.BACKGROUND -> R.string.bg_access_title
+    OnboardingPage.ASSISTANT -> R.string.onb_ai_title
+    OnboardingPage.FINISH -> if (barometer) R.string.onb_calibration_title else R.string.onb_ready_title
+  },
+)
 
 /** Su un tablet le pagine restano della misura di un telefono, centrate: righe da 1100dp non si leggono. */
 private val PageMaxWidth = 560.dp
@@ -318,7 +340,7 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
       .statusBarsPadding()
       .navigationBarsPadding(),
   ) {
-    OnboardingStage(pagerState, primary, secondary, Modifier.weight(1f)) { index ->
+    OnboardingStage(pagerState, shown.title(deps.barometerAvailable), primary, secondary, Modifier.weight(1f)) { index ->
       when (pages[index]) {
         OnboardingPage.WELCOME -> {
           AnimatedWeatherIcon(
@@ -329,7 +351,7 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
           )
           Page(
             eyebrow = "FluidWeather",
-            title = stringResource(R.string.onb_welcome_title),
+            title = pages[index].title(deps.barometerAvailable),
             body = if (deps.barometerAvailable) {
               stringResource(R.string.onb_welcome_text)
             } else {
@@ -343,35 +365,35 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
         }
         OnboardingPage.LOCATION -> Page(
           eyebrow = stringResource(if (deps.barometerAvailable) R.string.onb_step_location else R.string.onb_step_location_of_two),
-          title = stringResource(R.string.onb_location_title),
+          title = pages[index].title(deps.barometerAvailable),
           body = stringResource(R.string.onb_location_text),
         ) {
           PermissionGranted(locationGranted)
         }
         OnboardingPage.NOTIFICATIONS -> Page(
           eyebrow = stringResource(if (deps.barometerAvailable) R.string.onb_step_notifications else R.string.onb_step_notifications_of_two),
-          title = stringResource(R.string.onb_notifications_title),
+          title = pages[index].title(deps.barometerAvailable),
           body = stringResource(R.string.onb_notifications_text),
         ) {
           PermissionGranted(notificationsGranted)
         }
         OnboardingPage.ACTIVITY -> Page(
           eyebrow = stringResource(R.string.onb_step_activity),
-          title = stringResource(R.string.onb_activity_title),
+          title = pages[index].title(deps.barometerAvailable),
           body = stringResource(R.string.onb_activity_text),
         ) {
           PermissionGranted(activityGranted)
         }
         OnboardingPage.GLASS -> Page(
           eyebrow = stringResource(R.string.appear_title),
-          title = stringResource(R.string.onb_glass_title),
+          title = pages[index].title(deps.barometerAvailable),
           body = stringResource(R.string.onb_glass_text),
         ) {
           GlassChoice(appearance, deps.appearanceStore, scope)
         }
         OnboardingPage.SAMPLING -> Page(
           eyebrow = stringResource(R.string.onb_accuracy),
-          title = stringResource(R.string.onb_sampling_title),
+          title = pages[index].title(deps.barometerAvailable),
           body = stringResource(R.string.onb_sampling_text),
         ) {
           Column(Modifier.selectableGroup()) {
@@ -394,7 +416,7 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
         // fermano senza dirlo: meglio chiederlo qui, una volta, che scoprirlo dopo giorni.
         OnboardingPage.BACKGROUND -> Page(
           eyebrow = stringResource(R.string.onb_step_battery),
-          title = stringResource(R.string.bg_access_title),
+          title = pages[index].title(deps.barometerAvailable),
           body = stringResource(R.string.bg_access_desc) +
             if (access.samsung) "\n\n" + stringResource(R.string.onb_samsung_note) else "",
         ) {
@@ -404,13 +426,13 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
         OnboardingPage.FINISH -> if (deps.barometerAvailable) {
           Page(
             eyebrow = stringResource(R.string.onb_calibration),
-            title = stringResource(R.string.onb_calibration_title),
+            title = pages[index].title(deps.barometerAvailable),
             body = stringResource(R.string.onb_calibration_text),
           )
         } else {
           Page(
             eyebrow = stringResource(R.string.readiness_no_sensor),
-            title = stringResource(R.string.onb_ready_title),
+            title = pages[index].title(deps.barometerAvailable),
             body = stringResource(R.string.no_sensor_desc),
           )
         }
@@ -480,27 +502,64 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
   }
 }
 
+/** Sotto quest'altezza la pagina non si leggerebbe: i tasti smettono di stare fermi e scorrono con lei. */
+private val MinReadablePage = 200.dp
+
 /**
  * Le pagine che scorrono e, sopra di loro e ferme in fondo, le azioni di quella mostrata.
  *
  * Il vetro e' grande quanto le pagine e non quanto i tasti: la sua origine resta ferma quando si passa da una a due
  * righe, e il secondo tasto nasce dal principale invece di arrivare da solo. Mentre una pagina scorre la riga e' gia'
  * quella d'arrivo, quindi i tocchi non contano: il secondo di due svelti su «Avanti» cadrebbe su «Consenti».
+ *
+ * [title] e' la pagina mostrata per TalkBack: il tasto principale resta lo stesso, quindi il fuoco non si muove e senza un
+ * annuncio il cambio di pagina non si sentirebbe.
  */
 @Composable
 internal fun OnboardingStage(
   pagerState: PagerState,
+  title: String,
   primary: GlassAction,
   secondary: GlassAction?,
   modifier: Modifier = Modifier,
   page: @Composable ColumnScope.(Int) -> Unit,
 ) {
-  var actionsHeightPx by remember { mutableIntStateOf(0) }
+  val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
+  var stageHeight by remember { mutableIntStateOf(0) }
+  var actionsHeight by remember { mutableIntStateOf(0) }
+  // Il posto dei tasti in fondo alle pagine: la prima misura vale subito, le altre scivolano col vetro che cresce.
+  val reserved = remember { Animatable(0f) }
+  LaunchedEffect(actionsHeight, reducedMotion) {
+    if (reserved.value == 0f || reducedMotion) reserved.snapTo(actionsHeight.toFloat())
+    else reserved.animateTo(actionsHeight.toFloat(), FluidMotion.standard())
+  }
+  val minPage = with(LocalDensity.current) { MinReadablePage.roundToPx() }
+  val actionsInPage = actionsHeight > 0 && stageHeight > 0 && stageHeight - actionsHeight < minPage
+
   fun GlassAction.atRest() = GlassAction(label, enabled, loading) { if (!pagerState.isScrollInProgress) onClick() }
-  Box(modifier) {
+  val actions: @Composable (Modifier) -> Unit = { place ->
+    GlassActionRow(
+      primary = primary.atRest(),
+      secondary = secondary?.atRest(),
+      modifier = place.fillMaxWidth().onSizeChanged { actionsHeight = it.height }.padding(vertical = 12.dp),
+    )
+  }
+
+  Box(modifier.semantics { paneTitle = title }.onSizeChanged { stageHeight = it.height }) {
     HorizontalPager(
       state = pagerState,
-      modifier = Modifier.fillMaxSize().padding(bottom = with(LocalDensity.current) { actionsHeightPx.toDp() }),
+      modifier = Modifier
+        .fillMaxSize()
+        // Letta qui, in misura: gia' il primo fotogramma lascia il posto ai tasti, e mentre scivola non si ricompone niente.
+        .layout { measurable, constraints ->
+          val bottom = when {
+            actionsInPage -> 0
+            reserved.value == 0f -> actionsHeight
+            else -> reserved.value.roundToInt()
+          }
+          val pages = measurable.measure(constraints.offset(vertical = -bottom))
+          layout(pages.width, constraints.maxHeight) { pages.place(0, 0) }
+        },
     ) { index ->
       Column(
         Modifier
@@ -510,19 +569,17 @@ internal fun OnboardingStage(
           .verticalScroll(rememberScrollState())
           .padding(horizontal = 28.dp, vertical = 32.dp),
         verticalArrangement = Arrangement.Center,
-      ) { page(index) }
+      ) {
+        page(index)
+        if (actionsInPage && index == pagerState.targetPage) {
+          Spacer(Modifier.height(16.dp))
+          FluidGlassContainer(Modifier.fillMaxWidth()) { actions(Modifier) }
+        }
+      }
     }
-    FluidGlassContainer(Modifier.fillMaxSize()) {
+    if (!actionsInPage) FluidGlassContainer(Modifier.fillMaxSize()) {
       Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        GlassActionRow(
-          primary = primary.atRest(),
-          secondary = secondary?.atRest(),
-          modifier = Modifier
-            .widthIn(max = PageMaxWidth)
-            .fillMaxWidth()
-            .onSizeChanged { actionsHeightPx = it.height }
-            .padding(horizontal = 28.dp, vertical = 12.dp),
-        )
+        actions(Modifier.widthIn(max = PageMaxWidth).padding(horizontal = 28.dp))
       }
     }
   }

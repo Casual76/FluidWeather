@@ -22,14 +22,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassContainerDiagnostics
@@ -41,6 +45,7 @@ import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.ui.GlassAction
 import dev.pampa.fluidweather.core.ui.GlassActionTags
 import java.time.Duration
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -86,7 +91,7 @@ class OnboardingStageTest {
   }
 
   /** Pagina 0 benvenuto, pagina 1 un permesso da dare, pagina 2 la fine: come il primo avvio vero, in piccolo. */
-  private fun scene(fontScale: Float = 1f) {
+  private fun scene(fontScale: Float = 1f, contentHeight: Dp = 900.dp, settle: Boolean = true) {
     compose.setContent {
       FluidTheme(settings = EngineSettings(), systemBars = false) {
         val backdrop = rememberGlassBackdrop()
@@ -105,17 +110,19 @@ class OnboardingStageTest {
             Box(Modifier.fillMaxSize().glassBackdropSource(backdrop).background(Color(0xFF24406A)))
             OnboardingStage(
               pagerState = state,
+              title = "Pagina ${state.targetPage}",
               primary = if (asking) GlassAction("Consenti la posizione") { taps += "consenti" } else GlassAction("Avanti") { go("avanti") },
               secondary = if (asking) GlassAction("Più tardi") { go("tardi") } else null,
               modifier = Modifier.fillMaxSize(),
             ) { index ->
-              Spacer(Modifier.height(900.dp))
+              Spacer(Modifier.height(contentHeight))
               Text("Fine pagina $index", Modifier.testTag("end_$index"))
             }
           }
         }
       }
     }
+    if (!settle) return
     compose.waitForIdle()
     compose.mainClock.autoAdvance = false
     advance(200)
@@ -177,6 +184,68 @@ class OnboardingStageTest {
     assertTrue("i tasti sono uno sotto l'altro", bounds(GlassActionTags.Secondary).top >= bounds(GlassActionTags.Primary).bottom)
     assertTrue("sale: $screen -> ${onScreen()}", onScreen() < screen - 40f)
     assertEquals(onScreen() - screen, inGlass() - glass, 1f)
+  }
+
+  /** Quanto si sposta al massimo, in un fotogramma, il testo di una pagina piu' corta dello schermo. */
+  private fun worstStep(page: Int, ms: Long): Float {
+    var last: Float? = null
+    var worst = 0f
+    repeat((ms / 16).toInt()) {
+      val now = compose.onAllNodesWithTag("end_$page").fetchSemanticsNodes().singleOrNull()?.positionInRoot?.y?.div(2f)
+      if (now != null) last?.let { worst = maxOf(worst, abs(now - it)) }
+      last = now
+      advance(16)
+    }
+    return worst
+  }
+
+  @Test fun thePageSlidesInsteadOfJumpingWhenTheButtonsBecomeTwo() {
+    scene(contentHeight = 100.dp)
+    compose.onNodeWithTag(GlassActionTags.Primary).performClick()
+    val change = worstStep(page = 1, ms = 1_500)
+    assertTrue("i tasti sono uno sotto l'altro", bounds(GlassActionTags.Secondary).top >= bounds(GlassActionTags.Primary).bottom)
+    assertTrue("$change dp in un fotogramma", change < 8f)
+    granted = true
+    Snapshot.sendApplyNotifications()
+    val back = worstStep(page = 1, ms = 1_500)
+    assertTrue("$back dp in un fotogramma", back < 8f)
+  }
+
+  @Test fun theFirstFrameAlreadyLeavesRoomForTheButtons() {
+    compose.mainClock.autoAdvance = false
+    scene(contentHeight = 100.dp, settle = false)
+    assertTrue(worstStep(page = 0, ms = 800) < 1f)
+  }
+
+  @Config(qualifiers = "w360dp-h260dp-xhdpi")
+  @Test fun inAVeryLowWindowTheButtonsScrollWithThePage() {
+    scene(fontScale = 2f, contentHeight = 100.dp)
+    val pages = compose.onNode(hasScrollToIndexAction()).getUnclippedBoundsInRoot()
+    assertTrue("la pagina ha tutta l'altezza: $pages", pages.bottom - pages.top >= 259.dp)
+    val column = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+    fun toTheEnd(page: Int) {
+      compose.onNode(column and hasAnyDescendant(hasTestTag("end_$page")))
+        .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }
+      advance(1_000)
+    }
+    toTheEnd(0)
+    compose.onNodeWithTag(GlassActionTags.Primary).assertIsDisplayed().performClick()
+    advance(1_500)
+    assertEquals(1, pager.currentPage)
+    toTheEnd(1)
+    compose.onNodeWithTag(GlassActionTags.Secondary).assertIsDisplayed().performClick()
+    advance(1_500)
+    assertEquals(listOf("avanti", "tardi"), taps)
+    assertEquals(2, pager.currentPage)
+  }
+
+  @Test fun theNewPageIsAnnouncedEvenIfTheButtonIsTheSame() {
+    scene()
+    fun pane(name: String) = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, name)
+    compose.onNode(pane("Pagina 0")).assertExists()
+    compose.onNodeWithTag(GlassActionTags.Primary).performClick()
+    advance(1_500)
+    compose.onNode(pane("Pagina 1")).assertExists()
   }
 
   @Test fun theButtonsNeverCoverTheEndOfThePageAtDoubleFontScale() {
