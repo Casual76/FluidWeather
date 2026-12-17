@@ -82,10 +82,11 @@ class RoutineWindowsBarTest {
   }
 
   private fun until(condition: () -> Boolean) {
-    repeat(200) {
+    // La scrittura nell'archivio va su un altro thread, col tempo vero: con la macchina carica serve piu' di un secondo.
+    repeat(500) {
       if (condition()) return
       advance(32)
-      Thread.sleep(5)
+      Thread.sleep(10)
     }
     assertTrue("condizione mai vera", condition())
   }

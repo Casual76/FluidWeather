@@ -17,9 +17,8 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
-import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.layoutId
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.node.GlobalPositionAwareModifierNode
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
@@ -77,8 +76,9 @@ private const val SingleLine = 1
 const val GlassSettleMillis = 400L
 
 /**
- * Quali tasti della riga si premono gia'. Aspetta chi e' appena arrivato o vuol dire un'altra cosa; un tasto che resta
- * lo stesso mentre accanto ne nasce un altro si preme subito. La prima volta non e' un cambio.
+ * Quali tasti della riga si premono gia'. Aspetta chi e' appena arrivato o vuol dire un'altra cosa, e il principale
+ * quando quello accanto se ne va, perche' si allarga sotto il dito che lo cercava. Se accanto ne nasce un altro il
+ * principale resta dov'e' e si preme subito. La prima volta non e' un cambio.
  */
 private class RowSettle {
   private var shown: Triple<Any?, Boolean, String>? = null
@@ -93,12 +93,14 @@ private class RowSettle {
     val was = shown
     shown = Triple(moment, split, label)
     if (was == null || (was.first == moment && was.second == split)) return
-    if (was.first != moment || was.third != label) main = false
+    if (was.first != moment || was.third != label || was.second) main = false
     side = false
     changes++
   }
 
-  fun settle() {
+  /** Solo la pausa dell'ultimo cambio sblocca: quella di uno prima finirebbe troppo presto. */
+  fun settle(change: Int) {
+    if (change != changes) return
     main = true
     side = true
   }
@@ -128,8 +130,9 @@ fun GlassActionRow(
   val settle = remember { RowSettle() }
   SideEffect { settle.onShown(moment, secondary != null, primary.label) }
   LaunchedEffect(settle.changes) {
+    val change = settle.changes
     delay(GlassSettleMillis)
-    settle.settle()
+    settle.settle(change)
   }
   Layout(
     modifier = modifier,
@@ -254,7 +257,8 @@ fun glassActionRowHeight(primary: GlassAction, secondary: GlassAction?, width: D
 /**
  * Si accorcia solo dove non si vede. Per la coda di una pagina che scorre, dove stanno i tasti: se si accorciasse sotto gli
  * occhi, a chi e' sceso fino in fondo lo scorrimento si riaggiusterebbe e i tasti salterebbero sotto il dito. Il posto in
- * piu' se ne va man mano che, risalendo, esce dalla vista; se cambia la larghezza, subito.
+ * piu' se ne va man mano che, risalendo, esce dalla vista; se cambia la larghezza, subito. Quanto se ne vede si conta nelle
+ * misure della coda, non in quelle dello schermo: un foglio che si stringe col gesto «indietro» non la fa sembrare piu' corta.
  */
 fun Modifier.shrinksOutOfSight(): Modifier = this then ShrinksOutOfSight
 
@@ -278,10 +282,19 @@ private class ShrinksOutOfSightNode : Modifier.Node(), LayoutModifierNode, Globa
     return layout(width, held.coerceAtMost(constraints.maxHeight)) { placeable.place(0, 0) }
   }
 
+  // Una pagina del pager riusata per un'altra non si porta dietro il posto della prima.
+  override fun onReset() {
+    width = -1
+    natural = 0
+    held = 0
+  }
+
   override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
     if (held == natural) return
     // Tagliato da chi scorre, non dalla finestra: un foglio a mezza altezza continua sotto il bordo.
-    val seen = ceil(coordinates.boundsInRoot().bottom - coordinates.positionInRoot().y).toInt()
+    val root = coordinates.findRootCoordinates()
+    val shown = root.localBoundingBoxOf(coordinates)
+    val seen = if (shown.isEmpty) 0 else ceil(coordinates.localPositionOf(root, shown.bottomLeft).y).toInt()
     val keep = maxOf(natural, seen)
     if (keep < held) {
       held = keep

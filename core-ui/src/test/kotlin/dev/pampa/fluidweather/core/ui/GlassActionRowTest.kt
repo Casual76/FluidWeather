@@ -11,13 +11,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -28,7 +34,9 @@ import androidx.compose.ui.test.assertRangeInfoEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -45,6 +53,7 @@ import dev.antigravity.fluidengine.ui.haptics.FluidHaptics
 import dev.antigravity.fluidengine.ui.haptics.LocalFluidHaptics
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import java.time.Duration
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -102,7 +111,8 @@ class GlassActionRowTest {
     Snapshot.sendApplyNotifications()
   }
 
-  private fun scene(fontScale: Float = 1f, direction: LayoutDirection = LayoutDirection.Ltr) {
+  /** Con [atTheBottom] la riga sta in fondo a un vetro alto quanto la pagina, come nel primo avvio. */
+  private fun scene(fontScale: Float = 1f, direction: LayoutDirection = LayoutDirection.Ltr, atTheBottom: Boolean = false) {
     compose.setContent {
       FluidTheme(settings = EngineSettings(), systemBars = false) {
         val backdrop = rememberGlassBackdrop()
@@ -114,8 +124,16 @@ class GlassActionRowTest {
         ) {
           Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().glassBackdropSource(backdrop).background(Color(0xFF24406A)))
-            FluidGlassContainer(Modifier.width(304.dp)) {
-              GlassActionRow(primary, secondary, Modifier.fillMaxWidth(), moment = moment)
+            if (atTheBottom) {
+              FluidGlassContainer(Modifier.size(304.dp, 600.dp)) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                  GlassActionRow(primary, secondary, Modifier.fillMaxWidth(), moment = moment)
+                }
+              }
+            } else {
+              FluidGlassContainer(Modifier.width(304.dp)) {
+                GlassActionRow(primary, secondary, Modifier.fillMaxWidth(), moment = moment)
+              }
             }
           }
         }
@@ -249,6 +267,42 @@ class GlassActionRowTest {
     assertEquals(1 to 0, primaryTaps to secondaryTaps)
   }
 
+  private fun center(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.center
+  private fun touch(at: Offset) = compose.onRoot().performTouchInput { down(at); up() }
+
+  /** «Ripristina» se ne va e «Avanti» si allarga dove stava il dito: quel tocco era per il tasto che non c'e' piu'. */
+  @Test fun whenTheSideButtonGoesTheMainOneWaitsWhereItWas() {
+    secondary = GlassAction("Ripristina la copia (17 dic 2026, 21:05)") { secondaryTaps++ }
+    scene(atTheBottom = true)
+    advance(1_000)
+    val finger = center(GlassActionTags.Secondary)
+    change { secondary = null }
+    advance(32)
+    val main = compose.onNodeWithTag(GlassActionTags.Primary).fetchSemanticsNode().boundsInRoot
+    assertTrue("il dito e' ora su «Avanti»: $finger in $main", main.contains(finger))
+    touch(finger)
+    advance(64)
+    assertEquals(0, primaryTaps)
+    advance(GlassSettleMillis)
+    touch(finger)
+    assertEquals(1, primaryTaps)
+  }
+
+  /** Un secondo cambio poco prima che finisca la pausa del primo: aspetta i suoi 400 ms, non quel che resta degli altri. */
+  @Test fun aSecondChangeJustBeforeThePauseEndsStillWaits() {
+    secondary = GlassAction("Più tardi") { secondaryTaps++ }
+    scene()
+    for (gap in GlassSettleMillis - 64..GlassSettleMillis step 16) {
+      change { moment++ }
+      advance(gap)
+      change { moment++ }
+      advance(32)
+      touch(center(GlassActionTags.Secondary))
+      assertEquals("$gap ms fra i due cambi", 0, primaryTaps + secondaryTaps)
+      advance(1_000)
+    }
+  }
+
   /** Due tasti prima e due dopo, ma per un'altra domanda: il secondo tocco su «Più tardi» ne salterebbe una. */
   @Test fun anotherMomentMakesBothButtonsWait() {
     secondary = GlassAction("Più tardi") { secondaryTaps++ }
@@ -267,7 +321,8 @@ class GlassActionRowTest {
   /** La stima non dispone i tasti, ma deve dire la verita' su una o due righe e su quanto sono alte. */
   @Test fun theEstimatedHeightIsTheRealOne() {
     val labels = listOf("Avanti" to null, "Sì" to "No", "Consenti la posizione" to "Più tardi", "Avanti" to "Ripristina la copia (17 dic 2026)",
-      "Allow location" to "Later", "Allow notifications" to "Later", "Next" to "Restore backup (Dec 17, 2026)")
+      "Allow location" to "Later", "Allow notifications" to "Later", "Allow recognition" to "Later",
+      "Allow in background" to "Later", "Next" to "Restore backup (Dec 17, 2026)")
     var row by mutableStateOf(labels[0])
     var scale by mutableStateOf(1f)
     var estimate = 0.dp
@@ -322,6 +377,26 @@ class GlassActionRowTest {
     assertEquals(350, max())
     change { width = 200.dp }
     assertEquals("un'altra larghezza, un'altra misura", 200, max())
+  }
+
+  /** Il pager riusa le pagine: una pagina nuova non si porta dietro il posto tenuto per un'altra. */
+  @Test fun aReusedPageDoesNotInheritTheHeldTail() {
+    lateinit var pager: PagerState
+    compose.setContent {
+      pager = rememberPagerState { 12 }
+      HorizontalPager(pager, Modifier.size(300.dp, 600.dp)) { page ->
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+          Spacer(Modifier.height(100.dp))
+          Spacer(Modifier.testTag("tail_$page").fillMaxWidth().shrinksOutOfSight().height(if (page % 4 == 0) 300.dp else 60.dp))
+        }
+      }
+    }
+    for (page in 1 until 12) {
+      compose.runOnIdle { runBlocking { pager.scrollToPage(page) } }
+      compose.waitForIdle()
+      val tall = bounds("tail_$page").let { it.bottom - it.top }.value
+      assertEquals("pagina $page", if (page % 4 == 0) 300f else 60f, tall, 0.5f)
+    }
   }
 
   /** Dentro un contenitore l'engine non sbiadisce il vetro di un tasto spento: la tinta d'accento lo farebbe sembrare acceso. */

@@ -2,6 +2,8 @@ package dev.pampa.fluidweather.feature.report
 
 import android.os.Looper
 import android.os.SystemClock
+import androidx.activity.BackEventCompat
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +24,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -72,7 +74,7 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w400dp-h1600dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ReportActionsTest {
-  @get:Rule val compose = createComposeRule()
+  @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
   private class FakeDao : ObservationDao {
     val rows = MutableStateFlow(emptyList<ObservationEntity>())
@@ -264,6 +266,35 @@ class ReportActionsTest {
     scrollable().config[SemanticsActions.ScrollBy].action?.invoke(0f, -up)
     advance(1_000)
     assertEquals("nessun vuoto in fondo", end, furthest(), if (up < extra + margin) margin else 2f)
+  }
+
+  /**
+   * Dopo «Annulla», fermi in fondo, si comincia il gesto «indietro» e ci si ripensa. Il foglio si stringe del 6%: visto
+   * dallo schermo la coda sembra piu' corta, ma il posto tenuto non deve andarsene, e i tasti restano dove sono.
+   */
+  @Config(qualifiers = "w411dp-h731dp-xhdpi")
+  @Test fun aPredictiveBackThatIsCancelledLeavesTheButtonsWhereTheyWere() {
+    scene(inSheet = true, earlier = 5)
+    pickRain()
+    toTheEndOfTheSheet()
+    press(GlassActionTags.Primary)
+    advance(3_000)
+    toTheEndOfTheSheet()
+    press(GlassActionTags.Secondary)
+    advance(1_500)
+    val held = furthest()
+    val still = top()
+    val back = compose.activity.onBackPressedDispatcher
+    compose.runOnUiThread { back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT)) }
+    advance(64)
+    for (p in listOf(0.1f, 0.2f, 0.3f)) {
+      compose.runOnUiThread { back.dispatchOnBackProgressed(BackEventCompat(600f * p, 900f, p, BackEventCompat.EDGE_LEFT)) }
+      advance(32)
+    }
+    compose.runOnUiThread { back.dispatchOnBackCancelled() }
+    advance(1_000)
+    assertEquals("il posto tenuto", held, furthest(), 2f)
+    assertEquals("il tasto", still, top(), 4f)
   }
 
   /** Fin dove scorre la pagina. */
