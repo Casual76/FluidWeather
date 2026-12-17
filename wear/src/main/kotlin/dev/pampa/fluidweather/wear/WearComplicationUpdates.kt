@@ -37,7 +37,7 @@ private val sending = Any()
 internal suspend fun updateWearSlots(context: Context, store: WeatherStore) = coroutineScope {
   val manager = Sdk.getWearManager(context, ComplicationsManager::class.java)
   val executor = Dispatchers.IO.asExecutor()
-  val seen = store.slotChanges
+  val seen = store.slotChanges()
   val active = suspendCancellableCoroutine<List<ActiveComplicationConfig>> {
     manager.getActiveComplicationConfigsAsync(executor, it.asOutcomeReceiver())
   }

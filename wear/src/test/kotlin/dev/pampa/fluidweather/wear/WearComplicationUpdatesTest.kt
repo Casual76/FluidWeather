@@ -11,14 +11,22 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.wear.watchface.complications.data.ComplicationType
 import androidx.wear.watchface.complications.data.ComplicationType.*
 import androidx.wear.watchface.complications.datasource.ComplicationDataTimeline
+import com.google.android.gms.wearable.DataEvent
+import com.google.android.gms.wearable.DataItem
+import com.google.android.gms.wearable.DataItemAsset
+import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.wear.Sdk
 import com.google.wear.services.complications.*
 import dev.pampa.fluidweather.wear.contract.*
 import dev.pampa.fluidweather.wear.contract.WatchComplicationSpec.Companion.ALERT_KEY
+import dev.pampa.fluidweather.wear.contract.WatchComplicationSpec.Companion.CURRENT_KEY
 import java.lang.invoke.MethodHandles
 import java.lang.invoke.MethodType
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlinx.coroutines.*
 import org.junit.*
 import org.junit.Assert.*
@@ -80,6 +88,26 @@ class WearComplicationUpdatesTest {
     return WeatherStore(app, clock)
   }
 
+  private fun event(data: WatchWeather): DataEvent {
+    val request = PutDataMapRequest.create(WatchProtocol.PATH).apply {
+      dataMap.putString(WatchProtocol.FIELD, WatchWeatherCodec.encode(data).decodeToString())
+    }.asPutDataRequest()
+    val item = object : DataItem {
+      override fun getUri() = request.uri
+      override fun getData() = request.data
+      override fun getAssets(): Map<String, DataItemAsset> = emptyMap()
+      override fun setData(data: ByteArray?): DataItem = this
+      override fun freeze(): DataItem = this
+      override fun isDataValid() = true
+    }
+    return object : DataEvent {
+      override fun getType() = DataEvent.TYPE_CHANGED
+      override fun getDataItem() = item
+      override fun freeze(): DataEvent = this
+      override fun isDataValid() = true
+    }
+  }
+
   private fun WeatherStore.redrawNow() = runBlocking { withTimeout(5_000) { redraw()!!.join() } }
 
   private val alarms get() = shadowOf(app.getSystemService(AlarmManager::class.java)).scheduledAlarms
@@ -87,18 +115,20 @@ class WearComplicationUpdatesTest {
   private val retry get() = alarms.singleOrNull { it.getType() == AlarmManager.ELAPSED_REALTIME_WAKEUP }
 
   /** Consegna l'allarme come farebbe il sistema e attende che il receiver lasci andare il processo. */
-  private fun deliver(intent: Intent, store: WeatherStore, waitMillis: Long = 5_000) {
-    val receiver = ComplicationReceiver({ _, attempt -> requireNotNull(store.redraw(attempt)) }, waitMillis)
+  private fun send(intent: Intent, receiver: ComplicationReceiver): Future<*> {
     app.sendOrderedBroadcast(intent, null, receiver, null, 0, null, null)
     shadowOf(Looper.getMainLooper()).idle()
-    shadowOf(shadowOf(receiver).originalPendingResult).future.get(10, TimeUnit.SECONDS)
+    return shadowOf(shadowOf(receiver).originalPendingResult).future
   }
 
-  private fun ring(alarm: ShadowAlarmManager.ScheduledAlarm, store: WeatherStore, waitMillis: Long = 5_000) {
+  private fun ring(alarm: ShadowAlarmManager.ScheduledAlarm, receiver: ComplicationReceiver) {
     val operation: PendingIntent = requireNotNull(alarm.operation)
     app.getSystemService(AlarmManager::class.java).cancel(operation)
-    deliver(shadowOf(operation).savedIntent, store, waitMillis)
+    send(shadowOf(operation).savedIntent, receiver).get(10, TimeUnit.SECONDS)
   }
+
+  private fun receiver(store: WeatherStore, waitMillis: Long = 5_000) =
+    ComplicationReceiver({ _, attempt -> requireNotNull(store.redraw(attempt)) }, waitMillis)
 
   private fun await(message: String, condition: () -> Boolean) {
     val limit = System.nanoTime() + 5_000_000_000
@@ -111,6 +141,7 @@ class WearComplicationUpdatesTest {
   @Test fun aRefusingOrMissingManagerIsRetriedWithoutCrashing() {
     manager.active = allSlots
     val store = store(live)
+    store.setActive(ALERT_KEY, 4, true)
     manager.refuseList = IllegalStateException("rifiutato")
     store.redrawNow()
     assertNotNull(retry)
@@ -124,25 +155,50 @@ class WearComplicationUpdatesTest {
     assertTrue(again.isAllowWhileIdle)
     assertEquals(0L, again.windowLengthMs)
     Sdk.missing = null
-    ring(again, store)
+    ring(again, receiver(store))
     assertEquals(setOf(1, 2, 3, 4), manager.sent.keys)
     assertNull("Riuscito: non serve svegliare ancora l'orologio", retry)
   }
 
-  @Test fun theRetriesSlowDownAndStop() {
-    manager.active = allSlots
+  /** Con il receiver del manifest: il numero del tentativo viaggia nell'allarme, anche a processo ucciso. */
+  @Test fun theRetriesSlowDownToOneEveryQuarterOfAnHour() {
+    app.noBackupFilesDir.resolve("meteo-v1.json").writeBytes(WatchWeatherCodec.encode(live))
+    manager.active = listOf(alertSlot)
     manager.refuseList = IllegalStateException("rifiutato")
+    app.store.setActive(ALERT_KEY, 4, true)
+    app.store.redrawNow()
+    fun wait() = (retry!!.triggerAtMs - SystemClock.elapsedRealtime()) / 60_000
+    val waits = List(6) { wait().also { ring(retry!!, ComplicationReceiver()) } }
+    assertEquals(listOf(1L, 2L, 4L, 8L, 15L, 15L), waits)
+    ring(requireNotNull(expiry), ComplicationReceiver())
+    assertEquals("Una scadenza nuova ricomincia da capo", 1L, wait())
+    manager.refuseList = null
+    ring(requireNotNull(retry), ComplicationReceiver())
+    assertEquals(1, manager.sent.getValue(4).size)
+    assertNull(retry)
+  }
+
+  @Test fun theRealReceiverKeepsTheProcessUntilTheSystemAnswers() {
+    app.noBackupFilesDir.resolve("meteo-v1.json").writeBytes(WatchWeatherCodec.encode(live))
+    manager.active = listOf(alertSlot)
+    manager.silent = true
+    val pending = send(Intent(Intent.ACTION_TIME_CHANGED), ComplicationReceiver())
+    assertThrows(TimeoutException::class.java) { pending.get(300, TimeUnit.MILLISECONDS) }
+    manager.answerLate()
+    pending.get(5, TimeUnit.SECONDS)
+    assertEquals(1, manager.sent.getValue(4).size)
+  }
+
+  @Test fun withoutOurSlotsNothingWakesTheWatch() {
+    Sdk.missing = NoClassDefFoundError("com.google.wear.Sdk")
     val store = store(live)
     store.redrawNow()
-    val waits = mutableListOf<Long>()
-    while (waits.size < 10) {
-      val alarm = retry ?: break
-      waits += (alarm.triggerAtMs - SystemClock.elapsedRealtime()) / 60_000
-      ring(alarm, store)
-    }
-    assertEquals(listOf(1L, 2L, 4L, 8L), waits)
+    assertTrue(alarms.isEmpty())
+    store.setActive(ALERT_KEY, 4, true)
     store.redrawNow()
-    assertEquals("Un dato nuovo ricomincia da capo", 1L, (retry!!.triggerAtMs - SystemClock.elapsedRealtime()) / 60_000)
+    assertNotNull(retry)
+    store.setActive(ALERT_KEY, 4, false)
+    assertTrue("Tolto l'ultimo spazio", alarms.isEmpty())
   }
 
   /** Solo le allerte sul quadrante, telefono lontano: alla scadenza il gestore non risponde. */
@@ -157,11 +213,11 @@ class WearComplicationUpdatesTest {
     val alarm = requireNotNull(expiry)
     clock = alarm.triggerAtMs
     manager.silent = true
-    ring(alarm, store, waitMillis = 100)
+    ring(alarm, receiver(store, waitMillis = 100))
     assertEquals(1, manager.sent.getValue(4).size)
     val again = requireNotNull(retry)
     manager.silent = false
-    ring(again, store)
+    ring(again, receiver(store))
     assertEquals(2, manager.sent.getValue(4).size)
     assertNull(retry)
   }
@@ -170,35 +226,57 @@ class WearComplicationUpdatesTest {
     manager.active = listOf(alertSlot)
     manager.silent = true
     val store = store(live)
-    deliver(Intent(Intent.ACTION_TIME_CHANGED), store, waitMillis = 100)
+    store.setActive(ALERT_KEY, 4, true)
+    send(Intent(Intent.ACTION_TIME_CHANGED), receiver(store, waitMillis = 100)).get(10, TimeUnit.SECONDS)
     assertTrue(manager.sent.isEmpty())
     assertNotNull(retry)
     manager.answerLate()
     await("La risposta tardiva non ridisegna") { manager.sent.size == 1 && retry == null }
   }
 
-  @Test fun anOldAnswerDoesNotCancelTheRetryOfTheLastRedraw() {
+  @Test fun redrawsWaitingForASilentManagerDoNotPileUp() {
+    manager.active = listOf(alertSlot)
+    manager.silent = true
+    val store = store(live)
+    store.setActive(ALERT_KEY, 4, true)
+    val jobs = List(20) { store.redraw()!! }
+    assertEquals(listOf(jobs.last()), jobs.filter { it.isActive })
+    await("Ultima richiesta") { manager.asked > 0 }
+    Thread.sleep(100)
+    assertNotNull(retry)
+    manager.answerLate()
+    runBlocking { withTimeout(5_000) { jobs.joinAll() } }
+    assertEquals(1, manager.sent.getValue(4).size)
+    assertNull(retry)
+  }
+
+  @Test fun aSlowDeliveryDoesNotCoverANewerPayload() {
     manager.active = listOf(alertSlot)
     val store = store(live)
-    manager.silent = true
-    val first = store.redraw()!!
-    await("Prima richiesta") { manager.asked == 1 }
-    val last = store.redraw()!!
-    await("Seconda richiesta") { manager.asked == 2 }
-    last.cancel()
-    manager.answerLate()
-    runBlocking { withTimeout(5_000) { first.join() } }
-    assertNotNull(retry)
+    val sending = CountDownLatch(1)
+    manager.beforeSend = Runnable {
+      if (sending.count == 1L) {
+        sending.countDown()
+        Thread.sleep(400)
+      }
+    }
+    store.redraw()
+    assertTrue(sending.await(5, TimeUnit.SECONDS))
+    store.receive(listOf(event(live.copy(generatedAtMillis = live.generatedAtMillis + 1,
+      location = live.location!!.copy(alertsStatus = WatchAlertsStatus.OFF)))))
+    await("Seconda consegna") { manager.sent[4]?.size == 2 }
+    assertTrue("Spente" in manager.sent.getValue(4).last().toString())
   }
 
   @Test fun oneRefusedSlotDoesNotStopTheOthersAndIsRetried() {
     manager.active = allSlots
     manager.refused += 1
     val store = store(live)
+    store.setActive(ALERT_KEY, 4, true)
     store.redrawNow()
     assertEquals(setOf(2, 3, 4), manager.sent.keys)
     manager.refused.clear()
-    ring(requireNotNull(retry), store)
+    ring(requireNotNull(retry), receiver(store))
     assertEquals(setOf(1, 2, 3, 4), manager.sent.keys)
   }
 
@@ -208,7 +286,10 @@ class WearComplicationUpdatesTest {
     store.setActive(ALERT_KEY, 4, false)
     assertNull(expiry)
     manager.active = listOf(alertSlot)
+    // Intanto si attiva un altro spazio: non c'entra con questo.
+    manager.beforeList = Runnable { store.setActive(CURRENT_KEY, 1, true) }
     store.redrawNow()
+    store.setActive(CURRENT_KEY, 1, false)
     assertNotNull(expiry)
   }
 

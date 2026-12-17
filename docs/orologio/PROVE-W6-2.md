@@ -34,7 +34,8 @@ D3 è la prima prova vera: la preparazione serve a metterle davanti dati e quadr
   quadrante ha ricevuto ma non ha ridisegnato (`lastComplicationUpdate` nuovo, `lastDrawTimeMillis` fermo).
   Cercare anche «Aggiornamento diretto delle complicazioni non riuscito» nelle righe `FluidWeather` del logcat dell'orologio
   (`logcat -d -T`, filtrato dentro `adb shell`): vuol dire che il gestore di Wear OS ha rifiutato. Se rifiuta o tace, l'app
-  riprova dopo 1, 2, 4 e 8 minuti: in `dumpsys alarm` la riprova è un secondo allarme `ELAPSED_WAKEUP` della stessa app.
+  riprova dopo 1, 2, 4 e 8 minuti, poi ogni quarto d'ora: in `dumpsys alarm` la riprova è un secondo allarme
+  `ELAPSED_WAKEUP` della stessa app. **Dopo un ridisegno riuscito non deve restare**: se resta, il sistema non conferma.
 
 ## Punti della prima sessione che questa finestra può chiudere
 

@@ -36,17 +36,17 @@ private fun redraw(context: Context, attempt: Int) = CoroutineScope(Dispatchers.
 }
 
 private const val Attempt = "attempt"
-private const val Retries = 4
+private const val MaxWaitMillis = 15 * 60_000L
 
 /** La prossima scadenza visibile sul quadrante, o nessuna. */
 internal fun Context.scheduleComplications(next: Long?) = setAlarm(0, AlarmManager.RTC_WAKEUP, next)
 
 /**
- * Riprova dopo 1, 2, 4 e 8 minuti, poi basta: il dato successivo del telefono ridisegna comunque.
- * [failed] è il numero di tentativi già andati a vuoto, null quando non serve più.
+ * Riprova dopo 1, 2, 4 e 8 minuti, poi ogni quarto d'ora: a telefono lontano nessun altro toglierebbe dal
+ * quadrante una voce scaduta. [failed] conta i tentativi andati a vuoto ed è null quando non serve più.
  */
 internal fun Context.scheduleRetry(failed: Int?) {
-  val wait = failed?.takeIf { it < Retries }?.let { 60_000L shl it }
+  val wait = failed?.let { minOf(60_000L shl minOf(it, 4), MaxWaitMillis) }
   setAlarm(1, AlarmManager.ELAPSED_REALTIME_WAKEUP, wait?.let { SystemClock.elapsedRealtime() + it }, (failed ?: 0) + 1)
 }
 

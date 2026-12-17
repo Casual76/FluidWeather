@@ -50,6 +50,8 @@ class WatchPhoneTest {
   private val scope = TestScope()
   private val now = 1_800_000_000_000L
   @Volatile private var clock = now
+  // La pausa fra i giri a vuoto non segue l'ora di sistema.
+  @Volatile private var uptime = 0L
   private val point = ResolvedPoint("gps", 43.8, 11.2, PointSource.LAST_FIX)
   private var valid = true
   @Volatile private var rounds = 0
@@ -67,7 +69,7 @@ class WatchPhoneTest {
     WatchPhone(app, graph, transport, { clock }, jobs, captureToken = {
       onCapture()
       if (closed) null else StorageGuardToken(null, graph.wipeGuard.generation(), 0, sequence)
-    }, validToken = { valid && it.combinedProvisionalSeq == sequence }, manual = { reuse ->
+    }, validToken = { valid && !closed && it.combinedProvisionalSeq == sequence }, manual = { reuse ->
       onManualWait()
       graph.backgroundCycle.manualGps {
         reuse() ?: cycle().also {
@@ -75,7 +77,7 @@ class WatchPhoneTest {
           onRound()
         }
       }
-    })
+    }, uptime = { uptime })
 
   private fun decoded() = (WatchWeatherCodec.decode(sender.sent.last().encodeToByteArray()) as WatchWeatherCodec.Ok).value
 
@@ -283,41 +285,106 @@ class WatchPhoneTest {
     assertEquals(2, sender.sent.size)
   }
 
+  /** Solo la Home, senza altri segnali che rimedino. */
   @Test fun leSincronizzazioniDuranteLaRicercaEIlGiroNonPerdonoLInvio() = runBlocking {
-    val phone = phone(jobs = graph.applicationScope)
+    val phone = phone()
     sender.onSearch = { sequence += 2 }
     onRound = {
       download()
       phone.rememberGps(cycle())
       sequence += 2
     }
-    phone.install()
     phone.foreground()
+    assertEquals(1, rounds)
+    assertEquals(1, sender.sent.size)
+  }
+
+  @Test fun laSincronizzazioneMentreSiComponeNonPerdeLInvio() = runBlocking {
+    val phone = phone(jobs = graph.applicationScope)
+    phone.archive.remember(true)
+    onRound = {
+      download()
+      phone.rememberGps(cycle())
+      onCapture = {
+        onCapture = {}
+        closed = true
+        launch(Dispatchers.Default) {
+          delay(150)
+          sequence += 2
+          closed = false
+        }
+      }
+    }
+    phone.install()
     awaitFirstDelivery(phone)
     assertEquals(1, rounds)
     assertEquals(1, sender.sent.size)
   }
+
+  @Test fun conLArchivioChiusoDuranteLaRicercaNonParteNessunGiro() = runBlocking {
+    val phone = phone(jobs = graph.applicationScope)
+    sender.onSearch = { closed = true }
+    val home = launch { phone.foreground() }
+    delay(1_000)
+    home.cancelAndJoin()
+    assertEquals(1, sender.searches)
+    assertEquals(0, rounds)
+  }
+
+  private suspend fun awaitRounds(count: Int) = assertNotNull("Giri $rounds, attesi $count",
+    withTimeoutOrNull(5_000) { while (rounds < count) delay(10); true })
 
   @Test fun conIlServerFermoUnAvvioCostaUnSoloGiroEIlSuccessivoAspetta() = runBlocking {
     val phone = phone(jobs = graph.applicationScope)
     phone.archive.remember(true)
     phone.install()
     val home = launch { phone.foreground() }
-    val limit = withTimeoutOrNull(5_000) { while (rounds == 0) delay(10) }
-    assertNotNull(limit)
+    awaitRounds(1)
     delay(500)
     assertEquals(1, rounds)
     home.cancelAndJoin()
-    // Prima che scada il minuto nessun rientro ne avvia un altro, poi ne basta uno.
-    clock += 59_000
+    // Nemmeno l'ora di sistema che torna indietro sposta la pausa.
+    clock -= 3_600_000
+    uptime += 59_800
     val entries = List(5) { launch { phone.foreground() } }
-    delay(200)
+    delay(100)
     assertEquals(1, rounds)
-    clock += 1_000
+    uptime += 200
+    awaitRounds(2)
+    assertNotNull("Chi aspettava continua a fare giri", withTimeoutOrNull(2_000) { entries.joinAll() })
+    assertEquals(2, rounds)
+    uptime += 120_000
     onRound = { download() }
+    phone.foreground()
+    assertEquals(3, rounds)
+    assertEquals(true, decoded().location?.weatherAvailable)
+  }
+
+  @Test fun laPausaCresceFinoAUnQuartoDOra() = runBlocking {
+    val phone = phone(jobs = graph.applicationScope)
+    phone.foreground()
+    for ((index, minutes) in listOf(1, 2, 4, 8, 15, 15).withIndex()) {
+      uptime += minutes * 60_000L - 100
+      val home = launch { phone.foreground() }
+      delay(50)
+      assertEquals("Prima di $minutes minuti", index + 1, rounds)
+      uptime += 100
+      home.join()
+      assertEquals("Dopo $minutes minuti", index + 2, rounds)
+    }
+  }
+
+  @Test fun ilWipeDuranteLaPausaRiparteSubito() = runBlocking {
+    val phone = phone(jobs = graph.applicationScope)
+    phone.archive.remember(true)
+    phone.install()
+    awaitRounds(1)
+    delay(300)
+    onRound = { download() }
+    graph.wipeGuard.wipe { phone.clear() }
+    phone.afterWipe()
     awaitFirstDelivery(phone)
     assertEquals(2, rounds)
-    entries.forEach { it.cancel() }
   }
 
   @Test fun laReteCheVaEVieneNonRipeteIlGiro() = runBlocking {
@@ -326,7 +393,7 @@ class WatchPhoneTest {
       val phone = phone(jobs = graph.applicationScope)
       phone.archive.remember(true)
       phone.install()
-      assertNotNull(withTimeoutOrNull(5_000) { while (rounds == 0) delay(10) })
+      awaitRounds(1)
       repeat(10) {
         FluidDeviceConditions.publish(FluidConditions(online = false, connected = false))
         delay(50)

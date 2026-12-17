@@ -19,6 +19,7 @@ public final class ComplicationsManager {
   public final Map<Integer, List<ComplicationData>> sent = Collections.synchronizedMap(new TreeMap<>());
   public volatile int asked;
   public volatile Runnable beforeList;
+  public volatile Runnable beforeSend;
   private final List<Runnable> waiting = Collections.synchronizedList(new ArrayList<>());
 
   public void getActiveComplicationConfigsAsync(
@@ -38,6 +39,7 @@ public final class ComplicationsManager {
       executor.execute(() -> receiver.onError(new IllegalStateException("spazio " + id)));
       return;
     }
+    if (beforeSend != null) beforeSend.run();
     sent.computeIfAbsent(id, key -> Collections.synchronizedList(new ArrayList<>())).add(data);
     executor.execute(() -> receiver.onResult(null));
   }

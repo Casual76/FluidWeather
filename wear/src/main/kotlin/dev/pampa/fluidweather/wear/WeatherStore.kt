@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,21 +76,24 @@ internal class WeatherStore(
 
   private val slots = context.getSharedPreferences("complication-slots", Context.MODE_PRIVATE)
 
-  /** Cresce a ogni attivazione o rimozione annunciata dal sistema. */
-  @Volatile var slotChanges = 0
-    private set
+  // Attivazioni e rimozioni annunciate dal sistema, spazio per spazio.
+  private val changes = mutableMapOf<String, Int>()
+
+  @Synchronized fun slotChanges(): Map<String, Int> = changes.toMap()
 
   @Synchronized fun setActive(key: String, id: Int, active: Boolean, fromRequest: Boolean = false) {
-    if (!fromRequest) slotChanges++
-    mark(key, id, active, onlyNew = fromRequest)
+    val slot = "$key/$id"
+    if (!fromRequest) changes.merge(slot, 1, Int::plus)
+    mark(slot, active, onlyNew = fromRequest)
   }
 
   /** L'elenco del sistema corregge una rimozione vecchia, non quella arrivata mentre lo si leggeva. */
-  @Synchronized fun confirmActive(key: String, id: Int, seen: Int) =
-    mark(key, id, true, onlyNew = slotChanges != seen)
-
-  private fun mark(key: String, id: Int, active: Boolean, onlyNew: Boolean) {
+  @Synchronized fun confirmActive(key: String, id: Int, seen: Map<String, Int>) {
     val slot = "$key/$id"
+    mark(slot, true, onlyNew = changes[slot] != seen[slot])
+  }
+
+  private fun mark(slot: String, active: Boolean, onlyNew: Boolean) {
     // Una richiesta già in volo può arrivare dopo la disattivazione. Solo una nuova
     // attivazione esplicita può riaprire quello spazio.
     if (slots.contains(slot) && (onlyNew || slots.getBoolean(slot, false) == active)) return
@@ -97,33 +101,37 @@ internal class WeatherStore(
     schedule()
   }
 
-  private var redraws = 0
+  private var running: Job? = null
 
   /** Da Wear OS 6 restituisce il lavoro da attendere. Prima la richiesta passa al sistema e non dice quando finisce. */
   @Synchronized fun redraw(failed: Int = 0): Job? {
-    schedule()
+    val active = schedule()
     if (Build.VERSION.SDK_INT < 36) {
       refreshComplications(context)
       return null
     }
-    val turn = ++redraws
+    // Il nuovo ridisegno copre quello ancora in attesa: a gestore muto non si accumulano.
+    running?.cancel()
     // Armata prima di chiedere: vale anche se il gestore non risponde o il processo si ferma a metà.
-    context.scheduleRetry(failed)
+    if (active) context.scheduleRetry(failed)
     return CoroutineScope(Dispatchers.IO).launch {
       try {
         updateWearSlots(context, this@WeatherStore)
-        synchronized(this@WeatherStore) { if (turn == redraws) context.scheduleRetry(null) }
+        synchronized(this@WeatherStore) { if (isActive) context.scheduleRetry(null) }
       } catch (failure: Throwable) {
         ensureActive()
         // La libreria del sistema è facoltativa: può mancare anche la classe.
         Log.w("FluidWeather", "Aggiornamento diretto delle complicazioni non riuscito", failure)
       }
-    }
+    }.also { running = it }
   }
 
-  @Synchronized fun schedule() {
+  /** Dice se sul quadrante c'è almeno una nostra complicazione. Senza, nessun risveglio. */
+  private fun schedule(): Boolean {
     val keys = slots.all.filterValues { it == true }.keys.mapTo(mutableSetOf()) { it.substringBefore('/') }
     context.scheduleComplications(context.nextComplicationChange(current.value, clock(), keys))
+    if (keys.isEmpty()) context.scheduleRetry(null)
+    return keys.isNotEmpty()
   }
 
   @Synchronized fun beginRead(): Long = ++revision

@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.wear
 
 import android.content.Context
+import android.os.SystemClock
 import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.pampa.fluidweather.AppGraph
 import dev.pampa.fluidweather.pampai.StorageGuardToken
@@ -31,6 +32,7 @@ internal class WatchPhone(
   private val captureToken: suspend () -> StorageGuardToken? = { graph.captureStorageGuardToken() },
   private val validToken: (StorageGuardToken) -> Boolean = graph::isStorageGuardTokenValid,
   private val manual: suspend (suspend () -> GpsCycle?) -> GpsCycle? = { graph.backgroundCycle.manualGps(it) },
+  private val uptime: () -> Long = SystemClock::elapsedRealtime,
 ) {
   val archive = WatchArchive(context.noBackupFilesDir)
   private val sender = transport ?: DataLayerWatchTransport(context)
@@ -118,16 +120,16 @@ internal class WatchPhone(
     val generation = archive.generation
     return scope.launch(Dispatchers.IO) {
       var closed = 0
-      var waited = false
+      var waited: Failed? = null
       while (true) {
         val next = firstContact.withLock { tryFirstContact(generation) }
         when {
           // Dopo il wipe di un cambio di account la generazione è già pari, ma l'archivio si riapre poco dopo.
           // Lo stesso vale per i dati di un altro dispositivo applicati durante il giro.
           next == FirstContact.CLOSED && closed < CLOSED_RETRIES -> delay(CLOSED_MILLIS shl closed++)
-          // Chi ha già atteso una pausa non ne attende altre: basta un giro a ogni scadenza.
-          next == FirstContact.PAUSED && !waited -> {
-            waited = true
+          // Finita una pausa basta un giro. Se l'ha già fatto un altro, chi aspettava lascia perdere.
+          next == FirstContact.PAUSED && (waited == null || waited === failed) -> {
+            waited = failed
             delay(failed.remaining(generation))
           }
           else -> return@launch
@@ -169,9 +171,14 @@ internal class WatchPhone(
           }
         }
         epoch.checkCurrent()
-        if (!validToken(token)) return@withWeatherWipeEpoch FirstContact.CLOSED
-        if (cycle != null && graph.locationProvider.hasPermission()) update(cycle)
-        if (paused && !publisher.hasDeliveredWeather()) FirstContact.PAUSED else FirstContact.DONE
+        if (cycle != null && validToken(token) && graph.locationProvider.hasPermission()) update(cycle)
+        when {
+          publisher.hasDeliveredWeather() -> FirstContact.DONE
+          // Anche update ricontrolla l'archivio, che può chiudersi mentre compone.
+          !validToken(token) -> FirstContact.CLOSED
+          paused -> FirstContact.PAUSED
+          else -> FirstContact.DONE
+        }
       }
     } catch (_: Exception) {
       currentCoroutineContext().ensureActive()
@@ -183,11 +190,10 @@ internal class WatchPhone(
   private inner class Failed(val generation: Long = -1, val count: Int = 0, val at: Long = 0) {
     private val pause = minOf(PAUSE_MILLIS shl (count - 1).coerceIn(0, 4), MAX_PAUSE_MILLIS)
 
-    fun next(current: Long) = Failed(current, if (current == generation) count + 1 else 1, clock())
+    fun next(current: Long) = Failed(current, if (current == generation) count + 1 else 1, uptime())
 
-    // Con l'orologio spostato indietro l'attesa non supera comunque la pausa.
     fun remaining(current: Long) =
-      if (count == 0 || current != generation) 0 else (at + pause - clock()).coerceIn(0, pause)
+      if (count == 0 || current != generation) 0 else (at + pause - uptime()).coerceAtLeast(0)
   }
 
   suspend fun refresh(id: String) {
