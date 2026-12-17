@@ -301,7 +301,6 @@ class WatchPhoneTest {
 
   @Test fun laSincronizzazioneMentreSiComponeNonPerdeLInvio() = runBlocking {
     val phone = phone(jobs = graph.applicationScope)
-    phone.archive.remember(true)
     onRound = {
       download()
       phone.rememberGps(cycle())
@@ -315,8 +314,7 @@ class WatchPhoneTest {
         }
       }
     }
-    phone.install()
-    awaitFirstDelivery(phone)
+    phone.foreground()
     assertEquals(1, rounds)
     assertEquals(1, sender.sent.size)
   }
