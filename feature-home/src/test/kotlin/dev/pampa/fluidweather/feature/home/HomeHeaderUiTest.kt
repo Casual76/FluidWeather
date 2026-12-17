@@ -1,13 +1,22 @@
 package dev.pampa.fluidweather.feature.home
 
+import android.os.Looper
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsDisplayed
@@ -20,15 +29,22 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassContainerDiagnostics
+import dev.antigravity.fluidengine.ui.fluid.glassBackdropSource
 import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
+import dev.antigravity.fluidengine.ui.glass.backdrop.FluidGlassDiagnostics
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.ui.LocalUnits
+import java.time.Duration
+import kotlin.math.abs
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -67,5 +83,49 @@ class HomeHeaderUiTest {
     val bounds = hero.getUnclippedBoundsInRoot()
     val width = bounds.right - bounds.left
     assertTrue("No margin for the numeral: $bounds", width < 332.dp && width > 0.dp)
+  }
+
+  /** La pillola compatta compare e se ne va per lente, dal piano flottante, non scivolando dal bordo. */
+  @Test @Config(sdk = [35]) fun theCompactPillAppearsAndLeavesAsGlass() {
+    FluidGlassDiagnostics.resetForTesting()
+    FluidGlassContainerDiagnostics.resetForTesting()
+    FluidGlassDiagnostics.forceShaderVerdictsForTesting(accept = true)
+    try {
+      var hidden by mutableStateOf(true)
+      compose.setContent {
+        FluidTheme(settings = EngineSettings(themeMode = ThemeMode.DARK), systemBars = false) {
+          val backdrop = rememberGlassBackdrop()
+          CompositionLocalProvider(LocalUnits provides UnitPreferences.forCountry("IT")) {
+            Box(Modifier.fillMaxSize()) {
+              Box(Modifier.fillMaxSize().glassBackdropSource(backdrop).background(Color(0xFF24406A)))
+              CompactHeader("Bologna", 7.0, rememberLazyGridState(1), remember { HeaderCollapseState() }, backdrop,
+                onTap = {}, hidden = hidden, modifier = Modifier.align(Alignment.TopCenter))
+            }
+          }
+        }
+      }
+      compose.waitForIdle()
+      compose.mainClock.autoAdvance = false
+      fun advance(ms: Long) = repeat((ms / 16).toInt()) {
+        compose.mainClock.advanceTimeBy(16)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+      }
+      fun changes() = FluidGlassContainerDiagnostics.lastJourney.map { it.change }
+      advance(200)
+      hidden = false
+      Snapshot.sendApplyNotifications()
+      advance(64)
+      assertEquals(listOf("Materialize"), changes())
+      advance(1_000)
+      val pill = compose.onNodeWithText("Bologna  ·  7°").assertIsDisplayed().getUnclippedBoundsInRoot()
+      assertTrue("centrata: $pill", abs((pill.left + pill.right).value / 2 - 180f) < 1f)
+      hidden = true
+      Snapshot.sendApplyNotifications()
+      advance(64)
+      assertEquals(listOf("Dematerialize"), changes())
+    } finally {
+      FluidGlassDiagnostics.resetForTesting()
+      FluidGlassContainerDiagnostics.resetForTesting()
+    }
   }
 }

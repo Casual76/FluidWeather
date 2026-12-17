@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.feature.settings
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -9,6 +10,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.action.FluidActionPreset
@@ -17,6 +21,8 @@ import dev.antigravity.fluidengine.ui.fluid.icons.Add
 import dev.antigravity.fluidengine.ui.fluid.icons.Delete
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.toolbar.FluidButtonRole
+import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
+import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
 import dev.antigravity.fluidengine.ui.theme.*
 import dev.pampa.fluidweather.core.data.RoutineWindowStore
 import dev.pampa.fluidweather.core.model.RoutineWindow
@@ -49,6 +55,10 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
   var confirmDelete by rememberSaveable { mutableStateOf(false) }
   var pickingStart by rememberSaveable { mutableStateOf<Boolean?>(null) }
 
+  val listState = rememberLazyListState()
+  val haptics = rememberFluidHaptics()
+  val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
+
   BackHandler(enabled = editingId != null && !confirmDelete && pickingStart == null) {
     if (!busy) editingId = null
   }
@@ -70,10 +80,15 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
     confirmDelete = false
     pickingStart = null
   }
+  fun showProblem() {
+    haptics.play(FluidHapticEvent.Reject)
+    scope.launch { if (reducedMotion) listState.scrollToItem(0) else listState.animateScrollToItem(0) }
+  }
   fun change(remove: Boolean) {
     val id = editingId ?: return
     val rule = validatedRoutine(id, name, days, start, end)
-    if (!remove && rule == null) { invalid = true; return }
+    if (!remove && rule == null) { invalid = true; showProblem(); return }
+    invalid = false
     busy = true
     deleting = remove
     writeError = false
@@ -82,7 +97,7 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
         if (remove) store.remove(id) else store.upsert(requireNotNull(rule))
         editingId = null
       } catch (cancelled: CancellationException) { throw cancelled }
-      catch (_: Exception) { writeError = true }
+      catch (_: Exception) { writeError = true; showProblem() }
       finally {
         busy = false
         deleting = false
@@ -99,6 +114,7 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
 
   FluidScreen(
     title = stringResource(R.string.routines_title),
+    listState = listState,
     onBack = {
       if (!busy) {
         if (editingId != null) editingId = null else onBack()
@@ -137,6 +153,15 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
     item { Text(stringResource(R.string.routines_description), style = MaterialTheme.typography.bodyMedium) }
     if (readError) item { Text(stringResource(R.string.routines_read_error), color = MaterialTheme.colorScheme.error) }
     if (editingId != null) {
+      // Si salva dalla barra, in alto: l'errore sta in cima, dove si torna, e TalkBack lo dice da se'.
+      val problem = if (invalid) R.string.routines_invalid else if (writeError) R.string.routines_error else null
+      if (problem != null) item {
+        Text(
+          stringResource(problem),
+          color = MaterialTheme.colorScheme.error,
+          modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+      }
       item {
         FluidTextField(
           value = name,
@@ -187,23 +212,13 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
         }
       }
       if (start >= 0 && end >= 0 && end < start) item { Text(stringResource(R.string.routines_overnight)) }
-      if (invalid) item { Text(stringResource(R.string.routines_invalid), color = MaterialTheme.colorScheme.error) }
-      if (writeError) item { Text(stringResource(R.string.routines_error), color = MaterialTheme.colorScheme.error) }
-      item { FluidButton(saveLabel, onClick = { change(false) }, enabled = !busy, loading = busy && !deleting, fillWidth = true) }
-      item { FluidButton(stringResource(R.string.routines_cancel), style = FluidButtonStyle.Plain, enabled = !busy, onClick = { editingId = null }, fillWidth = true) }
-      if (existing) {
-        item {
-          FluidButton(
-            text = deleteLabel,
-            style = FluidButtonStyle.Destructive,
-            enabled = !busy,
-            onClick = { confirmDelete = true },
-            fillWidth = true,
-          )
-        }
-      }
     } else if (windows != null && !readError) {
-      if (windows!!.isEmpty()) item { Text(stringResource(R.string.routines_empty)) }
+      // Le azioni stanno solo nella barra, dove il piu' diventa la spunta e il cestino nasce da lei (Alessio, 2026-12-17).
+      // A elenco vuoto resta il tasto per esteso: li' e' l'unica cosa da fare.
+      if (windows!!.isEmpty()) {
+        item { Text(stringResource(R.string.routines_empty)) }
+        item { FluidButton(addLabel, onClick = { edit(null) }, fillWidth = true) }
+      }
       windows!!.forEach { window ->
         item(key = window.id) {
           FluidListGroup {
@@ -216,7 +231,6 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
           }
         }
       }
-      item { FluidButton(addLabel, onClick = { edit(null) }, fillWidth = true) }
     }
   }
 

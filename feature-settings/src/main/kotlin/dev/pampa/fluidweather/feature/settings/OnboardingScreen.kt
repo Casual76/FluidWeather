@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
@@ -54,7 +56,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -66,8 +70,7 @@ import dev.antigravity.fluidengine.foundation.AccentMode
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.fluid.FluidAlert
 import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
-import dev.antigravity.fluidengine.ui.fluid.FluidButton
-import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassContainer
 import dev.antigravity.fluidengine.ui.fluid.FluidPagerDots
 import dev.antigravity.fluidengine.ui.fluid.FluidSwitch
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
@@ -86,6 +89,8 @@ import dev.pampa.fluidweather.core.sensor.ActivityRecognizer
 import dev.pampa.fluidweather.core.sensor.CalibrationController
 import dev.pampa.fluidweather.core.sensor.SamplingScheduler
 import dev.pampa.fluidweather.core.ui.AnimatedWeatherIcon
+import dev.pampa.fluidweather.core.ui.GlassAction
+import dev.pampa.fluidweather.core.ui.GlassActionRow
 import dev.pampa.fluidweather.core.ui.GlassTile
 import dev.pampa.fluidweather.core.ui.LocalWeatherEngineSettings
 import dev.pampa.fluidweather.core.ui.LocalWeatherGlassLevel
@@ -257,191 +262,157 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
     scope.launch { pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(pages.size - 1)) }
   }
 
+  // Le azioni stanno ferme in fondo, fuori dalle pagine che scorrono (scelta di Alessio, 2026-12-17): il tasto principale
+  // e' un vetro solo per tutto il primo avvio e cambia scritta, «Più tardi» e «Ripristina» nascono da lui e ci rientrano.
+  val nextLabel = stringResource(R.string.common_next)
+  val candidate = availableBackup?.takeIf {
+    it.accountId == currentAccountKey && deps.backup != null && restoredAccountKey != it.accountId
+  }
+  fun finish() {
+    scope.launch {
+      deps.onboardingStore.setDone(true)
+      // Il giro meteo in background si appoggia al lavoro periodico anche senza sensore: la
+      // passata non legge niente, ma dopo di lei il meteo si aggiorna.
+      deps.scheduler.applyCurrentMode()
+      if (deps.barometerAvailable) deps.calibrationController.start()
+      onFinished()
+    }
+  }
+  val shown = pages[pagerState.targetPage]
+  val grant: Pair<String, () -> Unit>? = when {
+    shown == OnboardingPage.LOCATION && !locationGranted ->
+      stringResource(R.string.onb_allow_location) to { launcher.launch(Manifest.permission.ACCESS_FINE_LOCATION) }
+    shown == OnboardingPage.NOTIFICATIONS && !notificationsGranted ->
+      stringResource(R.string.onb_allow_notifications) to {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+      }
+    shown == OnboardingPage.ACTIVITY && !activityGranted ->
+      stringResource(R.string.onb_allow_activity) to { launcher.launch(Manifest.permission.ACTIVITY_RECOGNITION) }
+    shown == OnboardingPage.BACKGROUND && !access.unrestrictedBattery ->
+      stringResource(R.string.onb_allow_battery) to { BackgroundAccessIntents.requestUnrestrictedBattery(context) }
+    else -> null
+  }
+  val primary = when {
+    grant != null -> GlassAction(grant.first, onClick = grant.second)
+    shown == OnboardingPage.FINISH -> GlassAction(stringResource(R.string.onb_begin), onClick = ::finish)
+    else -> GlassAction(nextLabel, onClick = ::next)
+  }
+  val secondary = when {
+    grant != null -> GlassAction(stringResource(R.string.onb_later), onClick = ::next)
+    shown == OnboardingPage.WELCOME && candidate != null ->
+      GlassAction(
+        stringResource(R.string.onb_restore_backup, formatBackupDate(candidate.backup.createdAt)),
+        loading = restoringBackup,
+      ) {
+        val liveKey = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
+        if (liveKey == candidate.accountId) pendingRestore = candidate
+      }
+    else -> null
+  }
+
   Column(
     Modifier
       .fillMaxSize()
       .statusBarsPadding()
       .navigationBarsPadding(),
   ) {
-    HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { index ->
-      Column(
-        Modifier
-          .fillMaxSize()
-          .wrapContentWidth(Alignment.CenterHorizontally)
-          .widthIn(max = PageMaxWidth)
-          .verticalScroll(rememberScrollState())
-          .padding(horizontal = 28.dp, vertical = 32.dp),
-        verticalArrangement = Arrangement.Center,
-      ) {
-        when (pages[index]) {
-          OnboardingPage.WELCOME -> {
-            AnimatedWeatherIcon(
-              kind = WeatherKind.PARTLY_CLOUDY,
-              size = 64.dp,
-              night = phase == DayPhase.NIGHT,
-              modifier = Modifier.padding(bottom = 14.dp),
-            )
-            Page(
-              eyebrow = "FluidWeather",
-              title = stringResource(R.string.onb_welcome_title),
-              body = if (deps.barometerAvailable) {
-                stringResource(R.string.onb_welcome_text)
-              } else {
-                stringResource(R.string.onb_welcome_text_no_sensor)
-              },
-            ) {
-              FluidButton(text = stringResource(R.string.common_next), onClick = { next() }, fillWidth = true)
-              val candidate = availableBackup?.takeIf { it.accountId == currentAccountKey }
-              if (candidate != null && deps.backup != null && restoredAccountKey != candidate.accountId) {
-                Spacer(Modifier.height(10.dp))
-                FluidButton(
-                  text = stringResource(R.string.onb_restore_backup, formatBackupDate(candidate.backup.createdAt)),
-                  style = FluidButtonStyle.Tinted,
-                  loading = restoringBackup,
-                  enabled = !restoringBackup,
-                  onClick = {
-                    val liveKey = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
-                    if (liveKey == candidate.accountId) {
-                      pendingRestore = candidate
-                    }
-                  },
-                  fillWidth = true,
-                )
-              }
-              visibleRestoreMessage?.let { msg ->
-                Spacer(Modifier.height(10.dp))
-                Text(msg, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
-              }
+    OnboardingStage(pagerState, primary, secondary, Modifier.weight(1f)) { index ->
+      when (pages[index]) {
+        OnboardingPage.WELCOME -> {
+          AnimatedWeatherIcon(
+            kind = WeatherKind.PARTLY_CLOUDY,
+            size = 64.dp,
+            night = phase == DayPhase.NIGHT,
+            modifier = Modifier.padding(bottom = 14.dp),
+          )
+          Page(
+            eyebrow = "FluidWeather",
+            title = stringResource(R.string.onb_welcome_title),
+            body = if (deps.barometerAvailable) {
+              stringResource(R.string.onb_welcome_text)
+            } else {
+              stringResource(R.string.onb_welcome_text_no_sensor)
+            },
+          ) {
+            visibleRestoreMessage?.let { msg ->
+              Text(msg, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
             }
           }
-          OnboardingPage.LOCATION -> Page(
-            eyebrow = stringResource(if (deps.barometerAvailable) R.string.onb_step_location else R.string.onb_step_location_of_two),
-            title = stringResource(R.string.onb_location_title),
-            body = stringResource(R.string.onb_location_text),
-          ) {
-            PermissionActions(
-              granted = locationGranted,
-              grantLabel = stringResource(R.string.onb_allow_location),
-              onGrant = { launcher.launch(Manifest.permission.ACCESS_FINE_LOCATION) },
-              onNext = { next() },
-            )
-          }
-          OnboardingPage.NOTIFICATIONS -> Page(
-            eyebrow = stringResource(if (deps.barometerAvailable) R.string.onb_step_notifications else R.string.onb_step_notifications_of_two),
-            title = stringResource(R.string.onb_notifications_title),
-            body = stringResource(R.string.onb_notifications_text),
-          ) {
-            PermissionActions(
-              granted = notificationsGranted,
-              grantLabel = stringResource(R.string.onb_allow_notifications),
-              onGrant = {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                  launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
-              },
-              onNext = { next() },
-            )
-          }
-          OnboardingPage.ACTIVITY -> Page(
-            eyebrow = stringResource(R.string.onb_step_activity),
-            title = stringResource(R.string.onb_activity_title),
-            body = stringResource(R.string.onb_activity_text),
-          ) {
-            PermissionActions(
-              granted = activityGranted,
-              grantLabel = stringResource(R.string.onb_allow_activity),
-              onGrant = { launcher.launch(Manifest.permission.ACTIVITY_RECOGNITION) },
-              onNext = { next() },
-            )
-          }
-          OnboardingPage.GLASS -> Page(
-            eyebrow = stringResource(R.string.appear_title),
-            title = stringResource(R.string.onb_glass_title),
-            body = stringResource(R.string.onb_glass_text),
-          ) {
-            GlassChoice(appearance, deps.appearanceStore, scope)
-            Spacer(Modifier.height(16.dp))
-            FluidButton(text = stringResource(R.string.common_next), onClick = { next() }, fillWidth = true)
-          }
-          OnboardingPage.SAMPLING -> Page(
-            eyebrow = stringResource(R.string.onb_accuracy),
-            title = stringResource(R.string.onb_sampling_title),
-            body = stringResource(R.string.onb_sampling_text),
-          ) {
-            Column(Modifier.selectableGroup()) {
-              SamplingMode.entries.forEach { mode ->
-                ChoiceRow(
-                  title = mode.label(),
-                  subtitle = mode.description(),
-                  selected = sampling.mode == mode,
-                  onClick = {
-                    scope.launch {
-                      deps.samplingSettings.setMode(mode)
-                      deps.scheduler.apply(mode)
-                    }
-                  },
-                )
-              }
-            }
-            Spacer(Modifier.height(16.dp))
-            FluidButton(text = stringResource(R.string.common_next), onClick = { next() }, fillWidth = true)
-          }
-          // Il campionamento vive in background, e i telefoni che mettono le app a dormire lo
-          // fermano senza dirlo: meglio chiederlo qui, una volta, che scoprirlo dopo giorni.
-          OnboardingPage.BACKGROUND -> Page(
-            eyebrow = stringResource(R.string.onb_step_battery),
-            title = stringResource(R.string.bg_access_title),
-            body = stringResource(R.string.bg_access_desc) +
-              if (access.samsung) "\n\n" + stringResource(R.string.onb_samsung_note) else "",
-          ) {
-            PermissionActions(
-              granted = access.unrestrictedBattery,
-              grantLabel = stringResource(R.string.onb_allow_battery),
-              onGrant = { BackgroundAccessIntents.requestUnrestrictedBattery(context) },
-              onNext = { next() },
-            )
-          }
-          OnboardingPage.ASSISTANT -> AiOnboardingPage(assistant = deps.assistant, onNext = { next() })
-          OnboardingPage.FINISH -> if (deps.barometerAvailable) {
-            Page(
-              eyebrow = stringResource(R.string.onb_calibration),
-              title = stringResource(R.string.onb_calibration_title),
-              body = stringResource(R.string.onb_calibration_text),
-            ) {
-              FluidButton(
-                text = stringResource(R.string.onb_begin),
+        }
+        OnboardingPage.LOCATION -> Page(
+          eyebrow = stringResource(if (deps.barometerAvailable) R.string.onb_step_location else R.string.onb_step_location_of_two),
+          title = stringResource(R.string.onb_location_title),
+          body = stringResource(R.string.onb_location_text),
+        ) {
+          PermissionGranted(locationGranted)
+        }
+        OnboardingPage.NOTIFICATIONS -> Page(
+          eyebrow = stringResource(if (deps.barometerAvailable) R.string.onb_step_notifications else R.string.onb_step_notifications_of_two),
+          title = stringResource(R.string.onb_notifications_title),
+          body = stringResource(R.string.onb_notifications_text),
+        ) {
+          PermissionGranted(notificationsGranted)
+        }
+        OnboardingPage.ACTIVITY -> Page(
+          eyebrow = stringResource(R.string.onb_step_activity),
+          title = stringResource(R.string.onb_activity_title),
+          body = stringResource(R.string.onb_activity_text),
+        ) {
+          PermissionGranted(activityGranted)
+        }
+        OnboardingPage.GLASS -> Page(
+          eyebrow = stringResource(R.string.appear_title),
+          title = stringResource(R.string.onb_glass_title),
+          body = stringResource(R.string.onb_glass_text),
+        ) {
+          GlassChoice(appearance, deps.appearanceStore, scope)
+        }
+        OnboardingPage.SAMPLING -> Page(
+          eyebrow = stringResource(R.string.onb_accuracy),
+          title = stringResource(R.string.onb_sampling_title),
+          body = stringResource(R.string.onb_sampling_text),
+        ) {
+          Column(Modifier.selectableGroup()) {
+            SamplingMode.entries.forEach { mode ->
+              ChoiceRow(
+                title = mode.label(),
+                subtitle = mode.description(),
+                selected = sampling.mode == mode,
                 onClick = {
                   scope.launch {
-                    deps.onboardingStore.setDone(true)
-                    deps.scheduler.applyCurrentMode()
-                    deps.calibrationController.start()
-                    onFinished()
+                    deps.samplingSettings.setMode(mode)
+                    deps.scheduler.apply(mode)
                   }
                 },
-                fillWidth = true,
-              )
-            }
-          } else {
-            Page(
-              eyebrow = stringResource(R.string.readiness_no_sensor),
-              title = stringResource(R.string.onb_ready_title),
-              body = stringResource(R.string.no_sensor_desc),
-            ) {
-              FluidButton(
-                text = stringResource(R.string.onb_begin),
-                onClick = {
-                  scope.launch {
-                    deps.onboardingStore.setDone(true)
-                    // Il giro meteo in background si appoggia al lavoro periodico anche senza
-                    // sensore: la passata non legge niente, ma dopo di lei il meteo si aggiorna.
-                    deps.scheduler.applyCurrentMode()
-                    onFinished()
-                  }
-                },
-                fillWidth = true,
               )
             }
           }
+        }
+        // Il campionamento vive in background, e i telefoni che mettono le app a dormire lo
+        // fermano senza dirlo: meglio chiederlo qui, una volta, che scoprirlo dopo giorni.
+        OnboardingPage.BACKGROUND -> Page(
+          eyebrow = stringResource(R.string.onb_step_battery),
+          title = stringResource(R.string.bg_access_title),
+          body = stringResource(R.string.bg_access_desc) +
+            if (access.samsung) "\n\n" + stringResource(R.string.onb_samsung_note) else "",
+        ) {
+          PermissionGranted(access.unrestrictedBattery)
+        }
+        OnboardingPage.ASSISTANT -> AiOnboardingPage(assistant = deps.assistant)
+        OnboardingPage.FINISH -> if (deps.barometerAvailable) {
+          Page(
+            eyebrow = stringResource(R.string.onb_calibration),
+            title = stringResource(R.string.onb_calibration_title),
+            body = stringResource(R.string.onb_calibration_text),
+          )
+        } else {
+          Page(
+            eyebrow = stringResource(R.string.readiness_no_sensor),
+            title = stringResource(R.string.onb_ready_title),
+            body = stringResource(R.string.no_sensor_desc),
+          )
         }
       }
     }
@@ -509,31 +480,75 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
   }
 }
 
+/**
+ * Le pagine che scorrono e, sopra di loro e ferme in fondo, le azioni di quella mostrata.
+ *
+ * Il vetro e' grande quanto le pagine e non quanto i tasti: la sua origine resta ferma quando si passa da una a due
+ * righe, e il secondo tasto nasce dal principale invece di arrivare da solo. Mentre una pagina scorre la riga e' gia'
+ * quella d'arrivo, quindi i tocchi non contano: il secondo di due svelti su «Avanti» cadrebbe su «Consenti».
+ */
 @Composable
-private fun Page(eyebrow: String, title: String, body: String, actions: @Composable () -> Unit) {
+internal fun OnboardingStage(
+  pagerState: PagerState,
+  primary: GlassAction,
+  secondary: GlassAction?,
+  modifier: Modifier = Modifier,
+  page: @Composable ColumnScope.(Int) -> Unit,
+) {
+  var actionsHeightPx by remember { mutableIntStateOf(0) }
+  fun GlassAction.atRest() = GlassAction(label, enabled, loading) { if (!pagerState.isScrollInProgress) onClick() }
+  Box(modifier) {
+    HorizontalPager(
+      state = pagerState,
+      modifier = Modifier.fillMaxSize().padding(bottom = with(LocalDensity.current) { actionsHeightPx.toDp() }),
+    ) { index ->
+      Column(
+        Modifier
+          .fillMaxSize()
+          .wrapContentWidth(Alignment.CenterHorizontally)
+          .widthIn(max = PageMaxWidth)
+          .verticalScroll(rememberScrollState())
+          .padding(horizontal = 28.dp, vertical = 32.dp),
+        verticalArrangement = Arrangement.Center,
+      ) { page(index) }
+    }
+    FluidGlassContainer(Modifier.fillMaxSize()) {
+      Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        GlassActionRow(
+          primary = primary.atRest(),
+          secondary = secondary?.atRest(),
+          modifier = Modifier
+            .widthIn(max = PageMaxWidth)
+            .fillMaxWidth()
+            .onSizeChanged { actionsHeightPx = it.height }
+            .padding(horizontal = 28.dp, vertical = 12.dp),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun Page(eyebrow: String, title: String, body: String, extra: (@Composable () -> Unit)? = null) {
   val shadow = Shadow(color = Color.Black.copy(alpha = 0.35f), blurRadius = 12f)
   Text(eyebrow.uppercase(), style = MaterialTheme.typography.labelMedium.copy(shadow = shadow), color = Color.White.copy(alpha = 0.75f))
   Spacer(Modifier.height(8.dp))
   Text(title, style = MaterialTheme.typography.headlineLarge.copy(shadow = shadow), color = Color.White, fontWeight = FontWeight.SemiBold)
   Spacer(Modifier.height(14.dp))
   Text(body, style = MaterialTheme.typography.bodyLarge.copy(shadow = shadow), color = Color.White.copy(alpha = 0.9f))
-  Spacer(Modifier.height(28.dp))
-  actions()
+  if (extra != null) {
+    Spacer(Modifier.height(28.dp))
+    extra()
+  }
 }
 
 @Composable
-private fun PermissionActions(granted: Boolean, grantLabel: String, onGrant: () -> Unit, onNext: () -> Unit) {
-  if (granted) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp)) {
-      FluidIcon(FluidIcons.Check, contentDescription = null, tint = Color.White, size = 20.dp)
-      Spacer(Modifier.width(8.dp))
-      Text(stringResource(R.string.onb_granted), style = MaterialTheme.typography.bodyMedium, color = Color.White)
-    }
-    FluidButton(text = stringResource(R.string.common_next), onClick = onNext, fillWidth = true)
-  } else {
-    FluidButton(text = grantLabel, onClick = onGrant, fillWidth = true)
-    Spacer(Modifier.height(8.dp))
-    FluidButton(text = stringResource(R.string.onb_later), style = FluidButtonStyle.Plain, onClick = onNext, fillWidth = true)
+private fun PermissionGranted(granted: Boolean) {
+  if (!granted) return
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    FluidIcon(FluidIcons.Check, contentDescription = null, tint = Color.White, size = 20.dp)
+    Spacer(Modifier.width(8.dp))
+    Text(stringResource(R.string.onb_granted), style = MaterialTheme.typography.bodyMedium, color = Color.White)
   }
 }
 

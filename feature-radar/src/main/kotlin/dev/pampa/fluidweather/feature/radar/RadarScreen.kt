@@ -1,14 +1,6 @@
 package dev.pampa.fluidweather.feature.radar
 
 import android.os.SystemClock
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -111,7 +103,6 @@ import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.fluid.FluidGlass
-import dev.antigravity.fluidengine.ui.fluid.FluidGlassBadge
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassButtonGroup
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassButtonGroupItem
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassButtonGroupOrientation
@@ -128,7 +119,11 @@ import dev.antigravity.fluidengine.ui.fluid.FluidSpinner
 import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
 import dev.antigravity.fluidengine.ui.fluid.GlassDefaults
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassContainer
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassNested
 import dev.antigravity.fluidengine.ui.fluid.fluidGlass
+import dev.antigravity.fluidengine.ui.fluid.fluidGlassId
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassNamespace
 import dev.antigravity.fluidengine.ui.fluid.glassBackdropSource
 import dev.antigravity.fluidengine.ui.fluid.icons.Check
 import dev.antigravity.fluidengine.ui.fluid.icons.Close
@@ -280,6 +275,14 @@ internal object RadarTags {
   fun layerOption(layer: RadarLayer): String = "radar:layer:${layer.name.lowercase()}"
   fun pin(name: String): String = "radar:pin:$name"
   fun pinRainBadge(name: String): String = "radar:pin:rain:$name"
+}
+
+/** Le identita' dei vetri in basso sul piano flottante. Legenda e nome del livello sono lo stesso vetro. */
+internal object RadarGlass {
+  const val Probe = "radar_probe"
+  const val Note = "radar_note"
+  const val Legend = "radar_legend"
+  const val Timeline = "radar_timeline"
 }
 
 /** Un pin sulla mappa: una localita' salvata (o il telefono) con temperatura e stato pioggia. */
@@ -803,115 +806,124 @@ private fun RadarShell(
 
     // Colonna inferiore unica: eventuale sonda radar + legenda precipitazioni + barra del tempo + attribuzione compatta.
     // Un solo contenitore impedisce ogni sovrapposizione anche a fontScale 200%.
-    Column(
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-      modifier = Modifier
-        .align(Alignment.BottomCenter)
-        .fillMaxWidth()
-        .navigationBarsPadding()
-        .padding(horizontal = 12.dp, vertical = 8.dp),
-    ) {
-      val currentProbe = probeState
-      val lastProbeRef = remember { arrayOfNulls<RadarProbeState>(1) }
-      val renderedProbe = currentProbe?.also { lastProbeRef[0] = it } ?: lastProbeRef[0]
-      AnimatedVisibility(
-        visible = currentProbe != null,
-        enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(160)) + expandVertically(animationSpec = tween(180), expandFrom = Alignment.Bottom),
-        exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(140)) + shrinkVertically(animationSpec = tween(160), shrinkTowards = Alignment.Bottom),
-      ) {
-        renderedProbe?.let { probe ->
-          RadarProbeCard(
-            probe = probe,
-            backdrop = chromeBackdrop,
-            onDismiss = {
-              probeJob?.cancel()
-              probeJob = null
-              probeState = null
-            },
+    //
+    // E' anche un contenitore del piano flottante (scelta di Alessio, 2026-12-17): la scheda della sonda e l'avviso nascono
+    // dal vetro vicino e ci rientrano, la legenda diventa il nome dell'altro livello. Grande quanto la mappa, perche' la sua
+    // origine resti ferma quando la colonna, ancorata in basso, cresce verso l'alto.
+    val ns = rememberFluidGlassNamespace()
+    FluidGlassContainer(Modifier.fillMaxSize()) {
+      Box(Modifier.fillMaxSize()) {
+        Column(
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+          probeState?.let { probe ->
+            RadarProbeCard(
+              probe = probe,
+              backdrop = chromeBackdrop,
+              onDismiss = {
+                probeJob?.cancel()
+                probeJob = null
+                probeState = null
+              },
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag(RadarTags.ProbeCard)
+                .fluidGlassId(RadarGlass.Probe, ns),
+            )
+          }
+          if (radarIncomplete) {
+            RadarIncompleteNote(
+              backdrop = chromeBackdrop,
+              modifier = Modifier
+                .align(Alignment.Start)
+                .testTag(RadarTags.TilesIncomplete)
+                .fluidGlassId(RadarGlass.Note, ns),
+            )
+          }
+          if (layer == RadarLayer.PRECIPITATION) {
+            RadarLegend(
+              backdrop = chromeBackdrop,
+              modifier = Modifier
+                .align(Alignment.Start)
+                .testTag(RadarTags.Legend)
+                .fluidGlassId(RadarGlass.Legend, ns),
+            )
+          } else {
+            // Fase 8 · 429 · revisione: un livello di OpenWeatherMap che aspetta posto nel budget lo dice.
+            val layerLabel = stringResource(layer.labelRes)
+            val activeLayerName = if (owmWaiting) stringResource(R.string.radar_frame_loading, layerLabel) else layerLabel
+            val activeLayerHeading = stringResource(R.string.radar_layers_title)
+            Text(
+              text = activeLayerName,
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier
+                .align(Alignment.Start)
+                .testTag(RadarTags.ActiveLayerBadge)
+                .clearAndSetSemantics { contentDescription = "$activeLayerHeading: $activeLayerName" }
+                .fluidGlassId(RadarGlass.Legend, ns)
+                .fluidGlass(FluidGlass.Regular, ContinuousCornerShape(FluidRadius.Group), chromeBackdrop)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+          }
+          Column(
+            verticalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
               .fillMaxWidth()
-              .testTag(RadarTags.ProbeCard),
-          )
+              .onSizeChanged { size ->
+                if (size.height > 0) timelineSectionHeightPx = size.height
+              },
+          ) {
+            RadarTimelineBar(
+              frames = frames,
+              index = frameIndex,
+              playing = playing,
+              frameIntensities = frameIntensities,
+              availableFrames = if (precipitation && loaded) playback.cachedFrames else null,
+              loading = loaded && playback.loading,
+              unavailable = loaded && playback.unavailable,
+              canPlay = loaded && playback.canPlay,
+              backdrop = chromeBackdrop,
+              onTogglePlay = {
+                scope.launch {
+                  if (playback.playing) playback.pause() else playback.play(clock())
+                  kick.trySend(Unit)
+                }
+              },
+              onScrubStart = {
+                playback.pause()
+                kick.trySend(Unit)
+              },
+              onScrub = { chosen ->
+                scope.launch {
+                  playback.scrub(chosen, clock())
+                  kick.trySend(Unit)
+                }
+              },
+              modifier = Modifier
+                .fillMaxWidth()
+                .fluidTutorialAnchor("radar_timeline_bar")
+                .testTag(RadarTags.TimelineBar)
+                .fluidGlassId(RadarGlass.Timeline, ns),
+            )
+            // La capsula delle fonti resta un vetro suo: e' una firma, non un tasto della barra del tempo.
+            FluidGlassNested {
+              RadarAttributionChip(
+                backdrop = chromeBackdrop,
+                onClick = { creditsOpen = true },
+                onOriginMeasured = { creditsOrigin = it },
+                modifier = Modifier.align(Alignment.End),
+              )
+            }
+          }
         }
-      }
-      AnimatedVisibility(
-        visible = radarIncomplete,
-        enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(160)) + expandVertically(animationSpec = tween(180), expandFrom = Alignment.Bottom),
-        exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(140)) + shrinkVertically(animationSpec = tween(160), shrinkTowards = Alignment.Bottom),
-      ) {
-        RadarIncompleteNote(
-          backdrop = chromeBackdrop,
-          modifier = Modifier
-            .align(Alignment.Start)
-            .testTag(RadarTags.TilesIncomplete),
-        )
-      }
-      if (layer == RadarLayer.PRECIPITATION) {
-        RadarLegend(
-          backdrop = chromeBackdrop,
-          modifier = Modifier
-            .align(Alignment.Start)
-            .testTag(RadarTags.Legend),
-        )
-      } else {
-        // Fase 8 · 429 · revisione: un livello di OpenWeatherMap che aspetta posto nel budget lo dice.
-        val layerLabel = stringResource(layer.labelRes)
-        val activeLayerName = if (owmWaiting) stringResource(R.string.radar_frame_loading, layerLabel) else layerLabel
-        val activeLayerHeading = stringResource(R.string.radar_layers_title)
-        FluidGlassBadge(
-          text = activeLayerName,
-          backdrop = chromeBackdrop,
-          contentDescription = "$activeLayerHeading: $activeLayerName",
-          modifier = Modifier
-            .align(Alignment.Start)
-            .testTag(RadarTags.ActiveLayerBadge),
-        )
-      }
-      Column(
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier
-          .fillMaxWidth()
-          .onSizeChanged { size ->
-            if (size.height > 0) timelineSectionHeightPx = size.height
-          },
-      ) {
-        RadarTimelineBar(
-          frames = frames,
-          index = frameIndex,
-          playing = playing,
-          frameIntensities = frameIntensities,
-          availableFrames = if (precipitation && loaded) playback.cachedFrames else null,
-          loading = loaded && playback.loading,
-          unavailable = loaded && playback.unavailable,
-          canPlay = loaded && playback.canPlay,
-          backdrop = chromeBackdrop,
-          onTogglePlay = {
-            scope.launch {
-              if (playback.playing) playback.pause() else playback.play(clock())
-              kick.trySend(Unit)
-            }
-          },
-          onScrubStart = {
-            playback.pause()
-            kick.trySend(Unit)
-          },
-          onScrub = { chosen ->
-            scope.launch {
-              playback.scrub(chosen, clock())
-              kick.trySend(Unit)
-            }
-          },
-          modifier = Modifier
-            .fillMaxWidth()
-            .fluidTutorialAnchor("radar_timeline_bar")
-            .testTag(RadarTags.TimelineBar),
-        )
-        RadarAttributionChip(
-          backdrop = chromeBackdrop,
-          onClick = { creditsOpen = true },
-          onOriginMeasured = { creditsOrigin = it },
-          modifier = Modifier.align(Alignment.End),
-        )
       }
     }
 
@@ -1604,26 +1616,28 @@ private fun RadarTimelineBar(
           .fluidGlass(FluidGlass.Regular, shape, backdrop)
           .padding(horizontal = 10.dp, vertical = 8.dp),
       ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          playButton()
-          Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.End,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-              .weight(1f)
-              .then(labelSemantics)
-              .testTag(RadarTags.TimeLabel),
-          )
+        FluidGlassNested {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            playButton()
+            Text(
+              text = label,
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurface,
+              textAlign = TextAlign.End,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier
+                .weight(1f)
+                .then(labelSemantics)
+                .testTag(RadarTags.TimeLabel),
+            )
+          }
+          scrubberWithIntensity(Modifier.fillMaxWidth())
         }
-        scrubberWithIntensity(Modifier.fillMaxWidth())
       }
     } else {
       Row(
@@ -1633,23 +1647,25 @@ private fun RadarTimelineBar(
           .fluidGlass(FluidGlass.Regular, shape, backdrop)
           .padding(horizontal = 8.dp, vertical = 6.dp),
       ) {
-        playButton()
-        scrubberWithIntensity(Modifier.weight(1f))
-        Text(
-          text = label,
-          style = MaterialTheme.typography.labelMedium,
-          color = MaterialTheme.colorScheme.onSurface,
-          textAlign = TextAlign.End,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier
-            // Revisione 3 · Larghezza fissa: lo scrubber accanto non si allarga ne' si stringe sotto il dito quando
-            // l'etichetta cambia (adesso, -1 h 40 min, in caricamento).
-            .width(RadarTimelineLabelWidth)
-            .padding(end = 4.dp)
-            .then(labelSemantics)
-            .testTag(RadarTags.TimeLabel),
-        )
+        FluidGlassNested {
+          playButton()
+          scrubberWithIntensity(Modifier.weight(1f))
+          Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+              // Revisione 3 · Larghezza fissa: lo scrubber accanto non si allarga ne' si stringe sotto il dito quando
+              // l'etichetta cambia (adesso, -1 h 40 min, in caricamento).
+              .width(RadarTimelineLabelWidth)
+              .padding(end = 4.dp)
+              .then(labelSemantics)
+              .testTag(RadarTags.TimeLabel),
+          )
+        }
       }
     }
   }

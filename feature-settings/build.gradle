@@ -18,6 +18,10 @@ android {
     compose true
   }
 
+  testOptions {
+    unitTests.includeAndroidResources = true
+  }
+
   compileOptions {
     sourceCompatibility engine.javaVersion
     targetCompatibility engine.javaVersion
@@ -52,4 +56,9 @@ dependencies {
   implementation "androidx.activity:activity-compose:${engine.activityCompose}"
 
   testImplementation "junit:junit:${engine.junit}"
+  testImplementation "org.robolectric:robolectric:${engine.robolectric}"
+  testImplementation platform("androidx.compose:compose-bom:${engine.composeBom}")
+  testImplementation "androidx.compose.ui:ui-test-junit4"
+  debugImplementation platform("androidx.compose:compose-bom:${engine.composeBom}")
+  debugImplementation "androidx.compose.ui:ui-test-manifest"
 }

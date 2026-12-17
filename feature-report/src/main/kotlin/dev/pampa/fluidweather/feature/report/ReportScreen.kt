@@ -44,8 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
-import dev.antigravity.fluidengine.ui.fluid.FluidButton
-import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassContainer
 import dev.antigravity.fluidengine.ui.fluid.FluidHairline
 import dev.antigravity.fluidengine.ui.fluid.FluidMotion
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
@@ -71,6 +70,8 @@ import dev.pampa.fluidweather.core.ui.AnimatedObservedConditionIcon
 import dev.pampa.fluidweather.core.ui.BlackSheet
 import dev.pampa.fluidweather.core.ui.BlackSheetNote
 import dev.pampa.fluidweather.core.ui.BlackSheetSectionTitle
+import dev.pampa.fluidweather.core.ui.GlassAction
+import dev.pampa.fluidweather.core.ui.GlassActionRow
 import dev.pampa.fluidweather.core.ui.ProvideWeatherIconClock
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
@@ -148,7 +149,7 @@ fun ReportSheet(
 }
 
 @Composable
-private fun ReportContent(deps: ReportDependencies) {
+internal fun ReportContent(deps: ReportDependencies) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val sweep = rememberFluidSweepController()
@@ -167,6 +168,41 @@ private fun ReportContent(deps: ReportDependencies) {
   var sent by remember { mutableStateOf<Observation?>(null) }
   var submitting by remember { mutableStateOf(false) }
   val haptics = rememberFluidHaptics()
+
+  fun submit() {
+    if (submitting) return
+    val condition = selected ?: return
+    val here = place
+    submitting = true
+    scope.launch {
+      val gen = here?.wipeGeneration ?: deps.observations.snapshotWipeGeneration()
+      val recorded = deps.observations.recordIfUnchanged(
+        condition = condition,
+        timestampMillis = System.currentTimeMillis(),
+        latitude = here?.latitude,
+        longitude = here?.longitude,
+        placeName = here?.name,
+        expectedWipeGeneration = gen,
+      )
+      if (recorded != null) {
+        // Il tasto resta in scena durante il micro-affondo e il lancio dell'onda: il passaggio alla
+        // conferma scatta a meta' onda (`onMidpoint`), anche con reducedMotion.
+        sweep.triggerFromButton(
+          key = SubmitOriginKey,
+          palette = FluidSweepPalette.Emerald,
+          onMidpoint = {
+            sent = recorded
+            submitting = false
+          },
+          onFinished = { submitting = false },
+        )
+        haptics.play(FluidHapticEvent.Confirm)
+      } else {
+        submitting = false
+        haptics.play(FluidHapticEvent.Error)
+      }
+    }
+  }
 
   // L'apertura curata: le tessere si materializzano in sequenza, non tutte in un colpo.
   var revealed by remember { mutableIntStateOf(0) }
@@ -202,27 +238,6 @@ private fun ReportContent(deps: ReportDependencies) {
         }
         Spacer(Modifier.height(12.dp))
         BlackSheetNote(stringResource(R.string.report_thanks))
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-          FluidButton(
-            text = stringResource(R.string.report_undo),
-            style = FluidButtonStyle.Tinted,
-            grip = FluidPressGrip.YieldsToScroll,
-            onClick = {
-              scope.launch {
-                deps.observations.delete(done.id)
-                sent = null
-                selected = null
-              }
-            },
-          )
-          FluidButton(
-            text = stringResource(R.string.report_another),
-            style = FluidButtonStyle.Tinted,
-            grip = FluidPressGrip.YieldsToScroll,
-            onClick = { sent = null; selected = null },
-          )
-        }
       } else {
         Text(
           stringResource(R.string.report_question),
@@ -267,53 +282,39 @@ private fun ReportContent(deps: ReportDependencies) {
           }
         }
 
-        Spacer(Modifier.height(6.dp))
-        FluidButton(
-          text = selected?.let { stringResource(R.string.report_submit, stringResource(it.labelRes())) }
-            ?: stringResource(R.string.report_pick),
-          style = FluidButtonStyle.Filled,
-          enabled = selected != null && !submitting,
-          loading = submitting,
-          grip = FluidPressGrip.YieldsToScroll,
-          onClick = {
-            val condition = selected ?: return@FluidButton
-            val here = place
-            submitting = true
-            scope.launch {
-              val gen = here?.wipeGeneration ?: deps.observations.snapshotWipeGeneration()
-              val recorded = deps.observations.recordIfUnchanged(
-                condition = condition,
-                timestampMillis = System.currentTimeMillis(),
-                latitude = here?.latitude,
-                longitude = here?.longitude,
-                placeName = here?.name,
-                expectedWipeGeneration = gen,
-              )
-              if (recorded != null) {
-                // Il tasto resta in scena durante il micro-affondo e il lancio dell'onda: il
-                // passaggio alla conferma scatta a meta' onda (`onMidpoint`), anche con reducedMotion.
-                sweep.triggerFromButton(
-                  key = SubmitOriginKey,
-                  palette = FluidSweepPalette.Emerald,
-                  onMidpoint = {
-                    sent = recorded
-                    submitting = false
-                  },
-                  onFinished = { submitting = false },
-                )
-                haptics.play(FluidHapticEvent.Confirm)
-              } else {
-                submitting = false
-                haptics.play(FluidHapticEvent.Error)
+      }
+
+      // Un vetro solo per tutta la pagina: «Segnala» resta lui, si apre in «Un'altra» e «Annulla» quando la segnalazione
+      // e' partita, e torna uno. Per questo il tasto sta fuori dai due rami. L'onda parte dal contenitore: scala lui, non
+      // il contenuto di un vetro che disegna lui.
+      Spacer(Modifier.height(if (done != null) 12.dp else 6.dp))
+      FluidGlassContainer(Modifier.fillMaxWidth().fluidSweepOrigin(sweep, key = SubmitOriginKey)) {
+        GlassActionRow(
+          primary = if (done != null) {
+            GlassAction(stringResource(R.string.report_another)) { sent = null; selected = null }
+          } else {
+            GlassAction(
+              label = selected?.let { stringResource(R.string.report_submit, stringResource(it.labelRes())) }
+                ?: stringResource(R.string.report_pick),
+              enabled = selected != null,
+              loading = submitting,
+              onClick = ::submit,
+            )
+          },
+          secondary = done?.let { observation ->
+            GlassAction(stringResource(R.string.report_undo)) {
+              scope.launch {
+                deps.observations.delete(observation.id)
+                sent = null
+                selected = null
               }
             }
           },
-          modifier = Modifier
-            .fillMaxWidth()
-            .fluidSweepOrigin(sweep, key = SubmitOriginKey),
+          grip = FluidPressGrip.YieldsToScroll,
+          modifier = Modifier.fillMaxWidth(),
         )
-        BlackSheetNote(stringResource(R.string.report_present_only))
       }
+      if (done == null) BlackSheetNote(stringResource(R.string.report_present_only))
 
       if (recent.isNotEmpty()) {
         BlackSheetSectionTitle(stringResource(R.string.report_recent))

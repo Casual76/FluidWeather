@@ -1,5 +1,11 @@
 package dev.pampa.fluidweather.feature.radar
 
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.Shadows.shadowOf
+import dev.antigravity.fluidengine.ui.glass.backdrop.FluidGlassDiagnostics
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassContainerDiagnostics
+import java.time.Duration
+import android.os.Looper
 import android.graphics.PointF
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -643,5 +649,61 @@ class RadarScreenUiTest {
     val outsideLabel = RuntimeEnvironment.getApplication().getString(R.string.radar_probe_outside_coverage)
     compose.onNodeWithText(outsideLabel).assertIsDisplayed()
     compose.onNodeWithText(leakedInternal).assertDoesNotExist()
+  }
+
+  /**
+   * Scelta di Alessio (2026-12-17): sul radar niente arriva dal niente. La scheda della sonda nasce dal vetro vicino e ci
+   * rientra, la legenda e il nome dell'altro livello sono lo stesso vetro, e la barra del tempo non si muove.
+   */
+  @Test
+  @Config(sdk = [35])
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun iVetriInBassoNasconoUnoDallAltroELaBarraDelTempoRestaFerma() {
+    FluidGlassDiagnostics.resetForTesting()
+    FluidGlassContainerDiagnostics.resetForTesting()
+    FluidGlassDiagnostics.forceShaderVerdictsForTesting(accept = true)
+    try {
+      val renderer = FakeRadarMapRenderer()
+      val owmKey = MutableStateFlow<String?>("test-owm-key")
+      mountRadar(renderer = renderer, dataSource = makeDataSource(owmKey = owmKey))
+      fun frames(ms: Long) = repeat((ms / 16).toInt()) {
+        compose.mainClock.advanceTimeBy(16)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+      }
+      fun journey() = FluidGlassContainerDiagnostics.lastJourney
+      frames(1_200)
+      assertEquals(
+        "in basso a riposo solo la legenda e la barra del tempo: fonti e contenuto della barra non sono pezzi",
+        setOf(RadarGlass.Legend, RadarGlass.Timeline),
+        FluidGlassContainerDiagnostics.lastRest.map { it.id }.toSet(),
+      )
+      val still = compose.onNodeWithTag(RadarTags.TimelineBar).getUnclippedBoundsInRoot()
+
+      compose.runOnIdle { renderer.longPressCallback?.invoke(43.77, 11.25) }
+      frames(64)
+      assertTrue("${journey()}", journey().any { it.toId == RadarGlass.Probe && it.change == "BornFromNeighbour" })
+      frames(1_200)
+      compose.onNodeWithTag(RadarTags.ProbeCard).assertIsDisplayed()
+      assertEquals(still, compose.onNodeWithTag(RadarTags.TimelineBar).getUnclippedBoundsInRoot())
+
+      compose.onNodeWithTag(RadarTags.ProbeClose).performClick()
+      frames(64)
+      assertTrue("${journey()}", journey().any { it.fromId == RadarGlass.Probe && it.change == "MergeIntoNeighbour" })
+      frames(1_200)
+      compose.onNodeWithTag(RadarTags.ProbeCard).assertDoesNotExist()
+
+      compose.onNodeWithTag(RadarTags.LayersButton).performClick()
+      frames(1_200)
+      compose.onNodeWithTag(RadarTags.layerOption(RadarLayer.TEMPERATURE)).performClick()
+      frames(64)
+      assertTrue(
+        "${journey()}",
+        journey().any { it.fromId == RadarGlass.Legend && it.toId == RadarGlass.Legend && it.change == "Matched" },
+      )
+      assertEquals("ordine dei modificatori", 0L, FluidGlassContainerDiagnostics.totalOrderWarnings)
+    } finally {
+      FluidGlassDiagnostics.resetForTesting()
+      FluidGlassContainerDiagnostics.resetForTesting()
+    }
   }
 }

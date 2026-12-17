@@ -7,13 +7,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -112,6 +105,7 @@ import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.fluid.FluidEdgeOverscrollState
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassButton
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassContainer
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.ui.geometry.Rect
@@ -1297,26 +1291,26 @@ internal fun CompactHeader(
   val collapsed by remember(gridState, collapse) {
     derivedStateOf { HeaderCollapse.compactVisible(collapse.progress(gridState)) }
   }
-  Box(modifier = modifier.statusBarsPadding().padding(top = 6.dp)) {
-    AnimatedVisibility(
-      visible = collapsed && !hidden,
-      enter = if (LocalFluidMotionPolicy.current.reducedMotion) EnterTransition.None else fadeIn() + slideInVertically { -it / 2 },
-      exit = if (LocalFluidMotionPolicy.current.reducedMotion) ExitTransition.None else fadeOut() + slideOutVertically { -it / 2 },
-    ) {
-      val units = rememberUnitFormatter()
-      FluidGlassButton(
-        // `units.degrees` e non `toInt()`: la riga compatta scriveva i gradi a mano, quindi con
-        // Fahrenheit selezionato mostrava i Celsius e tagliava i decimali verso lo zero.
-        text = buildString {
-          append(locationName ?: stringResource(R.string.place_my_location))
-          temperatureC?.let { append("  ·  ${units.degrees(it)}") }
-        },
-        leading = kind?.let { activeKind ->
-          { AnimatedWeatherIcon(kind = activeKind, size = 20.dp, night = night) }
-        },
-        onClick = onTap,
-        backdrop = backdrop,
-      )
+  // Compare e se ne va **per lente**, dal piano flottante dell'engine: prima scivolava dal bordo. Il contenitore e' largo
+  // quanto la Home e ha sempre la stessa altezza: chi se ne va resta disegnato dov'era.
+  FluidGlassContainer(modifier.statusBarsPadding().padding(top = 6.dp).fillMaxWidth().heightIn(min = 48.dp)) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+      if (collapsed && !hidden) {
+        val units = rememberUnitFormatter()
+        FluidGlassButton(
+          // `units.degrees` e non `toInt()`: la riga compatta scriveva i gradi a mano, quindi con
+          // Fahrenheit selezionato mostrava i Celsius e tagliava i decimali verso lo zero.
+          text = buildString {
+            append(locationName ?: stringResource(R.string.place_my_location))
+            temperatureC?.let { append("  ·  ${units.degrees(it)}") }
+          },
+          leading = kind?.let { activeKind ->
+            { AnimatedWeatherIcon(kind = activeKind, size = 20.dp, night = night) }
+          },
+          onClick = onTap,
+          backdrop = backdrop,
+        )
+      }
     }
   }
 }

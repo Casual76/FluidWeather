@@ -46,7 +46,7 @@ import dev.pampa.fluidweather.strings.R
  *   `Apri PampAI`) senza mai bloccare il proseguimento.
  */
 @Composable
-fun AiOnboardingPage(assistant: AiAssistant, onNext: () -> Unit) {
+fun AiOnboardingPage(assistant: AiAssistant) {
   val context = LocalContext.current
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   val language = fluidLanguage()
@@ -127,7 +127,4 @@ fun AiOnboardingPage(assistant: AiAssistant, onNext: () -> Unit) {
       }
     }
   }
-
-  Spacer(Modifier.height(20.dp))
-  FluidButton(text = stringResource(R.string.common_next), onClick = onNext, fillWidth = true)
 }

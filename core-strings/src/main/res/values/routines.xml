@@ -11,7 +11,6 @@
     <string name="routines_choose_time">Choose time</string>
     <string name="routines_overnight">Ends the following day. Days refer to the start.</string>
     <string name="routines_save">Save moment</string>
-    <string name="routines_cancel">Cancel</string>
     <string name="routines_delete">Delete moment</string>
     <string name="routines_delete_confirm">Delete \"%1$s\"?</string>
     <string name="routines_invalid">Enter a name, at least one day, and two different times.</string>

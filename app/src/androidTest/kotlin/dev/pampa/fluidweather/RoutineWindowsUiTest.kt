@@ -60,6 +60,8 @@ class RoutineWindowsUiTest {
     compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text))
     return compose.onNodeWithText(text)
   }
+  /** Le azioni dell'editor stanno solo nella barra in alto: li' il nome e' la descrizione del tasto. */
+  private fun inBar(id: Int) = compose.onNodeWithContentDescription(label(id))
   private fun pickTime(labelId: Int, hour: Int, minute: Int) {
     reach(label(labelId)).performClick()
     Espresso.onView(isAssignableFrom(TimePicker::class.java)).inRoot(isDialog()).perform(object : ViewAction {
@@ -85,7 +87,7 @@ class RoutineWindowsUiTest {
     Espresso.closeSoftKeyboard()
     Espresso.pressBack()
     reach(label(R.string.routines_add)).performClick()
-    reach(label(R.string.routines_save)).performClick()
+    inBar(R.string.routines_save).performClick()
     reach(label(R.string.routines_invalid)).assertIsDisplayed()
     compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasSetTextAction())
     compose.onNode(hasSetTextAction()).performTextInput("Passeggiata serale")
@@ -95,7 +97,7 @@ class RoutineWindowsUiTest {
     pickTime(R.string.routines_start, 23, 0)
     pickTime(R.string.routines_end, 1, 0)
     reach(label(R.string.routines_overnight)).assertIsDisplayed()
-    reach(label(R.string.routines_save)).performClick()
+    inBar(R.string.routines_save).performClick()
     compose.waitUntil(5_000) { runBlocking { store.current().size == 1 } }
     val saved = runBlocking { store.current().single() }
     assertEquals(LocalTime.of(23, 0), saved.start)
@@ -105,11 +107,13 @@ class RoutineWindowsUiTest {
     compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasSetTextAction())
     compose.onNode(hasSetTextAction()).performTextReplacement("Rientro")
     Espresso.closeSoftKeyboard()
-    reach(label(R.string.routines_save)).performClick()
+    inBar(R.string.routines_save).performClick()
     compose.waitUntil(5_000) { runBlocking { store.current().singleOrNull()?.name == "Rientro" } }
     assertEquals(saved.id, runBlocking { store.current().single().id })
     reach("Rientro").performClick()
-    reach(label(R.string.routines_delete)).performClick()
+    inBar(R.string.routines_delete).performClick()
+    // Dalla barra si chiede conferma, come dal tasto di prima.
+    compose.onNodeWithText(label(R.string.routines_delete)).performClick()
     compose.waitUntil(5_000) { runBlocking { store.current().isEmpty() } }
     reach(label(R.string.routines_empty)).assertIsDisplayed()
   }
