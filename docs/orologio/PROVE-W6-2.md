@@ -1,7 +1,14 @@
 # W6 · Seconda sessione sul Galaxy Watch 7 e sull'S25
 
-**Bozza del 16/12**, da completare con hash, byte e SHA-256 quando le correzioni sono riviste. APK e copione arrivano
-all'engine **entro le 18:00 del 17/12**.
+**Definitivo del 17/12.** APK `staging` da `6b1c668`, nella cartella `D:\fluidweather-qa\6b1c668\` del PC.
+
+| APK | Byte | SHA-256 | `versionCode` |
+|---|---|---|---|
+| `fluidweather-phone-staging-6b1c668.apk` | 28.890.129 | `a7eece29ea8e1f1d51aa79f48226d5212157d7b6e93f042f63a0b8944b2145d3` | 26 |
+| `fluidweather-wear-staging-6b1c668.apk` | 3.697.827 | `81f7669fce4ae1abf3270de953a4fc9ef08c00abcbf0419e72e0c221e695beff` | 76 |
+
+Identificativo `dev.pampa.fluidweather.debug`, versione `2.2.0-beta.2-local`. Certificato di entrambi (SHA-256):
+`f95bf6c3858e4730f4fe9d46a0958a4c3083d568ab67bc5c649d5336277ed1fe`. I tre marcatori dello Store solo in quello Wear.
 
 **Finestra:** 17/12/2026, 19:00–19:45, **confermata da Alessio** il 16/12. Alle 18:40 l'orologio è di ClasseViva per
 cinque minuti. Il VIA lo scrive l'engine all'operatore dopo aver controllato i dispositivi. Entro le 18:00 servono
@@ -17,7 +24,7 @@ D3 è la prima prova vera: la preparazione serve a metterle davanti dati e quadr
 |---|---|---|
 | 19:00 | **Preparazione e D1.** Stato iniziale annotato. Installare **prima** l'app sull'orologio e poi quella sul telefono. Fare l'onboarding e restare nella Home, senza aprire le Impostazioni né tirare dal polso. | I dati arrivano al polso da soli. Annotare i secondi. |
 | 19:07 | **Quadrante e D4.** Alessio mette «Allerte meteo» a sinistra e «Temperatura adesso» in basso (va riscelta anche se c'è già: quella vecchia è un'icona senza gradi), poi accende always-on **dal menu dell'orologio**. | Temperatura con i gradi. Allerta del vento in vigore: «Vento». |
-| 19:10 | **D3, prova decisiva: dato nuovo in always-on.** A schermo in always-on, spegnere le allerte ufficiali nell'app `.debug` del telefono. È un invio urgente, mentre un cambio di unità può aspettare 15 minuti. Alessio legge senza alzare il polso. Poi riaccenderle. | «Vento» diventa «Spente» restando in always-on. Annotare `lastComplicationUpdate` e `lastDrawTimeMillis`. |
+| 19:10 | **D3, prova decisiva: dato nuovo in always-on.** A schermo in always-on, spegnere le allerte ufficiali nell'app `.debug` del telefono. È un invio urgente, mentre un cambio di unità può aspettare 15 minuti. Alessio legge senza alzare il polso. Poi riaccenderle. Subito dopo, `dumpsys alarm` filtrato sull'app `.debug` dell'orologio. | «Vento» diventa «Spente» restando in always-on. Annotare `lastComplicationUpdate` e `lastDrawTimeMillis`. Nel logcat «Quadrante: 2 spazi aggiornati su 2» e nessun `ELAPSED_WAKEUP` rimasto. |
 | 19:15 | **D3, scadenza.** Fermare l'app `.debug` del telefono e calcolare l'ora di scadenza del controllo (25–30 minuti dall'ultimo). Proseguire con le prove che non usano il telefono. | Vedi 19:35. |
 | 19:16 | **D2, ghiera.** In cima all'elenco, scatti singoli, ripetuti e veloci. Poi il gesto col dito. | La ghiera scorre soltanto, nessun arco. Il dito come prima. |
 | 19:20 | **Sfondo animato.** Alessio giudica aspetto e leggibilità, anche delle icone in «Prossime ore». A quell'ora è notte: luna con la fase vera, e icona, cielo e quadrante concordi. Misurare i fotogrammi con `dumpsys gfxinfo dev.pampa.fluidweather.debug` ad app aperta e ferma, poi scorrendo, poi in always-on e a polso abbassato. Batteria con `dumpsys batterystats` sull'app di prova, prima e dopo. | Scorrimento fluido. **Nessun fotogramma** in always-on o a polso abbassato. |

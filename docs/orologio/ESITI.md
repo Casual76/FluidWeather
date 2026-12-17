@@ -29,11 +29,11 @@ copione [PROVE-W6.md](PROVE-W6.md). Operatore Claude Opus 5.5 terziario. Verbale
 |---|---|---|
 | **D1** | Il primo dato non parte dalla Home del telefono, anche se il polso dice «Apri Fluid Weather sul telefono». Succede installando prima l'app sull'orologio e dopo «Cancella tutti i dati». | Aprire l'app basta: se al polso non è ancora arrivato niente, il telefono cerca l'orologio e fa un giro GPS. |
 | **D2** | Uno scatto della ghiera in cima, o uno scorrimento veloce verso l'alto, avvia l'aggiornamento. | La ghiera **scorre soltanto**. Si aggiorna col dito, come preferisce Alessio, e con l'azione TalkBack. |
-| **D3** | In always-on resta scritto un valore scaduto. Per «Nessuna» allerta è un'informazione di sicurezza. | L'orologio chiede da sé il ridisegno alla scadenza. Se nella prossima prova Sporty Classic ignora anche i dati nuovi in always-on, si cambia il testo di «Nessuna». |
+| **D3** | In always-on resta scritto un valore scaduto. Per «Nessuna» allerta è un'informazione di sicurezza. | L'orologio chiede da sé il ridisegno alla scadenza e riprova se Wear OS rifiuta o non risponde. Se nella prossima prova Sporty Classic ignora anche i dati nuovi in always-on, si cambia il testo di «Nessuna». |
 | **D4** | «Temperatura adesso» senza gradi: Sporty Classic preferisce `MONOCHROMATIC_IMAGE` quando la sorgente lo offre. | La sorgente offre solo `SHORT_TEXT`, con icona e gradi. |
 | **D5** | Con la posizione revocata l'esito dice «Aggiornato». | Nessun «Aggiornato» quando la risposta non porta il meteo. |
 | **D6** | Le date mostrano «17 Dic». | Mese minuscolo in italiano. |
-| **D7** | Dopo una cancellazione a telefono isolato, al ritorno resta «Meteo non disponibile» per oltre un minuto, finché non si tira. | Da capire insieme a D1. |
+| **D7** | Dopo una cancellazione a telefono isolato, al ritorno resta «Meteo non disponibile» per oltre un minuto, finché non si tira. | Il primo invio riparte da solo dopo la cancellazione e riprova se l'archivio è ancora chiuso. |
 
 **Richiesta nuova di Alessio:** lo sfondo animato come sul telefono. Si riusa il cielo vivo di `core-ui`, fermo in
 always-on.
