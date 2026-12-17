@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -89,7 +90,7 @@ import dev.pampa.fluidweather.core.ui.icons.PartlyCloudyDay
 import dev.pampa.fluidweather.core.ui.icons.Thunderstorm
 import dev.pampa.fluidweather.core.ui.icons.Umbrella
 import dev.pampa.fluidweather.core.ui.icons.WaterDrop
-import dev.pampa.fluidweather.core.ui.neverShrinks
+import dev.pampa.fluidweather.core.ui.shrinksOutOfSight
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.TimeFormats
 import dev.pampa.fluidweather.strings.labelRes
@@ -303,7 +304,7 @@ internal fun ReportContent(deps: ReportDependencies) {
       // e' partita, e torna uno. Per questo il tasto sta fuori dai due rami. L'onda parte dal contenitore: scala lui, non
       // il contenuto di un vetro che disegna lui.
       Spacer(Modifier.height(6.dp))
-      Column(Modifier.fillMaxWidth().neverShrinks()) {
+      Column(Modifier.fillMaxWidth().shrinksOutOfSight()) {
         FluidGlassContainer(Modifier.fillMaxWidth().fluidSweepOrigin(sweep, key = SubmitOriginKey).testTag(ReportActionsTag)) {
           GlassActionRow(
             primary = if (done != null) {
@@ -330,7 +331,10 @@ internal fun ReportContent(deps: ReportDependencies) {
             modifier = Modifier.fillMaxWidth(),
           )
         }
-        BlackSheetNote(stringResource(if (done == null) R.string.report_present_only else R.string.report_thanks))
+        // Fa parte della conferma anche se sta sotto i tasti: TalkBack lo dice dopo di lei.
+        Box(Modifier.semantics(mergeDescendants = true) { if (done != null) liveRegion = LiveRegionMode.Polite }) {
+          BlackSheetNote(stringResource(if (done == null) R.string.report_present_only else R.string.report_thanks))
+        }
 
         if (recent.isNotEmpty()) {
           BlackSheetSectionTitle(stringResource(R.string.report_recent))

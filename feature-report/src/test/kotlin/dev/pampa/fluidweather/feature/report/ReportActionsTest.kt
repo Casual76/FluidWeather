@@ -230,7 +230,8 @@ class ReportActionsTest {
       val node = compose.onAllNodesWithText(what, useUnmergedTree = true).fetchSemanticsNodes().first()
       assertEquals("«$what» si vede per intero", node.size.height.toFloat(), node.boundsInRoot.height, 1f)
     }
-    val said = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)).fetchSemanticsNode()
+    val (said, thanks) = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)).fetchSemanticsNodes()
+    assertEquals(listOf(text(R.string.report_thanks)), thanks.config[SemanticsProperties.Text].map { it.text })
     assertTrue("${said.config}", said.config[SemanticsProperties.Text].map { it.text }.containsAll(
       listOf(text(R.string.report_done).uppercase(), text(ObservedCondition.RAIN.labelRes()))))
     assertTrue("la conferma non e' tutta un'intestazione", SemanticsProperties.Heading !in said.config)
@@ -246,13 +247,29 @@ class ReportActionsTest {
     scene(inSheet = true, earlier = earlier, fontScale = fontScale)
     pickRain()
     toTheEndOfTheSheet()
+    val end = furthest()
     press(GlassActionTags.Primary)
     assertStill(3_000, "invio")
     toTheEndOfTheSheet()
     press(GlassActionTags.Secondary)
     assertStill(1_500, "annulla")
     assertEquals(earlier, dao.rows.value.size)
+    // Per scegliere di nuovo si risale: il posto tenuto per non far saltare il tasto se ne va senza farsi vedere. Si risale
+    // solo di quello: piu' su il foglio si abbassa, cambia larghezza e si rimisura tutto da se'.
+    val extra = furthest() - end
+    assertTrue("il posto tenuto: $extra", extra > 0)
+    // Sotto la coda il foglio ha un margine di 28 dp: l'ultimo pezzo di vuoto esce dalla vista dopo di lui.
+    val margin = 56f
+    val up = minOf(extra + margin, scrollable().config[SemanticsProperties.VerticalScrollAxisRange].value())
+    scrollable().config[SemanticsActions.ScrollBy].action?.invoke(0f, -up)
+    advance(1_000)
+    assertEquals("nessun vuoto in fondo", end, furthest(), if (up < extra + margin) margin else 2f)
   }
+
+  /** Fin dove scorre la pagina. */
+  private fun furthest() = scrollable().config[SemanticsProperties.VerticalScrollAxisRange].maxValue()
+
+  private fun scrollable() = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).fetchSemanticsNodes().first()
 
   @Config(qualifiers = "w411dp-h731dp-xhdpi") @Test fun theButtonStaysStillAtTheEndOfTheSheet() = stillAtTheEnd(earlier = 5)
   @Config(qualifiers = "w411dp-h731dp-xhdpi") @Test fun theButtonStaysStillWithAFirstObservation() = stillAtTheEnd(earlier = 0)

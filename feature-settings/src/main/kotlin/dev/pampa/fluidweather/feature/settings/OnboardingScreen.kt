@@ -99,7 +99,7 @@ import dev.pampa.fluidweather.core.ui.AnimatedWeatherIcon
 import dev.pampa.fluidweather.core.ui.GlassAction
 import dev.pampa.fluidweather.core.ui.GlassActionRow
 import dev.pampa.fluidweather.core.ui.glassActionRowHeight
-import dev.pampa.fluidweather.core.ui.neverShrinks
+import dev.pampa.fluidweather.core.ui.shrinksOutOfSight
 import dev.pampa.fluidweather.core.ui.GlassTile
 import dev.pampa.fluidweather.core.ui.LocalWeatherEngineSettings
 import dev.pampa.fluidweather.core.ui.LocalWeatherGlassLevel
@@ -339,6 +339,11 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
     }
     return StageActions(GlassAction(nextLabel, onClick = ::next), restore)
   }
+  // La copia si scopre dopo l'apertura: il suo posto si conta da subito, cosi' la disposizione non cambia quando arriva.
+  val today = remember { formatBackupDate(System.currentTimeMillis()) }
+  val mayCome = if (deps.backup == null) null else {
+    StageActions(GlassAction(nextLabel) {}, GlassAction(stringResource(R.string.onb_restore_backup, today)) {})
+  }
   val title = pages[pagerState.targetPage].title(deps.barometerAvailable)
 
   Column(
@@ -347,7 +352,7 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
       .statusBarsPadding()
       .navigationBarsPadding(),
   ) {
-    OnboardingStage(pagerState, title, pages.map { actionsOf(it) }, Modifier.weight(1f)) { index ->
+    OnboardingStage(pagerState, title, pages.map { actionsOf(it) }, Modifier.weight(1f), mayCome) { index ->
       when (pages[index]) {
         OnboardingPage.WELCOME -> {
           AnimatedWeatherIcon(
@@ -522,10 +527,11 @@ internal class StageActions(val primary: GlassAction, val secondary: GlassAction
  *
  * Il vetro e' grande quanto le pagine e non quanto i tasti: la sua origine resta ferma quando si passa da una a due
  * righe, e il secondo tasto nasce dal principale invece di arrivare da solo. Mentre una pagina scorre la riga e' gia'
- * quella d'arrivo, quindi i tocchi non contano: il secondo di due svelti su «Avanti» cadrebbe su «Consenti».
+ * quella d'arrivo, quindi i tocchi non contano: il secondo di due svelti su «Avanti» cadrebbe su «Consenti». Con le
+ * animazioni spente la pagina non scorre, e li' ferma la pausa di [GlassActionRow].
  *
  * In una finestra troppo bassa ogni pagina porta invece i suoi tasti in coda al testo, e scorrono insieme. Si sceglie con la
- * riga piu' alta di tutte ([actions] le ha tutte) e vale finche' la finestra e' quella: deciderlo pagina per pagina faceva
+ * riga piu' alta di tutte ([actions], e [mayCome] che puo' ancora arrivare) e vale finche' la finestra e' quella: deciderlo pagina per pagina faceva
  * saltare il testo e sparire i tasti a ogni passaggio.
  *
  * [title] e' la pagina mostrata per TalkBack: il tasto principale resta lo stesso, quindi il fuoco non si muove e senza un
@@ -537,6 +543,7 @@ internal fun OnboardingStage(
   title: String,
   actions: List<StageActions>,
   modifier: Modifier = Modifier,
+  mayCome: StageActions? = null,
   page: @Composable ColumnScope.(Int) -> Unit,
 ) {
   val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
@@ -551,17 +558,18 @@ internal fun OnboardingStage(
   fun GlassAction.atRest() = GlassAction(label, enabled, loading) { if (!pagerState.isScrollInProgress) onClick() }
 
   @Composable
-  fun Actions(of: StageActions, modifier: Modifier) = GlassActionRow(
-    primary = of.primary.atRest(),
-    secondary = of.secondary?.atRest(),
+  fun Actions(index: Int, modifier: Modifier) = GlassActionRow(
+    primary = actions[index].primary.atRest(),
+    secondary = actions[index].secondary?.atRest(),
     modifier = modifier.fillMaxWidth().padding(vertical = ActionsAbove),
+    moment = index,
   )
 
   BoxWithConstraints(modifier.semantics { paneTitle = title }) {
     val room = minOf(maxWidth, PageMaxWidth) - PageSide * 2
     // Un permesso dato toglie un tasto, ma la scelta non si rifa': vale la riga piu' alta vista in questa finestra.
     val tallest = remember(maxWidth, LocalDensity.current) { floatArrayOf(0f) }
-    for (row in actions) tallest[0] = maxOf(tallest[0], glassActionRowHeight(row.primary, row.secondary, room).value)
+    for (row in actions + listOfNotNull(mayCome)) tallest[0] = maxOf(tallest[0], glassActionRowHeight(row.primary, row.secondary, room).value)
     val actionsInPage = maxHeight - tallest[0].dp - ActionsAbove * 2 < MinReadablePage
 
     HorizontalPager(
@@ -586,19 +594,20 @@ internal fun OnboardingStage(
           .widthIn(max = PageMaxWidth)
           .verticalScroll(rememberScrollState())
           .padding(horizontal = PageSide, vertical = 32.dp),
-        verticalArrangement = Arrangement.Center,
+        // Coi tasti in coda si parte dall'alto: al centro, un testo corto salirebbe quando la riga diventa di due.
+        verticalArrangement = if (actionsInPage) Arrangement.Top else Arrangement.Center,
       ) {
         page(index)
         if (actionsInPage) {
           Spacer(Modifier.height(16.dp))
-          FluidGlassContainer(Modifier.fillMaxWidth().neverShrinks()) { Actions(actions[index], Modifier) }
+          FluidGlassContainer(Modifier.fillMaxWidth().shrinksOutOfSight()) { Actions(index, Modifier) }
         }
       }
     }
     if (!actionsInPage) FluidGlassContainer(Modifier.fillMaxSize()) {
       Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         Actions(
-          actions[pagerState.targetPage],
+          pagerState.targetPage,
           Modifier.widthIn(max = PageMaxWidth).onSizeChanged { actionsHeight = it.height }.padding(horizontal = PageSide),
         )
       }

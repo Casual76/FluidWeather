@@ -68,7 +68,14 @@ class OnboardingFlowTest {
     }
   }
 
-  @Before fun start() = WorkManagerTestInitHelper.initializeTestWorkManager(app)
+  @Before fun start() {
+    WorkManagerTestInitHelper.initializeTestWorkManager(app)
+    // Gli archivi vivono quanto il processo: un'altra classe puo' averci gia' scritto una taratura.
+    runBlocking {
+      graph.calibrationStore.clear()
+      graph.onboardingStore.setDone(false)
+    }
+  }
 
   @After fun stop() = graph.applicationScope.cancel()
 

@@ -1,22 +1,36 @@
 package dev.pampa.fluidweather.core.ui
 
-import android.os.SystemClock
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.node.GlobalPositionAwareModifierNode
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateMeasurement
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -31,7 +45,9 @@ import dev.antigravity.fluidengine.ui.fluid.FluidSpinner
 import dev.antigravity.fluidengine.ui.fluid.fluidGlassId
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassNamespace
 import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
+import kotlin.math.ceil
 import kotlin.math.sqrt
+import kotlinx.coroutines.delay
 
 /** Un'azione di [GlassActionRow]. Mentre [loading] e' vero il tasto mostra la rotella e non si preme. */
 @Immutable
@@ -55,22 +71,37 @@ object GlassActionTags {
 private const val SingleLine = 1
 
 /**
- * Quanto aspettano i tasti dopo che il vetro si e' diviso o riunito. Restano sotto il dito, quindi il secondo di due tocchi
- * svelti cadrebbe su un'azione che prima non c'era: su «Segnala» annullerebbe la segnalazione appena partita.
+ * Quanto aspettano i tasti dopo che sono cambiati. Restano sotto il dito, quindi il secondo di due tocchi svelti cadrebbe su
+ * un'azione che prima non c'era: su «Segnala» annullerebbe la segnalazione appena partita.
  */
 const val GlassSettleMillis = 400L
 
-/** Da quando la riga ha i tasti che ha. La prima volta non e' un cambio: si preme subito. */
+/**
+ * Quali tasti della riga si premono gia'. Aspetta chi e' appena arrivato o vuol dire un'altra cosa; un tasto che resta
+ * lo stesso mentre accanto ne nasce un altro si preme subito. La prima volta non e' un cambio.
+ */
 private class RowSettle {
-  private var split: Boolean? = null
-  private var changedAt = 0L
+  private var shown: Triple<Any?, Boolean, String>? = null
+  var main by mutableStateOf(true)
+    private set
+  var side by mutableStateOf(true)
+    private set
+  var changes by mutableIntStateOf(0)
+    private set
 
-  fun onShown(nowSplit: Boolean) {
-    if (split != null && split != nowSplit) changedAt = SystemClock.uptimeMillis()
-    split = nowSplit
+  fun onShown(moment: Any?, split: Boolean, label: String) {
+    val was = shown
+    shown = Triple(moment, split, label)
+    if (was == null || (was.first == moment && was.second == split)) return
+    if (was.first != moment || was.third != label) main = false
+    side = false
+    changes++
   }
 
-  val settled get() = changedAt == 0L || SystemClock.uptimeMillis() - changedAt >= GlassSettleMillis
+  fun settle() {
+    main = true
+    side = true
+  }
 }
 
 /**
@@ -82,7 +113,8 @@ private class RowSettle {
  * posto se la riga cresce verso il basso, grande quanto la pagina se sta ancorata in fondo.
  *
  * Se le due scritte intere non stanno sulla stessa riga (testo grande, schermo stretto) i tasti vanno uno sotto l'altro.
- * Dopo che il vetro si e' diviso o riunito i tocchi non contano per [GlassSettleMillis].
+ * Dopo che il vetro si e' diviso o riunito i tasti cambiati non contano i tocchi per [GlassSettleMillis]. [moment] dice che
+ * sono cambiati anche quando restano quanti erano: un altro valore vuol dire un'altra domanda (la pagina del primo avvio).
  */
 @Composable
 fun GlassActionRow(
@@ -90,20 +122,25 @@ fun GlassActionRow(
   secondary: GlassAction?,
   modifier: Modifier = Modifier,
   grip: FluidPressGrip = FluidPressGrip.HoldsFinger,
+  moment: Any? = null,
 ) {
   val ns = rememberFluidGlassNamespace()
   val settle = remember { RowSettle() }
-  SideEffect { settle.onShown(secondary != null) }
+  SideEffect { settle.onShown(moment, secondary != null, primary.label) }
+  LaunchedEffect(settle.changes) {
+    delay(GlassSettleMillis)
+    settle.settle()
+  }
   Layout(
     modifier = modifier,
     content = {
       ActionButton(
-        primary, FluidGlassButtonStyle.Prominent, grip, settle,
+        primary, FluidGlassButtonStyle.Prominent, grip, { settle.main },
         Modifier.layoutId(GlassActionTags.Primary).testTag(GlassActionTags.Primary).fluidGlassId(GlassActionTags.Primary, ns),
       )
       if (secondary != null) {
         ActionButton(
-          secondary, FluidGlassButtonStyle.Glass, grip, settle,
+          secondary, FluidGlassButtonStyle.Glass, grip, { settle.side },
           Modifier.layoutId(GlassActionTags.Secondary).testTag(GlassActionTags.Secondary)
             .fluidGlassId(GlassActionTags.Secondary, ns),
         )
@@ -141,20 +178,20 @@ fun GlassActionRow(
 /**
  * Un'azione spenta e' vetro chiaro e non tinto: dentro un contenitore l'engine R38 sbiadisce la scritta ma non il vetro
  * (FW-27), e una capsula d'accento piena sembrerebbe accesa. Mentre lavora resta invece se stessa, con la rotella: e'
- * occupata, non spenta, e un tocco non vibra come se fosse servito.
+ * occupata, non spenta. Un tocco che non conta non vibra come se fosse servito.
  */
 @Composable
 private fun ActionButton(
   action: GlassAction,
   style: FluidGlassButtonStyle,
   grip: FluidPressGrip,
-  settle: RowSettle,
+  settled: () -> Boolean,
   modifier: Modifier,
 ) {
   FluidGlassButton(
     text = action.label,
-    onClick = { if (!action.loading && settle.settled) action.onClick() },
-    haptic = if (action.loading) null else FluidHapticEvent.Tap,
+    onClick = { if (!action.loading && settled()) action.onClick() },
+    haptic = if (!action.loading && settled()) FluidHapticEvent.Tap else null,
     enabled = action.enabled,
     size = FluidGlassSize.Large,
     sizing = FluidButtonSizing.Flexible,
@@ -190,7 +227,7 @@ private fun curveSide(height: Dp, line: Dp): Dp {
 fun glassActionRowHeight(primary: GlassAction, secondary: GlassAction?, width: Dp): Dp {
   val measurer = rememberTextMeasurer()
   val density = LocalDensity.current
-  val style = MaterialTheme.typography.bodyLarge
+  val style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
   return remember(primary.label, secondary?.label, width, density, style, measurer) {
     with(density) {
       fun wide(label: String) = measurer.measure(label, style).size.width.toDp() + LabelSide * 2
@@ -215,16 +252,40 @@ fun glassActionRowHeight(primary: GlassAction, secondary: GlassAction?, width: D
 }
 
 /**
- * Non si accorcia finche' la larghezza resta la stessa. Per la coda di una pagina che scorre, dove stanno i tasti: se si
- * accorciasse, a chi e' sceso fino in fondo lo scorrimento si riaggiusterebbe e i tasti salterebbero sotto il dito.
+ * Si accorcia solo dove non si vede. Per la coda di una pagina che scorre, dove stanno i tasti: se si accorciasse sotto gli
+ * occhi, a chi e' sceso fino in fondo lo scorrimento si riaggiusterebbe e i tasti salterebbero sotto il dito. Il posto in
+ * piu' se ne va man mano che, risalendo, esce dalla vista; se cambia la larghezza, subito.
  */
-@Composable
-fun Modifier.neverShrinks(): Modifier {
-  val held = remember { intArrayOf(-1, 0) }
-  return layout { measurable, constraints ->
+fun Modifier.shrinksOutOfSight(): Modifier = this then ShrinksOutOfSight
+
+private object ShrinksOutOfSight : ModifierNodeElement<ShrinksOutOfSightNode>() {
+  override fun create() = ShrinksOutOfSightNode()
+  override fun update(node: ShrinksOutOfSightNode) = Unit
+  override fun hashCode() = System.identityHashCode(this)
+  override fun equals(other: Any?) = other === this
+}
+
+private class ShrinksOutOfSightNode : Modifier.Node(), LayoutModifierNode, GlobalPositionAwareModifierNode {
+  private var width = -1
+  private var natural = 0
+  private var held = 0
+
+  override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
     val placeable = measurable.measure(constraints)
-    held[1] = if (held[0] == placeable.width) maxOf(held[1], placeable.height) else placeable.height
-    held[0] = placeable.width
-    layout(placeable.width, held[1].coerceAtMost(constraints.maxHeight)) { placeable.place(0, 0) }
+    natural = placeable.height
+    held = if (width == placeable.width) maxOf(held, natural) else natural
+    width = placeable.width
+    return layout(width, held.coerceAtMost(constraints.maxHeight)) { placeable.place(0, 0) }
+  }
+
+  override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
+    if (held == natural) return
+    // Tagliato da chi scorre, non dalla finestra: un foglio a mezza altezza continua sotto il bordo.
+    val seen = ceil(coordinates.boundsInRoot().bottom - coordinates.positionInRoot().y).toInt()
+    val keep = maxOf(natural, seen)
+    if (keep < held) {
+      held = keep
+      invalidateMeasurement()
+    }
   }
 }

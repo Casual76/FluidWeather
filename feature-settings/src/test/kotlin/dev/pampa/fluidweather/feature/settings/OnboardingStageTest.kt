@@ -4,8 +4,11 @@ import android.os.Looper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Text
@@ -16,6 +19,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -31,11 +36,14 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassContainerDiagnostics
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidCanvasBackdrop
@@ -65,7 +73,12 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class OnboardingStageTest {
-  @get:Rule val compose = createComposeRule()
+  /** Le animazioni di sistema spente, o dimezzate: si cambia dentro una prova, prima di [scene]. */
+  private var motion = 1f
+  @get:Rule val compose = createComposeRule(object : MotionDurationScale { override val scaleFactor get() = motion })
+
+  private var copy by mutableStateOf(false)
+  private var width by mutableStateOf(Dp.Unspecified)
 
   private lateinit var pager: PagerState
   private var granted by mutableStateOf(false)
@@ -91,13 +104,23 @@ class OnboardingStageTest {
     }
   }
 
-  /** Pagina 0 benvenuto, pagina 1 un permesso da dare, pagina 2 la fine: come il primo avvio vero, in piccolo. */
-  private fun scene(fontScale: Float = 1f, contentHeight: Dp = 900.dp, settle: Boolean = true, reduced: Boolean = false) {
+  /**
+   * Pagina 0 benvenuto, [questions] i permessi da dare, poi la fine: come il primo avvio vero, in piccolo. Con [copy] il
+   * benvenuto propone anche la copia da ripristinare; [copyMayCome] dice alle pagine che potrebbe arrivare.
+   */
+  private fun scene(
+    fontScale: Float = 1f,
+    contentHeight: Dp = 900.dp,
+    settle: Boolean = true,
+    reduced: Boolean = false,
+    questions: IntRange = 1..1,
+    copyMayCome: Boolean = false,
+  ) {
     compose.setContent {
       FluidTheme(settings = EngineSettings(reducedMotion = reduced), systemBars = false) {
         val backdrop = rememberGlassBackdrop()
         val scope = rememberCoroutineScope()
-        val state = rememberPagerState { 3 }.also { pager = it }
+        val state = rememberPagerState { questions.last + 2 }.also { pager = it }
         fun go(name: String) {
           taps += name
           scope.launch { state.animateScrollToPage(state.currentPage + 1) }
@@ -111,14 +134,15 @@ class OnboardingStageTest {
             OnboardingStage(
               pagerState = state,
               title = "Pagina ${state.targetPage}",
-              actions = List(3) { page ->
-                if (page == 1 && !granted) {
+              actions = List(questions.last + 2) { page ->
+                if (page in questions && !granted) {
                   StageActions(GlassAction("Consenti la posizione") { taps += "consenti" }, GlassAction("Più tardi") { go("tardi") })
                 } else {
-                  StageActions(GlassAction("Avanti") { go("avanti") })
+                  StageActions(GlassAction("Avanti") { go("avanti") }, if (page == 0 && copy) restore else null)
                 }
               },
-              modifier = Modifier.fillMaxSize(),
+              modifier = Modifier.fillMaxHeight().then(if (width.isSpecified) Modifier.width(width) else Modifier.fillMaxWidth()),
+              mayCome = if (copyMayCome) StageActions(GlassAction("Avanti") {}, restore) else null,
             ) { index ->
               Spacer(Modifier.height(contentHeight))
               Text("Fine pagina $index", Modifier.testTag("end_$index"))
@@ -132,6 +156,8 @@ class OnboardingStageTest {
     compose.mainClock.autoAdvance = false
     advance(200)
   }
+
+  private val restore = GlassAction("Ripristina la copia (17 dic 2026, 21:05)") { taps += "ripristina" }
 
   private fun bounds(tag: String) = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
 
@@ -216,6 +242,86 @@ class OnboardingStageTest {
     assertTrue("$back dp in un fotogramma", back < 8f)
   }
 
+  /** Due tocchi nello stesso punto, come li fa un dito: il secondo dopo [gap] ms. */
+  private fun twice(tag: String, gap: Long = 192) {
+    val finger = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.center
+    fun tap() = compose.onRoot().performTouchInput { down(finger); up() }
+    tap()
+    advance(gap)
+    tap()
+    advance(1_500)
+  }
+
+  /**
+   * Fra due permessi i tasti restano due e stanno fermi: se la pagina non scorre, o scorre in fretta, il secondo tocco su
+   * «Più tardi» salterebbe una domanda mai vista.
+   */
+  @Test fun aDoubleTapOnLaterDoesNotSkipAQuestion() {
+    motion = 0f
+    scene(questions = 1..3, reduced = true)
+    compose.onNodeWithTag(GlassActionTags.Primary).performClick()
+    advance(1_500)
+    twice(GlassActionTags.Secondary)
+    assertEquals(listOf("avanti", "tardi"), taps)
+    assertEquals(2, pager.currentPage)
+  }
+
+  @Test fun aDoubleTapOnNextDoesNotAskForThePermissionWhenTheCopyWasThere() {
+    motion = 0.5f
+    copy = true
+    scene()
+    twice(GlassActionTags.Primary, gap = 256)
+    assertEquals(listOf("avanti"), taps)
+    assertEquals(1, pager.currentPage)
+  }
+
+  /** Il dito tiene la pagina a meta': la pausa e' finita da un pezzo, ma non si sa ancora su che pagina si restera'. */
+  @Test fun whileAFingerHoldsThePageTheButtonsDoNotAnswer() {
+    scene()
+    compose.onRoot().performTouchInput { down(Offset(680f, 200f)) }
+    repeat(12) { compose.onRoot().performTouchInput { moveBy(Offset(-45f, 0f)) }; advance(16) }
+    assertEquals(1, pager.targetPage)
+    advance(1_000)
+    compose.onNodeWithTag(GlassActionTags.Primary).performSemanticsAction(SemanticsActions.OnClick)
+    advance(64)
+    assertEquals(emptyList<String>(), taps)
+    compose.onRoot().performTouchInput { up() }
+    advance(1_500)
+    compose.onNodeWithTag(GlassActionTags.Primary).performClick()
+    assertEquals(listOf("consenti"), taps)
+  }
+
+  private val scrolls = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+  private fun inPage() = compose.onAllNodes(hasTestTag(GlassActionTags.Primary) and hasAnyAncestor(scrolls)).fetchSemanticsNodes().isNotEmpty()
+
+  /** La copia da ripristinare si scopre dopo l'apertura: il testo non deve saltare quando arriva. */
+  @Config(qualifiers = "w360dp-h380dp-xhdpi")
+  @Test fun aCopyThatArrivesLateDoesNotRearrangeThePage() {
+    scene(fontScale = 2f, contentHeight = 100.dp, copyMayCome = true)
+    val before = inPage()
+    copy = true
+    Snapshot.sendApplyNotifications()
+    val step = worstStep(page = 0, ms = 1_500)
+    assertEquals(before, inPage())
+    assertTrue("$step dp in un fotogramma", step < 8f)
+  }
+
+  /** Su un tablet i tasti non sono larghi quanto la finestra, e in una finestra che si allarga si sceglie da capo. */
+  @Config(qualifiers = "w800dp-h300dp-xhdpi")
+  @Test fun theChoiceFollowsTheWidthOfTheButtonsAndOfTheWindow() {
+    scene(fontScale = 2f)
+    assertTrue("due righe di tasti in 560 dp: scorrono col testo", inPage())
+    width = 360.dp
+    Snapshot.sendApplyNotifications()
+    advance(500)
+    assertTrue(inPage())
+    granted = true
+    width = 700.dp
+    Snapshot.sendApplyNotifications()
+    advance(500)
+    assertTrue("un tasto solo, in una finestra nuova: resta fermo in fondo", !inPage())
+  }
+
   /** Con «Riduci movimento» il testo va al suo posto subito, e non scivola per mezzo secondo. */
   @Test fun withReducedMotionThePageMovesOnce() {
     scene(contentHeight = 100.dp, reduced = true)
@@ -265,7 +371,6 @@ class OnboardingStageTest {
   @Config(qualifiers = "w360dp-h300dp-xhdpi")
   @Test fun aPermissionGivenInALowWindowDoesNotRearrangeThePage() {
     scene(contentHeight = 300.dp)
-    val scrolls = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
     fun withItsPage() = compose.onAllNodes(hasTestTag(GlassActionTags.Primary) and hasAnyAncestor(scrolls)).fetchSemanticsNodes().size
     assertEquals(1, withItsPage())
     compose.onNodeWithTag(GlassActionTags.Primary).performSemanticsAction(SemanticsActions.OnClick)

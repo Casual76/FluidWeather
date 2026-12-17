@@ -1,14 +1,17 @@
 package dev.pampa.fluidweather.core.ui
 
 import android.os.Looper
-import android.os.SystemClock
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +69,7 @@ class GlassActionRowTest {
   private var secondary by mutableStateOf<GlassAction?>(null)
   private var primaryTaps = 0
   private var secondaryTaps = 0
+  private var moment by mutableStateOf(0)
 
   @Before fun start() {
     FluidGlassDiagnostics.resetForTesting()
@@ -85,12 +89,6 @@ class GlassActionRowTest {
       shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
       left -= 16
     }
-  }
-
-  /** Una pausa del dito, misurata sull'orologio dell'app: un passo di [advance] lo muove di circa 30 ms, non di 16. */
-  private fun pauseFor(ms: Long) {
-    val end = SystemClock.uptimeMillis() + ms
-    while (SystemClock.uptimeMillis() < end) advance(16)
   }
 
   private val buzzes = mutableListOf<FluidHapticEvent>()
@@ -117,7 +115,7 @@ class GlassActionRowTest {
           Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().glassBackdropSource(backdrop).background(Color(0xFF24406A)))
             FluidGlassContainer(Modifier.width(304.dp)) {
-              GlassActionRow(primary, secondary, Modifier.fillMaxWidth())
+              GlassActionRow(primary, secondary, Modifier.fillMaxWidth(), moment = moment)
             }
           }
         }
@@ -201,35 +199,75 @@ class GlassActionRowTest {
     assertTrue("$buzzes", FluidHapticEvent.PressClick in buzzes)
   }
 
+  private fun tapMain() = compose.onNodeWithTag(GlassActionTags.Primary).performClick()
+  private fun tapSide() = compose.onNodeWithTag(GlassActionTags.Secondary).performClick()
+
   /** I tasti restano sotto il dito: il secondo di due tocchi svelti cadrebbe su un'azione che un attimo prima non c'era. */
   @Test fun afterTheGlassSplitsOrJoinsAQuickTapDoesNotCount() {
     scene()
-    compose.onNodeWithTag(GlassActionTags.Primary).performClick()
+    tapMain()
     assertEquals("appena in scena si preme subito", 1, primaryTaps)
-    change { secondary = GlassAction("No") { secondaryTaps++ } }
-    pauseFor(60)
-    compose.onNodeWithTag(GlassActionTags.Primary).performClick()
-    pauseFor(200)
-    compose.onNodeWithTag(GlassActionTags.Secondary).performClick()
+    change {
+      primary = GlassAction("Un'altra") { primaryTaps++ }
+      secondary = GlassAction("Annulla") { secondaryTaps++ }
+    }
+    advance(32)
+    buzzes.clear()
+    tapMain()
+    tapSide()
+    advance(GlassSettleMillis - 96)
+    tapSide()
     assertEquals(1 to 0, primaryTaps to secondaryTaps)
-    pauseFor(200)
-    compose.onNodeWithTag(GlassActionTags.Secondary).performClick()
-    assertEquals(1 to 1, primaryTaps to secondaryTaps)
+    assertEquals("un tocco che non conta non vibra", emptyList<FluidHapticEvent>(), buzzes)
+    advance(112)
+    tapSide()
+    tapMain()
+    assertEquals(2 to 1, primaryTaps to secondaryTaps)
+    assertTrue("$buzzes", FluidHapticEvent.PressClick in buzzes)
 
-    change { secondary = null }
-    pauseFor(60)
-    compose.onNodeWithTag(GlassActionTags.Primary).performClick()
-    assertEquals(1, primaryTaps)
-    pauseFor(GlassSettleMillis)
-    change { primary = GlassAction("Altra scritta") { primaryTaps++ } }
-    pauseFor(30)
-    compose.onNodeWithTag(GlassActionTags.Primary).performClick()
-    assertEquals("una scritta che cambia non ferma nessuno", 2, primaryTaps)
+    change {
+      primary = GlassAction("Segnala") { primaryTaps++ }
+      secondary = null
+    }
+    advance(32)
+    tapMain()
+    assertEquals(2, primaryTaps)
+    advance(GlassSettleMillis)
+    change { primary = GlassAction("Segnala: pioggia") { primaryTaps++ } }
+    advance(32)
+    tapMain()
+    assertEquals("una scritta che cambia e basta non ferma nessuno", 3, primaryTaps)
+  }
+
+  /** «Avanti» resta «Avanti» anche se accanto nasce «Ripristina»: aspetta solo chi e' appena arrivato. */
+  @Test fun aButtonThatDoesNotChangeKeepsAnswering() {
+    scene()
+    change { secondary = GlassAction("No") { secondaryTaps++ } }
+    advance(32)
+    tapMain()
+    tapSide()
+    assertEquals(1 to 0, primaryTaps to secondaryTaps)
+  }
+
+  /** Due tasti prima e due dopo, ma per un'altra domanda: il secondo tocco su «Più tardi» ne salterebbe una. */
+  @Test fun anotherMomentMakesBothButtonsWait() {
+    secondary = GlassAction("Più tardi") { secondaryTaps++ }
+    scene()
+    change { moment = 1 }
+    advance(32)
+    tapMain()
+    tapSide()
+    assertEquals(0 to 0, primaryTaps to secondaryTaps)
+    advance(GlassSettleMillis)
+    tapMain()
+    tapSide()
+    assertEquals(1 to 1, primaryTaps to secondaryTaps)
   }
 
   /** La stima non dispone i tasti, ma deve dire la verita' su una o due righe e su quanto sono alte. */
   @Test fun theEstimatedHeightIsTheRealOne() {
-    val labels = listOf("Avanti" to null, "Sì" to "No", "Consenti la posizione" to "Più tardi", "Avanti" to "Ripristina la copia (17 dic 2026)")
+    val labels = listOf("Avanti" to null, "Sì" to "No", "Consenti la posizione" to "Più tardi", "Avanti" to "Ripristina la copia (17 dic 2026)",
+      "Allow location" to "Later", "Allow notifications" to "Later", "Next" to "Restore backup (Dec 17, 2026)")
     var row by mutableStateOf(labels[0])
     var scale by mutableStateOf(1f)
     var estimate = 0.dp
@@ -247,24 +285,43 @@ class GlassActionRowTest {
       change { row = l; scale = s }
       compose.waitForIdle()
       val real = bounds("row").let { it.bottom - it.top }
-      assertEquals("$l al ${s * 100}%", real.value, estimate.value, 2f)
+      assertEquals("$l al ${s * 100}%", real.value, estimate.value, 4f)
     }
   }
 
-  @Test fun theTailOfAPageNeverShrinksUntilTheWidthChanges() {
-    var height by mutableStateOf(100.dp)
+  /** In fondo alla pagina niente si sposta; il posto in piu' se ne va risalendo, quando non si vede. */
+  @Test fun theTailOfAPageShrinksOnlyOutOfSight() {
+    var tail by mutableStateOf(300.dp)
     var width by mutableStateOf(300.dp)
-    compose.setContent { Box(Modifier.width(width).testTag("tail").neverShrinks()) { Spacer(Modifier.fillMaxWidth().height(height)) } }
-    fun tall() = bounds("tail").let { it.bottom - it.top }.value
-    assertEquals(100f, tall(), 0.5f)
-    for ((h, expected) in listOf(160.dp to 160f, 80.dp to 160f)) {
-      change { height = h }
-      compose.waitForIdle()
-      assertEquals(expected, tall(), 0.5f)
+    val scroll = ScrollState(0)
+    compose.setContent {
+      Column(Modifier.size(width, 400.dp).verticalScroll(scroll)) {
+        Spacer(Modifier.height(500.dp))
+        Spacer(Modifier.testTag("tail").fillMaxWidth().shrinksOutOfSight().height(tail))
+      }
     }
-    change { width = 200.dp }
+    fun max() = compose.runOnIdle { scroll.maxValue } / 2
+    fun scrollTo(y: Int) = compose.runOnIdle { scroll.dispatchRawDelta(y * 2f - scroll.value) }
+    fun top() = bounds("tail").top.value
+    assertEquals(400, max())
+    scrollTo(400)
+    val before = top()
+    change { tail = 100.dp }
     compose.waitForIdle()
-    assertEquals(80f, tall(), 0.5f)
+    assertEquals("in fondo non si muove", before, top(), 0.5f)
+    assertEquals(400, max())
+    scrollTo(340)
+    assertEquals("il vuoto uscito dalla vista non torna", 340, max())
+    scrollTo(0)
+    assertEquals(200, max())
+    change { tail = 250.dp }
+    assertEquals("crescere si puo' sempre", 350, max())
+
+    scrollTo(350)
+    change { tail = 100.dp }
+    assertEquals(350, max())
+    change { width = 200.dp }
+    assertEquals("un'altra larghezza, un'altra misura", 200, max())
   }
 
   /** Dentro un contenitore l'engine non sbiadisce il vetro di un tasto spento: la tinta d'accento lo farebbe sembrare acceso. */

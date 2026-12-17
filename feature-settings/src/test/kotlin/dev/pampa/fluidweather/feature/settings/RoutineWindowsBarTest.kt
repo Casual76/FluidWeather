@@ -216,7 +216,11 @@ class RoutineWindowsBarTest {
     advance(200)
     compose.onNode(hasScrollToIndexAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }
     advance(1_000)
-    inBar(R.string.routines_save).performClick()
+    // Mentre salva non si chiude: se la scrittura non riesce, la bozza andrebbe persa. I due tocchi vanno insieme, senza dare
+    // alla scrittura il tempo di finire in mezzo.
+    val (save, close) = listOf(R.string.routines_save, R.string.common_close)
+      .map { inBar(it).fetchSemanticsNode().config[SemanticsActions.OnClick].action!! }
+    compose.runOnUiThread { save(); close() }
     until { shown(label(R.string.routines_error)) }
     advance(1_000)
     compose.onNodeWithText(label(R.string.routines_error)).assertIsDisplayed()
