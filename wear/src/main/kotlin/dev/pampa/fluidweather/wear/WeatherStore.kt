@@ -105,8 +105,8 @@ internal class WeatherStore(
 
   private var failures = 0
 
-  /** Il ridisegno in corso, o l'ultimo finito. */
-  @Volatile var running: Job? = null
+  /** Il ridisegno in corso, o l'ultimo finito. Chi legge aspetta che redraw() abbia messo il nuovo al posto del vecchio. */
+  @get:Synchronized var running: Job? = null
     private set
 
   /** Da Wear OS 6 restituisce il lavoro da attendere. Prima la richiesta passa al sistema e non dice quando finisce. */

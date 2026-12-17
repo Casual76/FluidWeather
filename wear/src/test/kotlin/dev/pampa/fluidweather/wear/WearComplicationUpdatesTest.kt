@@ -307,18 +307,22 @@ class WearComplicationUpdatesTest {
     assertNull(retry)
   }
 
+  /** Venti volte, perché il ricevitore può rileggere il ridisegno proprio mentre viene sostituito. */
   @Test fun theReceiverWaitsForTheRedrawThatReplacesItsOwn() {
     app.noBackupFilesDir.resolve("meteo-v1.json").writeBytes(WatchWeatherCodec.encode(live))
     manager.active = listOf(alertSlot)
-    manager.silent = true
-    val pending = send(Intent(Intent.ACTION_TIME_CHANGED), ComplicationReceiver())
-    await("Prima richiesta") { manager.asked == 1 }
-    app.store.receive(listOf(event(live.copy(generatedAtMillis = live.generatedAtMillis + 1))))
-    await("Seconda richiesta") { manager.asked == 2 }
-    assertThrows(TimeoutException::class.java) { pending.get(300, TimeUnit.MILLISECONDS) }
-    manager.answerLate()
-    pending.get(5, TimeUnit.SECONDS)
-    assertEquals(1, manager.sent.getValue(4).size)
+    repeat(20) {
+      manager.silent = true
+      val asked = manager.asked
+      val pending = send(Intent(Intent.ACTION_TIME_CHANGED), ComplicationReceiver())
+      await("Richiesta") { manager.asked > asked }
+      val last = requireNotNull(app.store.redraw())
+      Thread.sleep(20)
+      assertFalse("Processo lasciato andare con un ridisegno in corso", pending.isDone)
+      manager.answerLate()
+      pending.get(5, TimeUnit.SECONDS)
+      assertTrue(last.isCompleted)
+    }
   }
 
   /** Il ridisegno vecchio ha finito, ma non ha ancora annullato la riprova quando ne parte uno nuovo che fallisce. */
