@@ -8,13 +8,18 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -37,6 +42,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -161,6 +167,52 @@ class OnboardingFlowTest {
     repeat(100) { if (runBlocking { graph.calibrationStore.lastOutcome.first() } == null) Thread.sleep(20) }
     assertNotNull(runBlocking { graph.calibrationStore.lastOutcome.first() })
   }
+
+  /**
+   * Tutto il primo avvio, leggendo ogni pagina fino ai tasti: nessun testo salta e i tasti non mancano
+   * mai. [inPage]: la finestra e' cosi' bassa che i tasti scorrono col testo, dalla prima pagina all'ultima. Quando la disposizione si sceglieva pagina per pagina, a ogni passaggio il testo saltava di 80-180 dp.
+   */
+  private fun nothingJumps(fontScale: Float, inPage: Boolean) {
+    RuntimeEnvironment.setFontScale(fontScale)
+    scene(barometer = true)
+    val titles = listOf(
+      R.string.onb_welcome_title, R.string.onb_location_title, R.string.onb_notifications_title, R.string.onb_activity_title,
+      R.string.onb_glass_title, R.string.onb_sampling_title, R.string.bg_access_title, R.string.onb_ai_title,
+      R.string.onb_calibration_title,
+    )
+    val scrolls = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+    fun main() = compose.onAllNodesWithTag(GlassActionTags.Primary).fetchSemanticsNodes().size
+    fun mainInPage() = compose.onAllNodes(hasTestTag(GlassActionTags.Primary) and hasAnyAncestor(scrolls)).fetchSemanticsNodes().size
+    fun y(title: Int) = compose.onAllNodesWithText(label(title)).fetchSemanticsNodes().firstOrNull()?.positionInRoot?.y?.div(2f)
+    for ((from, to) in titles.zipWithNext()) {
+      compose.onAllNodes(scrolls).fetchSemanticsNodes()
+        .forEach { it.config[SemanticsActions.ScrollBy].action?.invoke(0f, 100_000f) }
+      advance(1_000)
+      val two = compose.onAllNodesWithTag(GlassActionTags.Secondary).fetchSemanticsNodes().isNotEmpty()
+      (if (two) secondary else primary).performSemanticsAction(SemanticsActions.OnClick)
+      var last = y(from)
+      repeat(75) {
+        advance(16)
+        val now = y(from)
+        if (now != null) last?.let { assertEquals("$fontScale, ${label(from)} esce senza saltare", it, now, 8f) }
+        last = now
+        assertTrue("$fontScale, verso ${label(to)}: tasti sempre in scena", main() > 0)
+        assertEquals("$fontScale, verso ${label(to)}: la disposizione resta quella", if (inPage) main() else 0, mainInPage())
+      }
+      pane(to)
+    }
+  }
+
+  @Config(qualifiers = "it-rIT-w360dp-h380dp-xhdpi")
+  @Test fun nothingJumpsInALowWindowAtDoubleFontScale() = nothingJumps(2f, inPage = true)
+
+  @Config(qualifiers = "it-rIT-w800dp-h300dp-xhdpi")
+  @Test fun nothingJumpsInLandscapeAtDoubleFontScale() = nothingJumps(2f, inPage = true)
+
+  @Config(qualifiers = "it-rIT-w360dp-h330dp-xhdpi")
+  @Test fun nothingJumpsInALowWindow() = nothingJumps(1f, inPage = true)
+
+  @Config(qualifiers = "w360dp-h592dp-xhdpi") @Test fun nothingJumpsAtDoubleFontScale() = nothingJumps(2f, inPage = false)
 
   @Test fun withoutABarometerThereIsNothingToCalibrate() {
     scene(barometer = false)

@@ -19,10 +19,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -99,7 +101,7 @@ class HomeHeaderUiTest {
             Box(Modifier.fillMaxSize()) {
               Box(Modifier.fillMaxSize().glassBackdropSource(backdrop).background(Color(0xFF24406A)))
               CompactHeader("Bologna", 7.0, rememberLazyGridState(1), remember { HeaderCollapseState() }, backdrop,
-                onTap = {}, hidden = hidden, modifier = Modifier.align(Alignment.TopCenter))
+                onTap = {}, hidden = hidden, modifier = Modifier.align(Alignment.TopCenter).testTag("header"))
             }
           }
         }
@@ -111,12 +113,15 @@ class HomeHeaderUiTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
       }
       fun changes() = FluidGlassContainerDiagnostics.lastJourney.map { it.change }
+      fun room() = compose.onNodeWithTag("header").getUnclippedBoundsInRoot()
       advance(200)
+      val empty = room()
       hidden = false
       Snapshot.sendApplyNotifications()
       advance(64)
       assertEquals(listOf("Materialize"), changes())
       advance(1_000)
+      assertEquals("il contenitore non cambia misura con la pillola", empty, room())
       val pill = compose.onNodeWithText("Bologna  ·  7°").assertIsDisplayed().getUnclippedBoundsInRoot()
       assertTrue("centrata: $pill", abs((pill.left + pill.right).value / 2 - 180f) < 1f)
       // Il contenitore e' largo quanto la Home: chi se ne va resta disegnato dov'era, non nell'angolo di un riquadro vuoto.

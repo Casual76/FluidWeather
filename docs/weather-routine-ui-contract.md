@@ -19,8 +19,9 @@ cap is introduced. At 2x the chips wrap; actual device verification is still req
 
 Since 2026-12-17 (D-13) Add, Save, Delete and Close live only in the page toolbar: Add and Save are
 one glass button (`routine_main`) and Delete is born from it. The full-width Add button stays only
-while the list is empty. After each change of mode the toolbar ignores taps for 400 ms, so a quick
-second tap cannot fall on the button that took its place. Problems appear at the top of the editor
+while the list is empty. For 400 ms after each change of mode Add, Save and the page's back arrow
+ignore taps, so a quick second tap cannot fall on the button that took its place; Close always
+works, because closing is harmless. Problems appear at the top of the editor
 as a polite live region, and the list scrolls there; editor items have stable keys so the name field
 keeps focus and keyboard.
 

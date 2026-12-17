@@ -138,15 +138,16 @@ fun BlackSheet(
 
 /** Il titolo di sezione dentro un foglio dettaglio. */
 @Composable
-fun BlackSheetSectionTitle(text: String) {
+fun BlackSheetSectionTitle(text: String, heading: Boolean = true) {
   Text(
     text = text.uppercase(),
     style = MaterialTheme.typography.labelMedium,
     color = Color.White.copy(alpha = 0.55f),
     modifier = Modifier
       .padding(top = 14.dp, bottom = 6.dp)
-      // Un titolo di sezione: TalkBack lo annuncia come intestazione e ci salta sopra.
-      .semantics { heading() },
+      // Un titolo di sezione: TalkBack lo annuncia come intestazione e ci salta sopra. Non dentro un blocco letto tutto
+      // insieme, che diventerebbe per intero un'intestazione.
+      .semantics { if (heading) heading() },
   )
 }
 

@@ -89,6 +89,7 @@ import dev.pampa.fluidweather.core.ui.icons.PartlyCloudyDay
 import dev.pampa.fluidweather.core.ui.icons.Thunderstorm
 import dev.pampa.fluidweather.core.ui.icons.Umbrella
 import dev.pampa.fluidweather.core.ui.icons.WaterDrop
+import dev.pampa.fluidweather.core.ui.neverShrinks
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.TimeFormats
 import dev.pampa.fluidweather.strings.labelRes
@@ -231,16 +232,17 @@ internal fun ReportContent(deps: ReportDependencies) {
       val done = sent
       // La conferma prende il posto delle condizioni **e la loro altezza**: i tasti sotto restano dov'e' il dito e si aprono
       // li'. Se salissero con la pagina, per il contenitore del vetro sarebbero fermi e il morph partirebbe dal posto sbagliato.
+      // Sta in basso, accanto ai tasti: in una finestra bassa e' quello che si vede.
       var askHeightPx by remember { mutableIntStateOf(0) }
       if (done != null) Column(
         modifier = Modifier
           .fillMaxWidth()
           .heightIn(min = with(LocalDensity.current) { askHeightPx.toDp() })
           .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = Arrangement.Bottom,
       ) {
-        BlackSheetSectionTitle(stringResource(R.string.report_done))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        BlackSheetSectionTitle(stringResource(R.string.report_done), heading = false)
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 10.dp)) {
           AnimatedObservedConditionIcon(done.condition, size = 48.dp)
           Spacer(Modifier.width(14.dp))
           Column {
@@ -252,8 +254,6 @@ internal fun ReportContent(deps: ReportDependencies) {
             )
           }
         }
-        Spacer(Modifier.height(12.dp))
-        BlackSheetNote(stringResource(R.string.report_thanks))
       } else Column(Modifier.fillMaxWidth().onSizeChanged { askHeightPx = it.height }) {
         Text(
           stringResource(R.string.report_question),
@@ -303,52 +303,54 @@ internal fun ReportContent(deps: ReportDependencies) {
       // e' partita, e torna uno. Per questo il tasto sta fuori dai due rami. L'onda parte dal contenitore: scala lui, non
       // il contenuto di un vetro che disegna lui.
       Spacer(Modifier.height(6.dp))
-      FluidGlassContainer(Modifier.fillMaxWidth().fluidSweepOrigin(sweep, key = SubmitOriginKey).testTag(ReportActionsTag)) {
-        GlassActionRow(
-          primary = if (done != null) {
-            GlassAction(stringResource(R.string.report_another)) { sent = null; selected = null }
-          } else {
-            GlassAction(
-              label = selected?.let { stringResource(R.string.report_submit, stringResource(it.labelRes())) }
-                ?: stringResource(R.string.report_pick),
-              enabled = selected != null,
-              loading = submitting,
-              onClick = ::submit,
-            )
-          },
-          secondary = done?.let { observation ->
-            GlassAction(stringResource(R.string.report_undo)) {
-              scope.launch {
-                deps.observations.delete(observation.id)
-                sent = null
-                selected = null
+      Column(Modifier.fillMaxWidth().neverShrinks()) {
+        FluidGlassContainer(Modifier.fillMaxWidth().fluidSweepOrigin(sweep, key = SubmitOriginKey).testTag(ReportActionsTag)) {
+          GlassActionRow(
+            primary = if (done != null) {
+              GlassAction(stringResource(R.string.report_another)) { sent = null; selected = null }
+            } else {
+              GlassAction(
+                label = selected?.let { stringResource(R.string.report_submit, stringResource(it.labelRes())) }
+                  ?: stringResource(R.string.report_pick),
+                enabled = selected != null,
+                loading = submitting,
+                onClick = ::submit,
+              )
+            },
+            secondary = done?.let { observation ->
+              GlassAction(stringResource(R.string.report_undo)) {
+                scope.launch {
+                  deps.observations.delete(observation.id)
+                  sent = null
+                  selected = null
+                }
               }
-            }
-          },
-          grip = FluidPressGrip.YieldsToScroll,
-          modifier = Modifier.fillMaxWidth(),
-        )
-      }
-      if (done == null) BlackSheetNote(stringResource(R.string.report_present_only))
+            },
+            grip = FluidPressGrip.YieldsToScroll,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+        BlackSheetNote(stringResource(if (done == null) R.string.report_present_only else R.string.report_thanks))
 
-      if (recent.isNotEmpty()) {
-        BlackSheetSectionTitle(stringResource(R.string.report_recent))
-        recent.forEachIndexed { index, observation ->
-          if (index > 0) FluidHairline()
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(vertical = 8.dp),
-          ) {
-            AnimatedObservedConditionIcon(observation.condition, size = 24.dp, animated = false)
-            Spacer(Modifier.width(10.dp))
-            Text(stringResource(observation.condition.labelRes()), style = MaterialTheme.typography.bodyMedium, color = White, modifier = Modifier.weight(1f))
-            Text(
-              fmtDayTime(observation.timestampMillis) + (observation.placeName?.let { " · $it" } ?: ""),
-              style = MaterialTheme.typography.bodySmall,
-              color = Faint,
-            )
+        if (recent.isNotEmpty()) {
+          BlackSheetSectionTitle(stringResource(R.string.report_recent))
+          recent.forEachIndexed { index, observation ->
+            if (index > 0) FluidHairline()
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            ) {
+              AnimatedObservedConditionIcon(observation.condition, size = 24.dp, animated = false)
+              Spacer(Modifier.width(10.dp))
+              Text(stringResource(observation.condition.labelRes()), style = MaterialTheme.typography.bodyMedium, color = White, modifier = Modifier.weight(1f))
+              Text(
+                fmtDayTime(observation.timestampMillis) + (observation.placeName?.let { " · $it" } ?: ""),
+                style = MaterialTheme.typography.bodySmall,
+                color = Faint,
+              )
+            }
           }
         }
       }

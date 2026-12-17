@@ -6,6 +6,7 @@ import android.os.SystemClock
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -24,14 +25,15 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassContainerDiagnostics
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidLabels
 import dev.antigravity.fluidengine.ui.glass.backdrop.FluidGlassDiagnostics
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.data.RoutineWindowStore
 import dev.pampa.fluidweather.core.model.RoutineWindow
+import dev.pampa.fluidweather.core.ui.GlassSettleMillis
 import dev.pampa.fluidweather.strings.R
 import java.time.DayOfWeek
 import java.time.Duration
@@ -58,6 +60,9 @@ class RoutineWindowsBarTest {
   private val store = RoutineWindowStore(context)
   private val window =
     RoutineWindow("sera", "Passeggiata", setOf(DayOfWeek.MONDAY), LocalTime.of(20, 0), LocalTime.of(21, 0))
+
+  private var left = 0
+  private var backLabel = ""
 
   private fun label(id: Int) = context.getString(id)
 
@@ -93,8 +98,9 @@ class RoutineWindowsBarTest {
     compose.mainClock.autoAdvance = false
     compose.setContent {
       FluidTheme(settings = EngineSettings(), systemBars = false) {
+        backLabel = LocalFluidLabels.current.back
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-          RoutineWindowsScreen(store, onBack = {})
+          RoutineWindowsScreen(store, onBack = { left++ })
         }
       }
     }
@@ -130,6 +136,25 @@ class RoutineWindowsBarTest {
       advance(800)
       assertTrue("$pause ms: dopo il salvataggio resta l'elenco", !barHas(R.string.routines_save))
     }
+  }
+
+  /** La X e la freccia indietro stanno nello stesso posto: il secondo tocco svelto uscirebbe dalla pagina. */
+  @Test fun twoQuickTapsOnCloseDoNotLeaveThePage() {
+    scene(saved = arrayOf(window))
+    until { shown("Passeggiata") }
+    advance(800)
+    compose.onNodeWithText("Passeggiata").performClick()
+    pauseFor(60)
+    // Aprire e chiudere subito si puo': chiudere non fa danni.
+    inBar(R.string.common_close).performClick()
+    pauseFor(60)
+    assertTrue("si e' chiuso", !barHas(R.string.routines_save))
+    val back = compose.onNodeWithContentDescription(backLabel)
+    back.performClick()
+    assertEquals(0, left)
+    pauseFor(GlassSettleMillis)
+    back.performClick()
+    assertEquals(1, left)
   }
 
   /** «+» e spunta sono un vetro solo, che resta dov'e' e cambia icona. Il cestino nasce da lui. */

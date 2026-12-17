@@ -9,6 +9,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -97,6 +98,8 @@ import dev.pampa.fluidweather.core.sensor.SamplingScheduler
 import dev.pampa.fluidweather.core.ui.AnimatedWeatherIcon
 import dev.pampa.fluidweather.core.ui.GlassAction
 import dev.pampa.fluidweather.core.ui.GlassActionRow
+import dev.pampa.fluidweather.core.ui.glassActionRowHeight
+import dev.pampa.fluidweather.core.ui.neverShrinks
 import dev.pampa.fluidweather.core.ui.GlassTile
 import dev.pampa.fluidweather.core.ui.LocalWeatherEngineSettings
 import dev.pampa.fluidweather.core.ui.LocalWeatherGlassLevel
@@ -300,39 +303,43 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
       onFinished()
     }
   }
-  val shown = pages[pagerState.targetPage]
-  val grant: Pair<String, () -> Unit>? = when {
-    shown == OnboardingPage.LOCATION && !locationGranted ->
-      stringResource(R.string.onb_allow_location) to { launcher.launch(Manifest.permission.ACCESS_FINE_LOCATION) }
-    shown == OnboardingPage.NOTIFICATIONS && !notificationsGranted ->
-      stringResource(R.string.onb_allow_notifications) to {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-          launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+
+  @Composable
+  fun actionsOf(page: OnboardingPage): StageActions {
+    val grant: Pair<String, () -> Unit>? = when {
+      page == OnboardingPage.LOCATION && !locationGranted ->
+        stringResource(R.string.onb_allow_location) to { launcher.launch(Manifest.permission.ACCESS_FINE_LOCATION) }
+      page == OnboardingPage.NOTIFICATIONS && !notificationsGranted ->
+        stringResource(R.string.onb_allow_notifications) to {
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+          }
         }
-      }
-    shown == OnboardingPage.ACTIVITY && !activityGranted ->
-      stringResource(R.string.onb_allow_activity) to { launcher.launch(Manifest.permission.ACTIVITY_RECOGNITION) }
-    shown == OnboardingPage.BACKGROUND && !access.unrestrictedBattery ->
-      stringResource(R.string.onb_allow_battery) to { BackgroundAccessIntents.requestUnrestrictedBattery(context) }
-    else -> null
-  }
-  val primary = when {
-    grant != null -> GlassAction(grant.first, onClick = grant.second)
-    shown == OnboardingPage.FINISH -> GlassAction(stringResource(R.string.onb_begin), onClick = ::finish)
-    else -> GlassAction(nextLabel, onClick = ::next)
-  }
-  val secondary = when {
-    grant != null -> GlassAction(stringResource(R.string.onb_later), onClick = ::next)
-    shown == OnboardingPage.WELCOME && candidate != null ->
+      page == OnboardingPage.ACTIVITY && !activityGranted ->
+        stringResource(R.string.onb_allow_activity) to { launcher.launch(Manifest.permission.ACTIVITY_RECOGNITION) }
+      page == OnboardingPage.BACKGROUND && !access.unrestrictedBattery ->
+        stringResource(R.string.onb_allow_battery) to { BackgroundAccessIntents.requestUnrestrictedBattery(context) }
+      else -> null
+    }
+    if (grant != null) {
+      return StageActions(
+        GlassAction(grant.first, onClick = grant.second),
+        GlassAction(stringResource(R.string.onb_later), onClick = ::next),
+      )
+    }
+    if (page == OnboardingPage.FINISH) return StageActions(GlassAction(stringResource(R.string.onb_begin), onClick = ::finish))
+    val restore = candidate?.takeIf { page == OnboardingPage.WELCOME }?.let {
       GlassAction(
-        stringResource(R.string.onb_restore_backup, formatBackupDate(candidate.backup.createdAt)),
+        stringResource(R.string.onb_restore_backup, formatBackupDate(it.backup.createdAt)),
         loading = restoringBackup,
       ) {
-        val liveKey = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
-        if (liveKey == candidate.accountId) pendingRestore = candidate
+        val liveKey = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { key -> key.isNotBlank() }
+        if (liveKey == it.accountId) pendingRestore = it
       }
-    else -> null
+    }
+    return StageActions(GlassAction(nextLabel, onClick = ::next), restore)
   }
+  val title = pages[pagerState.targetPage].title(deps.barometerAvailable)
 
   Column(
     Modifier
@@ -340,7 +347,7 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
       .statusBarsPadding()
       .navigationBarsPadding(),
   ) {
-    OnboardingStage(pagerState, shown.title(deps.barometerAvailable), primary, secondary, Modifier.weight(1f)) { index ->
+    OnboardingStage(pagerState, title, pages.map { actionsOf(it) }, Modifier.weight(1f)) { index ->
       when (pages[index]) {
         OnboardingPage.WELCOME -> {
           AnimatedWeatherIcon(
@@ -504,6 +511,11 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
 
 /** Sotto quest'altezza la pagina non si leggerebbe: i tasti smettono di stare fermi e scorrono con lei. */
 private val MinReadablePage = 200.dp
+private val PageSide = 28.dp
+private val ActionsAbove = 12.dp
+
+/** Le azioni di una pagina del primo avvio. */
+internal class StageActions(val primary: GlassAction, val secondary: GlassAction? = null)
 
 /**
  * Le pagine che scorrono e, sopra di loro e ferme in fondo, le azioni di quella mostrata.
@@ -512,6 +524,10 @@ private val MinReadablePage = 200.dp
  * righe, e il secondo tasto nasce dal principale invece di arrivare da solo. Mentre una pagina scorre la riga e' gia'
  * quella d'arrivo, quindi i tocchi non contano: il secondo di due svelti su «Avanti» cadrebbe su «Consenti».
  *
+ * In una finestra troppo bassa ogni pagina porta invece i suoi tasti in coda al testo, e scorrono insieme. Si sceglie con la
+ * riga piu' alta di tutte ([actions] le ha tutte) e vale finche' la finestra e' quella: deciderlo pagina per pagina faceva
+ * saltare il testo e sparire i tasti a ogni passaggio.
+ *
  * [title] e' la pagina mostrata per TalkBack: il tasto principale resta lo stesso, quindi il fuoco non si muove e senza un
  * annuncio il cambio di pagina non si sentirebbe.
  */
@@ -519,13 +535,11 @@ private val MinReadablePage = 200.dp
 internal fun OnboardingStage(
   pagerState: PagerState,
   title: String,
-  primary: GlassAction,
-  secondary: GlassAction?,
+  actions: List<StageActions>,
   modifier: Modifier = Modifier,
   page: @Composable ColumnScope.(Int) -> Unit,
 ) {
   val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
-  var stageHeight by remember { mutableIntStateOf(0) }
   var actionsHeight by remember { mutableIntStateOf(0) }
   // Il posto dei tasti in fondo alle pagine: la prima misura vale subito, le altre scivolano col vetro che cresce.
   val reserved = remember { Animatable(0f) }
@@ -533,19 +547,23 @@ internal fun OnboardingStage(
     if (reserved.value == 0f || reducedMotion) reserved.snapTo(actionsHeight.toFloat())
     else reserved.animateTo(actionsHeight.toFloat(), FluidMotion.standard())
   }
-  val minPage = with(LocalDensity.current) { MinReadablePage.roundToPx() }
-  val actionsInPage = actionsHeight > 0 && stageHeight > 0 && stageHeight - actionsHeight < minPage
 
   fun GlassAction.atRest() = GlassAction(label, enabled, loading) { if (!pagerState.isScrollInProgress) onClick() }
-  val actions: @Composable (Modifier) -> Unit = { place ->
-    GlassActionRow(
-      primary = primary.atRest(),
-      secondary = secondary?.atRest(),
-      modifier = place.fillMaxWidth().onSizeChanged { actionsHeight = it.height }.padding(vertical = 12.dp),
-    )
-  }
 
-  Box(modifier.semantics { paneTitle = title }.onSizeChanged { stageHeight = it.height }) {
+  @Composable
+  fun Actions(of: StageActions, modifier: Modifier) = GlassActionRow(
+    primary = of.primary.atRest(),
+    secondary = of.secondary?.atRest(),
+    modifier = modifier.fillMaxWidth().padding(vertical = ActionsAbove),
+  )
+
+  BoxWithConstraints(modifier.semantics { paneTitle = title }) {
+    val room = minOf(maxWidth, PageMaxWidth) - PageSide * 2
+    // Un permesso dato toglie un tasto, ma la scelta non si rifa': vale la riga piu' alta vista in questa finestra.
+    val tallest = remember(maxWidth, LocalDensity.current) { floatArrayOf(0f) }
+    for (row in actions) tallest[0] = maxOf(tallest[0], glassActionRowHeight(row.primary, row.secondary, room).value)
+    val actionsInPage = maxHeight - tallest[0].dp - ActionsAbove * 2 < MinReadablePage
+
     HorizontalPager(
       state = pagerState,
       modifier = Modifier
@@ -567,19 +585,22 @@ internal fun OnboardingStage(
           .wrapContentWidth(Alignment.CenterHorizontally)
           .widthIn(max = PageMaxWidth)
           .verticalScroll(rememberScrollState())
-          .padding(horizontal = 28.dp, vertical = 32.dp),
+          .padding(horizontal = PageSide, vertical = 32.dp),
         verticalArrangement = Arrangement.Center,
       ) {
         page(index)
-        if (actionsInPage && index == pagerState.targetPage) {
+        if (actionsInPage) {
           Spacer(Modifier.height(16.dp))
-          FluidGlassContainer(Modifier.fillMaxWidth()) { actions(Modifier) }
+          FluidGlassContainer(Modifier.fillMaxWidth().neverShrinks()) { Actions(actions[index], Modifier) }
         }
       }
     }
     if (!actionsInPage) FluidGlassContainer(Modifier.fillMaxSize()) {
       Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        actions(Modifier.widthIn(max = PageMaxWidth).padding(horizontal = 28.dp))
+        Actions(
+          actions[pagerState.targetPage],
+          Modifier.widthIn(max = PageMaxWidth).onSizeChanged { actionsHeight = it.height }.padding(horizontal = PageSide),
+        )
       }
     }
   }

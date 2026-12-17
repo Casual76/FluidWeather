@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.feature.report
 
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,14 +11,28 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
@@ -33,6 +48,7 @@ import dev.pampa.fluidweather.core.data.ObservationRepository
 import dev.pampa.fluidweather.core.model.ObservedCondition
 import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.ui.GlassActionTags
+import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.labelRes
 import java.time.Duration
 import kotlinx.coroutines.flow.Flow
@@ -101,24 +117,52 @@ class ReportActionsTest {
     return "nessun viaggio"
   }
 
-  private fun scene() {
+  /** [inSheet]: dentro il foglio vero, che lascia meno posto. [earlier]: osservazioni gia' in archivio. */
+  private fun scene(reduced: Boolean = false, fontScale: Float = 1f, inSheet: Boolean = false, earlier: Int = 0) {
+    dao.rows.value = List(earlier) {
+      ObservationEntity(1_000L + it, 1_700_000_000_000L + it, ObservedCondition.CLEAR.name, null, null, null)
+    }
+    compose.mainClock.autoAdvance = false
     val context = RuntimeEnvironment.getApplication()
     compose.setContent {
-      FluidTheme(settings = EngineSettings(themeMode = ThemeMode.DARK), systemBars = false) {
+      FluidTheme(settings = EngineSettings(themeMode = ThemeMode.DARK, reducedMotion = reduced), systemBars = false) {
         val backdrop = rememberGlassBackdrop()
-        CompositionLocalProvider(LocalFluidCanvasBackdrop provides backdrop) {
+        CompositionLocalProvider(
+          LocalFluidCanvasBackdrop provides backdrop,
+          LocalDensity provides Density(LocalDensity.current.density, fontScale),
+        ) {
           Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().glassBackdropSource(backdrop).background(Color(0xFF181E2A)))
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) {
-              ReportContent(ReportDependencies(ObservationRepository(dao), LocationProvider(context)))
-            }
+            val deps = ReportDependencies(ObservationRepository(dao), LocationProvider(context))
+            if (inSheet) ReportSheet(open = true, deps = deps, onDismiss = {})
+            else Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) { ReportContent(deps) }
           }
         }
       }
     }
-    compose.mainClock.autoAdvance = false
     advance(1_500)
   }
+
+  private fun text(id: Int) = RuntimeEnvironment.getApplication().getString(id)
+
+  private fun pickRain() {
+    compose.onNode(hasText(text(ObservedCondition.RAIN.labelRes())) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+      .performSemanticsAction(SemanticsActions.OnClick)
+    advance(400)
+  }
+
+  /** Il foglio alzato fino in cima e scorso fino in fondo, col dito. */
+  private fun toTheEndOfTheSheet() {
+    val size = compose.onRoot().fetchSemanticsNode().size
+    repeat(5) {
+      compose.onRoot().performTouchInput { down(Offset(size.width / 2f, size.height * 0.9f)) }
+      repeat(12) { compose.onRoot().performTouchInput { moveBy(Offset(0f, -size.height * 0.05f)) }; advance(16) }
+      compose.onRoot().performTouchInput { up() }
+      advance(1_000)
+    }
+  }
+
+  private fun press(tag: String) { compose.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick) }
 
   private fun top() = compose.onNodeWithTag(GlassActionTags.Primary).fetchSemanticsNode().positionInRoot.y / 2f
 
@@ -143,6 +187,76 @@ class ReportActionsTest {
     assertStill(1_500, "annulla")
     compose.onNodeWithTag(GlassActionTags.Secondary).assertDoesNotExist()
   }
+
+  /**
+   * Il tasto si apre sotto il dito: il secondo di due tocchi svelti cadrebbe su «annulla», e la segnalazione appena partita
+   * sparirebbe senza dirlo.
+   */
+  @Config(qualifiers = "w411dp-h1200dp-xhdpi")
+  @Test fun aQuickSecondTapDoesNotUndoTheReport() = secondTap(reduced = true)
+
+  @Config(qualifiers = "w411dp-h1200dp-xhdpi")
+  @Test fun aSecondTapDoesNotUndoTheReportWhileTheWaveRuns() = secondTap(reduced = false)
+
+  private fun secondTap(reduced: Boolean) {
+    scene(reduced)
+    pickRain()
+    val finger = compose.onNodeWithTag(GlassActionTags.Primary).fetchSemanticsNode().boundsInRoot.center
+    fun tap() = compose.onRoot().performTouchInput { down(finger); up() }
+    tap()
+    var waited = 0
+    while (waited++ < 200 && compose.onAllNodesWithTag(GlassActionTags.Secondary).fetchSemanticsNodes().isEmpty()) advance(16)
+    val split = SystemClock.uptimeMillis()
+    advance(64)
+    val undo = compose.onNodeWithTag(GlassActionTags.Secondary).fetchSemanticsNode().boundsInRoot
+    assertTrue("il dito e' finito su «annulla»: $finger in $undo", undo.contains(finger))
+    assertTrue("un tocco svelto davvero", SystemClock.uptimeMillis() - split < 300)
+    tap()
+    advance(2_000)
+    assertEquals(1, dao.rows.value.size)
+    compose.onNodeWithTag(GlassActionTags.Secondary).assertIsDisplayed()
+    tap()
+    advance(2_000)
+    assertEquals("un tocco voluto annulla", 0, dao.rows.value.size)
+  }
+
+  private fun theConfirmationIsInSight(fontScale: Float) {
+    scene(inSheet = true, fontScale = fontScale)
+    pickRain()
+    toTheEndOfTheSheet()
+    press(GlassActionTags.Primary)
+    advance(3_000)
+    for (what in listOf(text(R.string.report_done).uppercase(), text(ObservedCondition.RAIN.labelRes()))) {
+      val node = compose.onAllNodesWithText(what, useUnmergedTree = true).fetchSemanticsNodes().first()
+      assertEquals("«$what» si vede per intero", node.size.height.toFloat(), node.boundsInRoot.height, 1f)
+    }
+    val said = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)).fetchSemanticsNode()
+    assertTrue("${said.config}", said.config[SemanticsProperties.Text].map { it.text }.containsAll(
+      listOf(text(R.string.report_done).uppercase(), text(ObservedCondition.RAIN.labelRes()))))
+    assertTrue("la conferma non e' tutta un'intestazione", SemanticsProperties.Heading !in said.config)
+  }
+
+  @Config(qualifiers = "w360dp-h400dp-xhdpi") @Test fun theConfirmationIsInSightInALowWindow() = theConfirmationIsInSight(1f)
+  @Config(qualifiers = "w800dp-h360dp-xhdpi") @Test fun theConfirmationIsInSightInLandscape() = theConfirmationIsInSight(1f)
+  @Config(qualifiers = "w360dp-h640dp-xhdpi") @Test fun theConfirmationIsInSightAtDoubleFontScale() = theConfirmationIsInSight(2f)
+  @Config(qualifiers = "w360dp-h800dp-xhdpi") @Test fun theConfirmationIsInSightAtDoubleFontScaleOnATallPhone() = theConfirmationIsInSight(2f)
+
+  /** In fondo al foglio, se la coda della pagina si accorcia lo scorrimento si riaggiusta e il tasto salta. */
+  private fun stillAtTheEnd(earlier: Int, fontScale: Float = 1f) {
+    scene(inSheet = true, earlier = earlier, fontScale = fontScale)
+    pickRain()
+    toTheEndOfTheSheet()
+    press(GlassActionTags.Primary)
+    assertStill(3_000, "invio")
+    toTheEndOfTheSheet()
+    press(GlassActionTags.Secondary)
+    assertStill(1_500, "annulla")
+    assertEquals(earlier, dao.rows.value.size)
+  }
+
+  @Config(qualifiers = "w411dp-h731dp-xhdpi") @Test fun theButtonStaysStillAtTheEndOfTheSheet() = stillAtTheEnd(earlier = 5)
+  @Config(qualifiers = "w411dp-h731dp-xhdpi") @Test fun theButtonStaysStillWithAFirstObservation() = stillAtTheEnd(earlier = 0)
+  @Config(qualifiers = "w360dp-h800dp-xhdpi") @Test fun theButtonStaysStillAtDoubleFontScale() = stillAtTheEnd(earlier = 5, fontScale = 2f)
 
   /** L'onda nasce dal tasto: mentre parte, e' lui che affonda. Senza origine partirebbe dal centro della pagina. */
   @Test fun theWaveStartsFromTheButton() {

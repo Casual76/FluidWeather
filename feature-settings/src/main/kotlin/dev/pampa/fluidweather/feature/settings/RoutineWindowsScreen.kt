@@ -27,6 +27,7 @@ import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
 import dev.antigravity.fluidengine.ui.theme.*
 import dev.pampa.fluidweather.core.data.RoutineWindowStore
 import dev.pampa.fluidweather.core.model.RoutineWindow
+import dev.pampa.fluidweather.core.ui.GlassSettleMillis
 import dev.pampa.fluidweather.strings.*
 import dev.pampa.fluidweather.strings.R
 import java.time.DayOfWeek
@@ -37,7 +38,6 @@ import kotlinx.coroutines.launch
 
 /** Lo stesso vetro per «+» e per la spunta: cosi' uno diventa l'altra. */
 private const val MainActionId = "routine_main"
-private const val BarSettleMillis = 400L
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -64,15 +64,15 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
   val haptics = rememberFluidHaptics()
   val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
 
-  // La barra cambia sotto il dito: il secondo di due tocchi svelti su «+» cadrebbe su Salva, e quello su Salva aprirebbe un
-  // momento nuovo. Dopo ogni cambio i suoi tasti aspettano che il vetro sia arrivato.
-  val barChangedAt = remember { longArrayOf(-BarSettleMillis) }
+  // La barra cambia sotto il dito: il secondo di due tocchi svelti su «+» cadrebbe su Salva, quello su Salva aprirebbe un
+  // momento nuovo e quello sulla X uscirebbe dalla pagina. Dopo ogni cambio questi tre aspettano che il vetro sia arrivato.
+  val barChangedAt = remember { longArrayOf(-GlassSettleMillis) }
   fun show(id: String?) {
     editingId = id
     barChangedAt[0] = SystemClock.uptimeMillis()
   }
   fun fromBar(action: () -> Unit) {
-    if (!busy && SystemClock.uptimeMillis() - barChangedAt[0] >= BarSettleMillis) action()
+    if (!busy && SystemClock.uptimeMillis() - barChangedAt[0] >= GlassSettleMillis) action()
   }
 
   BackHandler(enabled = editingId != null && !confirmDelete && pickingStart == null) {
@@ -131,10 +131,12 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
   FluidScreen(
     title = stringResource(R.string.routines_title),
     listState = listState,
-    onBack = { fromBar { if (editingId != null) show(null) else onBack() } },
+    onBack = {
+      if (editingId == null) fromBar(onBack) else if (!busy) show(null)
+    },
     toolbar = {
       if (editingId != null) {
-        close(onClick = { fromBar { show(null) } })
+        close(onClick = { if (!busy) show(null) })
         if (existing) {
           button(
             id = "delete_routine",
@@ -142,7 +144,7 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
             label = deleteLabel,
             role = FluidButtonRole.Destructive,
             enabled = !busy,
-            onClick = { fromBar { confirmDelete = true } },
+            onClick = { confirmDelete = true },
           )
         }
         confirm(
