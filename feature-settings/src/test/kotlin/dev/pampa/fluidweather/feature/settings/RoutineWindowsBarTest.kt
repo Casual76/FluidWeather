@@ -224,8 +224,6 @@ class RoutineWindowsBarTest {
     compose.onNode(hasSetTextAction()).assertIsFocused()
   }
 
-  /** Un nome che l'archivio rifiuta (mezza coppia surrogata): la bozza resta, e l'errore si vede dal fondo. */
-  @Config(qualifiers = "w360dp-h420dp-xhdpi")
   /** Con TalkBack la barra risponde subito dopo un cambio: il doppio tocco va a quello che ha appena letto. */
   @Test fun withTalkBackTheBarAnswersRightAfterAChange() {
     val manager = context.getSystemService(AccessibilityManager::class.java)
@@ -250,6 +248,8 @@ class RoutineWindowsBarTest {
     assertTrue("Salva ha risposto nella pausa: il momento vuoto non va", shown(label(R.string.routines_invalid)))
   }
 
+  /** Un nome che l'archivio rifiuta (mezza coppia surrogata): la bozza resta, e l'errore si vede dal fondo. */
+  @Config(qualifiers = "w360dp-h420dp-xhdpi")
   @Test fun aFailedWriteShowsTheProblemAtTheTopAndKeepsTheDraft() {
     scene(fontScale = 2f, window)
     until { shown("Passeggiata") }
