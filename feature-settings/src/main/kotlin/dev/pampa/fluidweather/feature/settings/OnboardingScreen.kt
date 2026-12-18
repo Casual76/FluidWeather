@@ -527,12 +527,13 @@ internal class StageActions(val primary: GlassAction, val secondary: GlassAction
  *
  * Il vetro e' grande quanto le pagine e non quanto i tasti: la sua origine resta ferma quando si passa da una a due
  * righe, e il secondo tasto nasce dal principale invece di arrivare da solo. Mentre una pagina scorre la riga e' gia'
- * quella d'arrivo, quindi i tocchi non contano: il secondo di due svelti su «Avanti» cadrebbe su «Consenti». Con le
- * animazioni spente la pagina non scorre, e li' ferma la pausa di [GlassActionRow].
+ * quella d'arrivo, quindi i tocchi non contano: il secondo di due svelti su «Avanti» cadrebbe su «Consenti». La pausa di
+ * [GlassActionRow] parte dal tocco, quando la scritta cambia; con le animazioni spente la pagina non scorre, e li' e' lei che
+ * ferma il secondo tocco.
  *
  * In una finestra troppo bassa ogni pagina porta invece i suoi tasti in coda al testo, e scorrono insieme. Si sceglie con la
  * riga piu' alta di tutte ([actions], e [mayCome] che puo' ancora arrivare) e vale finche' la finestra e' quella: deciderlo pagina per pagina faceva
- * saltare il testo e sparire i tasti a ogni passaggio.
+ * saltare il testo e sparire i tasti a ogni passaggio. Li' i tasti di una pagina aspettano da quando la pagina si ferma.
  *
  * [title] e' la pagina mostrata per TalkBack: il tasto principale resta lo stesso, quindi il fuoco non si muove e senza un
  * annuncio il cambio di pagina non si sentirebbe.
@@ -558,13 +559,14 @@ internal fun OnboardingStage(
   fun GlassAction.atRest() = GlassAction(label, enabled, loading) { if (!pagerState.isScrollInProgress) onClick() }
 
   @Composable
-  fun Actions(index: Int, modifier: Modifier) = GlassActionRow(
+  fun Actions(index: Int, modifier: Modifier, inPage: Boolean) = GlassActionRow(
     primary = actions[index].primary.atRest(),
     secondary = actions[index].secondary?.atRest(),
     modifier = modifier.fillMaxWidth().padding(vertical = ActionsAbove),
-    // Una pagina appena arrivata e' un momento nuovo anche per i tasti che scorrono con lei: tornando indietro la pagina dopo
-    // resta scorsa in fondo, e il suo «Più tardi» puo' stare proprio sotto il dito.
-    moment = index to (pagerState.settledPage == index),
+    // Fermi in fondo, la riga cambia senso al tocco, con la pagina d'arrivo: la pausa parte da li'. In coda ogni pagina ha i
+    // suoi, e il momento nuovo e' quando la pagina arriva: tornando indietro la pagina dopo resta scorsa in fondo, e il suo
+    // «Più tardi» puo' stare proprio sotto il dito.
+    moment = if (inPage) index to (pagerState.settledPage == index) else index,
   )
 
   BoxWithConstraints(modifier.semantics { paneTitle = title }) {
@@ -602,7 +604,7 @@ internal fun OnboardingStage(
         page(index)
         if (actionsInPage) {
           Spacer(Modifier.height(16.dp))
-          FluidGlassContainer(Modifier.fillMaxWidth().shrinksOutOfSight()) { Actions(index, Modifier) }
+          FluidGlassContainer(Modifier.fillMaxWidth().shrinksOutOfSight()) { Actions(index, Modifier, inPage = true) }
         }
       }
     }
@@ -611,6 +613,7 @@ internal fun OnboardingStage(
         Actions(
           pagerState.targetPage,
           Modifier.widthIn(max = PageMaxWidth).onSizeChanged { actionsHeight = it.height }.padding(horizontal = PageSide),
+          inPage = false,
         )
       }
     }

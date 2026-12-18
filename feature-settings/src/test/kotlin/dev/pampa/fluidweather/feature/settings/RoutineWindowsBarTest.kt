@@ -16,7 +16,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -57,6 +57,8 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w360dp-h640dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class RoutineWindowsBarTest {
+  // La v2: le coroutine della pagina riprendono sul thread principale, come nell'app. Con la prima la scrittura riprendeva
+  // sul suo thread e poteva rimettere `busy` a falso fra due tocchi dati insieme.
   @get:Rule val compose = createComposeRule()
 
   private val context = ApplicationProvider.getApplicationContext<Context>()
@@ -232,11 +234,15 @@ class RoutineWindowsBarTest {
     advance(200)
     compose.onNode(hasScrollToIndexAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }
     advance(1_000)
-    // Mentre salva non si chiude: se la scrittura non riesce, la bozza andrebbe persa. I due tocchi vanno insieme, senza dare
-    // alla scrittura il tempo di finire in mezzo.
+    // Mentre salva non si chiude: se la scrittura non riesce, la bozza andrebbe persa. I due tocchi vanno insieme, e in mezzo
+    // il thread principale si ferma come su una macchina carica: la scrittura che fallisce non deve infilarsi fra i due.
     val (save, close) = listOf(R.string.routines_save, R.string.common_close)
       .map { inBar(it).fetchSemanticsNode().config[SemanticsActions.OnClick].action!! }
-    compose.runOnUiThread { save(); close() }
+    compose.runOnUiThread {
+      save()
+      Thread.sleep(200)
+      close()
+    }
     until { shown(label(R.string.routines_error)) }
     advance(1_000)
     compose.onNodeWithText(label(R.string.routines_error)).assertIsDisplayed()

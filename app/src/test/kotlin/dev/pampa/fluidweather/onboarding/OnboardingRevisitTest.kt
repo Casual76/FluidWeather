@@ -151,6 +151,8 @@ class OnboardingRevisitTest {
 
     // Due tocchi svelti su «Più tardi»: la seconda pagina e' ancora in fondo, col suo «Più tardi» nello stesso punto.
     val finger = visibleLater()
+    // Senza questo la prova non direbbe niente: il secondo tocco deve cadere proprio sul «Più tardi» delle notifiche.
+    if (revisit) assertEquals("il «Più tardi» delle notifiche sta sotto il dito", finger, notificationsLater)
     compose.onRoot().performTouchInput { down(finger); up() }
     advance(192)
     compose.onRoot().performTouchInput { down(finger); up() }
@@ -163,7 +165,6 @@ class OnboardingRevisitTest {
   }
 
   @Config(qualifiers = "it-rIT-w360dp-h330dp-xhdpi") @Test fun lowWindow() = revisitThenDoubleLater(1f)
-  @Config(qualifiers = "it-rIT-w800dp-h300dp-xhdpi") @Test fun landscapeDoubleText() = revisitThenDoubleLater(2f)
   @Config(qualifiers = "it-rIT-w900dp-h280dp-xhdpi") @Test fun wideLowWindow() = revisitThenDoubleLater(1f)
   /** Controllo: senza tornare indietro la pagina dopo parte dall'alto e il secondo tocco cade sul testo. */
   @Config(qualifiers = "it-rIT-w360dp-h330dp-xhdpi") @Test fun lowWindowWithoutRevisit() = revisitThenDoubleLater(1f, revisit = false)

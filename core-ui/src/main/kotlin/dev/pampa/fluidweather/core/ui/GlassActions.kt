@@ -45,6 +45,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidSpinner
 import dev.antigravity.fluidengine.ui.fluid.fluidGlassId
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassNamespace
 import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
+import dev.antigravity.fluidengine.ui.haptics.LocalFluidHaptics
 import kotlin.math.ceil
 import kotlin.math.sqrt
 import kotlinx.coroutines.delay
@@ -192,6 +193,7 @@ private fun ActionButton(
   settled: () -> Boolean,
   modifier: Modifier,
 ) {
+  val haptics = LocalFluidHaptics.current
   FluidGlassButton(
     text = action.label,
     onClick = { if (!action.loading && settled()) action.onClick() },
@@ -209,8 +211,14 @@ private fun ActionButton(
     modifier = when {
       action.loading -> Modifier.semantics { disabled(); progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }.then(modifier)
       // TalkBack preme il tasto che ha appena detto, non quello che e' arrivato sotto un dito: il suo doppio tocco conta anche
-      // nella pausa. Fuori, sopra al tocco dell'engine, prende il posto della sua azione.
-      action.enabled -> Modifier.semantics { onClick { action.onClick(); true } }.then(modifier)
+      // nella pausa. Fuori, sopra al tocco dell'engine, prende il posto della sua azione, e suona il suo stesso click.
+      action.enabled -> Modifier.semantics {
+        onClick {
+          haptics.play(FluidHapticEvent.PressClick)
+          action.onClick()
+          true
+        }
+      }.then(modifier)
       else -> modifier
     },
   )
