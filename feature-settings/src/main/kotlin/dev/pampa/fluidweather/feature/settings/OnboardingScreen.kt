@@ -562,7 +562,9 @@ internal fun OnboardingStage(
     primary = actions[index].primary.atRest(),
     secondary = actions[index].secondary?.atRest(),
     modifier = modifier.fillMaxWidth().padding(vertical = ActionsAbove),
-    moment = index,
+    // Una pagina appena arrivata e' un momento nuovo anche per i tasti che scorrono con lei: tornando indietro la pagina dopo
+    // resta scorsa in fondo, e il suo «Più tardi» puo' stare proprio sotto il dito.
+    moment = index to (pagerState.settledPage == index),
   )
 
   BoxWithConstraints(modifier.semantics { paneTitle = title }) {

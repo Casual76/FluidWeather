@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -29,6 +32,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertRangeInfoEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -53,6 +59,7 @@ import dev.antigravity.fluidengine.ui.haptics.FluidHaptics
 import dev.antigravity.fluidengine.ui.haptics.LocalFluidHaptics
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import java.time.Duration
+import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -286,6 +293,51 @@ class GlassActionRowTest {
     advance(GlassSettleMillis)
     touch(finger)
     assertEquals(1, primaryTaps)
+  }
+
+  /** TalkBack preme il tasto che ha appena detto: nella pausa il suo doppio tocco conta, una volta. */
+  @Test fun talkBackCountsDuringThePause() {
+    secondary = GlassAction("Ripristina") { secondaryTaps++ }
+    scene()
+    advance(1_000)
+    change { secondary = null }
+    advance(64)
+    val node = compose.onNodeWithTag(GlassActionTags.Primary).fetchSemanticsNode()
+    assertTrue("si dice premibile", SemanticsProperties.Disabled !in node.config)
+    node.config[SemanticsActions.OnClick].action?.invoke()
+    advance(32)
+    assertEquals(1, primaryTaps)
+    // Mentre lavora no: si dice occupato, e il doppio tocco non parte di nuovo.
+    change { primary = GlassAction("Avanti", loading = true) { primaryTaps++ } }
+    advance(64)
+    val busy = compose.onNodeWithTag(GlassActionTags.Primary).fetchSemanticsNode()
+    assertTrue("si dice occupato", SemanticsProperties.Disabled in busy.config)
+    busy.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
+    advance(32)
+    assertEquals(1, primaryTaps)
+  }
+
+  /** LazyColumn riusa le righe: una riga nuova non eredita il posto tenuto per un'altra. */
+  @Test fun aReusedListRowDoesNotInheritTheHeldTail() {
+    val wrong = mutableListOf<String>()
+    lateinit var list: LazyListState
+    compose.setContent {
+      list = rememberLazyListState()
+      LazyColumn(Modifier.size(300.dp, 400.dp), state = list) {
+        items(60, contentType = { 0 }) { i ->
+          Spacer(Modifier.testTag("row_$i").fillMaxWidth().shrinksOutOfSight().height(if (i % 5 == 0) 300.dp else 60.dp))
+        }
+      }
+    }
+    compose.waitForIdle()
+    for (target in 1 until 50 step 3) {
+      compose.runOnIdle { runBlocking { list.scrollToItem(target) } }
+      compose.waitForIdle()
+      val tall = bounds("row_$target").let { it.bottom - it.top }.value
+      val expected = if (target % 5 == 0) 300f else 60f
+      if (abs(tall - expected) > 0.5f) wrong += "riga $target: $tall invece di $expected"
+    }
+    assertEquals(emptyList<String>(), wrong)
   }
 
   /** Un secondo cambio poco prima che finisca la pausa del primo: aspetta i suoi 400 ms, non quel che resta degli altri. */

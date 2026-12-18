@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -205,10 +206,12 @@ private fun ActionButton(
     } else {
       null
     },
-    modifier = if (action.loading) {
-      Modifier.semantics { disabled(); progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }.then(modifier)
-    } else {
-      modifier
+    modifier = when {
+      action.loading -> Modifier.semantics { disabled(); progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }.then(modifier)
+      // TalkBack preme il tasto che ha appena detto, non quello che e' arrivato sotto un dito: il suo doppio tocco conta anche
+      // nella pausa. Fuori, sopra al tocco dell'engine, prende il posto della sua azione.
+      action.enabled -> Modifier.semantics { onClick { action.onClick(); true } }.then(modifier)
+      else -> modifier
     },
   )
 }

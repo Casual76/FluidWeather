@@ -21,9 +21,11 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.foundation.EngineSettings
@@ -39,6 +41,7 @@ import java.time.DayOfWeek
 import java.time.Duration
 import java.time.LocalTime
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -81,14 +84,24 @@ class RoutineWindowsBarTest {
     while (SystemClock.uptimeMillis() < end) advance(16)
   }
 
+  /**
+   * La scrittura nell'archivio va su un altro thread, col tempo vero: si aspetta l'orologio da muro, non un numero di giri,
+   * perche' con la macchina carica un giro dura molto di piu'. Se non arriva, si dice dove si e' fermata.
+   */
   private fun until(condition: () -> Boolean) {
-    // La scrittura nell'archivio va su un altro thread, col tempo vero: con la macchina carica serve piu' di un secondo.
-    repeat(500) {
+    val start = System.nanoTime()
+    val deadline = start + 30_000_000_000L
+    while (System.nanoTime() < deadline) {
       if (condition()) return
       advance(32)
       Thread.sleep(10)
     }
-    assertTrue("condizione mai vera", condition())
+    val saved = runBlocking { withTimeoutOrNull(2_000) { store.current().map { it.name } } }
+    assertTrue(
+      "condizione mai vera in ${(System.nanoTime() - start) / 1_000_000} ms; archivio: $saved; " +
+        "nella barra: salva=${barHas(R.string.routines_save)}, aggiungi=${barHas(R.string.routines_add)}",
+      condition(),
+    )
   }
 
   private fun scene(fontScale: Float = 1f, vararg saved: RoutineWindow) {
@@ -129,10 +142,12 @@ class RoutineWindowsBarTest {
 
       compose.onNodeWithText("Passeggiata").performClick()
       advance(800)
+      val spot = inBar(R.string.routines_save).fetchSemanticsNode().boundsInRoot.center
       inBar(R.string.routines_save).performClick()
       pauseFor(pause)
-      // Il secondo tocco cade su quello che c'e' in quel posto: ancora la spunta, o gia' il piu'.
-      inBar(if (barHas(R.string.routines_add)) R.string.routines_add else R.string.routines_save).performClick()
+      // Il secondo tocco cade in quel posto, su quello che c'e': ancora la spunta, gia' il piu', o il vetro fra i due. Cercarlo
+      // per nome non va: la scrittura finisce col tempo vero, e fra la domanda e il tocco la spunta puo' andarsene.
+      compose.onRoot().performTouchInput { down(spot); up() }
       until { barHas(R.string.routines_add) }
       advance(800)
       assertTrue("$pause ms: dopo il salvataggio resta l'elenco", !barHas(R.string.routines_save))
