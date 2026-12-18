@@ -556,17 +556,17 @@ internal fun OnboardingStage(
     else reserved.animateTo(actionsHeight.toFloat(), FluidMotion.standard())
   }
 
-  fun GlassAction.atRest() = GlassAction(label, enabled, loading) { if (!pagerState.isScrollInProgress) onClick() }
-
   @Composable
   fun Actions(index: Int, modifier: Modifier, inPage: Boolean) = GlassActionRow(
-    primary = actions[index].primary.atRest(),
-    secondary = actions[index].secondary?.atRest(),
+    primary = actions[index].primary,
+    secondary = actions[index].secondary,
     modifier = modifier.fillMaxWidth().padding(vertical = ActionsAbove),
     // Fermi in fondo, la riga cambia senso al tocco, con la pagina d'arrivo: la pausa parte da li'. In coda ogni pagina ha i
     // suoi, e il momento nuovo e' quando la pagina arriva: tornando indietro la pagina dopo resta scorsa in fondo, e il suo
     // «Più tardi» puo' stare proprio sotto il dito.
     moment = if (inPage) index to (pagerState.settledPage == index) else index,
+    // Mentre una pagina scorre la riga e' gia' quella d'arrivo: i tocchi non contano, e non vibrano.
+    ready = { !pagerState.isScrollInProgress },
   )
 
   BoxWithConstraints(modifier.semantics { paneTitle = title }) {

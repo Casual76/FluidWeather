@@ -1,8 +1,10 @@
 package dev.pampa.fluidweather.core.ui
 
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -23,6 +25,7 @@ import androidx.compose.ui.node.GlobalPositionAwareModifierNode
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.invalidateMeasurement
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -78,6 +81,23 @@ private const val SingleLine = 1
 const val GlassSettleMillis = 400L
 
 /**
+ * TalkBack (l'esplorazione al tocco) acceso, seguito mentre cambia. Con lui un dito non cade su un tasto appena cambiato:
+ * ogni attivazione e' un doppio tocco sull'elemento appena letto, quindi la pausa dopo un cambio non serve.
+ */
+@Composable
+fun rememberTouchExploration(): Boolean {
+  val manager = LocalContext.current.getSystemService(AccessibilityManager::class.java)
+  var on by remember(manager) { mutableStateOf(manager?.isTouchExplorationEnabled == true) }
+  DisposableEffect(manager) {
+    val listener = AccessibilityManager.TouchExplorationStateChangeListener { on = it }
+    manager?.addTouchExplorationStateChangeListener(listener)
+    on = manager?.isTouchExplorationEnabled == true
+    onDispose { manager?.removeTouchExplorationStateChangeListener(listener) }
+  }
+  return on
+}
+
+/**
  * Quali tasti della riga si premono gia'. Aspetta chi e' appena arrivato o vuol dire un'altra cosa, e il principale
  * quando quello accanto se ne va, perche' si allarga sotto il dito che lo cercava. Se accanto ne nasce un altro il
  * principale resta dov'e' e si preme subito. La prima volta non e' un cambio.
@@ -119,6 +139,8 @@ private class RowSettle {
  * Se le due scritte intere non stanno sulla stessa riga (testo grande, schermo stretto) i tasti vanno uno sotto l'altro.
  * Dopo che il vetro si e' diviso o riunito i tasti cambiati non contano i tocchi per [GlassSettleMillis]. [moment] dice che
  * sono cambiati anche quando restano quanti erano: un altro valore vuol dire un'altra domanda (la pagina del primo avvio).
+ * [ready] falso ferma entrambi i tasti, per il dito e per TalkBack, senza vibrare: per esempio mentre la pagina scorre.
+ * Va letto da uno stato, cosi' la riga si ricompone quando cambia.
  */
 @Composable
 fun GlassActionRow(
@@ -127,6 +149,7 @@ fun GlassActionRow(
   modifier: Modifier = Modifier,
   grip: FluidPressGrip = FluidPressGrip.HoldsFinger,
   moment: Any? = null,
+  ready: () -> Boolean = { true },
 ) {
   val ns = rememberFluidGlassNamespace()
   val settle = remember { RowSettle() }
@@ -140,12 +163,12 @@ fun GlassActionRow(
     modifier = modifier,
     content = {
       ActionButton(
-        primary, FluidGlassButtonStyle.Prominent, grip, { settle.main },
+        primary, FluidGlassButtonStyle.Prominent, grip, { settle.main && ready() }, ready,
         Modifier.layoutId(GlassActionTags.Primary).testTag(GlassActionTags.Primary).fluidGlassId(GlassActionTags.Primary, ns),
       )
       if (secondary != null) {
         ActionButton(
-          secondary, FluidGlassButtonStyle.Glass, grip, { settle.side },
+          secondary, FluidGlassButtonStyle.Glass, grip, { settle.side && ready() }, ready,
           Modifier.layoutId(GlassActionTags.Secondary).testTag(GlassActionTags.Secondary)
             .fluidGlassId(GlassActionTags.Secondary, ns),
         )
@@ -191,6 +214,7 @@ private fun ActionButton(
   style: FluidGlassButtonStyle,
   grip: FluidPressGrip,
   settled: () -> Boolean,
+  ready: () -> Boolean,
   modifier: Modifier,
 ) {
   val haptics = LocalFluidHaptics.current
@@ -211,9 +235,11 @@ private fun ActionButton(
     modifier = when {
       action.loading -> Modifier.semantics { disabled(); progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }.then(modifier)
       // TalkBack preme il tasto che ha appena detto, non quello che e' arrivato sotto un dito: il suo doppio tocco conta anche
-      // nella pausa. Fuori, sopra al tocco dell'engine, prende il posto della sua azione, e suona il suo stesso click.
+      // nella pausa, ma non quando la riga non e' pronta. Fuori, sopra al tocco dell'engine, prende il posto della sua azione,
+      // e suona il suo stesso click.
       action.enabled -> Modifier.semantics {
         onClick {
+          if (!ready()) return@onClick false
           haptics.play(FluidHapticEvent.PressClick)
           action.onClick()
           true

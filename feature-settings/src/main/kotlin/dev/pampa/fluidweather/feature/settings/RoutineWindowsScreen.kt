@@ -28,6 +28,7 @@ import dev.antigravity.fluidengine.ui.theme.*
 import dev.pampa.fluidweather.core.data.RoutineWindowStore
 import dev.pampa.fluidweather.core.model.RoutineWindow
 import dev.pampa.fluidweather.core.ui.GlassSettleMillis
+import dev.pampa.fluidweather.core.ui.rememberTouchExploration
 import dev.pampa.fluidweather.strings.*
 import dev.pampa.fluidweather.strings.R
 import java.time.DayOfWeek
@@ -71,8 +72,10 @@ fun RoutineWindowsScreen(store: RoutineWindowStore, onBack: () -> Unit) {
     editingId = id
     barChangedAt[0] = SystemClock.uptimeMillis()
   }
+  // Con TalkBack la barra risponde subito: un doppio tocco va a quello che ha appena letto, non a un tasto arrivato sotto il dito.
+  val touchExploration = rememberTouchExploration()
   fun fromBar(action: () -> Unit) {
-    if (!busy && SystemClock.uptimeMillis() - barChangedAt[0] >= GlassSettleMillis) action()
+    if (!busy && (touchExploration || SystemClock.uptimeMillis() - barChangedAt[0] >= GlassSettleMillis)) action()
   }
 
   BackHandler(enabled = editingId != null && !confirmDelete && pickingStart == null) {

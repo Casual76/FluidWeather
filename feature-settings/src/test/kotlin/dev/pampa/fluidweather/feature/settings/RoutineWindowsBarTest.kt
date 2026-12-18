@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.feature.settings
 import android.content.Context
 import android.os.Looper
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -225,6 +226,30 @@ class RoutineWindowsBarTest {
 
   /** Un nome che l'archivio rifiuta (mezza coppia surrogata): la bozza resta, e l'errore si vede dal fondo. */
   @Config(qualifiers = "w360dp-h420dp-xhdpi")
+  /** Con TalkBack la barra risponde subito dopo un cambio: il doppio tocco va a quello che ha appena letto. */
+  @Test fun withTalkBackTheBarAnswersRightAfterAChange() {
+    val manager = context.getSystemService(AccessibilityManager::class.java)
+    shadowOf(manager).setEnabled(true)
+    shadowOf(manager).setTouchExplorationEnabled(true)
+    scene()
+    until { barHas(R.string.routines_add) }
+    advance(800)
+    fun talkBack(id: Int) {
+      val click = inBar(id).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+      compose.runOnUiThread { click() }
+    }
+    val start = SystemClock.uptimeMillis()
+    talkBack(R.string.routines_add)
+    var frames = 0
+    while (!barHas(R.string.routines_save) && frames++ < 30) advance(16)
+    val after = SystemClock.uptimeMillis() - start
+    // Altrimenti la prova non direbbe niente: senza TalkBack questo tocco cadrebbe nella pausa.
+    assertTrue("la spunta e' arrivata entro la pausa: $after ms", after < GlassSettleMillis)
+    talkBack(R.string.routines_save)
+    advance(800)
+    assertTrue("Salva ha risposto nella pausa: il momento vuoto non va", shown(label(R.string.routines_invalid)))
+  }
+
   @Test fun aFailedWriteShowsTheProblemAtTheTopAndKeepsTheDraft() {
     scene(fontScale = 2f, window)
     until { shown("Passeggiata") }
@@ -234,8 +259,9 @@ class RoutineWindowsBarTest {
     advance(200)
     compose.onNode(hasScrollToIndexAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }
     advance(1_000)
-    // Mentre salva non si chiude: se la scrittura non riesce, la bozza andrebbe persa. I due tocchi vanno insieme, e in mezzo
-    // il thread principale si ferma come su una macchina carica: la scrittura che fallisce non deve infilarsi fra i due.
+    // Mentre salva non si chiude: se la scrittura non riesce, la bozza andrebbe persa. Si prova che `busy` diventa vero al
+    // tocco, prima che la scrittura parta, e che «chiudi» dato subito dopo non passa. La pausa in mezzo non conta con la v2
+    // (nessuna coroutine riprende dentro questo blocco); con la v1 la scrittura che fallisce ci si infilava sempre.
     val (save, close) = listOf(R.string.routines_save, R.string.common_close)
       .map { inBar(it).fetchSemanticsNode().config[SemanticsActions.OnClick].action!! }
     compose.runOnUiThread {

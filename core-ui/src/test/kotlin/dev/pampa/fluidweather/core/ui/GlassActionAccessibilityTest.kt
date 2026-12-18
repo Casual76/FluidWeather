@@ -212,6 +212,6 @@ class GlassActionAccessibilityTest {
     assertTrue(talkBackClick(GlassActionTags.Primary))
     advance(64)
     assertEquals(1, primaryTaps)
-    assertTrue("colpi: $buzzes", buzzes.isNotEmpty())
+    assertEquals("colpi", listOf(FluidHapticEvent.PressClick), buzzes)
   }
 }
