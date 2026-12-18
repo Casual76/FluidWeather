@@ -31,6 +31,8 @@ Anticipata dall'engine col sì di Alessio. Stessi dispositivi e stesso quadrante
 - **Non provato:** se il pannello si aggiorni da solo dopo più di due minuti, e come si comportino altri quadranti.
 - **Conseguenza:** l'app non può correggere quello che resta a schermo. Deve scrivere qualcosa che resti vero anche da
   fermo, quindi con un'ora. La forma la sceglie Alessio.
+- **Decisione di Alessio (18/12):** il quadrante resta com'è, con «Nessuna» quando non c'è un'allerta. Proposte scartate:
+  «✓ 17:00» (ora dell'ultimo controllo) e «Nessuna» con l'ora sotto. Il limite del pannello in always-on è accettato.
 
 ## Prima sessione · 16/12/2026
 
