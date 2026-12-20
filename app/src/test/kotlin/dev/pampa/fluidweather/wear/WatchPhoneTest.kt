@@ -11,6 +11,7 @@ import com.google.android.gms.common.ConnectionResult
 import dev.antigravity.fluidengine.foundation.FluidConditions
 import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.wear.sync.FluidWearEvent
+import dev.antigravity.fluidengine.wear.sync.FluidWearSync
 import dev.pampa.fluidweather.AppGraph
 import dev.pampa.fluidweather.WatchHomeEffect
 import dev.pampa.fluidweather.core.cycle.GpsCycle
@@ -110,6 +111,17 @@ class WatchPhoneTest {
     assertEquals("Stato ${phone.status.value}, ricerche ${sender.searches}, giri $rounds, invii ${sender.sent.size}",
       true, delivered)
     assertTrue(decoded().location!!.weatherAvailable)
+  }
+
+  @Test fun aggiornamentoRitiraAncheUnPutInterrottoSenzaPolsoCollegato() = runBlocking {
+    val directory = app.noBackupFilesDir.resolve(FluidWearSync.DirectoryName).apply { mkdirs() }
+    val legacy = directory.resolve("impronta").apply { createNewFile() }
+    sender.available = false
+    val phone = phone(jobs = graph.applicationScope)
+    phone.install()
+    withTimeout(5_000) { while (legacy.exists()) delay(10) }
+    assertEquals(1, sender.deletes)
+    assertTrue(sender.sent.isEmpty())
   }
 
   @Test fun installSegueLaHomeAncheSeOnboardingFinisceInPrimoPiano() = runBlocking {

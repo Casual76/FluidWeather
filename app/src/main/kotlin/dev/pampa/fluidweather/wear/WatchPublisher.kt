@@ -1,5 +1,7 @@
 package dev.pampa.fluidweather.wear
 
+import dev.antigravity.fluidengine.wear.sync.FluidWearStatus
+import dev.pampa.fluidweather.wear.contract.WatchProtocol
 import dev.pampa.fluidweather.wear.contract.WatchWeather
 import dev.pampa.fluidweather.wear.contract.WatchWeatherCodec
 import java.io.IOException
@@ -51,10 +53,14 @@ internal class WatchPublisher(
         }
         // Un singolo esito negativo non significa che l'app sia stata rimossa.
         if (!transport.reachable() || generation != archive.generation) return null
-        val payload = WatchWeatherCodec.encode(weather).decodeToString()
+        val status = FluidWearStatus(
+          key = WatchProtocol.STATUS_KEY, title = "Fluid Weather", value = "",
+          updatedAtMillis = weather.generatedAtMillis, staleAfterMillis = weather.staleAfterMillis,
+          payload = WatchWeatherCodec.encode(weather).decodeToString(),
+        )
         // Anche se il processo muore dentro putDataItem il wipe sa cosa ritirare.
         if (last == null && !archive.saveStamp("", generation)) return null
-        transport.publish(payload) {
+        transport.publish(status) {
           // Il listener è eseguito da Play services dopo il ritorno da update.
           runCatching { if (archive.latePut(generation)) scheduleWithdrawal() }
         }

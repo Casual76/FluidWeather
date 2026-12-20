@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.wear
 import dev.antigravity.fluidengine.wear.sync.FluidWearEvent
 import dev.antigravity.fluidengine.wear.sync.FluidWearInboxResult
 import dev.antigravity.fluidengine.wear.sync.FluidWearReceiptOutcome
+import dev.antigravity.fluidengine.wear.sync.FluidWearStatus
 import dev.antigravity.fluidengine.wear.sync.FluidWearSync
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.wear.contract.*
@@ -34,10 +35,10 @@ internal class FakeWatchTransport : WatchPayloadTransport {
     checks++
     return available
   }
-  override suspend fun publish(payload: String, onLateCompletion: () -> Unit) {
+  override suspend fun publish(status: FluidWearStatus, onLateCompletion: () -> Unit) {
     check(!fail)
     onPublish()
-    sent += payload
+    sent += requireNotNull(status.payload)
   }
   override suspend fun withdraw() {
     onDelete()

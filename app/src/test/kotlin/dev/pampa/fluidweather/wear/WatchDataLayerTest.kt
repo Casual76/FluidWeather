@@ -19,6 +19,10 @@ import kotlinx.coroutines.*
 import dev.pampa.fluidweather.strings.R
 import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataMap
+import dev.antigravity.fluidengine.wear.sync.FluidWearDecoded
+import dev.antigravity.fluidengine.wear.sync.FluidWearFormat
+import dev.antigravity.fluidengine.wear.sync.FluidWearStatus
+import dev.antigravity.fluidengine.wear.sync.FluidWearSync
 import dev.pampa.fluidweather.BuildConfig
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.wear.contract.WatchProtocol
@@ -44,33 +48,57 @@ class WatchDataLayerTest {
     }
     assertTrue(handles(DataClient.ACTION_DATA_CHANGED, "/fluid-wear/event/123"))
     assertFalse(handles(DataClient.ACTION_DATA_CHANGED, "/fluid-wear/receipt/123"))
-    assertFalse(handles(DataClient.ACTION_DATA_CHANGED, WatchProtocol.PATH))
+    assertFalse(handles(DataClient.ACTION_DATA_CHANGED, "/fluidweather/watch/v1/meteo"))
+    assertFalse(handles(DataClient.ACTION_DATA_CHANGED, "/fluid-wear/status/meteo-dati"))
     assertTrue(handles(CapabilityClient.ACTION_CAPABILITY_CHANGED, "/${WatchProtocol.CAPABILITY}"))
     assertFalse(handles(CapabilityClient.ACTION_CAPABILITY_CHANGED, "/pampa_store_wear"))
   }
 
-  @Test fun ilSoloJsonV1UrgenteSulloStessoIndirizzoDelRitiro() {
-    val weather = WatchWeather(123, null, UnitPreferences.METRIC, "it", null, null)
-    val bytes = WatchWeatherCodec.encode(weather)
-    val request = DataLayerWatchTransport.request(bytes.decodeToString())
-    assertEquals("/fluidweather/watch/v1/meteo", request.uri.path)
+  private val paths = listOf("wear://*/fluid-wear/status/meteo-dati", "wear://*/fluidweather/watch/v1/meteo")
+    .map { it to DataClient.FILTER_LITERAL }
+  private val weather = WatchWeather(123, null, UnitPreferences.METRIC, "it", null, null)
+  private val status = FluidWearStatus("meteo-dati", "Fluid Weather", "", updatedAtMillis = 123,
+    payload = WatchWeatherCodec.encode(weather).decodeToString())
+
+  @Test fun ilJsonV1ViaggiaIntattoNelloStatoUrgente() = runBlocking {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val client = RecordingClient(app)
+    val layer = DataLayerWatchTransport(app, { client }, { true })
+    val sender = object : WatchPayloadTransport by layer {
+      override suspend fun reachable() = true
+    }
+    client.put.setResult(null)
+    WatchPublisher(WatchArchive(app.noBackupFilesDir), sender).update(true) { weather }
+    val request = client.sent
+    assertEquals("/fluid-wear/status/meteo-dati", request.uri.path)
     assertTrue(request.isUrgent)
     val map = DataMap.fromByteArray(request.data!!)
-    assertEquals(setOf("payload"), map.keySet())
-    assertArrayEquals(bytes, map.getString(WatchProtocol.FIELD)!!.encodeToByteArray())
-    val uri = DataLayerWatchTransport.withdrawUri()
-    assertEquals("wear", uri.scheme)
-    assertEquals(request.uri.path, uri.path)
-    assertEquals("*", uri.host)
+    assertEquals(setOf("fws"), map.keySet())
+    assertEquals(status, (FluidWearFormat.decode(map.getByteArray("fws")!!) as FluidWearDecoded.Status).status)
   }
 
   @Test fun ritiroSuiNodiConFiltroLetterale() = runBlocking {
     val app = ApplicationProvider.getApplicationContext<Application>()
     val client = RecordingClient(app)
+    DataLayerWatchTransport(app, { client }, { true }).withdraw()
+    assertEquals(paths, client.deleted)
+  }
+
+  @Test fun aggiornamentoRitiraIlVecchioElementoAncheDopoUnErroreEUnRiavvio() = runBlocking {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val client = RecordingClient(app)
     val transport = DataLayerWatchTransport(app, { client }, { true })
-    transport.withdraw()
-    assertEquals("wear://*/fluidweather/watch/v1/meteo", client.deleted?.first.toString())
-    assertEquals(DataClient.FILTER_LITERAL, client.deleted?.second)
+    val legacy = app.noBackupFilesDir.resolve(FluidWearSync.DirectoryName).apply { mkdirs() }.resolve("impronta")
+    legacy.writeText("100 content urgent place true")
+    fun restart() = WatchPublisher(WatchArchive(app.noBackupFilesDir), transport)
+    assertFalse(restart().hasDeliveredWeather())
+    client.failLegacy = true
+    assertFalse(restart().retryWithdrawal())
+    assertEquals(paths, client.deleted)
+    client.failLegacy = false
+    repeat(2) { assertTrue(restart().retryWithdrawal()) }
+    assertFalse(legacy.exists())
+    assertEquals(paths + paths, client.deleted)
   }
 
   @Test fun senzaPlayServicesNonSiCreaAlcunClient() = runBlocking {
@@ -79,7 +107,7 @@ class WatchDataLayerTest {
     val transport = DataLayerWatchTransport(app, { creations++; error("DataClient") }, { false })
     assertEquals(WatchStatus.NONE, transport.status())
     assertFalse(transport.reachable())
-    assertTrue(runCatching { transport.publish("meteo") }.isFailure)
+    assertTrue(runCatching { transport.publish(status) }.isFailure)
     assertTrue(runCatching { transport.withdraw() }.isFailure)
     assertEquals(0, creations)
   }
@@ -97,7 +125,7 @@ class WatchDataLayerTest {
     val app = ApplicationProvider.getApplicationContext<Application>()
     val client = RecordingClient(app)
     val transport = DataLayerWatchTransport(app, { client }, { true })
-    val put = async(Dispatchers.IO) { runCatching { transport.publish("meteo") } }
+    val put = async(Dispatchers.IO) { runCatching { transport.publish(status) } }
     val failure = IllegalStateException("fine richiesta")
     try {
       withTimeout(5_000) { client.started.await() }
@@ -142,27 +170,26 @@ class WatchDataLayerTest {
     withTimeout(5_000) { scheduled.await() }
     assertTrue(archive.needsWithdrawal())
     assertTrue(publisher.retryWithdrawal())
-    assertEquals(2, client.deletes)
+    assertEquals(paths + paths, client.deleted)
   }
 
   private class RecordingClient(context: Context) : DataClient(context, GoogleApi.Settings.DEFAULT_SETTINGS) {
-    var deletes = 0
-    var deleted: Pair<Uri, Int?>? = null
+    val deleted = mutableListOf<Pair<String, Int>>()
+    lateinit var sent: PutDataRequest
+    var failLegacy = false
     val started = CompletableDeferred<Unit>()
     val put = TaskCompletionSource<DataItem>()
     override fun putDataItem(request: PutDataRequest): Task<DataItem> {
+      sent = request
       started.complete(Unit)
       return put.task
     }
     override fun deleteDataItems(uri: Uri, filter: Int): Task<Int> {
-      deletes++
-      deleted = uri to filter
+      deleted += uri.toString() to filter
+      if (failLegacy && uri.path == "/fluidweather/watch/v1/meteo") return Tasks.forException(IllegalStateException())
       return Tasks.forResult(1)
     }
-    override fun deleteDataItems(uri: Uri): Task<Int> {
-      deleted = uri to null
-      return Tasks.forResult(1)
-    }
+    override fun deleteDataItems(uri: Uri) = error("filtro")
     override fun getDataItem(uri: Uri) = error("get")
     override fun getDataItems() = error("get")
     override fun getDataItems(uri: Uri) = error("get")

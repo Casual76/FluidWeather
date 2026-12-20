@@ -1,16 +1,17 @@
 package dev.pampa.fluidweather.wear
 
 import android.content.Context
-import android.net.Uri
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailabilityLight
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.DataClient
-import com.google.android.gms.wearable.PutDataMapRequest
-import com.google.android.gms.wearable.PutDataRequest
 import com.google.android.gms.wearable.Wearable
+import dev.antigravity.fluidengine.wear.sync.FluidWearDataLayer
+import dev.antigravity.fluidengine.wear.sync.FluidWearFormat
+import dev.antigravity.fluidengine.wear.sync.FluidWearPaths
+import dev.antigravity.fluidengine.wear.sync.FluidWearStatus
 import dev.pampa.fluidweather.wear.contract.WatchProtocol
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -19,11 +20,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.withContext
 
-/** R39 (FW-19): solo l'adattatore passa a FluidWearStatus("meteo-dati", …, payload = payload). */
 internal interface WatchPayloadTransport {
   suspend fun status(): WatchStatus
   suspend fun reachable(): Boolean
-  suspend fun publish(payload: String, onLateCompletion: () -> Unit = {})
+  suspend fun publish(status: FluidWearStatus, onLateCompletion: () -> Unit = {})
   suspend fun withdraw()
 }
 
@@ -71,10 +71,18 @@ internal class DataLayerWatchTransport(
 
   override suspend fun reachable() = available() && capable().isNotEmpty()
 
-  override suspend fun publish(payload: String, onLateCompletion: () -> Unit) =
-    mutate(onLateCompletion) { putDataItem(request(payload)) }
+  override suspend fun publish(status: FluidWearStatus, onLateCompletion: () -> Unit) =
+    mutate(onLateCompletion) {
+      putDataItem(FluidWearDataLayer.requestFor(FluidWearPaths.status(status.key), FluidWearFormat.encode(status)))
+    }
 
-  override suspend fun withdraw() = mutate { deleteDataItems(withdrawUri(), DataClient.FILTER_LITERAL) }
+  override suspend fun withdraw() = mutate {
+    // Il wipe deve raggiungere anche un orologio che legge ancora il vecchio elemento.
+    Tasks.whenAll(
+      deleteDataItems(FluidWearDataLayer.wildcard(FluidWearPaths.status(WatchProtocol.STATUS_KEY)), DataClient.FILTER_LITERAL),
+      deleteDataItems(FluidWearDataLayer.wildcard("/fluidweather/watch/v1/meteo"), DataClient.FILTER_LITERAL),
+    )
+  }
 
   // Un Task di Play services può terminare anche dopo il timeout locale. Si libera
   // il mutex dopo un minuto e si sorveglia il put per ritirarlo se è passato un wipe.
@@ -95,14 +103,5 @@ internal class DataLayerWatchTransport(
 
   private suspend fun <T> Task<T>.waitForResult(): T = withContext(Dispatchers.IO) {
     Tasks.await(this@waitForResult, 10, TimeUnit.SECONDS)
-  }
-
-  companion object {
-    fun request(payload: String): PutDataRequest = PutDataMapRequest.create(WatchProtocol.PATH).apply {
-      dataMap.putString(WatchProtocol.FIELD, payload)
-    }.asPutDataRequest().setUrgent()
-
-    fun withdrawUri(): Uri = Uri.Builder().scheme(PutDataRequest.WEAR_URI_SCHEME)
-      .authority("*").path(WatchProtocol.PATH).build()
   }
 }

@@ -13,6 +13,8 @@ import java.io.IOException
 internal class WatchArchive(root: File) {
   private val directory = File(root, FluidWearSync.DirectoryName)
   private val store = FluidWearFileStore(directory)
+  // Anche l’impronta vuota precede un possibile put sul vecchio percorso.
+  private val legacyStamp = File(directory, "impronta")
   // Questi due segnali vuoti sopravvivono alla cancellazione anche se Play services è spento.
   private val withdrawal = File(root, "watch-withdraw")
   private val waitForCycle = File(root, "watch-await-cycle")
@@ -32,10 +34,10 @@ internal class WatchArchive(root: File) {
     if (present) knownWatch.createNewFile() else remove(knownWatch)
   }
 
-  fun needsWithdrawal() = withdrawal.exists()
+  fun needsWithdrawal() = withdrawal.exists() || legacyStamp.exists()
   fun canPublish() = !needsWithdrawal() && !waitForCycle.exists()
 
-  /** R38 tiene in memoria il registro. Ogni consegna lo rilegge e le scritture di un
+  /** Il ponte tiene in memoria il registro. Ogni consegna lo rilegge e le scritture di un
    * servizio ancora in volo dopo un wipe non possono ricreare l'archivio precedente. */
   @Synchronized fun bridge(observed: Long = generation): FluidWearSync {
     return FluidWearSync(FluidWearRole.Phone, object : FluidWearStore {
@@ -125,7 +127,9 @@ internal class WatchArchive(root: File) {
   }
 
   @Synchronized fun withdrawn(version: Long) {
-    if (withdrawalVersion == version) remove(withdrawal)
+    if (withdrawalVersion != version) return
+    remove(legacyStamp)
+    remove(withdrawal)
   }
 
   @Synchronized fun newCycle(observed: Long) {
@@ -146,6 +150,6 @@ internal class WatchArchive(root: File) {
 
   private companion object {
     const val REQUESTS = "aggiorna"
-    const val STAMP = "impronta"
+    const val STAMP = "impronta-stato"
   }
 }

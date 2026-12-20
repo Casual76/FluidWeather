@@ -1,8 +1,9 @@
 package dev.pampa.fluidweather.wear.contract
 
-/** Indirizzi condivisi con l'app Wear. In R39 il JSON diventa il payload dello stato «meteo-dati». */
+/** Chiavi condivise con l’app Wear. */
 object WatchProtocol {
   const val CAPABILITY = "fluidweather_wear"
+  const val STATUS_KEY = "meteo-dati"
   const val PATH = "/fluidweather/watch/v1/meteo"
   const val FIELD = "payload"
   const val REFRESH = "aggiorna"

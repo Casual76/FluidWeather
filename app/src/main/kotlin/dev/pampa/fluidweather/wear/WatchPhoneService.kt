@@ -27,7 +27,7 @@ internal interface WatchRuntime {
   suspend fun ensureStorageRecovered(): Boolean
 }
 
-/** R38 salva e spedisce la ricevuta al ritorno da onEvent. Il giro vive oltre il servizio. */
+/** Il ponte salva e spedisce la ricevuta al ritorno da onEvent. Il giro vive oltre il servizio. */
 class WatchPhoneService : FluidWearListenerService() {
   override val role = FluidWearRole.Phone
   private val watch get() = (application as WatchRuntime).graph.watch
