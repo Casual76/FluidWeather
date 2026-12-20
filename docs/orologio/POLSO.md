@@ -27,7 +27,9 @@ Il telefono trova la capability `fluidweather_wear` anche con le risorse ridotte
 - Se il disco rifiuta un meteo nuovo, quello di prima non resta: si tolgono il file e il provvisorio, e si
   riprova una volta nello spazio liberato. Schermata e quadrante mostrano comunque il meteo nuovo. Se neanche
   così si salva, vale finché il processo resta vivo. Poi il polso è vuoto fino alla prossima apertura dell’app,
-  che rilegge il Data Layer, o al prossimo invio.
+  che rilegge il Data Layer, o al primo meteo che arriva, qualunque ora abbia.
+- Chi apre l’archivio senza meteo e con almeno uno spazio attivo sul quadrante ne chiede il ridisegno. Così il
+  quadrante non resta col meteo di prima quando il file non c’è più.
 - All’apertura si tolgono i provvisori di una scrittura interrotta e un file degli stati che non si può
   leggere o il cui JSON non è valido. In quel caso si ridisegna anche il quadrante. Resta scoperto solo un
   disco in sola lettura, dove il file non si può né togliere né svuotare: la schermata si svuota, ma al

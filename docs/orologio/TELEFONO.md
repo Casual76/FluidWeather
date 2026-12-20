@@ -117,10 +117,12 @@ Play services può completare un invio o una cancellazione dopo il timeout di un
 - L’impronta vale solo dopo un invio riuscito e registrato. Prima di ogni invio il telefono vi segna che il
   contenuto è incerto, perché anche un invio fallito può riuscire più tardi. Così, tornando al contenuto di
   prima, per esempio con le allerte spente e riaccese, il meteo riparte subito. Restano la località e il fatto
-  di avere già consegnato un meteo. A disco pieno l’impronta si svuota e l’invio parte lo stesso.
+  di avere già consegnato un meteo. A disco pieno il segno si scrive sopra l’impronta che c’è e l’invio
+  parte. Se invece l’impronta non c’è e non si può creare, l’invio non parte: dopo una cancellazione il
+  telefono non saprebbe che c’è un meteo da ritirare. Riprova al primo aggiornamento con un po’ di spazio.
 - Un invio che arriva dopo «Cancella tutti i dati» rimette il segnale `watch-withdraw`. Il telefono ritira
   subito, e accoda anche il lavoro `watch-withdraw` per il caso in cui il processo muoia o il ritiro fallisca.
-  Solo in questo caso il lavoro si mette dietro a quello già presente, che potrebbe stare finendo.
+  Solo in questo caso il lavoro sostituisce quello già presente, che potrebbe stare finendo. Ne resta sempre uno.
 - Se il processo è già morto, nessuno sorveglia quell’invio. Perciò, finché resta `watch-await-cycle`, ogni
   processo ripete una volta il ritiro, con le sue riprove. Lo ricorda in memoria, senza scrivere altro.
   `watch-await-cycle` si toglie quando un invio della generazione corrente riesce, anche oltre il minuto. Un
