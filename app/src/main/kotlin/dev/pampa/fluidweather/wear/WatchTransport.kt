@@ -24,7 +24,7 @@ internal interface WatchPayloadTransport {
   suspend fun status(): WatchStatus
   suspend fun reachable(): Boolean
   suspend fun publish(status: FluidWearStatus, onLateCompletion: () -> Unit = {})
-  suspend fun withdraw()
+  suspend fun withdraw(onLateCompletion: () -> Unit = {})
 }
 
 internal enum class WatchStatus { NONE, MISSING, INSTALLED }
@@ -76,7 +76,7 @@ internal class DataLayerWatchTransport(
       putDataItem(FluidWearDataLayer.requestFor(FluidWearPaths.status(status.key), FluidWearFormat.encode(status)))
     }
 
-  override suspend fun withdraw() = mutate {
+  override suspend fun withdraw(onLateCompletion: () -> Unit) = mutate(onLateCompletion) {
     // Il wipe deve raggiungere anche un orologio che legge ancora il vecchio elemento.
     Tasks.whenAll(
       deleteDataItems(FluidWearDataLayer.wildcard(FluidWearPaths.status(WatchProtocol.STATUS_KEY)), DataClient.FILTER_LITERAL),
@@ -85,17 +85,16 @@ internal class DataLayerWatchTransport(
   }
 
   // Un Task di Play services può terminare anche dopo il timeout locale. Si libera
-  // il mutex dopo un minuto e si sorveglia il put per ritirarlo se è passato un wipe.
-  private suspend fun mutate(onLateCompletion: (() -> Unit)? = null, operation: DataClient.() -> Task<*>) {
+  // il mutex dopo un minuto e si sorveglia l'operazione: un put si ritira se è passato un
+  // wipe, dopo una cancellazione si ripubblica.
+  private suspend fun mutate(onLateCompletion: () -> Unit, operation: DataClient.() -> Task<*>) {
     withContext(Dispatchers.IO + NonCancellable) {
       check(available())
       val task = dataClient().operation()
       try {
         Tasks.await(task, mutationTimeoutMillis, TimeUnit.MILLISECONDS)
       } catch (timeout: TimeoutException) {
-        if (onLateCompletion != null) {
-          task.addOnCompleteListener(Dispatchers.IO.asExecutor()) { onLateCompletion() }
-        }
+        task.addOnCompleteListener(Dispatchers.IO.asExecutor()) { onLateCompletion() }
         throw timeout
       }
     }

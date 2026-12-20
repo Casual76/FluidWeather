@@ -53,6 +53,7 @@ internal class WatchPhone(
   fun install() {
     scope.launch(Dispatchers.IO) {
       afterWipe()
+      launch { publisher.withdrawAgain() }
       if (archive.known()) observer.value = WatchStatus.INSTALLED
       launch {
         observer.collectLatest { watch ->

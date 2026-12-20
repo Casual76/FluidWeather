@@ -35,7 +35,8 @@ internal class WatchArchive(root: File) {
   }
 
   fun needsWithdrawal() = withdrawal.exists() || legacyStamp.exists()
-  fun canPublish() = !needsWithdrawal() && !waitForCycle.exists()
+  fun awaitsCycle() = waitForCycle.exists()
+  fun canPublish() = !needsWithdrawal() && !awaitsCycle()
 
   /** Il ponte tiene in memoria il registro. Ogni consegna lo rilegge e le scritture di un
    * servizio ancora in volo dopo un wipe non possono ricreare l'archivio precedente. */
@@ -128,8 +129,15 @@ internal class WatchArchive(root: File) {
 
   @Synchronized fun withdrawn(version: Long) {
     if (withdrawalVersion != version) return
+    // Prima del segnale: un arresto qui in mezzo ripete il ritiro, ma non lascia credere che il meteo sia ancora al polso.
+    forgetStamp()
     remove(legacyStamp)
     remove(withdrawal)
+  }
+
+  /** Il meteo pubblicato non c'è più. Con l'impronta ancora valida un contenuto uguale non ripartirebbe. */
+  @Synchronized fun forgetStamp() {
+    if (store.read(STAMP) != null) store.write(STAMP, byteArrayOf())
   }
 
   @Synchronized fun newCycle(observed: Long) {

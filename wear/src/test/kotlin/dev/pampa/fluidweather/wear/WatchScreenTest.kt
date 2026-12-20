@@ -250,6 +250,29 @@ class WatchScreenTest {
     }
   }
 
+  /** La condizione di un'ora sta solo nell'icona e nel parlato: dal 150% la riga dell'engine la toglierebbe. */
+  @Test
+  @Config(qualifiers = "it-rIT-w225dp-h225dp-round-watch-xhdpi")
+  fun forecastKeepsItsIconWithLargeText() {
+    reduced = true
+    val hour = place.hours.first { it.timestampMillis == now }.copy(temperatureC = 1.0, rainPercent = 0.0)
+    fun hourly(kind: WeatherKind) = weather.copy(location = place.copy(hours = listOf(hour.copy(kind = kind))))
+    snapshot = hourly(WeatherKind.CLEAR)
+    show { page -> InteractivePage(page.copy(rows = page.rows.filter { it.key == "hour-$now" }, sky = null, timePattern = "'1'")) {} }
+    fun frame(kind: WeatherKind): Bitmap {
+      snapshot = hourly(kind)
+      compose.waitForIdle()
+      compose.mainClock.advanceTimeBy(1200)
+      return bitmap()
+    }
+    for (scale in listOf(1f, 1.49f, 1.5f, 1.8f, 2f)) {
+      fontScale = scale
+      val clear = frame(WeatherKind.CLEAR)
+      assertTrue("sereno stabile al $scale", clear.sameAs(frame(WeatherKind.CLEAR)))
+      assertFalse("sereno e neve uguali al $scale", clear.sameAs(frame(WeatherKind.SNOW)))
+    }
+  }
+
   private fun bitmap() = compose.runOnIdle {
     val content = activity.findViewById<android.view.View>(android.R.id.content)
     Bitmap.createBitmap(content.width, content.height, Bitmap.Config.ARGB_8888).also {

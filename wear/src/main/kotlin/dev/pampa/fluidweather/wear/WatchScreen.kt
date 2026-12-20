@@ -192,7 +192,8 @@ private fun Forecast(modifier: Modifier, line: WeatherLine, onSky: Boolean) {
     }).coerceAtLeast(1)
     val fits = measure.measure(line.text, type.titleMedium).size.width <= room &&
       measure.measure(line.detail.orEmpty(), type.bodySmall).size.width <= room
-    if (fits) {
+    // Dal 150% la riga dell'engine toglie l'icona, che qui è l'unica a dire se c'è il sole o la neve.
+    if (fits && LocalDensity.current.fontScale < 1.5f) {
       FluidWearListRow(title = line.text, subtitle = line.detail, leading = {
         Symbol(symbol, Size.IconLarge, onSky)
       })

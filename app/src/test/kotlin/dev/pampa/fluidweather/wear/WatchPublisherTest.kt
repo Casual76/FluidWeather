@@ -21,6 +21,8 @@ internal class FakeWatchTransport : WatchPayloadTransport {
   var checks = 0
   @Volatile var deletes = 0
   var onDelete: suspend () -> Unit = {}
+  /** L'ascolto dell'ultima cancellazione, da chiamare quando Play services la finisce in ritardo. */
+  var lateDelete: () -> Unit = {}
   var onPublish: suspend () -> Unit = {}
   var fail = false
   val sent = mutableListOf<String>()
@@ -40,7 +42,8 @@ internal class FakeWatchTransport : WatchPayloadTransport {
     onPublish()
     sent += requireNotNull(status.payload)
   }
-  override suspend fun withdraw() {
+  override suspend fun withdraw(onLateCompletion: () -> Unit) {
+    lateDelete = onLateCompletion
     onDelete()
     deletes++
     check(!fail)
@@ -56,6 +59,56 @@ class WatchPublisherTest {
   private val weather = WatchWeather(time, null, UnitPreferences.METRIC, "it", place, null)
   private val storage by lazy { WatchArchive(folder.root) }
   private val publisher by lazy { WatchPublisher(storage, transport) }
+
+  private val full = weather.copy(fetchedAtMillis = time, staleAfterMillis = time + 900_000,
+    location = place.copy(current = WatchCurrent(15.0, null, null, false, null, null, null, null)))
+
+  @Test fun unArrestoDuranteIlPutTardivoNonLasciaValidaLImpronta() = runTest {
+    publisher.update(true) { full }
+    storage.clear()
+    publisher.update(true, newCycle = true) { full }
+    assertTrue(publisher.hasDeliveredWeather())
+    // Il processo si ferma fra il segnale del ritiro e l'impronta azzerata da latePut.
+    assertTrue(folder.root.resolve("watch-withdraw").createNewFile())
+    val cold = WatchPublisher(WatchArchive(folder.root), transport)
+    assertTrue(cold.retryWithdrawal())
+    assertFalse(cold.hasDeliveredWeather())
+    cold.update(true, newCycle = true) { full.copy(generatedAtMillis = time + 900_001) }
+    assertEquals(3, transport.sent.size)
+  }
+
+  @Test fun unaCancellazioneArrivataTardiFaRipubblicareLoStessoMeteo() = runTest {
+    publisher.update(true) { full }
+    storage.clear()
+    transport.fail = true
+    assertFalse(publisher.retryWithdrawal())
+    val late = transport.lateDelete
+    transport.fail = false
+    assertTrue(publisher.retryWithdrawal())
+    publisher.update(true, newCycle = true) { full }
+    assertEquals(2, transport.sent.size)
+    late()
+    publisher.update(true) { full.copy(generatedAtMillis = time + 1) }
+    assertEquals(3, transport.sent.size)
+  }
+
+  @Test fun dopoUnWipeOgniAvvioRipeteIlRitiroFinoAlNuovoMeteo() = runTest {
+    storage.remember(true)
+    publisher.update(true) { full }
+    publisher.withdrawAgain()
+    assertEquals("senza wipe il meteo resta al polso", 0, transport.deletes)
+    storage.clear()
+    assertTrue(publisher.retryWithdrawal())
+    assertEquals(1, transport.deletes)
+    // Il put di prima del wipe può essere arrivato a processo morto.
+    val cold = WatchPublisher(WatchArchive(folder.root), transport)
+    cold.withdrawAgain()
+    assertEquals(2, transport.deletes)
+    cold.update(true, newCycle = true) { full }
+    WatchPublisher(WatchArchive(folder.root), transport).withdrawAgain()
+    assertEquals("il meteo nuovo non si tocca", 2, transport.deletes)
+    assertEquals(2, transport.sent.size)
+  }
 
   @Test fun nessunLavoroSenzaOrologioENessunInvioSeSiScollega() = runTest {
     publisher.update(connected = false) { throw AssertionError("non comporre") }

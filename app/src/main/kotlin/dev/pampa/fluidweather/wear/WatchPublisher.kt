@@ -89,13 +89,27 @@ internal class WatchPublisher(
     !archive.needsWithdrawal()
   }
 
+  /** Un put partito prima del wipe può arrivare a processo morto, quando nessuno lo sorveglia più.
+   * Finché non c'è un altro meteo da pubblicare, ogni avvio ripete il ritiro già riuscito. */
+  suspend fun withdrawAgain(): Unit = mutex.withLock {
+    if (!archive.awaitsCycle() || archive.needsWithdrawal()) return
+    try {
+      withdraw()
+    } catch (_: Exception) {
+      currentCoroutineContext().ensureActive()
+    }
+  }
+
   private suspend fun withdrawIfNeeded() {
     val observed = archive.withdrawalVersion
     if (archive.needsWithdrawal()) {
-      transport.withdraw()
+      withdraw()
       archive.withdrawn(observed)
     }
   }
+
+  // Anche una cancellazione che arriva tardi può portarsi via il meteo appena pubblicato.
+  private suspend fun withdraw() = transport.withdraw { runCatching { archive.forgetStamp() } }
 
   private data class Stamp(
     val at: Long, val content: String, val urgent: String, val locality: String?, val deliveredWeather: Boolean,

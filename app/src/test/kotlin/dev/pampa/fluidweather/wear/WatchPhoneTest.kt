@@ -124,6 +124,16 @@ class WatchPhoneTest {
     assertTrue(sender.sent.isEmpty())
   }
 
+  @Test fun lAvvioDopoUnWipeRipeteIlRitiroGiaRiuscito() = runBlocking {
+    val before = phone()
+    before.archive.remember(true)
+    graph.wipeGuard.wipe { before.clear() }
+    assertFalse("il ritiro risulta già fatto", before.archive.needsWithdrawal())
+    phone(jobs = graph.applicationScope).install()
+    withTimeout(5_000) { while (sender.deletes == 0) delay(10) }
+    assertEquals(1, sender.deletes)
+  }
+
   @Test fun installSegueLaHomeAncheSeOnboardingFinisceInPrimoPiano() = runBlocking {
     val jobs = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val host = Robolectric.buildActivity(ComponentActivity::class.java).setup()

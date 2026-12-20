@@ -375,6 +375,47 @@ class WeatherStoreTest {
     assertEquals(weather, WeatherStore(context).weather.value)
   }
 
+  private val saved get() = context.noBackupFilesDir.resolve(FluidWearSync.DirectoryName)
+
+  @Test fun anInterruptedFirstWriteLeavesNothingBehindAfterReopening() {
+    store.receive(listOf(Event(item())))
+    // Com'è il disco dopo fsync, prima dello spostamento.
+    val temporary = saved.resolve("stati.fws.nuovo")
+    assertTrue(saved.resolve("stati.fws").renameTo(temporary))
+    assertTrue(temporary.readText().contains("Forlì"))
+    val reopened = WeatherStore(context)
+    assertFalse(temporary.exists())
+    assertNull(reopened.weather.value)
+  }
+
+  @Test fun aWithdrawalCountsEvenIfTheDiskRefusesTheRewrite() {
+    store.receive(listOf(Event(item())))
+    // Al posto del file provvisorio c'è una cartella: ogni scrittura fallisce.
+    assertTrue(saved.resolve("stati.fws.nuovo").mkdir())
+    store.receive(listOf(Event(item(), DataEvent.TYPE_DELETED)))
+    assertNull(store.weather.value)
+    assertNull(WeatherStore(context).weather.value)
+  }
+
+  @Test fun anOldOrRepeatedNotificationDoesNotCancelTheReading() {
+    store.receive(listOf(Event(item())))
+    pull(item(weather.copy(generatedAtMillis = now + 1))) { store.receive(listOf(Event(item()))) }
+    assertEquals(now + 1, store.weather.value?.generatedAtMillis)
+    pull { store.receive(listOf(Event(item(weather.copy(generatedAtMillis = now - 1))))) }
+    assertNull(store.weather.value)
+  }
+
+  @Test fun aReceiptFasterThanTheSentMarkIsStillCleanedUpAfterRestart() = runBlocking {
+    val event = store.sync.outbox.enqueue(WatchProtocol.REFRESH, "", WatchProtocol.REFRESH_TTL_MILLIS)
+    store.sync.outbox.onReceipt(FluidWearReceipt(event.id, FluidWearReceiptOutcome.Refused, System.currentTimeMillis()))
+    store.sync.outbox.markSent(event.id)
+    val reopened = WeatherStore(context)
+    coroutineScope {
+      RefreshController(this, reopened.sync, reopened.weather, flush = { fail() }, forget = ::forget).resume()
+    }
+    assertEquals(2, deletes.size)
+  }
+
   private fun item(value: WatchWeather = weather, path: String = this.path,
     payload: String? = WatchWeatherCodec.encode(value).decodeToString()): DataItem {
     val request = FluidWearDataLayer.requestFor(path, FluidWearFormat.encode(value.status(payload)))

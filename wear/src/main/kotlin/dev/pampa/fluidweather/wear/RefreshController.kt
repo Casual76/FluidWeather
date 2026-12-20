@@ -53,7 +53,10 @@ internal class RefreshController(
       // Le cancellazioni letterali sono idempotenti e non devono rallentare la richiesta in corso.
       launch {
         for (delivery in deliveries) {
-          if (delivery.settledAtMillis != null && delivery.lastSentAtMillis != null) forget(delivery.event.id)
+          // La ricevuta può arrivare prima che il polso annoti l'invio: anche lei dice che l'evento era partito.
+          if (delivery.settledAtMillis != null && (delivery.lastSentAtMillis != null || delivery.confirmedByPhone)) {
+            forget(delivery.event.id)
+          }
         }
       }
       expire()
