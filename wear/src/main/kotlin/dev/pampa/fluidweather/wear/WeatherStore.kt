@@ -50,11 +50,12 @@ internal class WeatherStore(
 
   val sync = FluidWearSync(FluidWearRole.Watch, files)
   // Non quelli di sync: un ritiro li deve poter ricominciare senza toccare la coda delle richieste.
-  private var statuses = FluidWearStatusStore(files)
+  private var statuses = load()
+  private val unreadable = statuses.get(STATUS_KEY)?.decodeWeather() == null && directory.resolve(STATUSES).exists()
 
   init {
-    // Senza stato il file non serve: se c'è, è illeggibile ma contiene ancora il nome del posto.
-    if (statuses.get(STATUS_KEY) == null) erase()
+    // Non serve più, ma contiene ancora il nome del posto.
+    if (unreadable) erase()
   }
 
   private val current = MutableStateFlow(statuses.get(STATUS_KEY)?.decodeWeather())
@@ -173,6 +174,7 @@ internal class WeatherStore(
       if (!statuses.put(status)) return false
     } catch (_: IOException) {
       // La copia precedente è integra. Il prossimo avvio rileggerà il Data Layer.
+      discard("$STATUSES.nuovo")
       return true
     }
     current.value = next
@@ -180,14 +182,31 @@ internal class WeatherStore(
     return true
   }
 
-  /** Un ritiro toglie i file invece di riscriverli: vale anche col disco pieno, con un file illeggibile o con un
-   * provvisorio rimasto da una scrittura fallita, e il confronto delle ore riparte da zero. */
+  /** Un ritiro toglie il file invece di riscriverlo: vale anche col disco pieno o se è illeggibile, e il confronto
+   * delle ore riparte da zero. */
   private fun erase() {
-    for (name in listOf("stati.fws", "stati.fws.nuovo")) {
-      val file = directory.resolve(name)
-      // Se la cartella non lascia togliere il file, se ne toglie il contenuto.
-      if (file.exists() && !file.delete()) runCatching { file.writeBytes(byteArrayOf()) }
-    }
-    statuses = FluidWearStatusStore(files)
+    discard(STATUSES)
+    discard("$STATUSES.nuovo")
+    statuses = load()
+  }
+
+  private fun discard(name: String) {
+    val file = directory.resolve(name)
+    // Se la cartella non lascia togliere il file, se ne toglie il contenuto.
+    if (file.exists() && !file.delete()) runCatching { file.writeBytes(byteArrayOf()) }
+  }
+
+  private fun load() = FluidWearStatusStore(object : FluidWearStore by files {
+    // Un file che non si lascia leggere vale come uno rotto.
+    override fun read(name: String) = try { files.read(name) } catch (_: IOException) { null }
+  })
+
+  init {
+    // Il quadrante mostra ancora ciò che c'era nel file tolto all'apertura.
+    if (unreadable) redraw()
+  }
+
+  private companion object {
+    const val STATUSES = "stati.fws"
   }
 }

@@ -397,13 +397,37 @@ class WeatherStoreTest {
     assertNull(WeatherStore(context).weather.value)
   }
 
-  @Test fun aWithdrawalFindsWhatAFailedWriteLeftBehind() {
+  @Test fun aFailedWriteLeavesNoTrace() {
     // Una cartella al posto del file ferma lo spostamento, dopo fsync.
     assertTrue(saved.resolve("stati.fws").mkdirs())
     store.receive(listOf(Event(item())))
-    assertTrue(saved.resolve("stati.fws.nuovo").readText().contains("Forlì"))
+    assertNull(store.weather.value)
+    assertEquals(listOf("stati.fws"), saved.list()!!.toList())
+  }
+
+  @Test fun aWithdrawalAlsoTakesAnInterruptedWrite() {
+    store.receive(listOf(Event(item())))
+    saved.resolve("stati.fws").copyTo(saved.resolve("stati.fws.nuovo"))
     store.receive(listOf(Event(item(), DataEvent.TYPE_DELETED)))
     assertEquals(emptyList<String>(), saved.list()!!.toList())
+  }
+
+  @Test fun aFileThatCannotBeUsedIsRemovedAndTheWatchFaceCleared() {
+    val file = saved.resolve("stati.fws")
+    val broken = FluidWearStatus(WatchProtocol.STATUS_KEY, "Fluid Weather", "", updatedAtMillis = now, payload = """{"name":"Forlì"""")
+    val cases = mapOf<String, () -> Unit>(
+      "versione" to { file.writeBytes(file.readBytes().also { it[0] = 77 }) },
+      "JSON" to { assertTrue(file.delete()); FluidWearStatusStore(FluidWearFileStore(saved)).put(broken) },
+      "permessi" to { assertTrue(file.setReadable(false, false)) },
+    )
+    for ((name, damage) in cases) {
+      WeatherStore(context).receive(listOf(Event(item())))
+      damage()
+      val before = shadowOf(context as Application).broadcastIntents.size
+      assertNull(name, WeatherStore(context).weather.value)
+      assertFalse(name, file.exists())
+      assertEquals(name, 3, shadowOf(context as Application).broadcastIntents.size - before)
+    }
   }
 
   @Test fun anUnreadableFileIsNotKeptAndAWithdrawalRemovesIt() {
@@ -453,7 +477,7 @@ class WeatherStoreTest {
     pull {
       assertTrue(blocked.mkdir())
       store.receive(listOf(Event(item(weather.copy(generatedAtMillis = now + 1)))))
-      assertTrue(blocked.delete())
+      blocked.delete()
     }
     assertEquals(weather, store.weather.value)
     assertEquals(weather, WeatherStore(context).weather.value)

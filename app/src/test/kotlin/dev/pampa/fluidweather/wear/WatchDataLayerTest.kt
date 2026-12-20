@@ -25,9 +25,7 @@ import dev.antigravity.fluidengine.wear.sync.FluidWearStatus
 import dev.antigravity.fluidengine.wear.sync.FluidWearSync
 import dev.pampa.fluidweather.BuildConfig
 import dev.pampa.fluidweather.core.model.UnitPreferences
-import dev.pampa.fluidweather.wear.contract.WatchProtocol
-import dev.pampa.fluidweather.wear.contract.WatchWeather
-import dev.pampa.fluidweather.wear.contract.WatchWeatherCodec
+import dev.pampa.fluidweather.wear.contract.*
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -171,6 +169,49 @@ class WatchDataLayerTest {
     assertTrue(archive.needsWithdrawal())
     assertTrue(publisher.retryWithdrawal())
     assertEquals(paths + paths, client.deleted)
+  }
+
+  private val fresh = weather.copy(fetchedAtMillis = 123, staleAfterMillis = 1_000, location = WatchLocation("Pisa", "Europe/Rome",
+    WatchCurrent(15.0, null, null, false, null, null, null, null), emptyList(), emptyList(), null, emptyList(),
+    WatchAlertsStatus.OK, 123, 1_000))
+
+  /** Dopo un wipe: quante cancellazioni in più fa l'avvio dopo un invio finito così. */
+  private suspend fun deletesAfterRestart(cancel: Boolean, finish: TaskCompletionSource<DataItem>.() -> Unit) = coroutineScope {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val archive = WatchArchive(app.noBackupFilesDir)
+    val client = RecordingClient(app)
+    val layer = DataLayerWatchTransport(app, { client }, { true }, mutationTimeoutMillis = if (cancel) 5_000 else 50)
+    val late = CompletableDeferred<Unit>()
+    val sender = object : WatchPayloadTransport by layer {
+      override suspend fun reachable() = true
+      override suspend fun publish(status: FluidWearStatus, onLateCompletion: (Boolean) -> Unit) =
+        layer.publish(status) { onLateCompletion(it); late.complete(Unit) }
+    }
+    val publisher = WatchPublisher(archive, sender)
+    archive.bridge().inbox.confirm("prima")
+    archive.clear()
+    assertTrue(publisher.retryWithdrawal())
+    val put = launch(Dispatchers.Default) { publisher.update(true, newCycle = true) { fresh } }
+    withTimeout(5_000) { client.started.await() }
+    if (cancel) put.cancel() else put.join()
+    client.put.finish()
+    put.join()
+    if (!cancel) withTimeout(5_000) { late.await() }
+    val before = client.deleted.size
+    assertTrue(WatchPublisher(WatchArchive(app.noBackupFilesDir), sender).retryWithdrawal())
+    client.deleted.size - before
+  }
+
+  @Test fun unMeteoNuovoConsegnatoInRitardoNonSiRitiraAlRiavvio() = runBlocking {
+    assertEquals(0, deletesAfterRestart(cancel = false) { setResult(null) })
+  }
+
+  @Test fun unMeteoNuovoConsegnatoAChiamataAnnullataNonSiRitiraAlRiavvio() = runBlocking {
+    assertEquals(0, deletesAfterRestart(cancel = true) { setResult(null) })
+  }
+
+  @Test fun unInvioFallitoInRitardoNonProvaCheIlVecchioMeteoSiaSparito() = runBlocking {
+    assertEquals(2, deletesAfterRestart(cancel = false) { setException(IllegalStateException()) })
   }
 
   /** Conta solo una cancellazione tardiva che può aver tolto il meteo dal percorso attuale. */

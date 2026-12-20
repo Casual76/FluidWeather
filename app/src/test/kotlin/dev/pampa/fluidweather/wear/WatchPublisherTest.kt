@@ -23,6 +23,8 @@ internal class FakeWatchTransport : WatchPayloadTransport {
   var onDelete: suspend () -> Unit = {}
   /** L'ascolto dell'ultima cancellazione, da chiamare quando Play services toglie il meteo in ritardo. */
   var lateDelete: () -> Unit = {}
+  /** L'ascolto dell'ultimo invio, da chiamare con l'esito quando finisce in ritardo. */
+  var latePut: (Boolean) -> Unit = {}
   var onPublish: suspend () -> Unit = {}
   var fail = false
   val sent = mutableListOf<String>()
@@ -37,7 +39,8 @@ internal class FakeWatchTransport : WatchPayloadTransport {
     checks++
     return available
   }
-  override suspend fun publish(status: FluidWearStatus, onLateCompletion: () -> Unit) {
+  override suspend fun publish(status: FluidWearStatus, onLateCompletion: (Boolean) -> Unit) {
+    latePut = onLateCompletion
     check(!fail)
     onPublish()
     sent += requireNotNull(status.payload)
@@ -93,25 +96,73 @@ class WatchPublisherTest {
   }
 
   @Test fun unaCancellazioneFinitaDuranteLInvioNonLasciaUnImprontaValida() = runTest {
-    storage.remember(true)
+    publisher.update(true) { full }
     storage.clear()
     transport.fail = true
-    publisher.withdrawAgain()
+    assertFalse(publisher.retryWithdrawal())
+    val late = transport.lateDelete
     transport.fail = false
     // Il put è già al Data Layer, l'impronta non è ancora scritta.
-    transport.onPublish = { transport.lateDelete(); transport.onPublish = {} }
+    transport.onPublish = { late(); transport.onPublish = {} }
     publisher.update(true, newCycle = true) { full }
     assertFalse(publisher.hasDeliveredWeather())
     publisher.update(true) { full.copy(generatedAtMillis = time + 1) }
-    assertEquals(2, transport.sent.size)
+    assertEquals(3, transport.sent.size)
     assertTrue(publisher.hasDeliveredWeather())
+  }
+
+  @Test fun anchePersaLaScritturaUnMeteoToltoRiparte() = runTest {
+    publisher.update(true) { full }
+    storage.clear()
+    transport.fail = true
+    assertFalse(publisher.retryWithdrawal())
+    val late = transport.lateDelete
+    transport.fail = false
+    publisher.update(true, newCycle = true) { full }
+    assertTrue(publisher.hasDeliveredWeather())
+    // Nessun file nuovo, come a disco pieno.
+    val directory = folder.root.resolve(FluidWearSync.DirectoryName)
+    assertTrue(directory.setWritable(false, false))
+    try { late() } finally { assertTrue(directory.setWritable(true)) }
+    WatchPublisher(WatchArchive(folder.root), transport).update(true) { full.copy(generatedAtMillis = time + 1) }
+    assertEquals(3, transport.sent.size)
+  }
+
+  @Test fun unInvioDelVecchioAccountArrivatoTardiChiedeIlRitiroEToglieValoreAllImpronta() = runTest {
+    var scheduled = 0
+    val old = WatchPublisher(storage, transport) { scheduled++ }
+    transport.onPublish = { throw java.util.concurrent.TimeoutException() }
+    old.update(true) { full }
+    val late = transport.latePut
+    transport.onPublish = {}
+    storage.clear()
+    assertTrue(old.retryWithdrawal())
+    old.update(true, newCycle = true) { full }
+    assertTrue(old.hasDeliveredWeather())
+    late(true)
+    assertEquals(1, scheduled)
+    assertFalse(old.hasDeliveredWeather())
+    assertTrue(old.retryWithdrawal())
+    old.update(true) { full.copy(generatedAtMillis = time + 1) }
+    assertEquals(2, transport.sent.size)
+  }
+
+  @Test fun unArrestoDentroIlWipeNonLasciaValidaLaVecchiaImpronta() = runTest {
+    publisher.update(true) { full }
+    // Il primo segnale c'è, la cartella non è ancora stata tolta.
+    assertTrue(folder.root.resolve("watch-await-cycle").createNewFile())
+    val cold = WatchPublisher(WatchArchive(folder.root), transport)
+    assertFalse(cold.hasDeliveredWeather())
+    cold.update(true, newCycle = true) { full }
+    assertEquals(1, transport.deletes)
+    assertEquals(2, transport.sent.size)
   }
 
   @Test fun unGiroSenzaInvioNonFermaIRitiriDegliAvvii() = runTest {
     var remote: String? = null
     var inFlight: String? = null
     val layer = object : WatchPayloadTransport by transport {
-      override suspend fun publish(status: FluidWearStatus, onLateCompletion: () -> Unit) {
+      override suspend fun publish(status: FluidWearStatus, onLateCompletion: (Boolean) -> Unit) {
         inFlight = status.payload
         throw java.util.concurrent.TimeoutException()
       }
@@ -122,7 +173,7 @@ class WatchPublisherTest {
     storage.clear()
     assertTrue(hot.retryWithdrawal())
     val cold = WatchPublisher(WatchArchive(folder.root), layer)
-    cold.withdrawAgain()
+    assertTrue(cold.retryWithdrawal())
     // L'invio di prima del wipe arriva a processo morto, poi il giro nuovo trova il polso scollegato.
     remote = inFlight
     transport.available = false
@@ -131,35 +182,38 @@ class WatchPublisherTest {
     transport.available = true
     cold.update(true, newCycle = true) { full.copy(location = place.copy(name = "Pisa")) }
     assertTrue(remote!!.contains("Forlì"))
-    WatchPublisher(WatchArchive(folder.root), layer).withdrawAgain()
+    assertTrue(WatchPublisher(WatchArchive(folder.root), layer).retryWithdrawal())
     assertNull(remote)
   }
 
   @Test fun ilRitiroDiAvvioNonSiRipeteNelloStessoProcesso() = runTest {
     publisher.update(true) { full }
     storage.clear()
-    launch { publisher.retryWithdrawal() }
-    launch { publisher.withdrawAgain() }
-    launch { publisher.update(true, newCycle = true) { full } }
+    assertTrue(publisher.retryWithdrawal())
+    val cold = WatchPublisher(WatchArchive(folder.root), transport)
+    // L'avvio e il lavoro in sospeso, poi il primo giro.
+    repeat(2) { launch { cold.retryWithdrawal() } }
+    launch { cold.update(true, newCycle = true) { full } }
     testScheduler.advanceUntilIdle()
-    assertEquals(1, transport.deletes)
+    assertEquals(2, transport.deletes)
     assertEquals(2, transport.sent.size)
+    assertTrue(cold.hasDeliveredWeather())
   }
 
   @Test fun dopoUnWipeOgniAvvioRipeteIlRitiroFinoAlNuovoMeteo() = runTest {
     storage.remember(true)
     publisher.update(true) { full }
-    publisher.withdrawAgain()
+    assertTrue(WatchPublisher(WatchArchive(folder.root), transport).retryWithdrawal())
     assertEquals("senza wipe il meteo resta al polso", 0, transport.deletes)
     storage.clear()
     assertTrue(publisher.retryWithdrawal())
     assertEquals(1, transport.deletes)
     // Il put di prima del wipe può essere arrivato a processo morto.
     val cold = WatchPublisher(WatchArchive(folder.root), transport)
-    cold.withdrawAgain()
+    assertTrue(cold.retryWithdrawal())
     assertEquals(2, transport.deletes)
     cold.update(true, newCycle = true) { full }
-    WatchPublisher(WatchArchive(folder.root), transport).withdrawAgain()
+    assertTrue(WatchPublisher(WatchArchive(folder.root), transport).retryWithdrawal())
     assertEquals("il meteo nuovo non si tocca", 2, transport.deletes)
     assertEquals(2, transport.sent.size)
   }

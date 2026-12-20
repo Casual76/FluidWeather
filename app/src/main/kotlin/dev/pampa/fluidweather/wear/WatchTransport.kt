@@ -23,7 +23,8 @@ import kotlinx.coroutines.withContext
 internal interface WatchPayloadTransport {
   suspend fun status(): WatchStatus
   suspend fun reachable(): Boolean
-  suspend fun publish(status: FluidWearStatus, onLateCompletion: () -> Unit = {})
+  /** [onLateCompletion] se l'invio finisce dopo l'attesa, e dice se è riuscito. */
+  suspend fun publish(status: FluidWearStatus, onLateCompletion: (Boolean) -> Unit = {})
   /** [onLateRemoval] solo se, finito il tempo, la cancellazione può aver tolto qualcosa dal percorso attuale. */
   suspend fun withdraw(onLateRemoval: () -> Unit = {})
 }
@@ -72,10 +73,10 @@ internal class DataLayerWatchTransport(
 
   override suspend fun reachable() = available() && capable().isNotEmpty()
 
-  override suspend fun publish(status: FluidWearStatus, onLateCompletion: () -> Unit) =
+  override suspend fun publish(status: FluidWearStatus, onLateCompletion: (Boolean) -> Unit) =
     mutate {
       val put = putDataItem(FluidWearDataLayer.requestFor(FluidWearPaths.status(status.key), FluidWearFormat.encode(status)))
-      put.waitFor(mutationTimeoutMillis) { put.addOnCompleteListener(late) { onLateCompletion() } }
+      put.waitFor(mutationTimeoutMillis) { put.addOnCompleteListener(late) { onLateCompletion(it.isSuccessful) } }
     }
 
   override suspend fun withdraw(onLateRemoval: () -> Unit) = mutate {

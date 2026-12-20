@@ -27,6 +27,12 @@ internal class WatchArchive(root: File) {
   @Volatile var withdrawalVersion = 0L
     private set
 
+  init {
+    // Un put partito prima del wipe può arrivare a processo morto, quando nessuno lo sorveglia più. Finché un
+    // altro meteo non ne ha preso il posto, ogni processo rifà una volta il ritiro già riuscito.
+    runCatching { if (awaitsCycle()) withdrawal.createNewFile() }
+  }
+
   fun known() = knownWatch.exists()
 
   /** La presenza della capability è indipendente dai dati ancora da ritirare. */
@@ -125,15 +131,14 @@ internal class WatchArchive(root: File) {
   @Synchronized fun latePut(observed: Long): Boolean {
     if (generation == observed) return false
     withdrawalVersion++
+    // Da qui non vale neanche l'impronta: il ritiro può cancellare anche il dato già pubblicato dal nuovo account.
     withdrawal.createNewFile()
-    // Il ritiro può cancellare anche il dato già pubblicato dal nuovo account.
-    store.write(STAMP, byteArrayOf())
     return true
   }
 
   @Synchronized fun withdrawn(version: Long) {
     if (withdrawalVersion != version) return
-    // Prima del segnale: un arresto qui in mezzo ripete il ritiro, ma non lascia credere che il meteo sia ancora al polso.
+    // Prima del segnale, che intanto la copre: un arresto qui in mezzo ripete il ritiro.
     forgetStamp()
     remove(legacyStamp)
     remove(withdrawal)
@@ -142,10 +147,12 @@ internal class WatchArchive(root: File) {
   /** Il meteo pubblicato non c'è più. Con l'impronta ancora valida un contenuto uguale non ripartirebbe. */
   @Synchronized fun forgetStamp() {
     removals++
-    if (store.read(STAMP) != null) store.write(STAMP, byteArrayOf())
+    // Svuotata sul posto: a disco pieno non si potrebbe riscrivere.
+    File(directory, STAMP).let { if (it.exists()) it.writeBytes(byteArrayOf()) }
   }
 
-  @Synchronized fun stamp() = store.read(STAMP)?.decodeToString()
+  /** Con un ritiro ancora da fare nessuna consegna vale. */
+  @Synchronized fun stamp() = if (needsWithdrawal()) null else store.read(STAMP)?.decodeToString()
 
   @Synchronized fun saveStamp(value: String, observed: Long): Boolean {
     if (generation != observed || needsWithdrawal()) return false
@@ -153,12 +160,15 @@ internal class WatchArchive(root: File) {
     return true
   }
 
-  /** Il meteo nuovo ha preso il posto di quello di prima del wipe: solo adesso gli avvii smettono di ritirarlo.
-   * Il segnale va tolto per primo, o dopo un arresto qui in mezzo si ritirerebbe un meteo che risulta consegnato.
+  /** Un put di questa generazione è riuscito, anche in ritardo: il meteo di prima del wipe non c'è più. */
+  @Synchronized fun replaced(observed: Long) {
+    if (generation == observed && !needsWithdrawal()) remove(waitForCycle)
+  }
+
+  /** Il segnale va tolto per primo, o dopo un arresto qui in mezzo si ritirerebbe un meteo che risulta consegnato.
    * Se intanto è finita una cancellazione ([before] non vale più) può averlo tolto: l'impronta resta vuota. */
   @Synchronized fun published(stamp: String, observed: Long, before: Long) {
-    if (generation != observed || needsWithdrawal()) return
-    remove(waitForCycle)
+    replaced(observed)
     if (removals == before) saveStamp(stamp, observed)
   }
 

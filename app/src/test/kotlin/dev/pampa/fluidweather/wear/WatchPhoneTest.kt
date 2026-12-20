@@ -124,6 +124,20 @@ class WatchPhoneTest {
     assertTrue(sender.sent.isEmpty())
   }
 
+  /** Il lavoro che sta finendo è ancora in corso per WorkManager, e con KEEP non ne lascia accodare un altro. */
+  @Test fun unInvioTardivoSiRitiraSubitoSenzaAspettareUnLavoro() = runBlocking {
+    val phone = phone()
+    phone.detect()
+    sender.onPublish = { throw java.util.concurrent.TimeoutException() }
+    phone.update(cycle())
+    graph.wipeGuard.wipe { phone.clear() }
+    assertTrue(phone.retryWithdrawal())
+    assertEquals(1, sender.deletes)
+    sender.latePut(true)
+    withTimeout(5_000) { while (phone.archive.needsWithdrawal()) delay(10) }
+    assertEquals(2, sender.deletes)
+  }
+
   @Test fun lAvvioDopoUnWipeRipeteIlRitiroGiaRiuscito() = runBlocking {
     val before = phone()
     before.archive.remember(true)

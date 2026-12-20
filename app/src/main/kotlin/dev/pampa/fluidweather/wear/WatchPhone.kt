@@ -41,7 +41,11 @@ internal class WatchPhone(
   private val state = MutableStateFlow(WatchStatus.NONE)
   private val observer = MutableStateFlow(WatchStatus.NONE)
   val status = state.asStateFlow()
-  private val publisher = WatchPublisher(archive, sender) { scheduleWatchWithdrawal(context) }
+  private val publisher = WatchPublisher(archive, sender) {
+    // Il lavoro vale anche a processo morto, ma uno che sta per finire non ne lascia accodare un altro.
+    runCatching { scheduleWatchWithdrawal(context) }
+    afterWipe()
+  }
   private val detection = Mutex()
   private val updates = Mutex()
   private val firstContact = Mutex()
@@ -53,7 +57,6 @@ internal class WatchPhone(
   fun install() {
     scope.launch(Dispatchers.IO) {
       afterWipe()
-      launch { publisher.withdrawAgain() }
       if (archive.known()) observer.value = WatchStatus.INSTALLED
       launch {
         observer.collectLatest { watch ->

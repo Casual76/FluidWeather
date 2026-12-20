@@ -6,10 +6,12 @@ import dev.pampa.fluidweather.wear.contract.WatchWeather
 import dev.pampa.fluidweather.wear.contract.WatchWeatherCodec
 import java.io.IOException
 import java.security.MessageDigest
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** Un solo elemento per tutti i nodi. La scadenza del freno non deve aspettare un altro giro. */
 internal class WatchPublisher(
@@ -18,8 +20,6 @@ internal class WatchPublisher(
   private val scheduleWithdrawal: () -> Unit = {},
 ) {
   private val mutex = Mutex()
-  // Da qui in poi i put di questo processo li sorveglia il loro ascolto.
-  private var withdrawnOnce = false
 
   fun hasDeliveredWeather() = try {
     archive.stamp()?.let { Stamp.read(it)?.deliveredWeather } == true
@@ -62,15 +62,20 @@ internal class WatchPublisher(
         // Anche se il processo muore dentro putDataItem il wipe sa cosa ritirare.
         if (last == null && !archive.saveStamp("", generation)) return null
         val removals = archive.removals
-        transport.publish(status) {
-          // Il listener è eseguito da Play services dopo il ritorno da update.
-          runCatching { if (archive.latePut(generation)) scheduleWithdrawal() }
-        }
         val saved = stamp.copy(
           locality = stamp.locality ?: last?.locality?.takeIf { weather.locationAvailable },
           deliveredWeather = stamp.deliveredWeather || last?.deliveredWeather == true,
         )
-        archive.published(saved.serialize(), generation, removals)
+        // Chi chiama può essere annullato a invio riuscito: si registra comunque.
+        withContext(NonCancellable) {
+          transport.publish(status) { delivered ->
+            // Il listener è eseguito da Play services dopo il ritorno da update.
+            runCatching {
+              if (archive.latePut(generation)) scheduleWithdrawal() else if (delivered) archive.replaced(generation)
+            }
+          }
+          archive.published(saved.serialize(), generation, removals)
+        }
         null
       }
     } catch (_: Exception) {
@@ -91,29 +96,13 @@ internal class WatchPublisher(
     !archive.needsWithdrawal()
   }
 
-  /** Un put partito prima del wipe può arrivare a processo morto, quando nessuno lo sorveglia più.
-   * Finché un altro meteo non ne ha preso il posto, ogni avvio ripete il ritiro già riuscito, una volta sola. */
-  suspend fun withdrawAgain(): Unit = mutex.withLock {
-    if (withdrawnOnce || !archive.awaitsCycle() || archive.needsWithdrawal()) return
-    try {
-      withdraw()
-    } catch (_: Exception) {
-      currentCoroutineContext().ensureActive()
-    }
-  }
-
   private suspend fun withdrawIfNeeded() {
     val observed = archive.withdrawalVersion
     if (archive.needsWithdrawal()) {
-      withdraw()
+      // Anche una cancellazione che arriva tardi può portarsi via il meteo appena pubblicato.
+      transport.withdraw { runCatching { archive.forgetStamp() } }
       archive.withdrawn(observed)
     }
-  }
-
-  // Anche una cancellazione che arriva tardi può portarsi via il meteo appena pubblicato.
-  private suspend fun withdraw() {
-    transport.withdraw { runCatching { archive.forgetStamp() } }
-    withdrawnOnce = true
   }
 
   private data class Stamp(
