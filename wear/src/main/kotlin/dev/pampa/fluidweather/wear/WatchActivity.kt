@@ -38,7 +38,7 @@ class WatchActivity : ComponentActivity() {
           val now = rememberWatchTime(data)
           remember(context, data, now, result) { weatherPage(context, data, now, result) }
         }
-        WatchScreen(page, ambient, onRefresh = refresh::request)
+        WatchScreen(page, ambient) { InteractivePage(page, refresh::request) }
       }
     }
   }

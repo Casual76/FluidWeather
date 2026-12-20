@@ -122,18 +122,4 @@ class RefreshTest {
     runCurrent()
     assertEquals(sent, forgotten)
   }
-
-  @Test fun touchPullReleasesOnce() {
-    val pull = PullGesture(80f)
-    assertFalse(pull.release())
-    assertEquals(40f, pull.drag(40f), 0f)
-    assertEquals(.5f, pull.progress, 0f)
-    assertFalse(pull.release())
-    pull.drag(100f)
-    pull.drag(-40f)
-    assertFalse(pull.release())
-    pull.drag(80f)
-    assertTrue(pull.release())
-    assertFalse(pull.release())
-  }
 }

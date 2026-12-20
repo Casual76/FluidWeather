@@ -16,7 +16,6 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.wear.compose.foundation.LocalReduceMotion
 import dev.antigravity.fluidengine.wear.ambient.FluidAmbientState
-import dev.antigravity.fluidengine.wear.components.FluidWearListScope
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.ui.CelestialBody
 import dev.pampa.fluidweather.wear.contract.WatchHour
@@ -88,14 +87,18 @@ class WatchSkyPixelsTest {
     ), time)
   }
 
-  private fun show(list: RefreshList) {
+  private fun show(withList: Boolean = false) {
     val host = Robolectric.buildActivity(ComponentActivity::class.java)
     host.get().requestWindowFeature(Window.FEATURE_NO_TITLE)
     activity = host.setup().get()
     activity.enableEdgeToEdge()
     activity.setContent {
       CompositionLocalProvider(LocalReduceMotion provides true) {
-        page?.let { key(it) { WatchScreen(it, FluidAmbientState.preview(false), list) {} } }
+        page?.let { page ->
+          key(page) {
+            WatchScreen(page, FluidAmbientState.preview(false)) { if (withList) InteractivePage(page) {} }
+          }
+        }
       }
     }
     compose.waitForIdle()
@@ -157,9 +160,7 @@ class WatchSkyPixelsTest {
 
   private fun contrastOfTheSky(dp: Int, shader: Boolean = true) {
     shaderFailed.value = !shader
-    show(object : RefreshList {
-      @Composable override fun Content(timePattern: String, onRefresh: () -> Unit, content: FluidWearListScope.() -> Unit) = Unit
-    })
+    show()
     val failures = mutableListOf<String>()
     val still = setOf(WeatherKind.CLEAR, WeatherKind.MOSTLY_CLEAR, WeatherKind.PARTLY_CLOUDY, WeatherKind.CLOUDY, WeatherKind.FOG)
     for (kind in WeatherKind.entries - WeatherKind.UNKNOWN) for (moment in moments) {
@@ -223,7 +224,7 @@ class WatchSkyPixelsTest {
    * sul cielo più chiaro. Il grigio della nebbia e l'azzurro delle gocce sono le tinte più scure.
    */
   @Test fun forecastSymbolsStandOutFromTheRenderedSky() {
-    show(R38RefreshList)
+    show(withList = true)
     val inks = listOf(Color(0xFF96A6BC), Color(0xFF5FAEF8))
     val failures = mutableListOf<String>()
     for (kind in WeatherKind.entries - WeatherKind.UNKNOWN) {

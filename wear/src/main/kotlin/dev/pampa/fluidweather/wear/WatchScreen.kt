@@ -15,7 +15,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -23,7 +22,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.wear.compose.foundation.LocalReduceMotion
+import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.TimeText
+import androidx.wear.compose.material3.TimeTextDefaults
 import androidx.wear.compose.material3.Text
 import dev.antigravity.fluidengine.ui.fluid.FluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.FluidMotionPolicyProvider
@@ -40,8 +42,7 @@ import kotlinx.coroutines.delay
 internal fun WatchScreen(
   page: WeatherPage,
   ambient: FluidAmbientState,
-  list: RefreshList = R38RefreshList,
-  onRefresh: () -> Unit,
+  content: @Composable () -> Unit,
 ) {
   FluidWearTheme {
     val motion = if (LocalReduceMotion.current || ambient.isAmbient) FluidMotionPolicy(0f) else rememberFluidMotionPolicy()
@@ -61,7 +62,7 @@ internal fun WatchScreen(
             val typography = remember(type, density, page.sky != null) {
               if (page.sky == null) type else type.overSky(density)
             }
-            MaterialTheme(colorScheme = scheme, typography = typography) { InteractivePage(page, list, onRefresh) }
+            MaterialTheme(colorScheme = scheme, typography = typography, content = content)
           }
         }
       }
@@ -70,46 +71,52 @@ internal fun WatchScreen(
 }
 
 @Composable
-private fun InteractivePage(page: WeatherPage, list: RefreshList, onRefresh: () -> Unit) {
+internal fun InteractivePage(page: WeatherPage, onRefresh: () -> Unit) {
+  val refreshing = page.alreadyQueued != null
   var attempts by remember(page.feedback) { mutableIntStateOf(0) }
-  val refresh: () -> Unit = {
-    if (page.alreadyQueued == null) onRefresh() else attempts++
+  val action = CustomAccessibilityAction(page.refreshLabel) {
+    if (refreshing) attempts++ else onRefresh()
+    true
   }
-  val action = CustomAccessibilityAction(page.refreshLabel) { refresh(); true }
-  // La posizione della prima riga dipende dalla scala e cambia quando resta solo l'avviso.
-  key(LocalDensity.current.fontScale, page.rows.isEmpty()) {
-    list.Content(page.timePattern, refresh) {
-      val notice = page.status as? FluidWearListStatus.Notice
-      if (page.rows.isEmpty() && notice != null) {
-        item {
-          Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Image(painterResource(R.drawable.weather_unknown_day), null, Modifier.size(Size.RowArtwork))
-            Heading(Modifier.fillMaxWidth(), stringResource(R.string.app_name))
+  val strings = FluidWearRefreshStrings(page.refreshLabel, page.feedback.orEmpty())
+  CompositionLocalProvider(LocalFluidWearRefreshStrings provides strings) {
+    key(LocalDensity.current.fontScale, page.rows.isEmpty()) {
+      val state = rememberFluidWearListState()
+      val extra = Size.TransportGap * (LocalDensity.current.fontScale - 1f).coerceAtLeast(0f)
+      AppScaffold(timeText = {
+        if (!state.canScrollBackward) key(page.timePattern) {
+          // L’arco dell’attesa passa sopra le cifre.
+          TimeText(modifier = if (refreshing) Modifier.offset(y = Size.RingInset) else Modifier,
+            timeSource = TimeTextDefaults.rememberTimeSource(page.timePattern))
+        }
+      }) {
+        FluidWearList(title = null, state = state, onRefresh = onRefresh, refreshing = refreshing,
+          refreshFromBezel = false) {
+          item { Spacer(Modifier.fillMaxWidth().height(Size.RingInset + extra)) }
+          val notice = page.status as? FluidWearListStatus.Notice
+          if (page.rows.isEmpty() && notice != null) {
+            item {
+              Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Image(painterResource(R.drawable.weather_unknown_day), null, Modifier.size(Size.RowArtwork))
+                Heading(Modifier.fillMaxWidth(), stringResource(R.string.app_name))
+              }
+            }
+            // noticeItem non espone il Modifier necessario per l'azione TalkBack.
+            item {
+              Text(notice.text, Modifier.fillMaxWidth().padding(Size.TransportGap).clearAndSetSemantics {
+                contentDescription = notice.text
+                customActions = listOf(action)
+              }, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center)
+            }
+          } else {
+            items(page.rows, key = { it.key }) { line -> WeatherRow(line, action, onSky = page.sky != null) }
           }
         }
-        // noticeItem di R38 non espone il Modifier necessario per l'azione TalkBack.
-        item {
-          Text(notice.text, Modifier.fillMaxWidth().padding(Size.TransportGap).clearAndSetSemantics {
-            contentDescription = notice.text
-            customActions = listOf(action)
-          }, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-            textAlign = TextAlign.Center)
-        }
-      } else {
-        statusItems(FluidWearListStatus.Ready, page.rows, key = { it.key }) { line -> WeatherRow(line, action, onSky = page.sky != null) }
       }
     }
   }
 
-  // Tre segmenti fissi distinguono l’attesa dall’arco continuo del gesto armato.
-  if (page.alreadyQueued != null) {
-    val label = requireNotNull(page.feedback)
-    Box(Modifier.semantics { contentDescription = label }) {
-      repeat(3) { segment ->
-        FluidEdgeLevelArc(level = 1f, startAngle = -154f + segment * 14f, sweepAngle = 8f)
-      }
-    }
-  }
   var message by remember { mutableStateOf<String?>(null) }
   LaunchedEffect(page.feedback, attempts) {
     message = if (attempts == 0) page.feedback else page.alreadyQueued

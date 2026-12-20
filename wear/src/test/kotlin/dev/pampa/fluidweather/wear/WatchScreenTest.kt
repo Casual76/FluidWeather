@@ -27,6 +27,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.unit.Density
@@ -35,7 +37,6 @@ import androidx.wear.compose.foundation.LocalReduceMotion
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import dev.antigravity.fluidengine.wear.ambient.FluidAmbientState
-import dev.antigravity.fluidengine.wear.components.FluidWearListScope
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.ui.SceneQuality
@@ -85,7 +86,7 @@ class WatchScreenTest {
     TimeZone.setDefault(deviceZone)
   }
 
-  private fun show(list: RefreshList = R38RefreshList) {
+  private fun show(content: @Composable (WeatherPage) -> Unit = { page -> InteractivePage(page) { requests++ } }) {
     val host = Robolectric.buildActivity(ComponentActivity::class.java)
     host.get().requestWindowFeature(Window.FEATURE_NO_TITLE)
     activity = host.setup().get()
@@ -98,7 +99,7 @@ class WatchScreenTest {
       ) {
         Box(Modifier.fillMaxSize().clip(CircleShape).testTag("round")) {
           val page = weatherPage(activity, snapshot, now, refresh)
-          WatchScreen(page, FluidAmbientState.preview(ambient, burnInProtectionRequired = true), list) { requests++ }
+          WatchScreen(page, FluidAmbientState.preview(ambient, burnInProtectionRequired = true)) { content(page) }
         }
       }
     }
@@ -119,24 +120,78 @@ class WatchScreenTest {
     compose.runOnIdle { assertTrue(action.action()) }
   }
 
-  @Test fun refreshOnlyOnHeading() {
+  @Test fun refreshOnListAndOnlyOnHeadingAmongRows() {
     show()
     trigger("Adesso")
     compose.onNodeWithContentDescription("Fluid Weather").assertDoesNotExist()
-    compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions)).assertCountEquals(1)
+    val actions = SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions)
+    compose.onAllNodes(actions and !hasScrollToIndexAction()).assertCountEquals(1)
+    val list = compose.onNode(hasScrollToIndexAction()).fetchSemanticsNode()
+    assertEquals("Aggiorna", list.config[SemanticsActions.CustomActions].single().label)
     assertEquals(1, requests)
   }
 
-  @Test fun queuedStatePersistsAndAnotherPullExplainsTheWait() {
-    refresh = RefreshState.Queued
+  @Test fun queuedStatePersistsAndAnotherPullCannotQueueAgain() {
     show()
+    val screen = compose.onNodeWithTag("round")
+    screen.performTouchInput { swipeDown() }
+    compose.runOnIdle { assertEquals(1, requests) }
+    refresh = RefreshState.Queued
+    compose.waitForIdle()
     compose.mainClock.advanceTimeBy(4000)
-    compose.onNodeWithContentDescription("In coda").assertIsDisplayed()
-    compose.onNodeWithTag("round").performTouchInput { swipeDown() }
+    val busy = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "In coda") and
+      SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo.Indeterminate))
+    screen.performTouchInput { swipeDown() }
+    compose.runOnIdle { assertEquals(1, requests) }
+    busy.assertIsDisplayed()
+    trigger("Adesso")
     compose.onNodeWithText("Aggiornamento già in corso").assertIsDisplayed()
-    assertEquals(0, requests)
+    assertEquals(1, requests)
     refresh = RefreshState.Updated
-    compose.onNodeWithContentDescription("In coda").assertDoesNotExist()
+    busy.assertDoesNotExist()
+  }
+
+  @Test fun clockUsesThePagePatternAndHidesOnScroll() {
+    snapshot = weather.copy(staleAfterMillis = now)
+    var pattern by mutableStateOf("'88:88'")
+    show { page -> InteractivePage(page.copy(timePattern = pattern)) {} }
+    // TimeText disegna le cifre lungo la curva, senza un nodo di testo interrogabile.
+    fun clockPixels(): IntArray {
+      compose.waitForIdle()
+      compose.mainClock.advanceTimeBy(1000)
+      val frame = bitmap()
+      val width = frame.width / 3
+      val height = frame.height / 9
+      return IntArray(width * height).also { frame.getPixels(it, 0, width, width, 0, width, height) }
+    }
+    val full = clockPixels()
+    pattern = "'1'"
+    assertFalse(full.contentEquals(clockPixels()))
+    compose.onNode(hasScrollToIndexAction()).performScrollToIndex(8)
+    val scrolled = clockPixels()
+    pattern = "'88:88'"
+    assertArrayEquals(scrolled, clockPixels())
+  }
+
+  @Test fun touchPullReleasesOnceAndReversalDisarms() {
+    show()
+    val screen = compose.onNodeWithTag("round")
+    screen.performTouchInput { swipe(percentOffset(.5f, .3f), percentOffset(.5f, .45f), 250) }
+    compose.runOnIdle { assertEquals(0, requests) }
+    screen.performTouchInput {
+      down(percentOffset(.5f, .22f))
+      moveTo(percentOffset(.5f, .78f), 100)
+      moveTo(percentOffset(.5f, .32f), 150)
+      up()
+    }
+    compose.runOnIdle { assertEquals(0, requests) }
+    screen.performTouchInput {
+      down(percentOffset(.5f, .22f))
+      moveTo(percentOffset(.5f, .78f), 100)
+    }
+    compose.runOnIdle { assertEquals(0, requests) }
+    screen.performTouchInput { up() }
+    compose.runOnIdle { assertEquals(1, requests) }
   }
 
   @Test fun ambientIncludesAnActiveAlert() {
@@ -159,12 +214,22 @@ class WatchScreenTest {
   }
 
   @Test fun rotaryAtTopNeverArmsOrRefreshes() {
+    snapshot = weather.copy(staleAfterMillis = now)
+    reduced = true
     show()
+    compose.mainClock.advanceTimeBy(1000)
+    compose.mainClock.autoAdvance = false
+    val before = bitmap()
     val screen = compose.onNodeWithTag("round")
     for (delta in listOf(-1f, -100f, -1000f)) {
       screen.performRotaryScrollInput { repeat(6) { rotateToScrollVertically(delta) } }
       compose.mainClock.advanceTimeByFrame()
-      compose.onNodeWithTag("pull-arc").assertDoesNotExist()
+      val frame = bitmap()
+      val d = frame.width
+      // Solo il bordo esterno, sopra l’ora curva.
+      for (y in 0 until d / 48) for (x in d / 4 until 3 * d / 4) {
+        assertEquals("ghiera $delta, pixel $x,$y", before.getPixel(x, y), frame.getPixel(x, y))
+      }
       compose.mainClock.advanceTimeBy(600)
       compose.runOnIdle { assertEquals(0, requests) }
     }
@@ -198,16 +263,10 @@ class WatchScreenTest {
   @Test fun rainMovesWithoutRecomposingTheListAndRespectsPowerAndMotion() {
     var compositions = 0
     snapshot = condition(WeatherKind.HEAVY_RAIN)
-    show(object : RefreshList {
-      @Composable override fun Content(
-        timePattern: String,
-        onRefresh: () -> Unit,
-        content: FluidWearListScope.() -> Unit,
-      ) {
-        SideEffect { compositions++ }
-        R38RefreshList.Content(timePattern, onRefresh, content)
-      }
-    })
+    show { page ->
+      SideEffect { compositions++ }
+      InteractivePage(page) { requests++ }
+    }
     val main = shadowOf(Looper.getMainLooper())
     fun sample(): IntArray {
       main.idleFor(150, TimeUnit.MILLISECONDS)
@@ -268,13 +327,7 @@ class WatchScreenTest {
 
   @Test fun skiesOnTheirOwn() {
     reduced = true
-    show(object : RefreshList {
-      @Composable override fun Content(
-        timePattern: String,
-        onRefresh: () -> Unit,
-        content: FluidWearListScope.() -> Unit,
-      ) = Unit
-    })
+    show {}
     for (night in listOf(false, true)) {
       for (kind in WeatherKind.entries - WeatherKind.UNKNOWN) {
         snapshot = condition(kind, night)
@@ -327,17 +380,11 @@ class WatchScreenTest {
     val sun = watchSkyScrim(requireNotNull(watchSky(requireNotNull(snapshot), now))).first { it.first >= 0.2f }.second
       .compositeOver(SkyPalette.SunCoreHigh)
     var highlight by mutableStateOf(sun)
-    show(object : RefreshList {
-      @Composable override fun Content(
-        timePattern: String,
-        onRefresh: () -> Unit,
-        content: FluidWearListScope.() -> Unit,
-      ) {
-        Box(Modifier.fillMaxSize().background(highlight), contentAlignment = Alignment.Center) {
-          Text("Adesso", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-        }
+    show {
+      Box(Modifier.fillMaxSize().background(highlight), contentAlignment = Alignment.Center) {
+        Text("Adesso", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
       }
-    })
+    }
     for (paper in listOf(sun, SkyPalette.MoonColor, Color.White.copy(alpha = 0.90f).compositeOver(Color(0xff172236)))) {
       highlight = paper
       val image = bitmap()
@@ -419,7 +466,7 @@ class WatchScreenTest {
     val rows = weatherPage(activity, snapshot, now, refresh).rows
     val list = compose.onNode(hasScrollToIndexAction())
     fun scrollTo(key: String) {
-      // Il primo elemento della colonna è il margine del gesto, poi le righe della pagina.
+      // Il primo elemento della colonna è il margine per l’ora, poi le righe della pagina.
       val index = rows.indexOfFirst { it.key == key }
       check(index >= 0)
       list.performScrollToIndex(index + 1)
