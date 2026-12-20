@@ -98,9 +98,7 @@ backup. Dopo il rilascio, il telefono usa `FluidWearDataLayer.wildcard()` e `del
 `FILTER_LITERAL` sia su `wear://*/fluid-wear/status/meteo-dati` sia su `wear://*/fluidweather/watch/v1/meteo`.
 Attende entrambe le cancellazioni. Per il put usa la richiesta urgente di `requestFor()` e conserva
 `mutate` per limitare l’attesa di ciascuna operazione a 60 secondi e seguire i put tardivi.
-Se un invio termina oltre il limite dopo una cancellazione, il telefono registra di nuovo il ritiro e riaccoda il lavoro `watch-withdraw`.
-Azzera anche l’impronta perché il ritiro può aver cancellato il dato del nuovo account.
-Il prossimo invio ripubblica anche a meteo invariato.
+Se un’operazione termina oltre il limite vale quanto scritto in «Operazioni che finiscono in ritardo».
 Se il ritiro fallisce, WorkManager lo riprova con il lavoro unico `watch-withdraw` e attese crescenti
 da 30 secondi. Il telefono riprova anche all’avvio e prima di pubblicare altro. Il tasto dello Store
 resta disabilitato da `WATCH_STORE_ENABLED` fino alla release di passaggio coordinata.
@@ -116,15 +114,22 @@ durante una disconnessione. Verificare anche la consegna dopo un aggiornamento d
 
 Play services può completare un invio o una cancellazione dopo il timeout di un minuto.
 
-- Un invio che arriva dopo «Cancella tutti i dati» chiede un altro ritiro. Se intanto il processo è morto
-  nessuno lo sorveglia. Perciò ogni avvio dell’app ripete il ritiro, una volta sola, finché un nuovo meteo
-  non è arrivato al Data Layer. Un giro GPS a polso scollegato o un invio scaduto non bastano. Il segnale
-  `watch-await-cycle` si toglie prima di scrivere l’impronta: un arresto in mezzo costa un invio in più.
-- Una cancellazione tardiva può togliere il meteo appena pubblicato. L’impronta si azzera, o non si scrive se
+- Un invio che arriva dopo «Cancella tutti i dati» rimette il segnale `watch-withdraw`. Il telefono ritira
+  subito, e accoda anche il lavoro `watch-withdraw` per il caso in cui il processo muoia.
+- Se il processo è già morto, nessuno sorveglia quell’invio. Perciò, finché resta `watch-await-cycle`, ogni
+  processo rimette una volta `watch-withdraw` quando apre l’archivio, e il ritiro segue la strada normale con
+  le sue riprove. `watch-await-cycle` si toglie quando un invio della generazione corrente riesce, anche oltre
+  il minuto. Un giro GPS a polso scollegato o un invio fallito non bastano.
+- Con un ritiro in sospeso l’impronta non vale. Il ritiro riuscito la svuota prima di togliere il segnale.
+- Una cancellazione tardiva può togliere il meteo appena pubblicato. L’impronta si svuota, o non si scrive se
   l’invio è ancora in corso, e il prossimo aggiornamento riparte anche a contenuto uguale. Conta solo la
   cancellazione di `meteo-dati` ancora aperta allo scadere del minuto. Non conta se finisce senza aver tolto
   nulla, né se in ritardo è solo il vecchio percorso. Se il processo è morto, il meteo riparte al primo contenuto nuovo.
-- Il ritiro riuscito azzera l’impronta prima di togliere il segnale su disco.
+- Nel dubbio si ritira. Se il processo si ferma fra un invio riuscito e la sua registrazione, o se la notizia
+  di un invio vecchio arriva dopo il meteo nuovo, si toglie anche quello nuovo. L’impronta cade con lui e il
+  giro seguente lo rispedisce.
+- Si conta sul fatto che Play services esegua le operazioni della stessa app nell’ordine in cui le riceve. Un
+  invio di prima del wipe applicato dopo quello del nuovo account, a processo morto, resterebbe fino al meteo successivo.
 
 Due telefoni che scrivono la stessa chiave sullo stesso orologio non sono previsti: il ritiro di uno svuota
 il polso fino alla riapertura dell’app sull’orologio.
