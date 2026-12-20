@@ -117,10 +117,13 @@ durante una disconnessione. Verificare anche la consegna dopo un aggiornamento d
 Play services può completare un invio o una cancellazione dopo il timeout di un minuto.
 
 - Un invio che arriva dopo «Cancella tutti i dati» chiede un altro ritiro. Se intanto il processo è morto
-  nessuno lo sorveglia. Perciò, finché dopo la cancellazione non c’è un nuovo meteo da pubblicare, ogni
-  avvio dell’app ripete il ritiro.
-- Una cancellazione tardiva può togliere il meteo appena pubblicato. L’impronta si azzera e il prossimo
-  aggiornamento riparte anche a contenuto uguale. Se il processo è morto, riparte al primo contenuto nuovo.
+  nessuno lo sorveglia. Perciò ogni avvio dell’app ripete il ritiro, una volta sola, finché un nuovo meteo
+  non è arrivato al Data Layer. Un giro GPS a polso scollegato o un invio scaduto non bastano. Il segnale
+  `watch-await-cycle` si toglie prima di scrivere l’impronta: un arresto in mezzo costa un invio in più.
+- Una cancellazione tardiva può togliere il meteo appena pubblicato. L’impronta si azzera, o non si scrive se
+  l’invio è ancora in corso, e il prossimo aggiornamento riparte anche a contenuto uguale. Conta solo la
+  cancellazione di `meteo-dati` ancora aperta allo scadere del minuto. Non conta se finisce senza aver tolto
+  nulla, né se in ritardo è solo il vecchio percorso. Se il processo è morto, il meteo riparte al primo contenuto nuovo.
 - Il ritiro riuscito azzera l’impronta prima di togliere il segnale su disco.
 
 Due telefoni che scrivono la stessa chiave sullo stesso orologio non sono previsti: il ritiro di uno svuota

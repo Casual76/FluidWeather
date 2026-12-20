@@ -8,19 +8,22 @@ Per il contratto v1.1, ogni `assemble` di variante esegue il proprio `verify…W
 
 Il telefono trova la capability `fluidweather_wear` anche con le risorse ridotte della release. I servizi hanno filtri separati.
 
-- `WeatherListener` accetta solo `/fluid-wear/status/meteo-dati`. L’unica copia su disco è negli stati
-  di `FluidWearSync`, sotto `noBackupFilesDir/fluid-wear-sync`. Il polso elimina il vecchio
+- `WeatherListener` accetta solo `/fluid-wear/status/meteo-dati`. L’unica copia su disco è nel
+  `FluidWearStatusStore` dell’engine, sotto `noBackupFilesDir/fluid-wear-sync`. Il polso elimina il vecchio
   `meteo-v1.json` e i suoi file temporanei anche quando apre l’archivio per il ridisegno dopo
   l’aggiornamento. Per le installazioni miste vedi [TELEFONO.md](TELEFONO.md).
 - All’apertura `pullStatuses()` legge `wear://*/fluid-wear/status/` per prefisso. Il ponte verifica FWS
   e la completezza della lettura. Il JSON interno ha una versione propria, quindi il polso esegue il
   confronto in memoria a partire dallo stato salvato. Come per le notifiche in diretta, passa su disco
   soltanto un documento leggibile con ora di generazione uguale a quella dello stato. L’archivio scarta
-  i messaggi più vecchi. Un ritiro, anche di una chiave già assente, e una notifica che cambia la copia
-  rendono obsoleta la lettura in corso. Una notifica vecchia o ripetuta no. Un ritiro o una lettura
-  completa senza la chiave svuota archivio, schermata e quadrante, anche se il disco rifiuta la
-  riscrittura: in quel caso si cancella il file. Un errore di lettura lascia la copia precedente.
-  All’apertura si tolgono i file provvisori di una scrittura interrotta.
+  i messaggi più vecchi. Un ritiro, anche di una chiave già assente, e una notifica nuova rendono
+  obsoleta la lettura in corso, anche se il disco non riesce a salvarla. Una notifica vecchia o
+  ripetuta no. Un errore di lettura lascia la copia precedente.
+- Un ritiro o una lettura completa senza la chiave svuota schermata e quadrante e cancella
+  `stati.fws` e il suo provvisorio, invece di riscriverli. Vale quindi anche a disco pieno, con un file
+  illeggibile o dopo una scrittura fallita. Se la cartella non lascia cancellare il file, se ne toglie il
+  contenuto. Il confronto delle ore riparte da zero e la coda delle richieste resta. All’apertura si
+  tolgono i provvisori di una scrittura interrotta e un file degli stati illeggibile.
 - `WatchBridge` estende `FluidWearListenerService` per le ricevute sotto `/fluid-wear/receipt/`.
   Dopo il controllo del percorso, `handle()` registra l’esito. `forget()` elimina soltanto
   `wear://*/fluid-wear/event/<id>` e `wear://*/fluid-wear/receipt/<id>`, anche alla scadenza locale.
