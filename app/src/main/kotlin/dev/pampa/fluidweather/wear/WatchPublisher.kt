@@ -59,8 +59,7 @@ internal class WatchPublisher(
           updatedAtMillis = weather.generatedAtMillis, staleAfterMillis = weather.staleAfterMillis,
           payload = WatchWeatherCodec.encode(weather).decodeToString(),
         )
-        // Anche se il processo muore dentro putDataItem il wipe sa cosa ritirare.
-        if (last == null && !archive.saveStamp("", generation)) return null
+        if (!archive.sending(last?.uncertain()?.serialize().orEmpty(), generation)) return null
         val removals = archive.removals
         val saved = stamp.copy(
           locality = stamp.locality ?: last?.locality?.takeIf { weather.locationAvailable },
@@ -108,6 +107,9 @@ internal class WatchPublisher(
   private data class Stamp(
     val at: Long, val content: String, val urgent: String, val locality: String?, val deliveredWeather: Boolean,
   ) {
+    /** Non è il contenuto di nessun meteo. Restano la località e il fatto di averne già consegnato uno. */
+    fun uncertain() = copy(content = "?", urgent = "?")
+
     fun serialize() = listOf(at, content, urgent, locality ?: "-", deliveredWeather).joinToString(" ")
 
     companion object {

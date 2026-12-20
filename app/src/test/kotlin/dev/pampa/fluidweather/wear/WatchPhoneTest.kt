@@ -2,11 +2,19 @@ package dev.pampa.fluidweather.wear
 
 import android.Manifest
 import android.app.Application
+import android.content.Context
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import androidx.work.testing.WorkManagerTestInitHelper
 import com.google.android.gms.common.ConnectionResult
 import dev.antigravity.fluidengine.foundation.FluidConditions
 import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
@@ -136,6 +144,63 @@ class WatchPhoneTest {
     sender.latePut(true)
     withTimeout(5_000) { while (phone.archive.needsWithdrawal()) delay(10) }
     assertEquals(2, sender.deletes)
+  }
+
+  @Test fun leAllerteRiacceseDopoUnInvioRiuscitoTardiArrivanoAlPolso() = runBlocking {
+    val phone = phone()
+    phone.detect()
+    download()
+    phone.update(cycle())
+    assertEquals(WatchAlertsStatus.OK, decoded().location!!.alertsStatus)
+    clock += 1_000
+    graph.notificationSettingsStore.replace(NotificationSettings(officialAlerts = false))
+    sender.onPublish = { throw java.util.concurrent.TimeoutException() }
+    phone.update()
+    // Le allerte spente sono arrivate dopo il minuto.
+    sender.latePut(true)
+    sender.onPublish = {}
+    clock += 65_000
+    graph.notificationSettingsStore.replace(NotificationSettings(officialAlerts = true))
+    phone.update()
+    assertEquals(2, sender.sent.size)
+    assertEquals(WatchAlertsStatus.OK, decoded().location!!.alertsStatus)
+  }
+
+  /** Il suo ritiro è finito bene, ma per WorkManager è ancora in corso. */
+  class LeavingWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+      running.complete(Unit)
+      awaitCancellation()
+    }
+
+    companion object {
+      val running = CompletableDeferred<Unit>()
+    }
+  }
+
+  @Test fun seAncheIlRitiroSubitoFallisceUnAltroLavoroAspettaQuelloCheFinisce() = runBlocking {
+    WorkManagerTestInitHelper.initializeTestWorkManager(app)
+    val manager = WorkManager.getInstance(app)
+    fun states() = manager.getWorkInfosForUniqueWork("watch-withdraw").get().map { it.state }
+    suspend fun until(ready: () -> Boolean) = withTimeout(5_000) {
+      while (!ready()) {
+        shadowOf(Looper.getMainLooper()).idle()
+        delay(10)
+      }
+    }
+    val phone = phone(jobs = graph.applicationScope)
+    phone.detect()
+    sender.onPublish = { throw java.util.concurrent.TimeoutException() }
+    phone.update(cycle())
+    graph.wipeGuard.wipe { phone.clear() }
+    assertTrue(phone.retryWithdrawal())
+    manager.enqueueUniqueWork("watch-withdraw", ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<LeavingWorker>().build())
+    until { LeavingWorker.running.isCompleted }
+    sender.fail = true
+    sender.latePut(true)
+    until { sender.deletes == 2 && states().size > 1 }
+    assertTrue(phone.archive.needsWithdrawal())
+    assertEquals(setOf(WorkInfo.State.RUNNING, WorkInfo.State.BLOCKED), states().toSet())
   }
 
   @Test fun lAvvioDopoUnWipeRipeteIlRitiroGiaRiuscito() = runBlocking {

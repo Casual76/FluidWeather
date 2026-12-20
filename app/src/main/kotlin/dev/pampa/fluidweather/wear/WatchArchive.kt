@@ -27,11 +27,9 @@ internal class WatchArchive(root: File) {
   @Volatile var withdrawalVersion = 0L
     private set
 
-  init {
-    // Un put partito prima del wipe può arrivare a processo morto, quando nessuno lo sorveglia più. Finché un
-    // altro meteo non ne ha preso il posto, ogni processo rifà una volta il ritiro già riuscito.
-    runCatching { if (awaitsCycle()) withdrawal.createNewFile() }
-  }
+  // Un put partito prima del wipe può arrivare a processo morto, quando nessuno lo sorveglia più. Finché un
+  // altro meteo non ne ha preso il posto, ogni processo rifà una volta il ritiro già riuscito.
+  @Volatile private var toRepeat = waitForCycle.exists()
 
   fun known() = knownWatch.exists()
 
@@ -40,7 +38,7 @@ internal class WatchArchive(root: File) {
     if (present) knownWatch.createNewFile() else remove(knownWatch)
   }
 
-  fun needsWithdrawal() = withdrawal.exists() || legacyStamp.exists()
+  fun needsWithdrawal() = toRepeat || withdrawal.exists() || legacyStamp.exists()
   fun awaitsCycle() = waitForCycle.exists()
   fun canPublish(newCycle: Boolean = false) = !needsWithdrawal() && (newCycle || !awaitsCycle())
 
@@ -142,13 +140,27 @@ internal class WatchArchive(root: File) {
     forgetStamp()
     remove(legacyStamp)
     remove(withdrawal)
+    toRepeat = false
   }
 
   /** Il meteo pubblicato non c'è più. Con l'impronta ancora valida un contenuto uguale non ripartirebbe. */
   @Synchronized fun forgetStamp() {
     removals++
     // Svuotata sul posto: a disco pieno non si potrebbe riscrivere.
-    File(directory, STAMP).let { if (it.exists()) it.writeBytes(byteArrayOf()) }
+    File(directory, STAMP).let {
+      if (it.exists()) try { it.writeBytes(byteArrayOf()) } catch (_: IOException) { remove(it) }
+    }
+  }
+
+  /** Prima di ogni invio, con un'impronta che non vale per nessun contenuto: anche un put fallito può riuscire più
+   * tardi, e nessuno sa più che cosa c'è sul Data Layer. Se il processo muore il wipe sa comunque cosa ritirare. */
+  @Synchronized fun sending(stamp: String, observed: Long): Boolean = try {
+    saveStamp(stamp, observed)
+  } catch (failure: IOException) {
+    // A disco pieno basta svuotare quella che c'è.
+    if (!File(directory, STAMP).exists()) throw failure
+    forgetStamp()
+    true
   }
 
   /** Con un ritiro ancora da fare nessuna consegna vale. */

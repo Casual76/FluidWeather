@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.wear
 
 import android.content.Context
 import android.os.SystemClock
+import androidx.work.ExistingWorkPolicy
 import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.pampa.fluidweather.AppGraph
 import dev.pampa.fluidweather.pampai.StorageGuardToken
@@ -42,8 +43,8 @@ internal class WatchPhone(
   private val observer = MutableStateFlow(WatchStatus.NONE)
   val status = state.asStateFlow()
   private val publisher = WatchPublisher(archive, sender) {
-    // Il lavoro vale anche a processo morto, ma uno che sta per finire non ne lascia accodare un altro.
-    runCatching { scheduleWatchWithdrawal(context) }
+    // Il lavoro vale anche a processo morto. Va in coda a quello che sta per finire, che non rileggerà il segnale.
+    runCatching { scheduleWatchWithdrawal(context, ExistingWorkPolicy.APPEND_OR_REPLACE) }
     afterWipe()
   }
   private val detection = Mutex()

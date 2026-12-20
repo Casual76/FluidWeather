@@ -288,6 +288,82 @@ class WatchPublisherTest {
     assertEquals(1, transport.sent.size)
   }
 
+  /** Un put fallito può riuscire dopo: tornando al contenuto di prima il polso resterebbe con quello di mezzo. */
+  @Test fun dopoUnInvioFallitoAncheIlContenutoDiPrimaRiparte() = runTest {
+    val off = full.copy(generatedAtMillis = time + 1, location = full.location!!.copy(alertsStatus = WatchAlertsStatus.OFF))
+    publisher.update(true) { full }
+    transport.fail = true
+    publisher.update(true) { off }
+    transport.latePut(true)
+    transport.fail = false
+    assertTrue("un meteo è già arrivato", publisher.hasDeliveredWeather())
+    publisher.update(true) { full.copy(generatedAtMillis = time + 2) }
+    assertEquals(2, transport.sent.size)
+    publisher.update(true) { full.copy(generatedAtMillis = time + 3) }
+    assertEquals("consegnato e registrato", 2, transport.sent.size)
+  }
+
+  @Test fun seIlProcessoMuoreDuranteLInvioIlContenutoDiPrimaRiparte() = runTest {
+    publisher.update(true) { full }
+    val snapshot = folder.newFolder("riavvio")
+    transport.onPublish = {
+      File(folder.root, FluidWearSync.DirectoryName).copyRecursively(File(snapshot, FluidWearSync.DirectoryName))
+    }
+    publisher.update(true) { full.copy(generatedAtMillis = time + 1, location = null) }
+    transport.onPublish = {}
+    val cold = WatchPublisher(WatchArchive(snapshot), transport)
+    assertTrue(cold.hasDeliveredWeather())
+    cold.update(true) { full.copy(generatedAtMillis = time + 2) }
+    assertEquals(3, transport.sent.size)
+  }
+
+  /** La cartella in sola lettura ferma le scritture nuove come un disco pieno. */
+  @Test fun aDiscoPienoLInvioParteLoStessoELImprontaNonVale() = runTest {
+    publisher.update(true) { full }
+    val directory = folder.root.resolve(FluidWearSync.DirectoryName)
+    assertTrue(directory.setWritable(false, false))
+    try {
+      publisher.update(true) { full.copy(generatedAtMillis = time + 1, location = null) }
+    } finally {
+      assertTrue(directory.setWritable(true))
+    }
+    assertEquals(2, transport.sent.size)
+    publisher.update(true) { full.copy(generatedAtMillis = time + 2) }
+    assertEquals(3, transport.sent.size)
+  }
+
+  @Test fun ilRitiroSiRipeteAncheSeAllAvvioNonSiPuoScrivere() = runTest {
+    publisher.update(true) { full }
+    storage.clear()
+    assertTrue(publisher.retryWithdrawal())
+    assertTrue(folder.root.setWritable(false, false))
+    val cold = try {
+      WatchPublisher(WatchArchive(folder.root), transport)
+    } finally {
+      assertTrue(folder.root.setWritable(true))
+    }
+    assertTrue(cold.retryWithdrawal())
+    assertEquals(2, transport.deletes)
+    assertTrue(cold.retryWithdrawal())
+    assertEquals("una volta per processo", 2, transport.deletes)
+  }
+
+  @Test fun unaCancellazioneTardivaAnnullaAncheUnImprontaCheNonSiLasciaScrivere() = runTest {
+    publisher.update(true) { full }
+    storage.clear()
+    transport.fail = true
+    assertFalse(publisher.retryWithdrawal())
+    val late = transport.lateDelete
+    transport.fail = false
+    publisher.update(true, newCycle = true) { full }
+    val stamp = folder.root.resolve(FluidWearSync.DirectoryName).resolve("impronta-stato")
+    assertTrue(stamp.setWritable(false, false))
+    late()
+    assertFalse(publisher.hasDeliveredWeather())
+    publisher.update(true) { full.copy(generatedAtMillis = time + 1) }
+    assertEquals(3, transport.sent.size)
+  }
+
   @Test fun allerteInizioFineStatoEFixPassanoSubitoMaNonIlSoloOrarioDelControllo() = runTest {
     val alert = WatchAlert("Vento", WatchSeverity.SEVERE, time + 3, time + 4, null, "NWS", null, null)
     val warned = place.copy(alerts = listOf(alert))

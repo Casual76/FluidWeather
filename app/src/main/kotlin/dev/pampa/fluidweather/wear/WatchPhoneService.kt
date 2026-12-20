@@ -85,11 +85,11 @@ class WatchRefreshWorker(context: Context, params: WorkerParameters) : Coroutine
   }
 }
 
-internal fun scheduleWatchWithdrawal(context: Context) {
+internal fun scheduleWatchWithdrawal(context: Context, policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
   val request = OneTimeWorkRequestBuilder<WatchWithdrawalWorker>()
     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
     .build()
-  WorkManager.getInstance(context).enqueueUniqueWork("watch-withdraw", ExistingWorkPolicy.KEEP, request)
+  WorkManager.getInstance(context).enqueueUniqueWork("watch-withdraw", policy, request)
 }
 
 /** Il segnale durevole appartiene all'archivio. Anche dopo un riavvio il lavoro
