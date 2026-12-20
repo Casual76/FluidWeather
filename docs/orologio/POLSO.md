@@ -16,9 +16,11 @@ Il telefono trova la capability `fluidweather_wear` anche con le risorse ridotte
   e la completezza della lettura. Il JSON interno ha una versione propria, quindi il polso esegue il
   confronto in memoria a partire dallo stato salvato. Come per le notifiche in diretta, passa su disco
   soltanto un documento leggibile con ora di generazione uguale a quella dello stato. L’archivio scarta
-  i messaggi più vecchi. Una notifica rende obsoleta la lettura in corso, anche se ritira una chiave
-  già assente. Un ritiro o una lettura completa senza la chiave svuota archivio, schermata e quadrante.
-  Un errore lascia la copia precedente.
+  i messaggi più vecchi. Un ritiro, anche di una chiave già assente, e una notifica che cambia la copia
+  rendono obsoleta la lettura in corso. Una notifica vecchia o ripetuta no. Un ritiro o una lettura
+  completa senza la chiave svuota archivio, schermata e quadrante, anche se il disco rifiuta la
+  riscrittura: in quel caso si cancella il file. Un errore di lettura lascia la copia precedente.
+  All’apertura si tolgono i file provvisori di una scrittura interrotta.
 - `WatchBridge` estende `FluidWearListenerService` per le ricevute sotto `/fluid-wear/receipt/`.
   Dopo il controllo del percorso, `handle()` registra l’esito. `forget()` elimina soltanto
   `wear://*/fluid-wear/event/<id>` e `wear://*/fluid-wear/receipt/<id>`, anche alla scadenza locale.

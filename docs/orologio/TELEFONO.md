@@ -111,3 +111,17 @@ Verificare il primo contatto in entrambi gli ordini di installazione, il ritorno
 una disconnessione Bluetooth, la consegna ad app chiusa, il tempo di risposta a schermo spento e
 con risparmio energetico, il cambio di lingua e unità, la revoca del permesso di posizione e il ritiro
 durante una disconnessione. Verificare anche la consegna dopo un aggiornamento dello Store di prova.
+
+## Operazioni che finiscono in ritardo
+
+Play services può completare un invio o una cancellazione dopo il timeout di un minuto.
+
+- Un invio che arriva dopo «Cancella tutti i dati» chiede un altro ritiro. Se intanto il processo è morto
+  nessuno lo sorveglia. Perciò, finché dopo la cancellazione non c’è un nuovo meteo da pubblicare, ogni
+  avvio dell’app ripete il ritiro.
+- Una cancellazione tardiva può togliere il meteo appena pubblicato. L’impronta si azzera e il prossimo
+  aggiornamento riparte anche a contenuto uguale. Se il processo è morto, riparte al primo contenuto nuovo.
+- Il ritiro riuscito azzera l’impronta prima di togliere il segnale su disco.
+
+Due telefoni che scrivono la stessa chiave sullo stesso orologio non sono previsti: il ritiro di uno svuota
+il polso fino alla riapertura dell’app sull’orologio.

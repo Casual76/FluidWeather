@@ -89,6 +89,7 @@ Quando sarà abilitato, sia debug sia staging devono aprire `com.pampa.store.deb
     Provare anche il telefono lontano e il giro oltre 60 secondi. Verificare «Non riuscito» alla scadenza.
 18. TalkBack: azione «Aggiorna» raggiungibile, ordine di lettura, intestazioni, annunci, ghiera con TalkBack.
 19. Provare il testo grande al massimo di One UI Watch e il contrasto reale sul pannello.
+    Nelle ore e nei giorni l’icona della condizione deve restare visibile anche al massimo.
     Nelle ore di domani e nelle date degli avvisi verificare «17 dic» in italiano e «17 Dec» in inglese.
 20. Ambient: entrata e uscita, aggiornamento al minuto, burn-in, low-bit, consumo, avvio del processo a ogni `DATA_CHANGED`.
 21. Dopo l’installazione via `adb` dell’APK staging (R8) verificare la capability `fluidweather_wear` dal telefono.
