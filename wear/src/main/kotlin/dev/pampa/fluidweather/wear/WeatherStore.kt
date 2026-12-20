@@ -13,6 +13,7 @@ import com.google.android.gms.wearable.WearableListenerService
 import dev.antigravity.fluidengine.wear.sync.*
 import dev.pampa.fluidweather.wear.contract.WatchProtocol.STATUS_KEY
 import dev.pampa.fluidweather.wear.contract.WatchWeatherCodec
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,19 +46,12 @@ internal class WeatherStore(
     // Anche il ricevitore di MY_PACKAGE_REPLACED apre l'archivio a schermata chiusa.
     AtomicFile(context.noBackupFilesDir.resolve("meteo-v1.json")).delete()
     // Una scrittura interrotta lascia il suo file provvisorio, col nome del posto.
-    directory.listFiles { file -> file.name.endsWith(".nuovo") }?.forEach { it.delete() }
+    directory.listFiles { file -> file.name.endsWith(".nuovo") }?.forEach(::discard)
   }
 
   val sync = FluidWearSync(FluidWearRole.Watch, files)
   // Non quelli di sync: un ritiro li deve poter ricominciare senza toccare la coda delle richieste.
   private var statuses = load()
-  private val unreadable = statuses.get(STATUS_KEY)?.decodeWeather() == null && directory.resolve(STATUSES).exists()
-
-  init {
-    // Non serve più, ma contiene ancora il nome del posto.
-    if (unreadable) erase()
-  }
-
   private val current = MutableStateFlow(statuses.get(STATUS_KEY)?.decodeWeather())
   val weather = current.asStateFlow()
   private var revision = 0L
@@ -169,29 +163,32 @@ internal class WeatherStore(
 
   /** Con null è un ritiro. Dice se è una novità rispetto a una lettura già in corso. */
   private fun applyStatus(status: FluidWearStatus?): Boolean {
-    val next = if (status == null) null else status.decodeWeather() ?: return false
-    if (status == null) erase() else try {
-      if (!statuses.put(status)) return false
-    } catch (_: IOException) {
-      // La copia precedente è integra. Il prossimo avvio rileggerà il Data Layer.
-      discard("$STATUSES.nuovo")
+    if (status == null) {
+      withdraw()
       return true
     }
+    val next = status.decodeWeather() ?: return false
+    if (!statuses.put(status)) return false
     current.value = next
     redraw()
     return true
   }
 
-  /** Un ritiro toglie il file invece di riscriverlo: vale anche col disco pieno o se è illeggibile, e il confronto
-   * delle ore riparte da zero. */
-  private fun erase() {
-    discard(STATUSES)
-    discard("$STATUSES.nuovo")
-    statuses = load()
+  /** Il file si toglie invece di riscriverlo: vale anche col disco pieno o se è illeggibile, e il confronto delle ore
+   * riparte da zero. Il quadrante viene prima: dopo un arresto qui in mezzo la prossima lettura rifà tutto. */
+  private fun withdraw() {
+    current.value = null
+    try {
+      redraw()
+    } finally {
+      eraseFiles()
+      statuses = load()
+    }
   }
 
-  private fun discard(name: String) {
-    val file = directory.resolve(name)
+  private fun eraseFiles() = listOf(STATUSES, "$STATUSES.nuovo").forEach { discard(directory.resolve(it)) }
+
+  private fun discard(file: File) {
     // Se la cartella non lascia togliere il file, se ne toglie il contenuto.
     if (file.exists() && !file.delete()) runCatching { file.writeBytes(byteArrayOf()) }
   }
@@ -199,11 +196,20 @@ internal class WeatherStore(
   private fun load() = FluidWearStatusStore(object : FluidWearStore by files {
     // Un file che non si lascia leggere vale come uno rotto.
     override fun read(name: String) = try { files.read(name) } catch (_: IOException) { null }
+
+    // Il meteo di prima non vale più, neanche se il nuovo non si salva. Di solito tolto quello c'è posto, altrimenti
+    // il nuovo resta in memoria e alla riapertura si rilegge il Data Layer.
+    override fun write(name: String, bytes: ByteArray) = try {
+      files.write(name, bytes)
+    } catch (_: IOException) {
+      eraseFiles()
+      try { files.write(name, bytes) } catch (_: IOException) { eraseFiles() }
+    }
   })
 
   init {
-    // Il quadrante mostra ancora ciò che c'era nel file tolto all'apertura.
-    if (unreadable) redraw()
+    // Non si legge, ma contiene ancora il nome del posto, e il quadrante mostra ciò che c'era.
+    if (current.value == null && directory.resolve(STATUSES).exists()) withdraw()
   }
 
   private companion object {

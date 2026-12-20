@@ -62,7 +62,7 @@ class WeatherStoreTest {
   private val cleanup = ReceiptCleanup()
   private suspend fun forget(id: String) = cleanup.forget(layer, id)
 
-  private fun pull(vararg items: DataItem, code: Int = 0, duringRead: () -> Unit = {}) {
+  private fun pull(vararg items: DataItem, code: Int = 0, into: WeatherStore = store, duringRead: () -> Unit = {}) {
     val result = mockk<DataItemBuffer> {
       every { status } returns Status(code)
       every { count } returns items.size
@@ -73,7 +73,7 @@ class WeatherStoreTest {
       duringRead()
       Tasks.forResult(result)
     }
-    runBlocking { store.pull { client } }
+    runBlocking { into.pull { client } }
     verify(exactly = 1) { result.release() }
   }
 
@@ -397,12 +397,83 @@ class WeatherStoreTest {
     assertNull(WeatherStore(context).weather.value)
   }
 
+  /** Una cartella piena al posto del file non si toglie, e ferma la scrittura. */
+  private fun block(name: String) = saved.resolve(name).also { assertTrue(it.resolve("pieno").mkdirs()) }
+
   @Test fun aFailedWriteLeavesNoTrace() {
-    // Una cartella al posto del file ferma lo spostamento, dopo fsync.
-    assertTrue(saved.resolve("stati.fws").mkdirs())
+    // Ferma lo spostamento, dopo fsync.
+    block("stati.fws")
     store.receive(listOf(Event(item())))
-    assertNull(store.weather.value)
     assertEquals(listOf("stati.fws"), saved.list()!!.toList())
+    assertNull(WeatherStore(context).weather.value)
+  }
+
+  @Test fun aNewWeatherReplacesTheOldOneEvenIfTheDiskRefusesIt() {
+    current.onComplicationActivated(1, SHORT_TEXT)
+    store.receive(listOf(Event(item())))
+    val blocked = block("stati.fws.nuovo")
+    val before = shadowOf(context as Application).broadcastIntents.size
+    val away = weather.copy(generatedAtMillis = now + 1, location = null)
+    store.receive(listOf(Event(item(away))))
+    assertEquals(away, store.weather.value)
+    assertEquals(3, shadowOf(context).broadcastIntents.size - before)
+    assertFalse("resta il posto di prima", saved.resolve("stati.fws").exists())
+    store.receive(listOf(Event(item())))
+    assertEquals("una notifica vecchia", away, store.weather.value)
+    blocked.deleteRecursively()
+    // Alla riapertura si rilegge il Data Layer.
+    val reopened = WeatherStore(context)
+    assertNull(reopened.weather.value)
+    reopened.receive(listOf(Event(item(away))))
+    assertEquals(away, WeatherStore(context).weather.value)
+  }
+
+  @Test fun theRoomOfTheOldWeatherIsEnoughForTheNewOne() {
+    store.receive(listOf(Event(item())))
+    // Una cartella vuota si toglie, come la copia vecchia a disco pieno.
+    assertTrue(saved.resolve("stati.fws.nuovo").mkdir())
+    val next = weather.copy(generatedAtMillis = now + 1)
+    store.receive(listOf(Event(item(next))))
+    assertEquals(next, store.weather.value)
+    assertEquals(next, WeatherStore(context).weather.value)
+  }
+
+  @Test fun anInterruptedWriteIsEmptiedIfItCannotBeRemoved() {
+    val event = store.sync.outbox.enqueue(WatchProtocol.REFRESH, "", WatchProtocol.REFRESH_TTL_MILLIS)
+    store.receive(listOf(Event(item())))
+    val temporary = saved.resolve("stati.fws.nuovo")
+    assertTrue(saved.resolve("stati.fws").renameTo(temporary))
+    assertTrue(saved.setWritable(false, false))
+    try {
+      val reopened = WeatherStore(context)
+      assertNull(reopened.weather.value)
+      assertEquals(listOf(event.id), reopened.sync.outbox.due(true).map { it.event.id })
+      assertFalse(temporary.exists() && temporary.readText().contains("Forlì"))
+    } finally {
+      assertTrue(saved.setWritable(true))
+    }
+  }
+
+  /** Il quadrante si ridisegna prima di togliere il file: chi riapre dopo un arresto ha ancora qualcosa da ritirare. */
+  @Test fun aWithdrawalInterruptedHalfwayIsRedoneByTheNextReading() {
+    current.onComplicationActivated(1, SHORT_TEXT)
+    store.receive(listOf(Event(item())))
+    val stopped = context.noBackupFilesDir.resolve("arresto")
+    val withdrawing = WeatherStore(context) {
+      // Il disco com'è mentre si calcola il ridisegno, prima di chiederlo.
+      if (!stopped.exists()) saved.copyRecursively(stopped)
+      now
+    }
+    withdrawing.receive(listOf(Event(item(), DataEvent.TYPE_DELETED)))
+    assertFalse(saved.resolve("stati.fws").exists())
+    saved.deleteRecursively()
+    assertTrue(stopped.renameTo(saved))
+    val before = shadowOf(context as Application).broadcastIntents.size
+    val reopened = WeatherStore(context)
+    pull(into = reopened)
+    assertNull(reopened.weather.value)
+    assertFalse(saved.resolve("stati.fws").exists())
+    assertEquals(3, shadowOf(context).broadcastIntents.size - before)
   }
 
   @Test fun aWithdrawalAlsoTakesAnInterruptedWrite() {
@@ -472,15 +543,14 @@ class WeatherStoreTest {
   }
 
   @Test fun aNewWeatherLostByTheDiskStillCancelsAnOlderReading() {
+    val next = weather.copy(generatedAtMillis = now + 1)
     store.receive(listOf(Event(item())))
-    val blocked = saved.resolve("stati.fws.nuovo")
     pull {
-      assertTrue(blocked.mkdir())
-      store.receive(listOf(Event(item(weather.copy(generatedAtMillis = now + 1)))))
-      blocked.delete()
+      val blocked = block("stati.fws.nuovo")
+      store.receive(listOf(Event(item(next))))
+      blocked.deleteRecursively()
     }
-    assertEquals(weather, store.weather.value)
-    assertEquals(weather, WeatherStore(context).weather.value)
+    assertEquals(next, store.weather.value)
   }
 
   @Test fun anOldOrRepeatedNotificationDoesNotCancelTheReading() {
