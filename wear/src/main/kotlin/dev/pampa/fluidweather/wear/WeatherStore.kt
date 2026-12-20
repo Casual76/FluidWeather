@@ -39,16 +39,24 @@ internal class WeatherStore(
   private val clock: () -> Long = System::currentTimeMillis,
 ) {
   private val directory = context.noBackupFilesDir.resolve(FluidWearSync.DirectoryName)
+  private val files = FluidWearFileStore(directory)
 
   init {
     // Anche il ricevitore di MY_PACKAGE_REPLACED apre l'archivio a schermata chiusa.
     AtomicFile(context.noBackupFilesDir.resolve("meteo-v1.json")).delete()
-    // Una scrittura interrotta lascia il suo file provvisorio, col nome del posto: un ritiro non lo troverebbe.
+    // Una scrittura interrotta lascia il suo file provvisorio, col nome del posto.
     directory.listFiles { file -> file.name.endsWith(".nuovo") }?.forEach { it.delete() }
   }
 
-  val sync = FluidWearSync(FluidWearRole.Watch, FluidWearFileStore(directory))
-  private val statuses = sync.statuses
+  val sync = FluidWearSync(FluidWearRole.Watch, files)
+  // Non quelli di sync: un ritiro li deve poter ricominciare senza toccare la coda delle richieste.
+  private var statuses = FluidWearStatusStore(files)
+
+  init {
+    // Senza stato il file non serve: se c'è, è illeggibile ma contiene ancora il nome del posto.
+    if (statuses.get(STATUS_KEY) == null) erase()
+  }
+
   private val current = MutableStateFlow(statuses.get(STATUS_KEY)?.decodeWeather())
   val weather = current.asStateFlow()
   private var revision = 0L
@@ -142,17 +150,14 @@ internal class WeatherStore(
   @Synchronized fun receive(events: Iterable<DataEvent>) {
     for (event in events) {
       if (event.dataItem.uri.path != FluidWearPaths.status(STATUS_KEY)) continue
-      // Solo ciò che cambia la copia rende obsoleta una lettura in corso. Un avviso vecchio o ripetuto no.
+      // Un avviso vecchio o ripetuto non rende obsoleta una lettura in corso.
       when (event.type) {
         DataEvent.TYPE_CHANGED -> {
           val bytes = FluidWearDataLayer.bytesOf(event.dataItem) ?: continue
           val status = (FluidWearFormat.decode(bytes) as? FluidWearDecoded.Status)?.status ?: continue
           if (status.key == STATUS_KEY && applyStatus(status)) revision++
         }
-        DataEvent.TYPE_DELETED -> {
-          applyStatus(null)
-          revision++
-        }
+        DataEvent.TYPE_DELETED -> if (applyStatus(null)) revision++
       }
     }
   }
@@ -161,19 +166,28 @@ internal class WeatherStore(
     (payload?.let { WatchWeatherCodec.decode(it.encodeToByteArray()) } as? WatchWeatherCodec.Ok)
       ?.value?.takeIf { it.generatedAtMillis == updatedAtMillis }
 
-  /** Con null è un ritiro. Dice se la copia è cambiata. */
+  /** Con null è un ritiro. Dice se è una novità rispetto a una lettura già in corso. */
   private fun applyStatus(status: FluidWearStatus?): Boolean {
     val next = if (status == null) null else status.decodeWeather() ?: return false
-    try {
-      if (status == null) statuses.remove(STATUS_KEY) else if (!statuses.put(status)) return false
+    if (status == null) erase() else try {
+      if (!statuses.put(status)) return false
     } catch (_: IOException) {
       // La copia precedente è integra. Il prossimo avvio rileggerà il Data Layer.
-      if (status != null) return false
-      // Un ritiro vale anche se il disco non accetta la riscrittura. Gli stati sono solo questo: via il file.
-      directory.resolve("stati.fws").delete()
+      return true
     }
     current.value = next
     redraw()
     return true
+  }
+
+  /** Un ritiro toglie i file invece di riscriverli: vale anche col disco pieno, con un file illeggibile o con un
+   * provvisorio rimasto da una scrittura fallita, e il confronto delle ore riparte da zero. */
+  private fun erase() {
+    for (name in listOf("stati.fws", "stati.fws.nuovo")) {
+      val file = directory.resolve(name)
+      // Se la cartella non lascia togliere il file, se ne toglie il contenuto.
+      if (file.exists() && !file.delete()) runCatching { file.writeBytes(byteArrayOf()) }
+    }
+    statuses = FluidWearStatusStore(files)
   }
 }

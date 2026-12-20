@@ -173,10 +173,32 @@ class WatchDataLayerTest {
     assertEquals(paths + paths, client.deleted)
   }
 
+  /** Conta solo una cancellazione tardiva che può aver tolto il meteo dal percorso attuale. */
+  @Test fun soloLaCancellazioneTardivaDelMeteoAttualeLoFaRipartire() = runBlocking {
+    val status = "/fluid-wear/status/meteo-dati"
+    val legacy = "/fluidweather/watch/v1/meteo"
+    suspend fun late(path: String, finish: TaskCompletionSource<Int>.() -> Unit): Boolean {
+      val app = ApplicationProvider.getApplicationContext<Application>()
+      val client = RecordingClient(app)
+      val task = TaskCompletionSource<Int>().also { client.slow[path] = it }
+      val removed = CompletableDeferred<Unit>()
+      val transport = DataLayerWatchTransport(app, { client }, { true }, mutationTimeoutMillis = 50)
+      assertTrue(runCatching { transport.withdraw { removed.complete(Unit) } }.isFailure)
+      task.finish()
+      return withTimeoutOrNull(300) { removed.await() } != null
+    }
+    assertFalse("il solo percorso vecchio", late(legacy) { setResult(1) })
+    assertFalse("non c'era niente da togliere", late(status) { setResult(0) })
+    assertTrue("tolto", late(status) { setResult(1) })
+    assertTrue("un errore non esclude che sia sparito", late(status) { setException(IllegalStateException()) })
+  }
+
   private class RecordingClient(context: Context) : DataClient(context, GoogleApi.Settings.DEFAULT_SETTINGS) {
     val deleted = mutableListOf<Pair<String, Int>>()
     lateinit var sent: PutDataRequest
     var failLegacy = false
+    /** Le cancellazioni ancora in corso, per percorso. */
+    val slow = mutableMapOf<String, TaskCompletionSource<Int>>()
     val started = CompletableDeferred<Unit>()
     val put = TaskCompletionSource<DataItem>()
     override fun putDataItem(request: PutDataRequest): Task<DataItem> {
@@ -186,6 +208,7 @@ class WatchDataLayerTest {
     }
     override fun deleteDataItems(uri: Uri, filter: Int): Task<Int> {
       deleted += uri.toString() to filter
+      slow[uri.path]?.let { return it.task }
       if (failLegacy && uri.path == "/fluidweather/watch/v1/meteo") return Tasks.forException(IllegalStateException())
       return Tasks.forResult(1)
     }

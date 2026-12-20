@@ -256,9 +256,14 @@ class WatchScreenTest {
   fun forecastKeepsItsIconWithLargeText() {
     reduced = true
     val hour = place.hours.first { it.timestampMillis == now }.copy(temperatureC = 1.0, rainPercent = 0.0)
-    fun hourly(kind: WeatherKind) = weather.copy(location = place.copy(hours = listOf(hour.copy(kind = kind))))
+    // Senza condizione attuale non c'è il cielo: i suoi pennelli si preparano fuori dal filo principale e cambierebbero gli scatti.
+    val current = place.current!!.copy(kind = WeatherKind.UNKNOWN)
+    fun hourly(kind: WeatherKind) = weather.copy(location = place.copy(current = current, hours = listOf(hour.copy(kind = kind))))
     snapshot = hourly(WeatherKind.CLEAR)
-    show { page -> InteractivePage(page.copy(rows = page.rows.filter { it.key == "hour-$now" }, sky = null, timePattern = "'1'")) {} }
+    show { page ->
+      check(page.sky == null)
+      InteractivePage(page.copy(rows = page.rows.filter { it.key == "hour-$now" }, timePattern = "'1'")) {}
+    }
     fun frame(kind: WeatherKind): Bitmap {
       snapshot = hourly(kind)
       compose.waitForIdle()

@@ -24,7 +24,8 @@ internal interface WatchPayloadTransport {
   suspend fun status(): WatchStatus
   suspend fun reachable(): Boolean
   suspend fun publish(status: FluidWearStatus, onLateCompletion: () -> Unit = {})
-  suspend fun withdraw(onLateCompletion: () -> Unit = {})
+  /** [onLateRemoval] solo se, finito il tempo, la cancellazione può aver tolto qualcosa dal percorso attuale. */
+  suspend fun withdraw(onLateRemoval: () -> Unit = {})
 }
 
 internal enum class WatchStatus { NONE, MISSING, INSTALLED }
@@ -72,31 +73,41 @@ internal class DataLayerWatchTransport(
   override suspend fun reachable() = available() && capable().isNotEmpty()
 
   override suspend fun publish(status: FluidWearStatus, onLateCompletion: () -> Unit) =
-    mutate(onLateCompletion) {
-      putDataItem(FluidWearDataLayer.requestFor(FluidWearPaths.status(status.key), FluidWearFormat.encode(status)))
+    mutate {
+      val put = putDataItem(FluidWearDataLayer.requestFor(FluidWearPaths.status(status.key), FluidWearFormat.encode(status)))
+      put.waitFor(mutationTimeoutMillis) { put.addOnCompleteListener(late) { onLateCompletion() } }
     }
 
-  override suspend fun withdraw(onLateCompletion: () -> Unit) = mutate(onLateCompletion) {
+  override suspend fun withdraw(onLateRemoval: () -> Unit) = mutate {
+    val current = deleteDataItems(
+      FluidWearDataLayer.wildcard(FluidWearPaths.status(WatchProtocol.STATUS_KEY)), DataClient.FILTER_LITERAL)
     // Il wipe deve raggiungere anche un orologio che legge ancora il vecchio elemento.
-    Tasks.whenAll(
-      deleteDataItems(FluidWearDataLayer.wildcard(FluidWearPaths.status(WatchProtocol.STATUS_KEY)), DataClient.FILTER_LITERAL),
-      deleteDataItems(FluidWearDataLayer.wildcard("/fluidweather/watch/v1/meteo"), DataClient.FILTER_LITERAL),
-    )
+    val legacy = deleteDataItems(FluidWearDataLayer.wildcard("/fluidweather/watch/v1/meteo"), DataClient.FILTER_LITERAL)
+    Tasks.whenAll(current, legacy).waitFor(mutationTimeoutMillis) {
+      // Se in ritardo è il solo percorso vecchio, il meteo pubblicato da qui in poi non corre rischi.
+      if (!current.isComplete) current.addOnCompleteListener(late) {
+        // Un errore non dice se nel frattempo qualcosa è sparito.
+        if (!it.isSuccessful || it.result > 0) onLateRemoval()
+      }
+    }
+  }
+
+  private val late = Dispatchers.IO.asExecutor()
+
+  private suspend fun mutate(operation: DataClient.() -> Unit) = withContext(Dispatchers.IO + NonCancellable) {
+    check(available())
+    dataClient().operation()
   }
 
   // Un Task di Play services può terminare anche dopo il timeout locale. Si libera
   // il mutex dopo un minuto e si sorveglia l'operazione: un put si ritira se è passato un
   // wipe, dopo una cancellazione si ripubblica.
-  private suspend fun mutate(onLateCompletion: () -> Unit, operation: DataClient.() -> Task<*>) {
-    withContext(Dispatchers.IO + NonCancellable) {
-      check(available())
-      val task = dataClient().operation()
-      try {
-        Tasks.await(task, mutationTimeoutMillis, TimeUnit.MILLISECONDS)
-      } catch (timeout: TimeoutException) {
-        task.addOnCompleteListener(Dispatchers.IO.asExecutor()) { onLateCompletion() }
-        throw timeout
-      }
+  private fun Task<*>.waitFor(millis: Long, onTimeout: () -> Unit) {
+    try {
+      Tasks.await(this, millis, TimeUnit.MILLISECONDS)
+    } catch (timeout: TimeoutException) {
+      onTimeout()
+      throw timeout
     }
   }
 

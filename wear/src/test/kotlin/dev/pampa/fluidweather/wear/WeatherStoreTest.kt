@@ -397,6 +397,68 @@ class WeatherStoreTest {
     assertNull(WeatherStore(context).weather.value)
   }
 
+  @Test fun aWithdrawalFindsWhatAFailedWriteLeftBehind() {
+    // Una cartella al posto del file ferma lo spostamento, dopo fsync.
+    assertTrue(saved.resolve("stati.fws").mkdirs())
+    store.receive(listOf(Event(item())))
+    assertTrue(saved.resolve("stati.fws.nuovo").readText().contains("Forlì"))
+    store.receive(listOf(Event(item(), DataEvent.TYPE_DELETED)))
+    assertEquals(emptyList<String>(), saved.list()!!.toList())
+  }
+
+  @Test fun anUnreadableFileIsNotKeptAndAWithdrawalRemovesIt() {
+    fun damage() = saved.resolve("stati.fws").also { it.writeBytes(it.readBytes().also { bytes -> bytes[0] = 77 }) }
+    store.receive(listOf(Event(item())))
+    val file = damage()
+    assertNull(WeatherStore(context).weather.value)
+    assertFalse("alla riapertura", file.exists())
+    store.receive(listOf(Event(item(weather.copy(generatedAtMillis = now + 1)))))
+    damage()
+    store.receive(listOf(Event(item(), DataEvent.TYPE_DELETED)))
+    assertFalse("al ritiro", file.exists())
+  }
+
+  @Test fun aWithdrawalEmptiesAFileItCannotRemove() {
+    store.receive(listOf(Event(item())))
+    assertTrue(saved.setWritable(false, false))
+    try {
+      store.receive(listOf(Event(item(), DataEvent.TYPE_DELETED)))
+      assertNull(store.weather.value)
+    } finally {
+      assertTrue(saved.setWritable(true))
+    }
+    assertFalse(saved.resolve("stati.fws").let { it.exists() && it.readText().contains("Forlì") })
+    assertNull(WeatherStore(context).weather.value)
+  }
+
+  @Test fun afterAWithdrawalTheClockStartsOverAndTheQueueStays() {
+    val event = store.sync.outbox.enqueue(WatchProtocol.REFRESH, "", WatchProtocol.REFRESH_TTL_MILLIS)
+    store.receive(listOf(Event(item())))
+    val blocked = saved.resolve("stati.fws.nuovo")
+    assertTrue(blocked.mkdir())
+    store.receive(listOf(Event(item(), DataEvent.TYPE_DELETED)))
+    blocked.delete()
+    // L'ora del telefono è stata corretta all'indietro.
+    val corrected = weather.copy(generatedAtMillis = now - 1, location = place.copy(name = "Pisa"))
+    store.receive(listOf(Event(item(corrected))))
+    assertEquals(corrected, store.weather.value)
+    val reopened = WeatherStore(context)
+    assertEquals(corrected, reopened.weather.value)
+    assertEquals(listOf(event.id), reopened.sync.outbox.due(true).map { it.event.id })
+  }
+
+  @Test fun aNewWeatherLostByTheDiskStillCancelsAnOlderReading() {
+    store.receive(listOf(Event(item())))
+    val blocked = saved.resolve("stati.fws.nuovo")
+    pull {
+      assertTrue(blocked.mkdir())
+      store.receive(listOf(Event(item(weather.copy(generatedAtMillis = now + 1)))))
+      assertTrue(blocked.delete())
+    }
+    assertEquals(weather, store.weather.value)
+    assertEquals(weather, WeatherStore(context).weather.value)
+  }
+
   @Test fun anOldOrRepeatedNotificationDoesNotCancelTheReading() {
     store.receive(listOf(Event(item())))
     pull(item(weather.copy(generatedAtMillis = now + 1))) { store.receive(listOf(Event(item()))) }

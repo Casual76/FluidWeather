@@ -18,6 +18,8 @@ internal class WatchPublisher(
   private val scheduleWithdrawal: () -> Unit = {},
 ) {
   private val mutex = Mutex()
+  // Da qui in poi i put di questo processo li sorveglia il loro ascolto.
+  private var withdrawnOnce = false
 
   fun hasDeliveredWeather() = try {
     archive.stamp()?.let { Stamp.read(it)?.deliveredWeather } == true
@@ -40,8 +42,7 @@ internal class WatchPublisher(
       mutex.withLock {
         if (generation != archive.generation) return null
         withdrawIfNeeded()
-        if (newCycle) archive.newCycle(generation)
-        if (generation != archive.generation || !archive.canPublish()) return null
+        if (generation != archive.generation || !archive.canPublish(newCycle)) return null
         val last = archive.stamp()?.let { Stamp.read(it) }
         // Il Geocoder può non rispondere. Confronta solo nomi noti e conserva
         // l'ultima impronta del nome anche se intanto cambia il resto del meteo.
@@ -60,6 +61,7 @@ internal class WatchPublisher(
         )
         // Anche se il processo muore dentro putDataItem il wipe sa cosa ritirare.
         if (last == null && !archive.saveStamp("", generation)) return null
+        val removals = archive.removals
         transport.publish(status) {
           // Il listener è eseguito da Play services dopo il ritorno da update.
           runCatching { if (archive.latePut(generation)) scheduleWithdrawal() }
@@ -68,7 +70,7 @@ internal class WatchPublisher(
           locality = stamp.locality ?: last?.locality?.takeIf { weather.locationAvailable },
           deliveredWeather = stamp.deliveredWeather || last?.deliveredWeather == true,
         )
-        archive.saveStamp(saved.serialize(), generation)
+        archive.published(saved.serialize(), generation, removals)
         null
       }
     } catch (_: Exception) {
@@ -90,9 +92,9 @@ internal class WatchPublisher(
   }
 
   /** Un put partito prima del wipe può arrivare a processo morto, quando nessuno lo sorveglia più.
-   * Finché non c'è un altro meteo da pubblicare, ogni avvio ripete il ritiro già riuscito. */
+   * Finché un altro meteo non ne ha preso il posto, ogni avvio ripete il ritiro già riuscito, una volta sola. */
   suspend fun withdrawAgain(): Unit = mutex.withLock {
-    if (!archive.awaitsCycle() || archive.needsWithdrawal()) return
+    if (withdrawnOnce || !archive.awaitsCycle() || archive.needsWithdrawal()) return
     try {
       withdraw()
     } catch (_: Exception) {
@@ -109,7 +111,10 @@ internal class WatchPublisher(
   }
 
   // Anche una cancellazione che arriva tardi può portarsi via il meteo appena pubblicato.
-  private suspend fun withdraw() = transport.withdraw { runCatching { archive.forgetStamp() } }
+  private suspend fun withdraw() {
+    transport.withdraw { runCatching { archive.forgetStamp() } }
+    withdrawnOnce = true
+  }
 
   private data class Stamp(
     val at: Long, val content: String, val urgent: String, val locality: String?, val deliveredWeather: Boolean,

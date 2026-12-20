@@ -21,7 +21,7 @@ internal class FakeWatchTransport : WatchPayloadTransport {
   var checks = 0
   @Volatile var deletes = 0
   var onDelete: suspend () -> Unit = {}
-  /** L'ascolto dell'ultima cancellazione, da chiamare quando Play services la finisce in ritardo. */
+  /** L'ascolto dell'ultima cancellazione, da chiamare quando Play services toglie il meteo in ritardo. */
   var lateDelete: () -> Unit = {}
   var onPublish: suspend () -> Unit = {}
   var fail = false
@@ -42,8 +42,8 @@ internal class FakeWatchTransport : WatchPayloadTransport {
     onPublish()
     sent += requireNotNull(status.payload)
   }
-  override suspend fun withdraw(onLateCompletion: () -> Unit) {
-    lateDelete = onLateCompletion
+  override suspend fun withdraw(onLateRemoval: () -> Unit) {
+    lateDelete = onLateRemoval
     onDelete()
     deletes++
     check(!fail)
@@ -90,6 +90,60 @@ class WatchPublisherTest {
     late()
     publisher.update(true) { full.copy(generatedAtMillis = time + 1) }
     assertEquals(3, transport.sent.size)
+  }
+
+  @Test fun unaCancellazioneFinitaDuranteLInvioNonLasciaUnImprontaValida() = runTest {
+    storage.remember(true)
+    storage.clear()
+    transport.fail = true
+    publisher.withdrawAgain()
+    transport.fail = false
+    // Il put è già al Data Layer, l'impronta non è ancora scritta.
+    transport.onPublish = { transport.lateDelete(); transport.onPublish = {} }
+    publisher.update(true, newCycle = true) { full }
+    assertFalse(publisher.hasDeliveredWeather())
+    publisher.update(true) { full.copy(generatedAtMillis = time + 1) }
+    assertEquals(2, transport.sent.size)
+    assertTrue(publisher.hasDeliveredWeather())
+  }
+
+  @Test fun unGiroSenzaInvioNonFermaIRitiriDegliAvvii() = runTest {
+    var remote: String? = null
+    var inFlight: String? = null
+    val layer = object : WatchPayloadTransport by transport {
+      override suspend fun publish(status: FluidWearStatus, onLateCompletion: () -> Unit) {
+        inFlight = status.payload
+        throw java.util.concurrent.TimeoutException()
+      }
+      override suspend fun withdraw(onLateRemoval: () -> Unit) { remote = null }
+    }
+    val hot = WatchPublisher(storage, layer)
+    hot.update(true) { full }
+    storage.clear()
+    assertTrue(hot.retryWithdrawal())
+    val cold = WatchPublisher(WatchArchive(folder.root), layer)
+    cold.withdrawAgain()
+    // L'invio di prima del wipe arriva a processo morto, poi il giro nuovo trova il polso scollegato.
+    remote = inFlight
+    transport.available = false
+    cold.update(true, newCycle = true) { full.copy(location = place.copy(name = "Pisa")) }
+    // Anche un invio scaduto non prova che il vecchio meteo sia stato sostituito.
+    transport.available = true
+    cold.update(true, newCycle = true) { full.copy(location = place.copy(name = "Pisa")) }
+    assertTrue(remote!!.contains("Forlì"))
+    WatchPublisher(WatchArchive(folder.root), layer).withdrawAgain()
+    assertNull(remote)
+  }
+
+  @Test fun ilRitiroDiAvvioNonSiRipeteNelloStessoProcesso() = runTest {
+    publisher.update(true) { full }
+    storage.clear()
+    launch { publisher.retryWithdrawal() }
+    launch { publisher.withdrawAgain() }
+    launch { publisher.update(true, newCycle = true) { full } }
+    testScheduler.advanceUntilIdle()
+    assertEquals(1, transport.deletes)
+    assertEquals(2, transport.sent.size)
   }
 
   @Test fun dopoUnWipeOgniAvvioRipeteIlRitiroFinoAlNuovoMeteo() = runTest {

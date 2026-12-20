@@ -36,7 +36,11 @@ internal class WatchArchive(root: File) {
 
   fun needsWithdrawal() = withdrawal.exists() || legacyStamp.exists()
   fun awaitsCycle() = waitForCycle.exists()
-  fun canPublish() = !needsWithdrawal() && !awaitsCycle()
+  fun canPublish(newCycle: Boolean = false) = !needsWithdrawal() && (newCycle || !awaitsCycle())
+
+  // Quante volte il meteo pubblicato può essere sparito dal Data Layer.
+  @Volatile var removals = 0L
+    private set
 
   /** Il ponte tiene in memoria il registro. Ogni consegna lo rilegge e le scritture di un
    * servizio ancora in volo dopo un wipe non possono ricreare l'archivio precedente. */
@@ -137,19 +141,25 @@ internal class WatchArchive(root: File) {
 
   /** Il meteo pubblicato non c'è più. Con l'impronta ancora valida un contenuto uguale non ripartirebbe. */
   @Synchronized fun forgetStamp() {
+    removals++
     if (store.read(STAMP) != null) store.write(STAMP, byteArrayOf())
-  }
-
-  @Synchronized fun newCycle(observed: Long) {
-    if (generation == observed) remove(waitForCycle)
   }
 
   @Synchronized fun stamp() = store.read(STAMP)?.decodeToString()
 
   @Synchronized fun saveStamp(value: String, observed: Long): Boolean {
-    if (generation != observed || !canPublish()) return false
+    if (generation != observed || needsWithdrawal()) return false
     store.write(STAMP, value.encodeToByteArray())
     return true
+  }
+
+  /** Il meteo nuovo ha preso il posto di quello di prima del wipe: solo adesso gli avvii smettono di ritirarlo.
+   * Il segnale va tolto per primo, o dopo un arresto qui in mezzo si ritirerebbe un meteo che risulta consegnato.
+   * Se intanto è finita una cancellazione ([before] non vale più) può averlo tolto: l'impronta resta vuota. */
+  @Synchronized fun published(stamp: String, observed: Long, before: Long) {
+    if (generation != observed || needsWithdrawal()) return
+    remove(waitForCycle)
+    if (removals == before) saveStamp(stamp, observed)
   }
 
   private fun remove(file: File) {
