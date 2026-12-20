@@ -328,8 +328,40 @@ class WatchPublisherTest {
       assertTrue(directory.setWritable(true))
     }
     assertEquals(2, transport.sent.size)
+    assertTrue("non si ricomincia dal primo contatto", publisher.hasDeliveredWeather())
     publisher.update(true) { full.copy(generatedAtMillis = time + 2) }
     assertEquals(3, transport.sent.size)
+  }
+
+  /** Dopo un wipe nessuno saprebbe che c'è un meteo da ritirare. */
+  @Test fun senzaPoterSegnareLInvioNonParteNiente() = runTest {
+    assertTrue(folder.root.setWritable(false, false))
+    try {
+      publisher.update(true) { full }
+    } finally {
+      assertTrue(folder.root.setWritable(true))
+    }
+    assertEquals(0, transport.sent.size)
+    publisher.update(true) { full }
+    assertEquals(1, transport.sent.size)
+  }
+
+  @Test fun unInvioTardivoSiRitiraAncheSeIlSegnaleNonSiPuoScrivere() = runTest {
+    var scheduled = 0
+    val hot = WatchPublisher(storage, transport) { scheduled++ }
+    hot.update(true) { full }
+    val late = transport.latePut
+    storage.clear()
+    assertTrue(hot.retryWithdrawal())
+    assertTrue(folder.root.setWritable(false, false))
+    try {
+      late(true)
+    } finally {
+      assertTrue(folder.root.setWritable(true))
+    }
+    assertEquals(1, scheduled)
+    assertTrue(hot.retryWithdrawal())
+    assertEquals(2, transport.deletes)
   }
 
   @Test fun ilRitiroSiRipeteAncheSeAllAvvioNonSiPuoScrivere() = runTest {

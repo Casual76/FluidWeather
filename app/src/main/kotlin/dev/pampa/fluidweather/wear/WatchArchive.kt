@@ -8,6 +8,7 @@ import dev.antigravity.fluidengine.wear.sync.FluidWearSync
 import dev.pampa.fluidweather.wear.contract.WatchProtocol
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 
 /** Solo impronte, identificativi e ricevute, mai il meteo o le coordinate. Tutto fuori dal backup. */
 internal class WatchArchive(root: File) {
@@ -28,7 +29,8 @@ internal class WatchArchive(root: File) {
     private set
 
   // Un put partito prima del wipe può arrivare a processo morto, quando nessuno lo sorveglia più. Finché un
-  // altro meteo non ne ha preso il posto, ogni processo rifà una volta il ritiro già riuscito.
+  // altro meteo non ne ha preso il posto, ogni processo rifà una volta il ritiro già riuscito. In memoria: vale
+  // anche se il segnale su disco non si può scrivere.
   @Volatile private var toRepeat = waitForCycle.exists()
 
   fun known() = knownWatch.exists()
@@ -130,7 +132,8 @@ internal class WatchArchive(root: File) {
     if (generation == observed) return false
     withdrawalVersion++
     // Da qui non vale neanche l'impronta: il ritiro può cancellare anche il dato già pubblicato dal nuovo account.
-    withdrawal.createNewFile()
+    toRepeat = true
+    runCatching { withdrawal.createNewFile() }
     return true
   }
 
@@ -153,14 +156,18 @@ internal class WatchArchive(root: File) {
   }
 
   /** Prima di ogni invio, con un'impronta che non vale per nessun contenuto: anche un put fallito può riuscire più
-   * tardi, e nessuno sa più che cosa c'è sul Data Layer. Se il processo muore il wipe sa comunque cosa ritirare. */
-  @Synchronized fun sending(stamp: String, observed: Long): Boolean = try {
-    saveStamp(stamp, observed)
-  } catch (failure: IOException) {
-    // A disco pieno basta svuotare quella che c'è.
-    if (!File(directory, STAMP).exists()) throw failure
-    forgetStamp()
-    true
+   * tardi, e nessuno sa più che cosa c'è sul Data Layer. Senza un file il wipe non saprebbe che c'è da ritirare:
+   * se non si può creare, l'invio non parte. */
+  @Synchronized fun sending(stamp: String, observed: Long): Boolean {
+    val file = File(directory, STAMP)
+    if (!file.exists()) return saveStamp(stamp, observed)
+    if (generation != observed || needsWithdrawal()) return false
+    // Sopra quella che c'è, mai più corta: riesce anche a disco pieno.
+    RandomAccessFile(file, "rw").use {
+      it.write(stamp.encodeToByteArray())
+      it.setLength(it.filePointer)
+    }
+    return true
   }
 
   /** Con un ritiro ancora da fare nessuna consegna vale. */

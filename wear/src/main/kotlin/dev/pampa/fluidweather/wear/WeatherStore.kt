@@ -208,8 +208,9 @@ internal class WeatherStore(
   })
 
   init {
-    // Non si legge, ma contiene ancora il nome del posto, e il quadrante mostra ciò che c'era.
-    if (current.value == null && directory.resolve(STATUSES).exists()) withdraw()
+    // Senza meteo il quadrante può mostrare ancora quello di prima: il file non si legge, un ritiro si è interrotto o
+    // l'ultimo meteo era rimasto solo in memoria.
+    if (current.value == null && (directory.resolve(STATUSES).exists() || slots.all.containsValue(true))) withdraw()
   }
 
   private companion object {

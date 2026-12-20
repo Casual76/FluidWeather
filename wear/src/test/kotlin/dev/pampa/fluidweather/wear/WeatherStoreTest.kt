@@ -428,6 +428,23 @@ class WeatherStoreTest {
     assertEquals(away, WeatherStore(context).weather.value)
   }
 
+  /** Il meteo mostrato era solo in memoria: alla riapertura non c'è un file che dica di svuotare il quadrante. */
+  @Test fun reopeningWithoutWeatherClearsTheWatchFace() {
+    current.onComplicationActivated(1, SHORT_TEXT)
+    val app = shadowOf(context as Application)
+    val before = app.broadcastIntents.size
+    assertNull(WeatherStore(context).weather.value)
+    assertEquals(3, app.broadcastIntents.size - before)
+    current.onComplicationDeactivated(1)
+    assertNull(WeatherStore(context).weather.value)
+    assertEquals("senza spazi nostri", 3, app.broadcastIntents.size - before)
+    current.onComplicationActivated(1, SHORT_TEXT)
+    store.receive(listOf(Event(item())))
+    val full = app.broadcastIntents.size
+    assertEquals(weather, WeatherStore(context).weather.value)
+    assertEquals("col meteo", full, app.broadcastIntents.size)
+  }
+
   @Test fun theRoomOfTheOldWeatherIsEnoughForTheNewOne() {
     store.receive(listOf(Event(item())))
     // Una cartella vuota si toglie, come la copia vecchia a disco pieno.

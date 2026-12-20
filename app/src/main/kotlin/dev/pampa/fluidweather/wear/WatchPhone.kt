@@ -43,8 +43,8 @@ internal class WatchPhone(
   private val observer = MutableStateFlow(WatchStatus.NONE)
   val status = state.asStateFlow()
   private val publisher = WatchPublisher(archive, sender) {
-    // Il lavoro vale anche a processo morto. Va in coda a quello che sta per finire, che non rileggerà il segnale.
-    runCatching { scheduleWatchWithdrawal(context, ExistingWorkPolicy.APPEND_OR_REPLACE) }
+    // Il lavoro vale anche a processo morto. Quello che c'è può stare finendo e non rileggere il segnale: lo sostituisce.
+    runCatching { scheduleWatchWithdrawal(context, ExistingWorkPolicy.REPLACE) }
     afterWipe()
   }
   private val detection = Mutex()

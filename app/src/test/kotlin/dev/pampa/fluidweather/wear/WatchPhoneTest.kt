@@ -11,7 +11,6 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -178,10 +177,10 @@ class WatchPhoneTest {
     }
   }
 
-  @Test fun seAncheIlRitiroSubitoFallisceUnAltroLavoroAspettaQuelloCheFinisce() = runBlocking {
+  @Test fun seAncheIlRitiroSubitoFallisceRestaUnLavoroSoloENuovo() = runBlocking {
     WorkManagerTestInitHelper.initializeTestWorkManager(app)
     val manager = WorkManager.getInstance(app)
-    fun states() = manager.getWorkInfosForUniqueWork("watch-withdraw").get().map { it.state }
+    fun works() = manager.getWorkInfosForUniqueWork("watch-withdraw").get().map { it.id }
     suspend fun until(ready: () -> Boolean) = withTimeout(5_000) {
       while (!ready()) {
         shadowOf(Looper.getMainLooper()).idle()
@@ -191,16 +190,23 @@ class WatchPhoneTest {
     val phone = phone(jobs = graph.applicationScope)
     phone.detect()
     sender.onPublish = { throw java.util.concurrent.TimeoutException() }
-    phone.update(cycle())
+    val late = List(3) {
+      phone.update(cycle(), force = true)
+      sender.latePut
+    }
     graph.wipeGuard.wipe { phone.clear() }
     assertTrue(phone.retryWithdrawal())
-    manager.enqueueUniqueWork("watch-withdraw", ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<LeavingWorker>().build())
+    val leaving = OneTimeWorkRequestBuilder<LeavingWorker>().build()
+    manager.enqueueUniqueWork("watch-withdraw", ExistingWorkPolicy.KEEP, leaving)
     until { LeavingWorker.running.isCompleted }
     sender.fail = true
-    sender.latePut(true)
-    until { sender.deletes == 2 && states().size > 1 }
+    late.forEachIndexed { index, callback ->
+      callback(true)
+      until { sender.deletes == index + 2 }
+    }
     assertTrue(phone.archive.needsWithdrawal())
-    assertEquals(setOf(WorkInfo.State.RUNNING, WorkInfo.State.BLOCKED), states().toSet())
+    until { leaving.id !in works() }
+    assertEquals(1, works().size)
   }
 
   @Test fun lAvvioDopoUnWipeRipeteIlRitiroGiaRiuscito() = runBlocking {
