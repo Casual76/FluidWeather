@@ -276,7 +276,8 @@ fun glassActionRowHeight(primary: GlassAction, secondary: GlassAction?, width: D
   val style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
   return remember(primary.label, primary.loading, secondary?.label, secondary?.loading, width, density, style, measurer) {
     with(density) {
-      val button = FluidGlassSize.Large.buttonHeight.toPx()
+      // L'engine arrotonda l'altezza minima prima di contare la curva.
+      val button = FluidGlassSize.Large.buttonHeight.roundToPx().toFloat()
       val clearance = 2.dp.toPx()
       fun spinner(action: GlassAction) = if (action.loading) Spinner.roundToPx() + SpinnerGap.roundToPx() else 0
       fun wide(action: GlassAction) = measurer.measure(action.label, style).size.width + spinner(action) + LabelSide.roundToPx() * 2
@@ -286,7 +287,7 @@ fun glassActionRowHeight(primary: GlassAction, secondary: GlassAction?, width: D
         val line = single.toPx()
         val least = ceil(curveSide(maxOf(button, line), line) + clearance).toInt()
         // Dalla R39 (P-84) una scritta a capo tiene sopra e sotto il margine che la taglia lascia a una riga col testo di serie.
-        val margin = ((button - single.toSp().value.dp.toPx()) / 2).toInt().coerceAtLeast(0)
+        val margin = ((FluidGlassSize.Large.buttonHeight.toPx() - single.toSp().value.dp.toPx()) / 2).toInt().coerceAtLeast(0)
         val one = measurer.measure(action.label, style).size
         if (one.width + spinner(action) <= room - least * 2) return maxOf(button, one.height.toFloat())
         fun wrapped(side: Int) = measurer.measure(

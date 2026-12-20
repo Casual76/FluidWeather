@@ -12,10 +12,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -55,11 +53,7 @@ import dev.antigravity.fluidengine.ui.glass.backdrop.FluidGlassDiagnostics
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.ui.GlassAction
 import dev.pampa.fluidweather.core.ui.GlassActionTags
-import dev.pampa.fluidweather.core.ui.glassActionRowHeight
 import java.time.Duration
-import java.time.LocalDateTime
-import java.time.ZoneId
-import java.util.Locale
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 import org.junit.After
@@ -148,7 +142,7 @@ class OnboardingStageTest {
                 }
               },
               modifier = Modifier.fillMaxHeight().then(if (width.isSpecified) Modifier.width(width) else Modifier.fillMaxWidth()),
-              mayCome = if (copyMayCome) StageActions(GlassAction("Avanti") {}, restore) else null,
+              mayCome = if (copyMayCome) StageActions(GlassAction("Avanti") {}, expected) else null,
             ) { index ->
               Spacer(Modifier.height(contentHeight))
               Text("Fine pagina $index", Modifier.testTag("end_$index"))
@@ -163,7 +157,8 @@ class OnboardingStageTest {
     advance(200)
   }
 
-  private val restore = GlassAction("Ripristina la copia (17 dic 2026, 21:05)") { taps += "ripristina" }
+  private var restore by mutableStateOf(GlassAction("Ripristina la copia (17 dic 2026, 21:05)") { taps += "ripristina" })
+  private var expected = restore
 
   private fun bounds(tag: String) = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
 
@@ -393,45 +388,21 @@ class OnboardingStageTest {
     compose.onNodeWithTag(GlassActionTags.Secondary).assertDoesNotExist()
   }
 
-  /** I mesi non sono larghi uguale: col posto contato sulla data di oggi una copia di maggio spostava i tasti. */
-  @Test fun theHeldPlaceIsEnoughForABackupOfAnyDay() {
-    val before = Locale.getDefault()
-    var language by mutableStateOf(Locale.ITALY)
-    var scale by mutableStateOf(1f)
-    var room by mutableStateOf(304.dp)
-    var held = 0.dp
-    var tallest = 0.dp to ""
-    Locale.setDefault(language)
-    try {
-      compose.setContent {
-        FluidTheme(settings = EngineSettings(), systemBars = false) {
-          CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
-            key(language) {
-              @Composable fun height(date: String, loading: Boolean) = glassActionRowHeight(
-                GlassAction("Avanti") {}, GlassAction("Ripristina la copia ($date)", loading = loading) {}, room)
-              held = height(widestBackupDate(), loading = true)
-              val dates = (1..12).flatMap { month ->
-                listOf(1, 28).flatMap { day -> listOf(9, 11, 23).map { hour ->
-                  formatBackupDate(LocalDateTime.of(2026, month, day, hour, 59).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
-                } }
-              }
-              tallest = dates.flatMap { date -> listOf(false, true).map { height(date, it) to date } }.maxBy { it.first }
-            }
-          }
-        }
-      }
-      for (l in listOf(Locale.ITALY, Locale.US, Locale.GERMANY)) for (w in listOf(304, 264)) for (s in listOf(1f, 1.3f, 1.5f, 2f)) {
-        Locale.setDefault(l)
-        language = l
-        scale = s
-        room = w.dp
-        Snapshot.sendApplyNotifications()
-        compose.waitForIdle()
-        assertTrue("$l, $w dp, ${s * 100}%: posto $held, ${tallest.second} ne chiede ${tallest.first}", held >= tallest.first)
-      }
-    } finally {
-      Locale.setDefault(before)
-    }
+  /** I mesi non sono larghi uguale, e il posto si conta sulla data di oggi: una riga piu' alta non sposta i tasti nella pagina. */
+  @Config(qualifiers = "w360dp-h400dp-xhdpi")
+  @Test fun aCopyWiderThanExpectedDoesNotMoveTheButtons() {
+    expected = GlassAction("Ripristina la copia (1 dic 2026, 11:00)", loading = true) {}
+    restore = GlassAction("Ripristina la copia (28 mag 2026, 23:59)") {}
+    scene(fontScale = 1.5f, contentHeight = 100.dp, copyMayCome = true)
+    assertTrue("all'inizio", !inPage())
+    copy = true
+    Snapshot.sendApplyNotifications()
+    advance(800)
+    assertTrue("quando arriva", !inPage())
+    restore = GlassAction(restore.label, loading = true) {}
+    Snapshot.sendApplyNotifications()
+    advance(800)
+    assertTrue("mentre lavora", !inPage())
   }
 
   @Test fun theNewPageIsAnnouncedEvenIfTheButtonIsTheSame() {

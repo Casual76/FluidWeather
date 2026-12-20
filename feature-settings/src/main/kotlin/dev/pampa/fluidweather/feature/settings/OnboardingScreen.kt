@@ -66,7 +66,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -114,7 +113,6 @@ import dev.pampa.fluidweather.core.ui.rememberBackgroundAccess
 import dev.pampa.fluidweather.core.ui.deviceGlassTier
 import dev.pampa.fluidweather.core.ui.toSceneQuality
 import java.time.LocalTime
-import java.util.Calendar
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -341,10 +339,10 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
     }
     return StageActions(GlassAction(nextLabel, onClick = ::next), restore)
   }
-  // La copia si scopre dopo l'apertura: il suo posto si conta da subito, anche con la rotella del ripristino, cosi' la
-  // disposizione non cambia quando arriva ne' mentre lavora.
+  // La copia si scopre dopo l'apertura: il suo posto si conta da subito, con la data di oggi e la rotella del ripristino.
+  val today = remember { formatBackupDate(System.currentTimeMillis()) }
   val mayCome = if (deps.backup == null) null else {
-    StageActions(GlassAction(nextLabel) {}, GlassAction(stringResource(R.string.onb_restore_backup, widestBackupDate()), loading = true) {})
+    StageActions(GlassAction(nextLabel) {}, GlassAction(stringResource(R.string.onb_restore_backup, today), loading = true) {})
   }
   val title = pages[pagerState.targetPage].title(deps.barometerAvailable)
 
@@ -521,25 +519,6 @@ private val MinReadablePage = 200.dp
 private val PageSide = 28.dp
 private val ActionsAbove = 12.dp
 
-/** La data piu' larga che una copia puo' avere, nella lingua e nel formato del telefono: i mesi non sono larghi uguale. */
-@Composable
-internal fun widestBackupDate(): String {
-  val measurer = rememberTextMeasurer(cacheSize = 0)
-  val style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
-  return remember(measurer, style) {
-    val day = Calendar.getInstance().apply { set(Calendar.DAY_OF_MONTH, 28); set(Calendar.MINUTE, 58) }
-    // Mattina e sera, per chi ha le 12 ore.
-    val dates = (0..11).flatMap { month ->
-      listOf(10, 22).map { hour ->
-        day.set(Calendar.MONTH, month)
-        day.set(Calendar.HOUR_OF_DAY, hour)
-        formatBackupDate(day.timeInMillis)
-      }
-    }
-    dates.maxBy { measurer.measure(it, style).size.width }
-  }
-}
-
 /** Le azioni di una pagina del primo avvio. */
 internal class StageActions(val primary: GlassAction, val secondary: GlassAction? = null)
 
@@ -552,9 +531,10 @@ internal class StageActions(val primary: GlassAction, val secondary: GlassAction
  * [GlassActionRow] parte dal tocco, quando la scritta cambia; con le animazioni spente la pagina non scorre, e li' e' lei che
  * ferma il secondo tocco.
  *
- * In una finestra troppo bassa ogni pagina porta invece i suoi tasti in coda al testo, e scorrono insieme. Si sceglie con la
- * riga piu' alta di tutte ([actions], e [mayCome] che puo' ancora arrivare) e vale finche' la finestra e' quella: deciderlo pagina per pagina faceva
- * saltare il testo e sparire i tasti a ogni passaggio. Li' i tasti di una pagina aspettano da quando la pagina si ferma.
+ * In una finestra troppo bassa ogni pagina porta invece i suoi tasti in coda al testo, e scorrono insieme. Si sceglie una volta
+ * per finestra, con la riga piu' alta di tutte ([actions], e [mayCome] che puo' ancora arrivare): deciderlo pagina per pagina
+ * faceva saltare il testo e sparire i tasti a ogni passaggio. Una riga che poi si rivela piu' alta, per esempio per la data
+ * della copia, toglie qualche dp alla pagina e basta. Li' i tasti di una pagina aspettano da quando la pagina si ferma.
  *
  * [title] e' la pagina mostrata per TalkBack: il tasto principale resta lo stesso, quindi il fuoco non si muove e senza un
  * annuncio il cambio di pagina non si sentirebbe.
@@ -592,10 +572,9 @@ internal fun OnboardingStage(
 
   BoxWithConstraints(modifier.semantics { paneTitle = title }) {
     val room = minOf(maxWidth, PageMaxWidth) - PageSide * 2
-    // Un permesso dato toglie un tasto, ma la scelta non si rifa': vale la riga piu' alta vista in questa finestra.
-    val tallest = remember(maxWidth, LocalDensity.current) { floatArrayOf(0f) }
-    for (row in actions + listOfNotNull(mayCome)) tallest[0] = maxOf(tallest[0], glassActionRowHeight(row.primary, row.secondary, room).value)
-    val actionsInPage = maxHeight - tallest[0].dp - ActionsAbove * 2 < MinReadablePage
+    val tallest = (actions + listOfNotNull(mayCome)).maxOf { glassActionRowHeight(it.primary, it.secondary, room) }
+    // Un permesso dato toglie un tasto e una copia ne aggiunge uno, ma la scelta non si rifa'.
+    val actionsInPage = remember(maxWidth, maxHeight, LocalDensity.current) { maxHeight - tallest - ActionsAbove * 2 < MinReadablePage }
 
     HorizontalPager(
       state = pagerState,

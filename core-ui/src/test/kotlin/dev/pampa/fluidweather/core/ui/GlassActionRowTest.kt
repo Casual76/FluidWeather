@@ -19,6 +19,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +44,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -60,6 +63,7 @@ import dev.antigravity.fluidengine.ui.haptics.LocalFluidHaptics
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import java.time.Duration
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -436,6 +440,51 @@ class GlassActionRowTest {
       }
     }
     assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
+  }
+
+  /** Anche la soglia di una scritta sola: l'engine arrotonda l'altezza minima, e la curva cambia di un pixel. */
+  @Config(qualifiers = "w800dp-h1200dp-xhdpi")
+  @Test fun theEstimateWrapsAtTheSamePixelAsTheButton() {
+    var density by mutableStateOf(2f)
+    var scale by mutableStateOf(1f)
+    var busy by mutableStateOf(false)
+    var room by mutableStateOf(0)
+    var label = 0
+    var estimate = 0
+    compose.setContent {
+      FluidTheme(settings = EngineSettings(), systemBars = false) {
+        CompositionLocalProvider(LocalDensity provides Density(density, scale)) {
+          val main = GlassAction("Consenti la posizione", loading = busy) {}
+          val style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
+          label = rememberTextMeasurer().measure(main.label, style).size.width
+          with(LocalDensity.current) {
+            estimate = glassActionRowHeight(main, null, room.toDp()).roundToPx()
+            GlassActionRow(main, null, Modifier.width(room.toDp()).testTag("row"))
+          }
+        }
+      }
+    }
+    val wrong = mutableListOf<String>()
+    for (d in listOf(1.5f, 1.75f, 2f, 2.25f, 2.4375f, 2.625f, 2.75f, 2.8125f, 3f, 3.125f, 3.375f)) {
+      for (s in listOf(0.85f, 1f, 1.3f, 1.5f, 1.8f, 2f)) for (b in listOf(false, true)) {
+        change { density = d; scale = s; busy = b }
+        compose.waitForIdle()
+        // Il margine di una riga sola va da 4 dp circa, col testo di serie, a piu' di 20 col testo doppio.
+        val start = label + if (b) (30 * d).roundToInt() else 0
+        fun real(px: Int): Int {
+          change { room = px }
+          compose.waitForIdle()
+          return compose.onNodeWithTag("row").fetchSemanticsNode().size.height
+        }
+        var low = start
+        var high = start + (64 * d).toInt()
+        val single = real(high)
+        assertTrue("$d $s $b", real(low) > single)
+        while (high - low > 1) ((low + high) / 2).let { if (real(it) > single) low = it else high = it }
+        for (px in low - 1..high + 1) real(px).let { if (it != estimate) wrong += "densita' $d, testo $s, rotella $b, $px px: vera $it, stima $estimate" }
+      }
+    }
+    assertTrue("${wrong.size}\n" + wrong.joinToString("\n"), wrong.isEmpty())
   }
 
   /** In fondo alla pagina niente si sposta; il posto in piu' se ne va risalendo, quando non si vede. */
