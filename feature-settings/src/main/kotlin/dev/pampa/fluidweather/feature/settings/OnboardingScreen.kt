@@ -580,7 +580,8 @@ internal fun OnboardingStage(
   )
 
   BoxWithConstraints(modifier.semantics { paneTitle = title }) {
-    val room = minOf(maxWidth, PageMaxWidth) - PageSide * 2
+    // Al pixel, coi due margini arrotondati uno alla volta come fa `padding`: uno in meno puo' mandare a capo una parola.
+    val room = with(LocalDensity.current) { (minOf(maxWidth, PageMaxWidth).roundToPx() - PageSide.roundToPx() * 2).toDp() }
     val tallest = (actions + listOfNotNull(mayCome)).maxOf { glassActionRowHeight(it.primary, it.secondary, room) }
     val left = maxHeight - tallest - ActionsAbove * 2
     // Un permesso dato toglie un tasto e una copia ne aggiunge uno, ma la scelta non si rifa'.

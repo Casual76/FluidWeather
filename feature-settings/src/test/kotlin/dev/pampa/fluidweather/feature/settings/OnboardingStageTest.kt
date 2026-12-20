@@ -447,6 +447,28 @@ class OnboardingStageTest {
     assertEquals(listOf("avanti"), taps)
   }
 
+  /**
+   * A 420 dpi i due margini di 28 dp fanno 148 px, non 147. Con un pixel di troppo la stima teneva una parola su una riga
+   * che la capsula manda a capo, e con la rotella la riga vera prendeva tutta la pagina.
+   */
+  @Config(qualifiers = "w292dp-h593dp-420dpi")
+  @Test fun theRowIsMeasuredAtTheSamePixelAsTheButtons() {
+    expected = GlassAction("Ripristina la copia (1 dic 2026, 11:00)", loading = true) {}
+    restore = GlassAction("Ripristina la copia (28 mag 2026, 23:59)") {}
+    width = (765 / 2.625f).dp
+    height = (1555 / 2.625f).dp
+    scene(fontScale = 2f, copyMayCome = true)
+    copy = true
+    expected = GlassAction(restore.label, loading = true) {}
+    Snapshot.sendApplyNotifications()
+    advance(800)
+    restore = expected
+    Snapshot.sendApplyNotifications()
+    advance(800)
+    val page = compose.onNode(scrolls and hasAnyDescendant(hasTestTag("end_0"))).fetchSemanticsNode().size.height
+    assertTrue("$page px di pagina", page >= 315)
+  }
+
   /** La scelta si rifa' quando cambia una qualsiasi misura della finestra, non solo la larghezza. */
   @Test fun theChoiceIsMadeAgainWhenHeightOrTextSizeChange() {
     scene(fontScale = 1f, contentHeight = 100.dp)
