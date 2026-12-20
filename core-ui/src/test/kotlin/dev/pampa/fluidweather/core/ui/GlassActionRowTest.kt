@@ -391,13 +391,51 @@ class GlassActionRowTest {
       }
     }
     val wrong = mutableListOf<String>()
-    for (b in listOf(false, true)) for (w in listOf(304, 240, 192, 160)) for (s in listOf(1f, 1.15f, 1.3f, 1.5f, 1.8f, 2f)) for (l in labels) {
+    for (b in listOf(false, true)) for (w in listOf(304, 240, 192, 160)) for (s in listOf(0.85f, 1f, 1.15f, 1.3f, 1.5f, 1.8f, 2f)) for (l in labels) {
       change { row = l; scale = s; room = w.dp; busy = b }
       compose.waitForIdle()
       val real = bounds("row").let { it.bottom - it.top }
       if (abs(real.value - estimate.value) > 1.5f) wrong += "$l al ${s * 100}% in $w dp, rotella $b: vera $real, stima $estimate"
     }
     assertTrue("${wrong.size} stime sbagliate\n" + wrong.joinToString("\n"), wrong.isEmpty())
+  }
+
+  /** La larghezza a cui due tasti passano da una riga a due si sbaglia anche per un pixel: rotella e spazio si arrotondano da soli. */
+  @Test fun theEstimateTurnsAtTheSamePixelAsTheRow() {
+    var density by mutableStateOf(2f)
+    var scale by mutableStateOf(1f)
+    var room by mutableStateOf(0)
+    val main = GlassAction("Avanti", loading = true) {}
+    val side = GlassAction("No") {}
+    var estimate = 0.dp
+    compose.setContent {
+      FluidTheme(settings = EngineSettings(), systemBars = false) {
+        CompositionLocalProvider(LocalDensity provides Density(density, scale)) {
+          val width = with(LocalDensity.current) { room.toDp() }
+          estimate = glassActionRowHeight(main, side, width)
+          GlassActionRow(main, side, Modifier.width(width).testTag("row"))
+        }
+      }
+    }
+    fun real(px: Int): Float {
+      change { room = px }
+      compose.waitForIdle()
+      return compose.onNodeWithTag("row").fetchSemanticsNode().size.height / density
+    }
+    val wrong = mutableListOf<String>()
+    for (d in listOf(1.5f, 2f, 2.25f, 2.4375f, 2.5625f, 2.6875f, 2.8125f, 3f)) for (s in listOf(0.85f, 1f)) {
+      change { density = d; scale = s }
+      // Il primo pixel a cui la riga vera sta su una riga sola.
+      var low = (120 * d).toInt()
+      var high = (240 * d).toInt()
+      assertTrue("$d $s", real(low) > 90f && real(high) < 90f)
+      while (high - low > 1) ((low + high) / 2).let { if (real(it) > 90f) low = it else high = it }
+      for (px in high - 2..high + 1) {
+        val height = real(px)
+        if (abs(height - estimate.value) > 1.5f) wrong += "densita' $d, testo $s, $px px: vera $height, stima $estimate"
+      }
+    }
+    assertTrue(wrong.joinToString("\n"), wrong.isEmpty())
   }
 
   /** In fondo alla pagina niente si sposta; il posto in piu' se ne va risalendo, quando non si vede. */

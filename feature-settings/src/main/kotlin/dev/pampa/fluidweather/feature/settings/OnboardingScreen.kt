@@ -66,6 +66,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -113,6 +114,7 @@ import dev.pampa.fluidweather.core.ui.rememberBackgroundAccess
 import dev.pampa.fluidweather.core.ui.deviceGlassTier
 import dev.pampa.fluidweather.core.ui.toSceneQuality
 import java.time.LocalTime
+import java.util.Calendar
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -341,9 +343,8 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
   }
   // La copia si scopre dopo l'apertura: il suo posto si conta da subito, anche con la rotella del ripristino, cosi' la
   // disposizione non cambia quando arriva ne' mentre lavora.
-  val today = remember { formatBackupDate(System.currentTimeMillis()) }
   val mayCome = if (deps.backup == null) null else {
-    StageActions(GlassAction(nextLabel) {}, GlassAction(stringResource(R.string.onb_restore_backup, today), loading = true) {})
+    StageActions(GlassAction(nextLabel) {}, GlassAction(stringResource(R.string.onb_restore_backup, widestBackupDate()), loading = true) {})
   }
   val title = pages[pagerState.targetPage].title(deps.barometerAvailable)
 
@@ -519,6 +520,25 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
 private val MinReadablePage = 200.dp
 private val PageSide = 28.dp
 private val ActionsAbove = 12.dp
+
+/** La data piu' larga che una copia puo' avere, nella lingua e nel formato del telefono: i mesi non sono larghi uguale. */
+@Composable
+internal fun widestBackupDate(): String {
+  val measurer = rememberTextMeasurer(cacheSize = 0)
+  val style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
+  return remember(measurer, style) {
+    val day = Calendar.getInstance().apply { set(Calendar.DAY_OF_MONTH, 28); set(Calendar.MINUTE, 58) }
+    // Mattina e sera, per chi ha le 12 ore.
+    val dates = (0..11).flatMap { month ->
+      listOf(10, 22).map { hour ->
+        day.set(Calendar.MONTH, month)
+        day.set(Calendar.HOUR_OF_DAY, hour)
+        formatBackupDate(day.timeInMillis)
+      }
+    }
+    dates.maxBy { measurer.measure(it, style).size.width }
+  }
+}
 
 /** Le azioni di una pagina del primo avvio. */
 internal class StageActions(val primary: GlassAction, val secondary: GlassAction? = null)

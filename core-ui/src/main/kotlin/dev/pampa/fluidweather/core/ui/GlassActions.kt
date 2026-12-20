@@ -253,8 +253,9 @@ private fun ActionButton(
 /** Il margine ai lati della scritta in un tasto `Large`. Per tenerla su una riga l'engine scende fino alla curva. */
 private val LabelSide = 24.dp
 
-/** La rotella di un tasto `Large` che lavora, col suo spazio prima della scritta. */
-private val SpinnerRoom = 22.dp + 8.dp
+/** La rotella di un tasto `Large` che lavora, e lo spazio prima della scritta. Si arrotondano al pixel uno alla volta. */
+private val Spinner = 22.dp
+private val SpinnerGap = 8.dp
 
 /** Quanto la curva di una capsula alta [height] entra dai lati, all'altezza di un contenuto alto [content]. */
 private fun curveSide(height: Float, content: Float): Float {
@@ -276,15 +277,16 @@ fun glassActionRowHeight(primary: GlassAction, secondary: GlassAction?, width: D
   return remember(primary.label, primary.loading, secondary?.label, secondary?.loading, width, density, style, measurer) {
     with(density) {
       val button = FluidGlassSize.Large.buttonHeight.toPx()
-      // L'interlinea dello stile, non quella disegnata: col testo grande di Android la riga disegnata e' piu' alta.
-      val line = style.lineHeight.toPx()
       val clearance = 2.dp.toPx()
-      val least = ceil(curveSide(maxOf(button, line), line) + clearance).toInt()
-      // Dalla R39 (P-84) una scritta a capo tiene sopra e sotto il margine che la taglia lascia a una riga col testo di serie.
-      val margin = ((button - style.lineHeight.value.dp.toPx()) / 2).toInt().coerceAtLeast(0)
-      fun spinner(action: GlassAction) = if (action.loading) SpinnerRoom.roundToPx() else 0
+      fun spinner(action: GlassAction) = if (action.loading) Spinner.roundToPx() + SpinnerGap.roundToPx() else 0
       fun wide(action: GlassAction) = measurer.measure(action.label, style).size.width + spinner(action) + LabelSide.roundToPx() * 2
       fun tall(action: GlassAction, room: Int): Float {
+        // L'interlinea dello stile, non quella disegnata: col testo grande di Android la riga disegnata e' piu' alta.
+        val single = maxOf(style.lineHeight.toDp(), if (action.loading) Spinner else 0.dp)
+        val line = single.toPx()
+        val least = ceil(curveSide(maxOf(button, line), line) + clearance).toInt()
+        // Dalla R39 (P-84) una scritta a capo tiene sopra e sotto il margine che la taglia lascia a una riga col testo di serie.
+        val margin = ((button - single.toSp().value.dp.toPx()) / 2).toInt().coerceAtLeast(0)
         val one = measurer.measure(action.label, style).size
         if (one.width + spinner(action) <= room - least * 2) return maxOf(button, one.height.toFloat())
         fun wrapped(side: Int) = measurer.measure(
