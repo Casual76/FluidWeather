@@ -6,12 +6,14 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.content.res.Resources
 import dev.antigravity.fluidengine.ai.bridge.AiToolHostProvider
+import dev.antigravity.fluidengine.ai.bridge.BridgeProtocol
 import dev.antigravity.fluidengine.ai.bridge.ReadyState
 import dev.antigravity.fluidengine.ai.bridge.RemoteCall
 import dev.antigravity.fluidengine.ai.tools.AiTool as EngineTool
 import dev.antigravity.fluidengine.ai.tools.AiToolGroup
 import dev.antigravity.fluidengine.ai.tools.ConfirmationText
 import dev.antigravity.fluidengine.ai.tools.DelegatingAiTool
+import dev.antigravity.fluidengine.ai.tools.ToolCard
 import dev.antigravity.fluidengine.ai.tools.ToolExecution
 import dev.antigravity.fluidengine.ai.tools.ToolOutput
 import dev.antigravity.fluidengine.ai.tools.ToolRegistry
@@ -22,6 +24,7 @@ import dev.pampa.fluidweather.core.ai.tools.ActionSink
 import dev.pampa.fluidweather.core.ai.tools.AssistantAction
 import dev.pampa.fluidweather.core.ai.tools.OpenTarget
 import dev.pampa.fluidweather.core.ai.tools.ToolContext
+import dev.pampa.fluidweather.core.ai.tools.WeatherCardLinks
 import dev.pampa.fluidweather.core.ai.tools.WeatherTool
 import dev.pampa.fluidweather.core.ui.AppDeepLink
 import dev.pampa.fluidweather.core.ui.AppDestination
@@ -397,6 +400,10 @@ class WeatherToolHostProvider : AiToolHostProvider<ToolContext>() {
       onThirdPartyText = { assistant.session.noteThirdPartyText() },
     )
   }
+
+  /** FW-23 · `card_views` lo annunciano i clienti dalla R38, gli stessi che accettano `placeId=gps`. */
+  public override fun cardForClient(call: RemoteCall, card: ToolCard): ToolCard =
+    if (BridgeProtocol.CAP_CARD_VIEWS in call.clientCapabilities) card else WeatherCardLinks.withoutGps(card)
 
   private fun localizedResources(base: Context, locale: Locale): Resources {
     val config = Configuration(base.resources.configuration).apply { setLocale(locale) }

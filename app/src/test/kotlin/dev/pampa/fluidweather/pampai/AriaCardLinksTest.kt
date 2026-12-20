@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.pampai
 import android.net.Uri
 import android.os.Bundle
 import dev.antigravity.fluidengine.ai.bridge.BridgeProtocol
+import dev.antigravity.fluidengine.ai.bridge.RemoteCall
 import dev.antigravity.fluidengine.ai.bridge.RemoteResult
 import dev.antigravity.fluidengine.ai.tools.ToolCard
 import dev.antigravity.fluidengine.ai.tools.ToolOutcome
@@ -34,8 +35,8 @@ import org.robolectric.annotation.Config
 
 /**
  * Ondata 2c-4b · R36 FW-05 · Il tocco su una scheda meteo in PampAI arriva all'app come gli altri ingressi F8.12. Qui si
- * verifica che il ponte mantenga la pagina e l'eventuale id salvato. Per il GPS la scheda lascia la selezione
- * all'app finche' ci sono clienti R36/R37 (FW-23). Le 16 pagine ammesse sono tutte raggiungibili.
+ * verifica che il ponte mantenga la pagina e il posto. Per il GPS la scheda porta `placeId=gps` ai clienti che lo
+ * conoscono; a R36 e R37 arriva la sola pagina (FW-23). Le 16 pagine ammesse sono tutte raggiungibili.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -82,7 +83,22 @@ class AriaCardLinksTest {
     val wire = BridgeProtocol.withResult(BridgeProtocol.resultResponse(output.text, false, emptyList()), output, agreement.toJson())
     val result = BridgeProtocol.resultOf(wire) as RemoteResult.Done
     assertEquals(card, result.result?.card)
-    assertEquals("fluidweather://open/home", result.result?.card?.open)
+    assertEquals("fluidweather://open/home?placeId=gps", result.result?.card?.open)
+  }
+
+  @Test fun `il provider sceglie l'indirizzo GPS dalle capacita' di chi ritira la scheda`() {
+    val provider = WeatherToolHostProvider()
+    fun opened(place: ResolvedPlace, capabilities: Set<String>): String? {
+      val open = WeatherCardLinks.open(WeatherCardPage.HOURLY, place)
+      val card = requireNotNull(WeatherToolCards.weatherNow("Qui", "Sereno", WeatherKind.CLEAR, 12.0, 0L, ZoneOffset.UTC, open = open))
+      return provider.cardForClient(RemoteCall("cliente", "it", false, "1", capabilities), card).open
+    }
+    val r37 = BridgeProtocol.CAPABILITIES - BridgeProtocol.CAP_CARD_VIEWS
+    assertEquals("fluidweather://open/hourly?placeId=gps", opened(gps, BridgeProtocol.CAPABILITIES))
+    for (older in listOf(r37, emptySet())) {
+      assertEquals("fluidweather://open/hourly", opened(gps, older))
+      assertEquals("fluidweather://open/hourly?placeId=7", opened(saved, older))
+    }
   }
 
   @Test fun `il GPS canonico e il vecchio id numerico portano entrambi alla posizione attuale`() {
@@ -105,9 +121,9 @@ class AriaCardLinksTest {
     }
   }
 
-  @Test fun `le schede aprono la pagina e selezionano solo i posti salvati`() {
+  @Test fun `le schede aprono la pagina sul loro posto`() {
     for (page in WeatherCardPage.entries) {
-      for ((place, placeId) in listOf(saved to 7L, gps to null)) {
+      for ((place, placeId) in listOf(saved to 7L, gps to Place.GPS_ID)) {
         val open = WeatherCardLinks.open(page, place)
         assertNotNull("$page", open)
         val destination = expected(page, placeId)

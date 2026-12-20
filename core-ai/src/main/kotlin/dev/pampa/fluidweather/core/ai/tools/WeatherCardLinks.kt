@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.core.ai.tools
 
+import dev.antigravity.fluidengine.ai.tools.ToolCard
 import dev.pampa.fluidweather.core.ai.data.ResolvedPlace
 
 /**
@@ -21,13 +22,8 @@ object WeatherCardLinks {
 
   const val PREFIX: String = "fluidweather://open/"
 
-  /**
-   * R36/R37 scartano l'intera scheda con `placeId=gps`, quindi per il GPS apriamo la sola pagina sulla
-   * selezione corrente.
-   * TODO(FW-23) Con la R39 scegliere per chiamata da `RemoteCall.clientCapabilities`
-   * (`card_views` → `placeId=gps`, altrimenti la pagina senza query).
-   */
-  private const val GPS_QUERY = ""
+  /** La posizione attuale nella forma canonica (R38, FW-16): la pagina si apre sul posto della scheda, non su quello scelto. */
+  private const val GPS_QUERY = "?placeId=${ToolCard.WEATHER_PLACE_GPS}"
 
   fun open(page: WeatherCardPage, place: ResolvedPlace?): String? {
     place ?: return null
@@ -38,5 +34,14 @@ object WeatherCardLinks {
       place.isSaved && id != null && id > 0L -> "$address?placeId=$id"
       else -> null // Un posto cercato al volo non ha una pagina nell'app.
     }
+  }
+
+  /**
+   * FW-23 · La scheda per un cliente che non conosce `placeId=gps`: R36 e R37 scartano la scheda intera, quindi ricevono la
+   * sola pagina, che si apre sul posto scelto nell'app. Gli altri indirizzi restano come sono.
+   */
+  fun withoutGps(card: ToolCard): ToolCard {
+    val open = card.open ?: return card
+    return if (open.endsWith(GPS_QUERY)) card.copy(open = open.removeSuffix(GPS_QUERY)) else card
   }
 }

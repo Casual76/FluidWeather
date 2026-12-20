@@ -202,10 +202,10 @@ class AriaToolsR36Test {
     assertEquals("fluidweather://open/home?placeId=1", valid(run(alerts, JsonObject(emptyMap())), "alert").open)
   }
 
-  @Test fun `la posizione attuale apre la sola pagina, un posto al volo non apre niente`() = runTest {
+  @Test fun `la posizione attuale apre la pagina su gps, un posto al volo non apre niente`() = runTest {
     val facts: suspend (ResolvedPlace, ToolContext) -> SharedWeatherFactsOutcome = { _, _ -> SharedWeatherFactsOutcome("Asciutto.") }
     val here = valid(run(NowTool(Resolver(fallback = gps), facts), JsonObject(emptyMap()), selected = gps), "now")
-    assertEquals("fluidweather://open/home", here.open)
+    assertEquals("fluidweather://open/home?placeId=gps", here.open)
     val far = valid(run(NowTool(Resolver(fallback = tokyo), facts), JsonObject(emptyMap()), selected = tokyo), "now")
     assertNull("nessuna pagina di FluidWeather mostra un posto cercato al volo", far.open)
   }
