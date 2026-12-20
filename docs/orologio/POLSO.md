@@ -18,16 +18,20 @@ Il telefono trova la capability `fluidweather_wear` anche con le risorse ridotte
   soltanto un documento leggibile con ora di generazione uguale a quella dello stato. L’archivio scarta
   i messaggi più vecchi. Un ritiro, anche di una chiave già assente, e una notifica nuova rendono
   obsoleta la lettura in corso, anche se il disco non riesce a salvarla. Una notifica vecchia o
-  ripetuta no. Un errore di lettura lascia la copia precedente.
+  ripetuta no. Un errore di lettura dal Data Layer lascia la copia precedente.
 - Un ritiro o una lettura completa senza la chiave svuota schermata e quadrante e cancella
   `stati.fws` e il suo provvisorio, invece di riscriverli. Vale quindi anche a disco pieno o con un file
   illeggibile. Se la cartella non lascia cancellare il file, se ne toglie il contenuto. Il confronto delle
-  ore riparte da zero e la coda delle richieste resta.
-- Una scrittura fallita toglie subito il suo provvisorio, che contiene il nome del posto. All’apertura si
-  tolgono i provvisori di una scrittura interrotta e un file degli stati che non si può leggere o il cui
-  JSON non è valido. In quel caso si ridisegna anche il quadrante. Resta scoperto solo un disco in sola
-  lettura, dove il file non si può né togliere né svuotare: la schermata si svuota, ma al riavvio il meteo
-  torna fino alla lettura successiva.
+  ore riparte da zero e la coda delle richieste resta. Il ridisegno del quadrante si chiede prima di
+  togliere il file: dopo un arresto a metà, la lettura seguente trova ancora qualcosa da ritirare e rifà tutto.
+- Se il disco rifiuta un meteo nuovo, quello di prima non resta: si tolgono il file e il provvisorio, e si
+  riprova una volta nello spazio liberato. Schermata e quadrante mostrano comunque il meteo nuovo. Se neanche
+  così si salva, vale finché il processo resta vivo. Poi il polso è vuoto fino alla prossima apertura dell’app,
+  che rilegge il Data Layer, o al prossimo invio.
+- All’apertura si tolgono i provvisori di una scrittura interrotta e un file degli stati che non si può
+  leggere o il cui JSON non è valido. In quel caso si ridisegna anche il quadrante. Resta scoperto solo un
+  disco in sola lettura, dove il file non si può né togliere né svuotare: la schermata si svuota, ma al
+  riavvio il meteo torna fino alla lettura successiva.
 - `WatchBridge` estende `FluidWearListenerService` per le ricevute sotto `/fluid-wear/receipt/`.
   Dopo il controllo del percorso, `handle()` registra l’esito. `forget()` elimina soltanto
   `wear://*/fluid-wear/event/<id>` e `wear://*/fluid-wear/receipt/<id>`, anche alla scadenza locale.
