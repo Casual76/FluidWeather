@@ -370,30 +370,34 @@ class GlassActionRowTest {
     assertEquals(1 to 1, primaryTaps to secondaryTaps)
   }
 
-  /** La stima non dispone i tasti, ma deve dire la verita' su una o due righe e su quanto sono alte. */
+  /** La stima rifa' i conti dell'engine: deve dire la verita' su quante righe e quanto alte, anche strette e con la rotella. */
   @Test fun theEstimatedHeightIsTheRealOne() {
     val labels = listOf("Avanti" to null, "Sì" to "No", "Consenti la posizione" to "Più tardi", "Avanti" to "Ripristina la copia (17 dic 2026)",
-      "Allow location" to "Later", "Allow notifications" to "Later", "Allow recognition" to "Later",
-      "Allow in background" to "Later", "Next" to "Restore backup (Dec 17, 2026)")
+      "Avanti" to "Ripristina la copia (17 dic 2026, 21:05)", "Allow location" to "Later", "Allow notifications" to "Later",
+      "Allow recognition" to "Later", "Allow in background" to "Later", "Next" to "Restore backup (Dec 17, 2026)")
     var row by mutableStateOf(labels[0])
     var scale by mutableStateOf(1f)
+    var room by mutableStateOf(304.dp)
+    var busy by mutableStateOf(false)
     var estimate = 0.dp
     compose.setContent {
       FluidTheme(settings = EngineSettings(), systemBars = false) {
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
-          val main = GlassAction(row.first) {}
-          val side = row.second?.let { GlassAction(it) {} }
-          estimate = glassActionRowHeight(main, side, 304.dp)
-          GlassActionRow(main, side, Modifier.width(304.dp).testTag("row"))
+          val main = GlassAction(row.first, loading = busy && row.second == null) {}
+          val side = row.second?.let { GlassAction(it, loading = busy) {} }
+          estimate = glassActionRowHeight(main, side, room)
+          GlassActionRow(main, side, Modifier.width(room).testTag("row"))
         }
       }
     }
-    for (s in listOf(1f, 1.3f, 2f)) for (l in labels) {
-      change { row = l; scale = s }
+    val wrong = mutableListOf<String>()
+    for (b in listOf(false, true)) for (w in listOf(304, 240, 192, 160)) for (s in listOf(1f, 1.15f, 1.3f, 1.5f, 1.8f, 2f)) for (l in labels) {
+      change { row = l; scale = s; room = w.dp; busy = b }
       compose.waitForIdle()
       val real = bounds("row").let { it.bottom - it.top }
-      assertEquals("$l al ${s * 100}%", real.value, estimate.value, 1.5f)
+      if (abs(real.value - estimate.value) > 1.5f) wrong += "$l al ${s * 100}% in $w dp, rotella $b: vera $real, stima $estimate"
     }
+    assertTrue("${wrong.size} stime sbagliate\n" + wrong.joinToString("\n"), wrong.isEmpty())
   }
 
   /** In fondo alla pagina niente si sposta; il posto in piu' se ne va risalendo, quando non si vede. */

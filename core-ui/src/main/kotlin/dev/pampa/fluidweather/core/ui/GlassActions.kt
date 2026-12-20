@@ -253,42 +253,62 @@ private fun ActionButton(
 /** Il margine ai lati della scritta in un tasto `Large`. Per tenerla su una riga l'engine scende fino alla curva. */
 private val LabelSide = 24.dp
 
-/** Quanto la curva di una capsula alta [height] entra all'altezza di una riga alta [line], piu' i 2 dp che l'engine lascia. */
-private fun curveSide(height: Dp, line: Dp): Dp {
-  val r = maxOf(height, line).value / 2
-  return (r - sqrt(r * r - line.value * line.value / 4) + 2).dp
+/** La rotella di un tasto `Large` che lavora, col suo spazio prima della scritta. */
+private val SpinnerRoom = 22.dp + 8.dp
+
+/** Quanto la curva di una capsula alta [height] entra dai lati, all'altezza di un contenuto alto [content]. */
+private fun curveSide(height: Float, content: Float): Float {
+  val r = height / 2
+  val d = (content / 2).coerceIn(0f, r)
+  return r - sqrt(r * r - d * d)
 }
 
 /**
- * Quanto sara' alta una [GlassActionRow] larga [width], prima di metterla in scena. E' una stima sul testo: serve a
- * scegliere l'impaginazione una volta per tutte, non a disporre i tasti.
+ * Quanto sara' alta una [GlassActionRow] larga [width], prima di metterla in scena: serve a scegliere l'impaginazione una
+ * volta per tutte, non a disporre i tasti. La misura vera dell'engine (`fluidCapsuleLabelPadding`) non e' pubblica, quindi
+ * qui si rifanno i suoi conti: se cambiano, `theEstimatedHeightIsTheRealOne` se ne accorge.
  */
 @Composable
 fun glassActionRowHeight(primary: GlassAction, secondary: GlassAction?, width: Dp): Dp {
   val measurer = rememberTextMeasurer()
   val density = LocalDensity.current
   val style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
-  return remember(primary.label, secondary?.label, width, density, style, measurer) {
+  return remember(primary.label, primary.loading, secondary?.label, secondary?.loading, width, density, style, measurer) {
     with(density) {
-      fun wide(label: String) = measurer.measure(label, style).size.width.toDp() + LabelSide * 2
-      fun tall(label: String, room: Dp): Dp {
-        val line = measurer.measure(label, style).size
-        val button = FluidGlassSize.Large.buttonHeight
-        // La curva l'engine la conta con l'interlinea dello stile: col testo grande di Android la riga disegnata e' piu' alta.
-        if (line.width.toDp() + curveSide(button, style.lineHeight.toDp()) * 2 <= room) return maxOf(button, line.height.toDp())
-        val inner = Constraints(maxWidth = (room - LabelSide * 2).roundToPx().coerceAtLeast(1))
-        val text = measurer.measure(label, style, constraints = inner).size.height
-        // Dalla R39 (P-84) una scritta a capo tiene sopra e sotto il margine che la taglia lascia a una riga col testo di serie.
-        val margin = if (text > line.height) (button - style.lineHeight.value.dp).coerceAtLeast(0.dp) else 0.dp
-        return maxOf(button, text.toDp() + margin)
+      val button = FluidGlassSize.Large.buttonHeight.toPx()
+      // L'interlinea dello stile, non quella disegnata: col testo grande di Android la riga disegnata e' piu' alta.
+      val line = style.lineHeight.toPx()
+      val clearance = 2.dp.toPx()
+      val least = ceil(curveSide(maxOf(button, line), line) + clearance).toInt()
+      // Dalla R39 (P-84) una scritta a capo tiene sopra e sotto il margine che la taglia lascia a una riga col testo di serie.
+      val margin = ((button - style.lineHeight.value.dp.toPx()) / 2).toInt().coerceAtLeast(0)
+      fun spinner(action: GlassAction) = if (action.loading) SpinnerRoom.roundToPx() else 0
+      fun wide(action: GlassAction) = measurer.measure(action.label, style).size.width + spinner(action) + LabelSide.roundToPx() * 2
+      fun tall(action: GlassAction, room: Int): Float {
+        val one = measurer.measure(action.label, style).size
+        if (one.width + spinner(action) <= room - least * 2) return maxOf(button, one.height.toFloat())
+        fun wrapped(side: Int) = measurer.measure(
+          action.label, style, constraints = Constraints(maxWidth = (room - side * 2 - spinner(action)).coerceAtLeast(1)),
+        ).size.height
+        var side = maxOf(LabelSide.roundToPx(), least)
+        var text = wrapped(side)
+        // Piu' righe fanno una capsula piu' tonda, che chiede piu' margine: l'engine rifa' il conto due volte.
+        repeat(2) {
+          val need = ceil(curveSide(maxOf(button, text + margin * 2f), (text - line * 0.4f).coerceAtLeast(0f)) + clearance).toInt()
+          if (need > side) {
+            side = need
+            text = wrapped(side)
+          }
+        }
+        return maxOf(button, text + margin * 2f)
       }
-      val gap = FluidMetrics.GlassSpacing
-      val side = secondary?.label
+      val room = width.roundToPx()
+      val gap = FluidMetrics.GlassSpacing.roundToPx()
       when {
-        side == null -> tall(primary.label, width)
-        wide(side) + gap + wide(primary.label) > width -> tall(primary.label, width) + gap + tall(side, width)
-        else -> maxOf(tall(side, wide(side)), tall(primary.label, width - gap - wide(side)))
-      }
+        secondary == null -> tall(primary, room)
+        wide(secondary) + gap + wide(primary) > room -> tall(primary, room) + gap + tall(secondary, room)
+        else -> maxOf(tall(secondary, wide(secondary)), tall(primary, room - gap - wide(secondary)))
+      }.toDp()
     }
   }
 }

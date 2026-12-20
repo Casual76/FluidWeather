@@ -339,10 +339,11 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
     }
     return StageActions(GlassAction(nextLabel, onClick = ::next), restore)
   }
-  // La copia si scopre dopo l'apertura: il suo posto si conta da subito, cosi' la disposizione non cambia quando arriva.
+  // La copia si scopre dopo l'apertura: il suo posto si conta da subito, anche con la rotella del ripristino, cosi' la
+  // disposizione non cambia quando arriva ne' mentre lavora.
   val today = remember { formatBackupDate(System.currentTimeMillis()) }
   val mayCome = if (deps.backup == null) null else {
-    StageActions(GlassAction(nextLabel) {}, GlassAction(stringResource(R.string.onb_restore_backup, today)) {})
+    StageActions(GlassAction(nextLabel) {}, GlassAction(stringResource(R.string.onb_restore_backup, today), loading = true) {})
   }
   val title = pages[pagerState.targetPage].title(deps.barometerAvailable)
 
