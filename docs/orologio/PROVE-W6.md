@@ -62,8 +62,20 @@ Quando sarà abilitato, sia debug sia staging devono aprire `com.pampa.store.deb
 10. Orologio su Wi-Fi/LTE lontano dal telefono: i dati passano dal cloud di Google? Allineare la frase privacy.
 11. Versione di Wear OS del Galaxy Watch 7 (Galaxy Wearable) e comportamento della capability.
 
-## Dall'engine (R39-V)
-12. La ghiera scorre soltanto. Verificare vibrazione al rilascio del dito e icone delle complicazioni.
+## Adozione R39 sul Watch 7
+
+12. Ripartire dai due APK R38 con meteo presente e tre complicazioni attive. Ripetere nei due ordini
+    di aggiornamento, prima con i dispositivi vicini, poi con il polso scollegato.
+    - Aggiornare solo il telefono ad app chiusa. Verificare il ritiro di `/fluidweather/watch/v1/meteo`
+      alla riconnessione anche senza aprire le Impostazioni. Il vecchio polso si svuota. Aggiornarlo e
+      aprirlo per recuperare lo stato `/fluid-wear/status/meteo-dati` già presente.
+    - Aggiornare solo il polso. Il meteo precedente deve sparire da app e quadrante. Una ricevuta del
+      vecchio telefono da sola non deve dare «Aggiornato». Aggiornare il telefono e verificare il primo
+      meteo senza tiro anche se il contenuto è uguale.
+    - Ripetere i punti 1–5, 13–21, 23–29 e 33 con i due APK nuovi. Dopo «Cancella tutti i dati» controllare
+      entrambi i percorsi, anche al ritorno del collegamento e dopo un put tardivo. Confrontare icone,
+      percentuali, assenza di titoli e descrizioni sul quadrante Sporty Classic. In always-on annotare
+      quello che si legge sul pannello, separatamente dal ridisegno registrato (D3 in [ESITI.md](ESITI.md)).
 
 ## Dalla review di W4 (app sull'orologio)
 13. Con tre elementi di prova, verificare che la pulizia usi solo `wear://*/` e percorsi letterali per evento e
@@ -112,9 +124,11 @@ Quando sarà abilitato, sia debug sia staging devono aprire `com.pampa.store.deb
     deve tornare il nuovo dato anche a meteo invariato. Contare i risvegli senza nuovi payload.
     Verificare che resti un solo allarme per il prossimo cambio e nessuno dopo il ritiro, l’ultima
     scadenza o la rimozione di tutti gli spazi. Controllare il ripristino dopo aggiornamento e riavvio.
-29. Nell’elenco distinguere l’arco pieno prima del rilascio dai tre segmenti fissi dopo 2,5 s di attesa.
-    Verificare ora locale del polso in ambient anche con allerta e testo grande. Con TalkBack trovare
-    «Aggiorna» una volta sola su «Adesso» o sull’avviso vuoto. Interrompere la pulizia dopo una ricevuta
+29. Nell’elenco verificare il cielo animato e l’ora in formato 12 o 24 ore del telefono che sparisce
+    scorrendo. Dopo il tiro l’arco pieno deve restare oltre 2,5 s, con «In coda» per TalkBack.
+    Ripetere il gesto durante l’attesa e contare una sola richiesta. Verificare l’ora locale del polso
+    in ambient anche con allerta e testo grande. Con TalkBack trovare «Aggiorna» una volta sulla riga
+    «Adesso» o sull’avviso vuoto e anche sull’elenco a riposo. Interrompere la pulizia dopo una ricevuta
     e riaprire l’app. Controllare che spariscano solo le coppie evento/ricevuta chiuse e già inviate.
 30. Provare «Yellow High-temperature Warning» (Caldo/Heat) e «Flash Flood Warning» (Piena/Flood).
     Controllare «!» su allerta lieve o moderata e «!!» su grave o estrema. Con evento non riconosciuto

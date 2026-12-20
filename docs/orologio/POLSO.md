@@ -6,24 +6,48 @@ Per il contratto v1.1, ogni `assemble` di variante esegue il proprio `verify…W
 
 ## Dati e ritiro
 
-Il telefono trova la capability `fluidweather_wear` anche con le risorse ridotte della release. Su R38 i servizi dell’orologio hanno filtri separati.
+Il telefono trova la capability `fluidweather_wear` anche con le risorse ridotte della release. I servizi hanno filtri separati.
 
-- `WeatherListener` accetta solo il percorso esatto `/fluidweather/watch/v1/meteo`. La stringa `payload` viene decodificata con il codec di `:wear-contract`. L’ultima versione leggibile resta in `noBackupFilesDir/meteo-v1.json`, scritta con `AtomicFile`. Un messaggio più vecchio, danneggiato o di versione futura non sostituisce una copia buona.
-- `WatchBridge` riceve soltanto le ricevute sotto `/fluid-wear/receipt/`. `WatchDataLayer` estrae i byte e li passa a `FluidWearSync.route` con il ruolo `Watch`. Per l’invio si usa `FluidWearDataLayer.flush()`.
+- `WeatherListener` accetta solo `/fluid-wear/status/meteo-dati`. L’unica copia su disco è negli stati
+  di `FluidWearSync`, sotto `noBackupFilesDir/fluid-wear-sync`. Il polso elimina il vecchio
+  `meteo-v1.json` e i suoi file temporanei anche quando apre l’archivio per il ridisegno dopo
+  l’aggiornamento. Per le installazioni miste vedi [TELEFONO.md](TELEFONO.md).
+- All’apertura `pullStatuses()` legge `wear://*/fluid-wear/status/` per prefisso. Il ponte verifica FWS
+  e la completezza della lettura. Il JSON interno ha una versione propria, quindi il polso esegue il
+  confronto in memoria a partire dallo stato salvato. Come per le notifiche in diretta, passa su disco
+  soltanto un documento leggibile con ora di generazione uguale a quella dello stato. L’archivio scarta
+  i messaggi più vecchi. Una notifica rende obsoleta la lettura in corso, anche se ritira una chiave
+  già assente. Un ritiro o una lettura completa senza la chiave svuota archivio, schermata e quadrante.
+  Un errore lascia la copia precedente.
+- `WatchBridge` estende `FluidWearListenerService` per le ricevute sotto `/fluid-wear/receipt/`.
+  Dopo il controllo del percorso, `handle()` registra l’esito. `forget()` elimina soltanto
+  `wear://*/fluid-wear/event/<id>` e `wear://*/fluid-wear/receipt/<id>`, anche alla scadenza locale.
+  `ReceiptCleanup` limita l’attesa a cinque secondi e ricorda nel processo le coppie pulite fino
+  al limite dell’outbox. Una ricevuta tardiva riapre la pulizia. Dopo un errore o un’interruzione,
+  `RefreshController.resume()` ritenta per le sole coppie chiuse e già inviate, in parallelo alla
+  ripresa della richiesta corrente.
 
-Ogni lettura e cancellazione sul polso passa da `WatchDataLayer` con l’host `*` documentato per [DataClient](https://developers.google.com/android/reference/com/google/android/gms/wearable/DataClient) e `FILTER_LITERAL`. Al ricevimento di una conferma valida o alla scadenza, si cancellano soltanto `wear://*/fluid-wear/event/<id>` e `wear://*/fluid-wear/receipt/<id>`. L’helper R38 crea URI privi di host anche nella pulizia automatica. Con FW-24 in R39 si potrà tornare a `FluidWearListenerService` e a `FluidWearDataLayer.forget()` dopo aver verificato gli stessi percorsi nei test.
-
-Alla riapertura, `RefreshController.resume()` ritenta la pulizia delle coppie già chiuse che erano state inviate. La pulizia avviene in parallelo alla ripresa della richiesta corrente. `WatchDataLayer` ricorda nel processo gli identificativi già puliti fino al limite dell’outbox. Un errore resta ritentabile e una nuova ricevuta riapre la pulizia del relativo identificativo.
-
-Al lancio, il polso legge `wear://*/fluidweather/watch/v1/meteo` e aggiorna `WeatherStore`. Un ritiro o una lettura riuscita senza l’elemento svuota file e schermata. Una lettura fallita lascia la copia. Una risposta partita prima di una notifica non può annullarla. Per il passaggio a FW-19 occorrerà anche ritirare il percorso R38 dal telefono.
+In R39 il controllo del percorso prima di `handle()` è necessario. Con un evento `ev-7` in coda,
+una ricevuta di rifiuto per quell’id su `/fluid-wear/receipt/extra/ev-7` viene accettata dal ponte,
+che confronta solo l’ultimo segmento. Passando direttamente `events` a `bridge.handle()` in
+`ReceiptCleanup.receive`, `ignoresDeletedCorruptAndUnrelatedReceipts` trova `Refused` al posto di `Queued`.
 
 Le scadenze della testata e del controllo delle allerte sono quelle di `weather.complications(nowMillis)`. In assenza di un fix il contratto non porta un fuso orario e l’ora del dato segue l’orologio. In presenza del posto si usa il suo fuso. Quando manca del tutto l’istantanea si usa la lingua del polso finché il telefono non invia la propria. Il formato a 12 o 24 ore segue la lingua e il Paese del payload. Come nella Home, la prima ora può essere iniziata da al massimo 30 minuti. Il testo CAP resta nella lingua dell’ente. In ambient l’ora del polso e il riepilogo dell’eventuale allerta attiva si aggiornano con il tick di Wear OS.
 
 ## Aggiornamento
 
-La ghiera scorre soltanto. Per chiedere il giro GPS, tirare con il dito dalla cima. La soglia è `FluidWearDimens.DiscMedium`. L’arco segue il gesto e il feedback aptico scatta al rilascio. Con TalkBack l’azione «Aggiorna» è disponibile anche su «Adesso» e sul messaggio di stato vuoto.
+La ghiera scorre soltanto. `FluidWearList` riceve `refreshFromBezel = false`. Col dito si tira
+dalla cima per 48 dp oltre il limite di scorrimento. L’arco segue il gesto e al rilascio si sente
+la vibrazione. L’ora in alto segue il formato del telefono e sparisce scorrendo. Il tema trasparente
+della lista lascia vedere il cielo. Oltre all’azione dell’elenco, TalkBack trova «Aggiorna» su
+«Adesso» o sul messaggio vuoto.
 
-`RefreshController` accoda `aggiorna` vuoto e chiama `flush()`. Finché resta in coda, tre segmenti fissi segnalano l’attesa anche dopo la scomparsa dell’avviso. Un nuovo gesto mostra «Aggiornamento già in corso». La ricevuta «Registrato» lascia la richiesta in attesa di un’istantanea con ora di generazione più recente. Una risposta senza meteo conclude l’attesa e lascia il solo avviso in pagina. Il rifiuto o la scadenza dopo 60 secondi producono «Non riuscito». Dopo una riapertura un evento ancora valido conserva la scadenza originaria. In R39 si potrà sostituire `R38RefreshList` con l’implementazione FW-22 senza toccare la pagina o il controller.
+`RefreshController` accoda `aggiorna` vuoto e chiama `flush()`. Con `refreshing` attivo l’arco pieno
+resta visibile dopo l’avviso e TalkBack ne legge lo stato «In coda». La lista ignora un secondo tiro.
+L’azione sulla riga spiega «Aggiornamento già in corso». La ricevuta «Registrato» lascia la richiesta
+in attesa di un’istantanea con ora di generazione più recente. Una risposta senza meteo conclude
+l’attesa e lascia il solo avviso in pagina. Il rifiuto o la scadenza dopo 60 secondi producono
+«Non riuscito». Dopo una riapertura un evento ancora valido conserva la scadenza originaria.
 
 ## Complicazioni sul quadrante
 
@@ -91,8 +115,11 @@ al minuto per difetto e l’inizio di una voce futura al minuto per eccesso. Il 
 mostra «—». La precisione nel contratto resta in millisecondi. Il quadrante sceglie la voce al prossimo
 disegno. Se legge solo il valore predefinito mostra «—» oppure lo stato stabile delle allerte disattivate
 o della zona non coperta. In W6 verificare il supporto alla timeline e la latenza effettiva in ambient.
-Per adottare FW-20 in R39 si potrà sostituire la
-conversione in `ComplicationData` mantenendo le scadenze del contratto.
+
+Di `FluidComplications` usiamo la rampa e il limite del testo breve. In R39 (FW-20) `dataFor` accetta
+l’icona, ma aggiunge un titolo, crea la descrizione dal riepilogo e usa l’intervallo 0–1.
+`Content.dataFor` conserva la percentuale 0–100, l’assenza del titolo e la descrizione specifica
+di ogni voce, comprese le allerte disattivate, fuori copertura o non disponibili.
 
 ## Prove
 

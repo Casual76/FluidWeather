@@ -1,18 +1,17 @@
 # W2 · Dati dal telefono all’orologio
 
-Su R38 il telefono invia una sola istantanea GPS. Il quadrante e l’app Wear leggono gli stessi dati.
-L’app Wear dovrà dichiarare la capability `fluidweather_wear` e usare lo stesso identificativo e la stessa
+Il telefono invia una sola istantanea GPS. Il quadrante e l’app Wear leggono gli stessi dati.
+L’app Wear dichiara la capability `fluidweather_wear` e usa lo stesso identificativo e la stessa
 firma dell’APK del telefono, compreso il suffisso `.debug` nelle prove.
 
 ## Ricezione per W4
 
-- Le costanti condivise sono in `WatchProtocol` di `:wear-contract`. L’elemento urgente all’indirizzo
-  `/fluidweather/watch/v1/meteo` contiene una sola stringa `payload` nella `DataMap`. È il JSON UTF-8 v1
-  di `WatchWeatherCodec`, con un massimo di 16 KiB.
-- Il servizio dell’engine tratta gli indirizzi `/fluid-wear/`. Su R38 l’orologio deve gestire anche
-  l’indirizzo dell’app, leggere l’elemento già presente all’avvio e svuotare la copia locale alla
-  cancellazione. Se all’avvio la lettura riesce e l’elemento non c’è più, va rimossa anche l’eventuale
-  copia rimasta sul polso.
+- Le chiavi condivise sono in `WatchProtocol` di `:wear-contract`. Dal passaggio a R39 (FW-19) l’elemento
+  urgente è `/fluid-wear/status/meteo-dati`. Il campo `fws` della DataMap contiene lo stato codificato da
+  `FluidWearFormat`. Nel `payload` resta il JSON UTF-8 v1 di `WatchWeatherCodec`, massimo 16 KiB.
+  `updatedAtMillis` coincide con `generatedAtMillis` e la scadenza è quella della previsione.
+- Il servizio sul telefono ascolta soltanto gli eventi del polso e la capability. Il polso riceve
+  lo stato anche ad app chiusa e recupera gli arretrati con `pullStatuses()` all’apertura.
 - Per aggiornare, il polso accoda un evento dell’engine di tipo `aggiorna`, contenuto vuoto e TTL di
   60 secondi, e chiama `flush()`. La ricevuta conferma la registrazione della richiesta. L’istantanea
   arriva anche quando il contenuto è invariato. WorkManager riunisce i tiri ravvicinati nel lavoro
@@ -30,8 +29,20 @@ firma dell’APK del telefono, compreso il suffisso `.debug` nelle prove.
 - In W5 il polso calcola le tre specifiche con `weather.complications(nowMillis)` alla propria ora.
   Per le allerte, solo `none` conferma che non ce ne sono. `off`, `not-covered` e `unavailable` sono distinti.
 
-Con FW-19 in R39, l’adattatore `WatchPayloadTransport` potrà usare lo stato `meteo-dati` col medesimo
-JSON. Durante il passaggio servirà ritirare anche il vecchio elemento R38.
+## Aggiornamento dalla R38
+
+Al primo avvio, anche quello provocato da `MY_PACKAGE_REPLACED`, `WatchPhone.install()` riprende i
+ritiri. Il file `impronta` della R38 vale come richiesta di ritiro anche se vuoto, perché precedeva
+il primo put. Rimane fino alla riuscita della pulizia, anche senza polso collegato. La nuova
+`impronta-stato` parte assente, così una consegna sul vecchio percorso non frena il primo meteo
+sul nuovo. In caso di cancellazione nel frattempo resta il segnale durevole `watch-withdraw`.
+
+- Solo telefono aggiornato. Al ritiro del vecchio elemento il polso R38 si svuota. Ignora lo stato
+  nuovo e, se si tira, può ricevere la conferma ma non il meteo.
+- Solo polso aggiornato. Il polso elimina la copia locale R38 e ignora l’elemento vecchio del
+  telefono. Anche qui «Aggiorna» può scadere dopo la conferma.
+- Con entrambi aggiornati, aprire l’app sul polso recupera anche uno stato pubblicato prima
+  dell’installazione. Se manca ancora, serve la prima consegna del telefono.
 
 ## Invio e ritiro
 
@@ -60,7 +71,7 @@ osservati con un polso noto anche se il primo meteo non è ancora arrivato.
 L’impronta registra anche se al Data Layer è già stato consegnato almeno un messaggio con meteo.
 Un giro offline può avere un fix valido e nessuna previsione GPS. Quell’invio lascia aperta
 la ricerca del primo meteo e al rientro si rifà il giro anche se il fix ha meno di tre minuti.
-Le impronte precedenti a W6 contano come consegnate. Se esiste già una consegna con meteo,
+Se esiste già una consegna con meteo sul nuovo percorso,
 a processo freddo il telefono riprende l’osservazione per il polso noto senza cercarlo di nuovo.
 
 Ogni giro lascia in memoria l’ultimo risultato GPS, anche a orologio
@@ -83,10 +94,11 @@ del Geocoder non segnala uno spostamento.
 Alla cancellazione dei dati e al cambio account il telefono elimina il registro, le richieste e le
 impronte, ritira il dato anche con l’orologio scollegato e attende un nuovo giro GPS prima di ripubblicare.
 Dentro il guardiano dei dati restano soltanto la cancellazione locale e i segnali durevoli fuori dal
-backup. Dopo il rilascio, il telefono ritira l’elemento con `deleteDataItems` su
-`wear://*/fluidweather/watch/v1/meteo` e `FILTER_LITERAL`. Il telefono attende fino a 60 secondi
-per un invio o un ritiro. Se un invio termina oltre il limite dopo una cancellazione,
-il telefono registra di nuovo il ritiro e riaccoda il lavoro `watch-withdraw`.
+backup. Dopo il rilascio, il telefono usa `FluidWearDataLayer.wildcard()` e `deleteDataItems` con
+`FILTER_LITERAL` sia su `wear://*/fluid-wear/status/meteo-dati` sia su `wear://*/fluidweather/watch/v1/meteo`.
+Attende entrambe le cancellazioni. Per il put usa la richiesta urgente di `requestFor()` e conserva
+`mutate` per limitare l’attesa di ciascuna operazione a 60 secondi e seguire i put tardivi.
+Se un invio termina oltre il limite dopo una cancellazione, il telefono registra di nuovo il ritiro e riaccoda il lavoro `watch-withdraw`.
 Azzera anche l’impronta perché il ritiro può aver cancellato il dato del nuovo account.
 Il prossimo invio ripubblica anche a meteo invariato.
 Se il ritiro fallisce, WorkManager lo riprova con il lavoro unico `watch-withdraw` e attese crescenti
