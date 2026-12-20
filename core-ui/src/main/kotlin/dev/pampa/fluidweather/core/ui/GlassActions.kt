@@ -273,12 +273,14 @@ fun glassActionRowHeight(primary: GlassAction, secondary: GlassAction?, width: D
       fun wide(label: String) = measurer.measure(label, style).size.width.toDp() + LabelSide * 2
       fun tall(label: String, room: Dp): Dp {
         val line = measurer.measure(label, style).size
-        val text = if (line.width.toDp() + curveSide(FluidGlassSize.Large.buttonHeight, line.height.toDp()) * 2 <= room) {
-          line.height
-        } else {
-          measurer.measure(label, style, constraints = Constraints(maxWidth = (room - LabelSide * 2).roundToPx().coerceAtLeast(1))).size.height
-        }
-        return maxOf(FluidGlassSize.Large.buttonHeight, text.toDp())
+        val button = FluidGlassSize.Large.buttonHeight
+        // La curva l'engine la conta con l'interlinea dello stile: col testo grande di Android la riga disegnata e' piu' alta.
+        if (line.width.toDp() + curveSide(button, style.lineHeight.toDp()) * 2 <= room) return maxOf(button, line.height.toDp())
+        val inner = Constraints(maxWidth = (room - LabelSide * 2).roundToPx().coerceAtLeast(1))
+        val text = measurer.measure(label, style, constraints = inner).size.height
+        // Dalla R39 (P-84) una scritta a capo tiene sopra e sotto il margine che la taglia lascia a una riga col testo di serie.
+        val margin = if (text > line.height) (button - style.lineHeight.value.dp).coerceAtLeast(0.dp) else 0.dp
+        return maxOf(button, text.toDp() + margin)
       }
       val gap = FluidMetrics.GlassSpacing
       val side = secondary?.label

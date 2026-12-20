@@ -392,7 +392,7 @@ class GlassActionRowTest {
       change { row = l; scale = s }
       compose.waitForIdle()
       val real = bounds("row").let { it.bottom - it.top }
-      assertEquals("$l al ${s * 100}%", real.value, estimate.value, 4f)
+      assertEquals("$l al ${s * 100}%", real.value, estimate.value, 1.5f)
     }
   }
 
