@@ -123,6 +123,7 @@ Play services può completare un invio o una cancellazione dopo il timeout di un
 - Un invio che arriva dopo «Cancella tutti i dati» rimette il segnale `watch-withdraw`. Il telefono ritira
   subito, e accoda anche il lavoro `watch-withdraw` per il caso in cui il processo muoia o il ritiro fallisca.
   Solo in questo caso il lavoro sostituisce quello già presente, che potrebbe stare finendo. Ne resta sempre uno.
+  Se il disco rifiuta anche il segnale, il ritiro resta da fare solo finché il processo è vivo.
 - Se il processo è già morto, nessuno sorveglia quell’invio. Perciò, finché resta `watch-await-cycle`, ogni
   processo ripete una volta il ritiro, con le sue riprove. Lo ricorda in memoria, senza scrivere altro.
   `watch-await-cycle` si toglie quando un invio della generazione corrente riesce, anche oltre il minuto. Un
