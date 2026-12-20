@@ -232,7 +232,8 @@ private fun Context.warning(level: WatchSeverity, event: String): Content {
   return Content(getString(hazardLabel(event, level)), speech, icon)
 }
 
-/** Adattatore FW-20 per R38. Il quadrante decide la tinta delle immagini monocromatiche. */
+/** FluidComplications.dataFor aggiunge un titolo, ricava il parlato dal riepilogo e usa 0–1.
+ * Ogni voce della timeline ha invece icona e parlato propri, senza titolo, e la pioggia è una percentuale. */
 internal data class Content(
   val value: String,
   val speech: String,

@@ -1,5 +1,7 @@
 package dev.pampa.fluidweather.wear
 
+import android.content.Context
+import dev.antigravity.fluidengine.wear.sync.*
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.wear.contract.*
@@ -28,3 +30,10 @@ internal fun italianAlertEvents(): List<String> {
     .parse(feed).getElementsByTagName("cap:event")
   return List(events.length) { events.item(it).textContent }
 }
+
+internal fun WatchWeather.status(payload: String? = WatchWeatherCodec.encode(this).decodeToString()) =
+  FluidWearStatus(WatchProtocol.STATUS_KEY, "Fluid Weather", "", updatedAtMillis = generatedAtMillis,
+    staleAfterMillis = staleAfterMillis, payload = payload)
+
+internal fun Context.savedStatuses() = FluidWearSync(FluidWearRole.Watch,
+  FluidWearFileStore(noBackupFilesDir.resolve(FluidWearSync.DirectoryName))).statuses

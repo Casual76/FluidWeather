@@ -1,6 +1,5 @@
 package dev.pampa.fluidweather.wear
 
-import dev.pampa.fluidweather.wear.contract.WatchProtocol
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.*
@@ -108,6 +107,6 @@ class StoreManifestTest {
       assertEquals("", data.android(if (exact) "pathPrefix" else "path"))
       name to data.android(if (exact) "path" else "pathPrefix")
     }
-    assertEquals(mapOf("WeatherListener" to WatchProtocol.PATH, "WatchBridge" to "/fluid-wear/receipt/"), prefixes)
+    assertEquals(mapOf("WeatherListener" to "/fluid-wear/status/meteo-dati", "WatchBridge" to "/fluid-wear/receipt/"), prefixes)
   }
 }

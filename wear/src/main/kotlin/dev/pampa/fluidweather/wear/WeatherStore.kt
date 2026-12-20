@@ -5,72 +5,46 @@ import android.content.Context
 import android.os.Build
 import android.util.AtomicFile
 import android.util.Log
+import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
-import com.google.android.gms.wearable.DataItem
-import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
-import dev.antigravity.fluidengine.wear.sync.FluidWearDataLayer
-import dev.antigravity.fluidengine.wear.sync.FluidWearRole
-import dev.antigravity.fluidengine.wear.sync.FluidWearSync
-import dev.pampa.fluidweather.wear.contract.WatchProtocol
+import dev.antigravity.fluidengine.wear.sync.*
+import dev.pampa.fluidweather.wear.contract.WatchProtocol.STATUS_KEY
 import dev.pampa.fluidweather.wear.contract.WatchWeatherCodec
-import java.io.File
 import java.io.IOException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 class WatchApplication : Application() {
-  // Il servizio e l'attività condividono anche la serializzazione delle scritture.
   internal val store by lazy { WeatherStore(this) }
-  private val sync by lazy { FluidWearSync.get(this, FluidWearRole.Watch) }
-  private val client by lazy { Wearable.getDataClient(this) }
-  internal val layer by lazy {
-    WatchDataLayer(sync,
-      read = { uri, filter -> client.getDataItems(uri, filter) },
-      delete = { uri, filter -> client.deleteDataItems(uri, filter) })
-  }
+  internal val cleanup = ReceiptCleanup()
+  private val layer by lazy { FluidWearDataLayer(Wearable.getDataClient(this), store.sync) }
   internal val refresh by lazy {
-    RefreshController(CoroutineScope(SupervisorJob() + Dispatchers.IO), sync, store.weather,
-      flush = { FluidWearDataLayer(client, sync).flush() }, forget = layer::forget)
+    RefreshController(CoroutineScope(SupervisorJob() + Dispatchers.IO), store.sync, store.weather,
+      flush = { layer.flush() }, forget = { cleanup.forget(layer, it) })
   }
 }
 
 class WeatherListener : WearableListenerService() {
   override fun onDataChanged(dataEvents: DataEventBuffer) {
-    // Il buffer vive solo per la durata del callback, già su un filo del servizio.
     (application as WatchApplication).store.receive(dataEvents)
   }
 }
 
-class WatchBridge : WearableListenerService() {
-  override fun onDataChanged(dataEvents: DataEventBuffer) {
-    // Il callback gira sul filo del servizio. Tienilo vivo fino alla pulizia degli elementi.
-    val layer = (application as WatchApplication).layer
-    runBlocking { layer.receive(dataEvents) }
-  }
-}
-
-/** R38. Il JSON resta quello del telefono anche nel file, senza un secondo formato. */
 internal class WeatherStore(
   private val context: Context,
   private val clock: () -> Long = System::currentTimeMillis,
 ) {
-  private val file = AtomicFile(File(context.noBackupFilesDir, "meteo-v1.json"))
-  private val current = MutableStateFlow(try {
-    decode(file.readFully())
-  } catch (_: IOException) {
-    null
-  })
+  // Anche il ricevitore di MY_PACKAGE_REPLACED apre l'archivio a schermata chiusa.
+  init { AtomicFile(context.noBackupFilesDir.resolve("meteo-v1.json")).delete() }
+
+  val sync = FluidWearSync(FluidWearRole.Watch,
+    FluidWearFileStore(context.noBackupFilesDir.resolve(FluidWearSync.DirectoryName)))
+  private val statuses = sync.statuses
+  private val current = MutableStateFlow(statuses.get(STATUS_KEY)?.decodeWeather())
   val weather = current.asStateFlow()
   private var revision = 0L
 
@@ -141,60 +115,50 @@ internal class WeatherStore(
     return keys.isNotEmpty()
   }
 
-  @Synchronized fun beginRead(): Long = ++revision
-
-  /** Una lettura partita prima di una notifica non può annullarla, nemmeno dopo un ritiro. */
-  @Synchronized fun reconcile(token: Long, items: Iterable<DataItem>?) {
-    if (token != revision || items == null) return
-    var found = false
-    for (item in items) {
-      if (item.uri.path != WatchProtocol.PATH) continue
-      found = true
-      accept(item)
+  /** Il ponte verifica FWS, ma non conosce la versione del JSON. Prima del disco si legge in memoria. */
+  suspend fun pull(client: () -> DataClient = { Wearable.getDataClient(context) }) {
+    val pending = FluidWearSync(FluidWearRole.Watch, FluidWearMemoryStore())
+    val token = synchronized(this) {
+      statuses.get(STATUS_KEY)?.let(pending.statuses::put)
+      ++revision
     }
-    if (!found && (current.value != null || file.baseFile.exists())) clear()
+    try {
+      if (FluidWearDataLayer(client(), pending).pullStatuses() == 0) return
+    } catch (_: Exception) {
+      currentCoroutineContext().ensureActive()
+      return
+    }
+    synchronized(this) {
+      // Anche un ritiro a copia già vuota rende obsoleta la risposta in volo.
+      if (token == revision) applyStatus(pending.statuses.get(STATUS_KEY))
+    }
   }
 
   @Synchronized fun receive(events: Iterable<DataEvent>) {
     for (event in events) {
-      if (event.dataItem.uri.path != WatchProtocol.PATH) continue
+      if (event.dataItem.uri.path != FluidWearPaths.status(STATUS_KEY)) continue
       revision++
       when (event.type) {
-        DataEvent.TYPE_CHANGED -> accept(event.dataItem)
-        DataEvent.TYPE_DELETED -> clear()
+        DataEvent.TYPE_CHANGED -> {
+          val bytes = FluidWearDataLayer.bytesOf(event.dataItem) ?: continue
+          val status = (FluidWearFormat.decode(bytes) as? FluidWearDecoded.Status)?.status ?: continue
+          if (status.key == STATUS_KEY) applyStatus(status)
+        }
+        DataEvent.TYPE_DELETED -> applyStatus(null)
       }
     }
   }
 
-  private fun clear() {
-    file.delete()
-    current.value = null
-    redraw()
-  }
+  private fun FluidWearStatus.decodeWeather() =
+    (payload?.let { WatchWeatherCodec.decode(it.encodeToByteArray()) } as? WatchWeatherCodec.Ok)
+      ?.value?.takeIf { it.generatedAtMillis == updatedAtMillis }
 
-  private fun decode(bytes: ByteArray) = (WatchWeatherCodec.decode(bytes) as? WatchWeatherCodec.Ok)?.value
-
-  private fun accept(item: DataItem) {
-    val payload = try {
-      DataMapItem.fromDataItem(item).dataMap.getString(WatchProtocol.FIELD)
-    } catch (_: RuntimeException) {
-      null
-    } ?: return
-    val bytes = payload.encodeToByteArray()
-    val next = decode(bytes) ?: return
-    val old = current.value
-    if (old != null && (next.generatedAtMillis < old.generatedAtMillis || next == old)) return
+  private fun applyStatus(status: FluidWearStatus?) {
+    val next = if (status == null) null else status.decodeWeather() ?: return
     try {
-      val stream = file.startWrite()
-      try {
-        stream.write(bytes)
-        file.finishWrite(stream)
-      } catch (error: IOException) {
-        file.failWrite(stream)
-        throw error
-      }
+      if (status == null) statuses.remove(STATUS_KEY) else if (!statuses.put(status)) return
     } catch (_: IOException) {
-      // La copia precedente è ancora integra. Il prossimo avvio rileggerà il Data Layer.
+      // La copia precedente è integra. Il prossimo avvio rileggerà il Data Layer.
       return
     }
     current.value = next

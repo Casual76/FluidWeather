@@ -14,9 +14,9 @@ import androidx.wear.watchface.complications.datasource.ComplicationDataTimeline
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataItem
 import com.google.android.gms.wearable.DataItemAsset
-import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.wear.Sdk
 import com.google.wear.services.complications.*
+import dev.antigravity.fluidengine.wear.sync.*
 import dev.pampa.fluidweather.wear.contract.*
 import dev.pampa.fluidweather.wear.contract.WatchComplicationSpec.Companion.ALERT_KEY
 import dev.pampa.fluidweather.wear.contract.WatchComplicationSpec.Companion.CURRENT_KEY
@@ -83,15 +83,15 @@ class WearComplicationUpdatesTest {
   private val live = weather.moved(start - now)
 
   private fun store(data: WatchWeather?, clock: () -> Long = System::currentTimeMillis): WeatherStore {
-    val file = app.noBackupFilesDir.resolve("meteo-v1.json")
-    if (data == null) file.delete() else file.writeBytes(WatchWeatherCodec.encode(data))
+    val statuses = app.savedStatuses()
+    statuses.remove(WatchProtocol.STATUS_KEY)
+    if (data != null) statuses.put(data.status())
     return WeatherStore(app, clock)
   }
 
   private fun event(data: WatchWeather): DataEvent {
-    val request = PutDataMapRequest.create(WatchProtocol.PATH).apply {
-      dataMap.putString(WatchProtocol.FIELD, WatchWeatherCodec.encode(data).decodeToString())
-    }.asPutDataRequest()
+    val request = FluidWearDataLayer.requestFor(FluidWearPaths.status(WatchProtocol.STATUS_KEY),
+      FluidWearFormat.encode(data.status()))
     val item = object : DataItem {
       override fun getUri() = request.uri
       override fun getData() = request.data
@@ -162,7 +162,7 @@ class WearComplicationUpdatesTest {
 
   /** Con il receiver del manifest: il numero del tentativo viaggia nell'allarme, anche a processo ucciso. */
   @Test fun theRetriesSlowDownToOneEveryQuarterOfAnHour() {
-    app.noBackupFilesDir.resolve("meteo-v1.json").writeBytes(WatchWeatherCodec.encode(live))
+    app.savedStatuses().put(live.status())
     manager.active = listOf(alertSlot)
     manager.refuseList = IllegalStateException("rifiutato")
     app.store.setActive(ALERT_KEY, 4, true)
@@ -181,7 +181,7 @@ class WearComplicationUpdatesTest {
   }
 
   @Test fun theRealReceiverKeepsTheProcessUntilTheSystemAnswers() {
-    app.noBackupFilesDir.resolve("meteo-v1.json").writeBytes(WatchWeatherCodec.encode(live))
+    app.savedStatuses().put(live.status())
     manager.active = listOf(alertSlot)
     manager.silent = true
     val pending = send(Intent(Intent.ACTION_TIME_CHANGED), ComplicationReceiver())
@@ -309,7 +309,7 @@ class WearComplicationUpdatesTest {
 
   /** Venti volte, perché il ricevitore può rileggere il ridisegno proprio mentre viene sostituito. */
   @Test fun theReceiverWaitsForTheRedrawThatReplacesItsOwn() {
-    app.noBackupFilesDir.resolve("meteo-v1.json").writeBytes(WatchWeatherCodec.encode(live))
+    app.savedStatuses().put(live.status())
     manager.active = listOf(alertSlot)
     repeat(20) {
       manager.silent = true

@@ -22,9 +22,8 @@ class WatchActivity : ComponentActivity() {
     enableEdgeToEdge()
     val app = application as WatchApplication
     lifecycleScope.launch {
-      val store = withContext(Dispatchers.IO) {
-        app.store.also { app.layer.pull(it) }
-      }
+      val store = withContext(Dispatchers.IO) { app.store }
+      launch(Dispatchers.IO) { store.pull() }
       val refresh = app.refresh
       refresh.resume()
       setContent {

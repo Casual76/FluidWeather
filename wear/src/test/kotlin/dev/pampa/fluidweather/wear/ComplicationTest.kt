@@ -415,7 +415,7 @@ class ComplicationTest {
     val time = System.currentTimeMillis()
     val old = weather.copy(generatedAtMillis = time - 7_200_000, fetchedAtMillis = time - 7_300_000,
       staleAfterMillis = time - 3_600_000, location = place.copy(nowcast = place.nowcast!!.copy(atMillis = time - 30_000)))
-    app.noBackupFilesDir.resolve("meteo-v1.json").writeBytes(WatchWeatherCodec.encode(old))
+    app.savedStatuses().put(old.status())
     fun request() = ComplicationRequest(1, SHORT_TEXT, false)
     assertEquals("—", current.onComplicationRequest(request()).short(time).text.read())
     val fresh = rain.onComplicationRequest(request())
