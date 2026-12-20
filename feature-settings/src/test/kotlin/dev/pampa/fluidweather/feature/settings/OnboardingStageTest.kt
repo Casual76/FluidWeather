@@ -79,6 +79,8 @@ class OnboardingStageTest {
 
   private var copy by mutableStateOf(false)
   private var width by mutableStateOf(Dp.Unspecified)
+  private var height by mutableStateOf(Dp.Unspecified)
+  private var scale by mutableStateOf(1f)
 
   private lateinit var pager: PagerState
   private var granted by mutableStateOf(false)
@@ -116,6 +118,7 @@ class OnboardingStageTest {
     questions: IntRange = 1..1,
     copyMayCome: Boolean = false,
   ) {
+    scale = fontScale
     compose.setContent {
       FluidTheme(settings = EngineSettings(reducedMotion = reduced), systemBars = false) {
         val backdrop = rememberGlassBackdrop()
@@ -126,7 +129,7 @@ class OnboardingStageTest {
           scope.launch { state.animateScrollToPage(state.currentPage + 1) }
         }
         CompositionLocalProvider(
-          LocalDensity provides Density(LocalDensity.current.density, fontScale),
+          LocalDensity provides Density(LocalDensity.current.density, scale),
           LocalFluidCanvasBackdrop provides backdrop,
         ) {
           Box(Modifier.fillMaxSize()) {
@@ -141,7 +144,7 @@ class OnboardingStageTest {
                   StageActions(GlassAction("Avanti") { go("avanti") }, if (page == 0 && copy) restore else null)
                 }
               },
-              modifier = Modifier.fillMaxHeight().then(if (width.isSpecified) Modifier.width(width) else Modifier.fillMaxWidth()),
+              modifier = (if (height.isSpecified) Modifier.height(height) else Modifier.fillMaxHeight()).then(if (width.isSpecified) Modifier.width(width) else Modifier.fillMaxWidth()),
               mayCome = if (copyMayCome) StageActions(GlassAction("Avanti") {}, expected) else null,
             ) { index ->
               Spacer(Modifier.height(contentHeight))
@@ -158,7 +161,7 @@ class OnboardingStageTest {
   }
 
   private var restore by mutableStateOf(GlassAction("Ripristina la copia (17 dic 2026, 21:05)") { taps += "ripristina" })
-  private var expected = restore
+  private var expected by mutableStateOf(restore)
 
   private fun bounds(tag: String) = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
 
@@ -403,6 +406,63 @@ class OnboardingStageTest {
     Snapshot.sendApplyNotifications()
     advance(800)
     assertTrue("mentre lavora", !inPage())
+  }
+
+  /**
+   * In una colonna stretta, col testo al doppio, la capsula col suo margine stringe la scritta a una lettera per riga
+   * (FW-28): la riga supera la finestra. La pagina e «Avanti» devono restare, e ripristinando non si sposta niente.
+   */
+  @Config(qualifiers = "w267dp-h760dp-xhdpi")
+  @Test fun aButtonTallerThanTheWindowNeverTakesThePageAway() {
+    expected = GlassAction("Ripristina la copia (1 dic 2026, 11:00)", loading = true) {}
+    restore = GlassAction("Ripristina la copia (28 mag 2026, 23:59)") {}
+    scene(fontScale = 2f, copyMayCome = true)
+    assertTrue("all'inizio", !inPage())
+    fun reachable(moment: String) {
+      val page = compose.onNode(scrolls and hasAnyDescendant(hasTestTag("end_0")))
+      assertEquals(moment, 1520, page.fetchSemanticsNode().size.height)
+      assertTrue(moment, inPage())
+      page.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -10_000f) }
+      advance(1_000)
+      page.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, (bounds(GlassActionTags.Primary).top.value - 200f) * 2) }
+      advance(1_000)
+      compose.onNodeWithTag(GlassActionTags.Primary).assertIsDisplayed()
+    }
+    // Con la copia arriva la sua data, gia' con la rotella.
+    copy = true
+    expected = GlassAction(restore.label, loading = true) {}
+    Snapshot.sendApplyNotifications()
+    advance(800)
+    reachable("quando arriva")
+    restore = GlassAction(restore.label, loading = true) {}
+    Snapshot.sendApplyNotifications()
+    advance(800)
+    reachable("mentre lavora")
+    copy = false
+    expected = GlassAction("Ripristina la copia (1 dic 2026, 11:00)", loading = true) {}
+    Snapshot.sendApplyNotifications()
+    advance(800)
+    assertTrue("a ripristino finito", inPage())
+    compose.onNodeWithTag(GlassActionTags.Primary).performSemanticsAction(SemanticsActions.OnClick)
+    assertEquals(listOf("avanti"), taps)
+  }
+
+  /** La scelta si rifa' quando cambia una qualsiasi misura della finestra, non solo la larghezza. */
+  @Test fun theChoiceIsMadeAgainWhenHeightOrTextSizeChange() {
+    scene(fontScale = 1f, contentHeight = 100.dp)
+    assertTrue(!inPage())
+    height = 260.dp
+    Snapshot.sendApplyNotifications()
+    advance(500)
+    assertTrue("bassa", inPage())
+    height = 420.dp
+    Snapshot.sendApplyNotifications()
+    advance(500)
+    assertTrue("di nuovo alta", !inPage())
+    scale = 3f
+    Snapshot.sendApplyNotifications()
+    advance(500)
+    assertTrue("testo molto grande", inPage())
   }
 
   @Test fun theNewPageIsAnnouncedEvenIfTheButtonIsTheSame() {

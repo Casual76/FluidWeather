@@ -339,10 +339,12 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
     }
     return StageActions(GlassAction(nextLabel, onClick = ::next), restore)
   }
-  // La copia si scopre dopo l'apertura: il suo posto si conta da subito, con la data di oggi e la rotella del ripristino.
+  // La copia si scopre dopo l'apertura: il suo posto si conta da subito, con la rotella del ripristino e la data di oggi
+  // finche' non c'e' la sua.
   val today = remember { formatBackupDate(System.currentTimeMillis()) }
+  val expectedDate = candidate?.let { formatBackupDate(it.backup.createdAt) } ?: today
   val mayCome = if (deps.backup == null) null else {
-    StageActions(GlassAction(nextLabel) {}, GlassAction(stringResource(R.string.onb_restore_backup, today), loading = true) {})
+    StageActions(GlassAction(nextLabel) {}, GlassAction(stringResource(R.string.onb_restore_backup, expectedDate), loading = true) {})
   }
   val title = pages[pagerState.targetPage].title(deps.barometerAvailable)
 
@@ -516,11 +518,16 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
 
 /** Sotto quest'altezza la pagina non si leggerebbe: i tasti smettono di stare fermi e scorrono con lei. */
 private val MinReadablePage = 200.dp
+/** Quanto puo' restarne se una riga si rivela piu' alta del previsto: circa due righe di testo alla scala piu' grande. */
+private val LeastPage = 120.dp
 private val PageSide = 28.dp
 private val ActionsAbove = 12.dp
 
 /** Le azioni di una pagina del primo avvio. */
 internal class StageActions(val primary: GlassAction, val secondary: GlassAction? = null)
+
+/** Dove stanno i tasti in questa finestra. Dalla coda della pagina non tornano fermi in fondo. */
+private class StageChoice(var inPage: Boolean)
 
 /**
  * Le pagine che scorrono e, sopra di loro e ferme in fondo, le azioni di quella mostrata.
@@ -534,7 +541,9 @@ internal class StageActions(val primary: GlassAction, val secondary: GlassAction
  * In una finestra troppo bassa ogni pagina porta invece i suoi tasti in coda al testo, e scorrono insieme. Si sceglie una volta
  * per finestra, con la riga piu' alta di tutte ([actions], e [mayCome] che puo' ancora arrivare): deciderlo pagina per pagina
  * faceva saltare il testo e sparire i tasti a ogni passaggio. Una riga che poi si rivela piu' alta, per esempio per la data
- * della copia, toglie qualche dp alla pagina e basta. Li' i tasti di una pagina aspettano da quando la pagina si ferma.
+ * della copia, toglie qualche dp alla pagina e basta, finche' ne resta [LeastPage]: sotto, i tasti vanno in coda e ci restano.
+ * Succede in una colonna stretta col testo grande, dove la capsula dell'engine puo' stringere la scritta a una lettera per
+ * riga (FW-28). Li' i tasti di una pagina aspettano da quando la pagina si ferma.
  *
  * [title] e' la pagina mostrata per TalkBack: il tasto principale resta lo stesso, quindi il fuoco non si muove e senza un
  * annuncio il cambio di pagina non si sentirebbe.
@@ -573,8 +582,11 @@ internal fun OnboardingStage(
   BoxWithConstraints(modifier.semantics { paneTitle = title }) {
     val room = minOf(maxWidth, PageMaxWidth) - PageSide * 2
     val tallest = (actions + listOfNotNull(mayCome)).maxOf { glassActionRowHeight(it.primary, it.secondary, room) }
+    val left = maxHeight - tallest - ActionsAbove * 2
     // Un permesso dato toglie un tasto e una copia ne aggiunge uno, ma la scelta non si rifa'.
-    val actionsInPage = remember(maxWidth, maxHeight, LocalDensity.current) { maxHeight - tallest - ActionsAbove * 2 < MinReadablePage }
+    val choice = remember(maxWidth, maxHeight, LocalDensity.current) { StageChoice(inPage = left < MinReadablePage) }
+    if (left < LeastPage) choice.inPage = true
+    val actionsInPage = choice.inPage
 
     HorizontalPager(
       state = pagerState,
