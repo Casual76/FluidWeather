@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.wear
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.ui.graphics.Color
+import dev.pampa.fluidweather.core.model.OfficialAlertLevel
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.wear.contract.WatchSeverity
 
@@ -63,9 +64,9 @@ internal fun conditionFor(kind: WeatherKind?) = conditions.getValue(kind ?: Weat
   WatchSeverity.EXTREME -> R.string.severity_extreme
 }
 
-/** I colori di MeteoAlarm: giallo, arancione, rosso. Anche «minore» e «livello non indicato» usano il giallo. Testo nero. */
+/** Gli stessi colori del telefono ([OfficialAlertLevel]): giallo, arancione, rosso. Anche «minore» e «livello non indicato» usano il giallo. Testo nero. */
 internal fun severityColor(level: WatchSeverity?) = when (level) {
-  WatchSeverity.EXTREME -> Color(0xFFFF6961)
-  WatchSeverity.SEVERE -> Color(0xFFFF9F0A)
-  else -> Color(0xFFFFD60A)
+  WatchSeverity.EXTREME -> Color(OfficialAlertLevel.RED.argb)
+  WatchSeverity.SEVERE -> Color(OfficialAlertLevel.ORANGE.argb)
+  else -> Color(OfficialAlertLevel.YELLOW.argb)
 }

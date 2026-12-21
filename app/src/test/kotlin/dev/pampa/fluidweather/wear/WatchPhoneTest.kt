@@ -283,6 +283,40 @@ class WatchPhoneTest {
     assertEquals(1, rounds)
   }
 
+  /** C1 · Dopo tre ore senza fix il ciclo porta un punto nullo: il meteo al polso resta fino alla sua scadenza. */
+  @Test fun unGiroSenzaPosizioneNonTogliIlMeteoDalPolso() = runBlocking {
+    val phone = phone()
+    phone.detect()
+    download()
+    phone.update(cycle())
+    val sent = sender.sent.size
+    clock += 4 * 3_600_000L
+    phone.update(GpsCycle(graph.wipeGuard.generation()))
+    phone.update()
+    assertEquals(sent, sender.sent.size)
+    assertTrue(decoded().location!!.weatherAvailable)
+  }
+
+  @Test fun ilPermessoToltoSvuotaSubitoIlPolso() = runBlocking {
+    val phone = phone()
+    phone.detect()
+    download()
+    phone.update(cycle())
+    shadowOf(app).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+    phone.update(cycle())
+    assertFalse(decoded().locationAvailable)
+  }
+
+  @Test fun senzaPiuUnaPosizioneInArchivioIlPolsoSiSvuota() = runBlocking {
+    val phone = phone()
+    phone.detect()
+    download()
+    phone.update(cycle())
+    graph.lastFixStore.clear()
+    phone.update(GpsCycle(graph.wipeGuard.generation()))
+    assertFalse(decoded().locationAvailable)
+  }
+
   @Test fun senzaPlayServicesIProssimiIngressiNonRipetonoLaRicerca() = runBlocking {
     var attempts = 0
     val phone = phone(DataLayerWatchTransport(app, dataClient = { throw AssertionError("DataClient") },

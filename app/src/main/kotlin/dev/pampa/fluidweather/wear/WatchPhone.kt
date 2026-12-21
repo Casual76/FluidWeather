@@ -7,7 +7,6 @@ import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.pampa.fluidweather.AppGraph
 import dev.pampa.fluidweather.pampai.StorageGuardToken
 import dev.pampa.fluidweather.core.cycle.GpsCycle
-import dev.pampa.fluidweather.core.cycle.resolveStoredGps
 import dev.pampa.fluidweather.core.model.GeoPoint
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.weather.AlertCoverage
@@ -298,9 +297,7 @@ internal class WatchPhone(
     }
   }
 
-  private suspend fun storedPoint(now: Long) = resolveStoredGps(
-    now, graph.locationProvider.hasPermission(), graph.lastFixStore.current(), graph.latestActivityStore.lastInTransitMillis(),
-  )
+  private suspend fun storedPoint(now: Long) = graph.storedGps(now)
 
   private data class Composed(val weather: WatchWeather, val hasGpsCycle: Boolean)
 
@@ -308,7 +305,11 @@ internal class WatchPhone(
     // Un wipe può essersi concluso fra la consegna del giro e la cattura del token.
     if (cycle != null && cycle.generation != observed) return null
     val now = clock()
-    val point = if (cycle != null) cycle.point?.takeIf { graph.locationProvider.hasPermission() } else storedPoint(now)
+    val permitted = graph.locationProvider.hasPermission()
+    val point = if (cycle != null) cycle.point?.takeIf { permitted } else storedPoint(now)
+    // Il fix non è arrivato, ma il permesso c'è e un'ultima posizione anche: il meteo già al polso resta
+    // fino alla sua scadenza. Senza permesso, o a dati cancellati, si svuota.
+    if (point == null && permitted && graph.lastFixStore.current() != null && publisher.hasDeliveredWeather()) return null
     val result = cycle ?: last?.takeIf { it.generation == observed }
     // A processo freddo il primo segnale del bus non ha né verdetto né controllo CAP.
     // Mantieni l'istantanea già consegnata, salvo la perdita della posizione.
