@@ -136,7 +136,9 @@ fun rememberBackgroundAccess(): BackgroundAccess {
 fun BackgroundAccessRows(titleColor: Color, bodyColor: Color, modifier: Modifier = Modifier) {
   val context = LocalContext.current
   val access = rememberBackgroundAccess()
+  val location = rememberLocationAccess().remedy()
   Column(modifier) {
+    if (location != null) AccessRow(location.title, location.text, titleColor, bodyColor, location.fix)
     if (access.unrestrictedBattery) {
       AccessRow(stringResource(R.string.bg_access_battery_ok), stringResource(R.string.bg_access_battery_ok_desc), titleColor, bodyColor)
     } else {

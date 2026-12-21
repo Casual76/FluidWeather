@@ -142,7 +142,11 @@ class OnboardingFlowTest {
     step(R.string.onb_location_title, R.string.onb_allow_location, R.string.onb_later)
     primary.performClick()
     advance(64)
-    assertEquals(listOf<Any?>(Manifest.permission.ACCESS_FINE_LOCATION), asked)
+    // La sola precisa, da Android 12, il sistema puo' ignorarla: si chiedono insieme.
+    assertEquals(
+      listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+      (asked.single() as Array<*>).toList(),
+    )
     onwards(withSide = true)
 
     step(R.string.onb_notifications_title, R.string.onb_allow_notifications, R.string.onb_later)
@@ -173,6 +177,25 @@ class OnboardingFlowTest {
     // Qui il barometro non c'e': la taratura parte e lo scrive. Se nessuno la chiamasse non ci sarebbe nessun esito.
     repeat(100) { if (runBlocking { graph.calibrationStore.lastOutcome.first() } == null) Thread.sleep(20) }
     assertNotNull(runBlocking { graph.calibrationStore.lastOutcome.first() })
+  }
+
+  /** L'approssimativa vale come concessa; quella precisa e «Consenti sempre» si offrono una volta e si possono rifiutare. */
+  @Test fun theLocationPageAsksOneThingAtATimeAndTakesNoForAnAnswer() {
+    shadowOf(app).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
+    scene(barometer = true)
+    onwards(withSide = false)
+
+    step(R.string.onb_location_title, R.string.onb_use_precise, R.string.onb_approximate_ok)
+    secondary.performClick()
+    advance(1_200)
+    pane(R.string.location_always_title)
+    secondary.assertTextEquals(label(R.string.onb_later))
+    assertTrue("niente si chiede da solo", asked.isEmpty())
+    primary.performClick()
+    advance(64)
+    assertEquals(listOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), (asked.single() as Array<*>).toList())
+    onwards(withSide = true)
+    pane(R.string.onb_notifications_title)
   }
 
   /**

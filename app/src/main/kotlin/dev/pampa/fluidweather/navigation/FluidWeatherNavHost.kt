@@ -744,6 +744,9 @@ private fun FluidWeatherRoutes(
           locationProvider = graph.locationProvider,
           assistant = graph.aiAssistant,
           crashLog = graph.crashLog,
+          lastFixStore = graph.lastFixStore,
+          ledgerStore = graph.notificationLedgerStore,
+          savedLocations = graph.savedLocationsRepository,
         )
       }
       DiagnosticsScreen(

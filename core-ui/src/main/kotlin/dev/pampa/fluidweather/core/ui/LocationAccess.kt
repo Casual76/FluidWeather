@@ -1,0 +1,205 @@
+package dev.pampa.fluidweather.core.ui
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import dev.antigravity.fluidengine.foundation.FluidFirstUseMemory
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidFirstUseMemory
+import dev.pampa.fluidweather.strings.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+/** Quanto Android ci lascia sapere dove sei. */
+data class LocationAccess(
+  /** Precisa o approssimativa: per il meteo vanno bene tutte e due. */
+  val granted: Boolean,
+  val precise: Boolean,
+  /** Anche ad app chiusa. Prima di Android 10 va insieme alla posizione normale. */
+  val always: Boolean,
+) {
+  companion object {
+    fun read(context: Context): LocationAccess {
+      fun has(permission: String) =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+      val precise = has(Manifest.permission.ACCESS_FINE_LOCATION)
+      val granted = precise || has(Manifest.permission.ACCESS_COARSE_LOCATION)
+      val always = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || has(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+      return LocationAccess(granted, precise, granted && always)
+    }
+  }
+}
+
+/** Le tre domande, sempre una alla volta: chieste insieme, da Android 11 il sistema le ignora tutte. */
+private enum class LocationQuestion(val permission: String) {
+  WHILE_OPEN(Manifest.permission.ACCESS_FINE_LOCATION),
+  PRECISE(Manifest.permission.ACCESS_FINE_LOCATION),
+  @Suppress("InlinedApi")
+  ALWAYS(Manifest.permission.ACCESS_BACKGROUND_LOCATION),
+  ;
+
+  val refusedKey = "permission.location.${name.lowercase()}.refused"
+
+  fun answeredBy(access: LocationAccess): Boolean = when (this) {
+    WHILE_OPEN -> access.granted
+    PRECISE -> access.precise
+    ALWAYS -> access.always
+  }
+
+  /** Precisa e approssimativa insieme: la sola precisa, da Android 12, il sistema puo' ignorarla. */
+  fun permissions(): Array<String> =
+    if (this == ALWAYS) arrayOf(permission) else arrayOf(permission, Manifest.permission.ACCESS_COARSE_LOCATION)
+}
+
+/** La posizione chiesta un passo alla volta. Dopo un rifiuto definitivo gli stessi tasti aprono le impostazioni dell'app. */
+@Stable
+class LocationAccessState internal constructor(
+  private val context: Context,
+  private val memory: FluidFirstUseMemory,
+  private val scope: CoroutineScope,
+) {
+  var access by mutableStateOf(LocationAccess.read(context))
+    private set
+  private var refused by mutableStateOf(emptySet<LocationQuestion>())
+  private var closedOnce = false
+  internal var launch: (Array<String>) -> Unit = {}
+
+  /** Falso quando Android non mostra piu' la domanda: resta la pagina dell'app nelle impostazioni. */
+  val canAsk: Boolean get() = canAsk(LocationQuestion.WHILE_OPEN)
+
+  fun request() = ask(LocationQuestion.WHILE_OPEN)
+
+  fun requestPrecise() = ask(LocationQuestion.PRECISE)
+
+  /** «Consenti sempre»: a parte, e solo dopo la posizione normale. Da Android 11 apre la pagina di sistema. */
+  fun requestAlways() = ask(LocationQuestion.ALWAYS)
+
+  internal fun refresh() {
+    access = LocationAccess.read(context)
+  }
+
+  internal suspend fun load() {
+    refused = refused + LocationQuestion.entries.filter { runCatching { memory.read(it.refusedKey) }.getOrNull() != null }
+  }
+
+  private fun canExplain(question: LocationQuestion): Boolean =
+    context.findActivity()?.shouldShowRequestPermissionRationale(question.permission) == true
+
+  private fun canAsk(question: LocationQuestion) = question !in refused || canExplain(question)
+
+  private var asking: LocationQuestion? = null
+  private var couldExplain = false
+
+  private fun ask(question: LocationQuestion) {
+    if (!canAsk(question)) return BackgroundAccessIntents.openAppDetails(context)
+    asking = question
+    couldExplain = canExplain(question)
+    launch(question.permissions())
+  }
+
+  internal fun onAnswer(results: Map<String, Boolean>) {
+    refresh()
+    val question = asking ?: return
+    asking = null
+    // Vuota vuol dire richiesta interrotta, non un no.
+    if (results.isEmpty() || question.answeredBy(access)) return
+    // La prima domanda chiusa senza scegliere non e' un rifiuto: Android la mostrera' ancora.
+    if (question == LocationQuestion.WHILE_OPEN && !couldExplain && !canExplain(question) && !closedOnce) {
+      closedOnce = true
+      return
+    }
+    refused = refused + question
+    scope.launch { runCatching { memory.write(question.refusedKey, "1") } }
+  }
+}
+
+@Composable
+fun rememberLocationAccess(): LocationAccessState {
+  val context = LocalContext.current
+  val memory = LocalFluidFirstUseMemory.current
+  val scope = rememberCoroutineScope()
+  val state = remember(context, memory) { LocationAccessState(context, memory, scope) }
+  val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions(), state::onAnswer)
+  state.launch = { launcher.launch(it) }
+  LaunchedEffect(state) { state.load() }
+  LifecycleResumeEffect(state) {
+    state.refresh()
+    onPauseOrDispose { }
+  }
+  return state
+}
+
+/** Come si chiama l'opzione da scegliere: da Android 11 la dice il sistema, nella lingua del telefono. */
+@Composable
+fun alwaysLocationLabel(): String {
+  val context = LocalContext.current
+  val system = remember(context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) null
+    else runCatching { context.packageManager.backgroundPermissionOptionLabel.toString() }.getOrNull()
+  }
+  return system?.takeIf { it.isNotBlank() } ?: stringResource(R.string.location_always_option)
+}
+
+/** Che cosa manca alla posizione, a parole, e il tasto che lo rimedia. */
+class LocationRemedy(val title: String, val text: String, val action: String, val fix: () -> Unit)
+
+/** Null se la posizione arriva anche ad app chiusa. */
+@Composable
+fun LocationAccessState.remedy(): LocationRemedy? = when {
+  !access.granted -> LocationRemedy(
+    stringResource(R.string.location_off),
+    stringResource(R.string.location_off_desc),
+    stringResource(if (canAsk) R.string.common_grant else R.string.location_open_settings),
+    ::request,
+  )
+  !access.always -> LocationRemedy(
+    stringResource(R.string.location_always_off),
+    stringResource(R.string.location_always_off_desc, alwaysLocationLabel()),
+    stringResource(R.string.common_grant),
+    ::requestAlways,
+  )
+  else -> null
+}
+
+/**
+ * La proposta di «Consenti sempre» a chi ha gia' l'app: una volta sola. Vera finche' non si risponde; chi la vede nel
+ * primo avvio ha gia' risposto li'.
+ */
+@Composable
+fun rememberAlwaysLocationProposal(state: LocationAccessState): AlwaysLocationProposal {
+  val memory = LocalFluidFirstUseMemory.current
+  val scope = rememberCoroutineScope()
+  var open by rememberSaveable { mutableStateOf(false) }
+  LaunchedEffect(memory) { open = runCatching { memory.read(PROPOSED_KEY) }.getOrDefault("1") == null }
+  return AlwaysLocationProposal(open && state.access.granted && !state.access.always) {
+    open = false
+    scope.launch { runCatching { memory.write(PROPOSED_KEY, "1") } }
+  }
+}
+
+class AlwaysLocationProposal(val visible: Boolean, val answered: () -> Unit)
+
+private const val PROPOSED_KEY = "location.always.proposed"
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+  is Activity -> this
+  is ContextWrapper -> baseContext.findActivity()
+  else -> null
+}

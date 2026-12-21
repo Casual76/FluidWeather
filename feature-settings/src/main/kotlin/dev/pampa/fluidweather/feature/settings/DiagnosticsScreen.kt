@@ -39,10 +39,14 @@ import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.tutorial.fluidTutorialAnchor
 import dev.pampa.fluidweather.core.ai.AiAssistant
 import dev.pampa.fluidweather.core.data.CrashLog
+import dev.pampa.fluidweather.core.data.LastFixStore
+import dev.pampa.fluidweather.core.data.NotificationLedgerStore
 import dev.pampa.fluidweather.core.data.PressureRepository
 import dev.pampa.fluidweather.core.data.SamplingSettings
 import dev.pampa.fluidweather.core.data.SamplingSettingsStore
+import dev.pampa.fluidweather.core.data.SavedLocationsRepository
 import dev.pampa.fluidweather.core.model.ManualBurst
+import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.sensor.ActivityRecognizer
 import dev.pampa.fluidweather.core.sensor.Barometer
@@ -50,12 +54,16 @@ import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.sensor.ManualBurstController
 import dev.pampa.fluidweather.core.sensor.SamplingHealth
 import dev.pampa.fluidweather.core.sensor.SamplingScheduler
+import dev.pampa.fluidweather.core.ui.LocationRemedy
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
 import dev.pampa.fluidweather.core.ui.rememberBackgroundAccess
+import dev.pampa.fluidweather.core.ui.rememberLocationAccess
+import dev.pampa.fluidweather.core.ui.remedy
 import dev.pampa.fluidweather.core.weather.FusionCoordinator
 import dev.pampa.fluidweather.core.weather.NowcastUseCase
 import dev.pampa.fluidweather.core.weather.WeatherRound
+import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.feature.assistant.aiDiagnosticsSection
 import dev.pampa.fluidweather.feature.assistant.rememberAiDiagnostics
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
@@ -95,6 +103,10 @@ class DiagnosticsDependencies(
   val assistant: AiAssistant,
   /** Il quaderno degli errori (1.0.3): quello che l'app ha da raccontare quando e' caduta. */
   val crashLog: CrashLog,
+  /** L'ultima posizione, il posto dell'ultimo giro in background e il nome delle localita' salvate. */
+  val lastFixStore: LastFixStore,
+  val ledgerStore: NotificationLedgerStore,
+  val savedLocations: SavedLocationsRepository,
 )
 
 /**
@@ -145,11 +157,6 @@ fun DiagnosticsScreen(deps: DiagnosticsDependencies, onBack: () -> Unit, onOpenH
   val missingPermissions = remember(permissionEpoch) {
     buildList {
       if (!deps.activityRecognizer.hasPermission()) add(Manifest.permission.ACTIVITY_RECOGNITION)
-      if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) !=
-        android.content.pm.PackageManager.PERMISSION_GRANTED
-      ) {
-        add(Manifest.permission.ACCESS_FINE_LOCATION)
-      }
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
         android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -279,6 +286,9 @@ fun DiagnosticsScreen(deps: DiagnosticsDependencies, onBack: () -> Unit, onOpenH
         )
       }
     }
+
+    item { FluidSectionHeader(title = stringResource(R.string.diag_location_title)) }
+    item { LocationDiagnostics(deps) }
 
     item { FluidSectionHeader(title = stringResource(R.string.diag_verdict_title)) }
     item {
@@ -594,4 +604,59 @@ private fun SampleRow(sample: PressureSample) {
     },
     meta = TimeFormats.timeWithSeconds(sample.timestampMillis),
   )
+}
+
+/** Dove l'app crede di essere: il permesso, l'eta' dell'ultima posizione e il posto dell'ultimo giro. */
+@Composable
+private fun LocationDiagnostics(deps: DiagnosticsDependencies) {
+  val location = rememberLocationAccess()
+  val fix by deps.lastFixStore.fixes.collectAsState(initial = null)
+  val ledger by deps.ledgerStore.ledger.collectAsState(initial = NotificationLedger())
+  val places by deps.savedLocations.places.collectAsState(initial = emptyList())
+  FluidListGroup {
+    val remedy = location.remedy()
+    if (remedy != null) {
+      LocationRemedyRow(remedy)
+    } else {
+      FluidListRow(title = stringResource(R.string.location_always_on), subtitle = stringResource(R.string.location_always_on_desc))
+    }
+    if (location.access.granted && !location.access.precise) {
+      FluidListDivider()
+      LocationRemedyRow(
+        LocationRemedy(
+          stringResource(R.string.location_approximate), stringResource(R.string.location_approximate_desc),
+          stringResource(R.string.onb_use_precise), location::requestPrecise,
+        ),
+      )
+    }
+    FluidListDivider()
+    FluidListRow(
+      title = stringResource(R.string.diag_last_fix),
+      subtitle = stringResource(R.string.diag_last_fix_desc),
+      meta = fix?.let { ago(it.fixedAtMillis) } ?: "—",
+    )
+    FluidListDivider()
+    val key = ledger.lastCyclePlaceKey
+    FluidListRow(
+      title = stringResource(R.string.diag_cycle_place),
+      subtitle = when {
+        ledger.lastCycleAtMillis == null -> stringResource(R.string.notif_no_cycle)
+        key == NotificationLedger.NO_PLACE -> stringResource(R.string.diag_cycle_place_none)
+        key == WeatherSnapshot.GPS_KEY -> stringResource(R.string.diag_cycle_place_here)
+        else -> places.firstOrNull { WeatherSnapshot.keyFor(it.id) == key }
+          ?.let { stringResource(R.string.diag_cycle_place_saved, it.name) } ?: "—"
+      },
+      meta = ledger.lastCycleAtMillis?.let { TimeFormats.dayTime(it) } ?: "—",
+    )
+  }
+}
+
+@Composable
+private fun ago(atMillis: Long): String {
+  val minutes = ((System.currentTimeMillis() - atMillis) / 60_000L).coerceAtLeast(0).toInt()
+  return when {
+    minutes < 120 -> stringResource(R.string.diag_minutes_ago, minutes)
+    minutes < 48 * 60 -> stringResource(R.string.diag_hours_ago, minutes / 60)
+    else -> TimeFormats.dayTime(atMillis)
+  }
 }

@@ -8,6 +8,9 @@
 
   <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
   <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+  <!-- «Consenti sempre»: si chiede a parte, dopo la posizione normale, ed e' facoltativo. Senza, il ciclo ad
+       app chiusa usa l'ultima posizione per tre ore e poi la prima localita' salvata. -->
+  <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
   <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

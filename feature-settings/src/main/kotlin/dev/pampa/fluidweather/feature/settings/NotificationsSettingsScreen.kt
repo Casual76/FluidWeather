@@ -52,6 +52,9 @@ import dev.pampa.fluidweather.core.model.AppNotification
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.NotificationSettings
+import dev.pampa.fluidweather.core.ui.LocationRemedy
+import dev.pampa.fluidweather.core.ui.rememberLocationAccess
+import dev.pampa.fluidweather.core.ui.remedy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import dev.pampa.fluidweather.strings.R
@@ -96,6 +99,7 @@ fun NotificationsSettingsScreen(
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
       context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
   }
+  val location = rememberLocationAccess().remedy()
   var cycleNote by remember { mutableStateOf<String?>(null) }
   var running by remember { mutableStateOf(false) }
   var summaryTimeOpen by rememberSaveable { mutableStateOf(false) }
@@ -127,21 +131,25 @@ fun NotificationsSettingsScreen(
       )
     },
   ) {
-    if (permissionMissing) {
+    if (permissionMissing || location != null) {
       item { FluidSectionHeader(title = stringResource(R.string.notif_permission)) }
       item {
         FluidListGroup {
-          FluidListRow(
-            title = stringResource(R.string.notif_permission_row),
-            subtitle = stringResource(R.string.notif_permission_desc),
-            badge = {
-              FluidButton(
-                text = stringResource(R.string.common_grant),
-                style = FluidButtonStyle.Tinted,
-                onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
-              )
-            },
-          )
+          if (permissionMissing) {
+            FluidListRow(
+              title = stringResource(R.string.notif_permission_row),
+              subtitle = stringResource(R.string.notif_permission_desc),
+              badge = {
+                FluidButton(
+                  text = stringResource(R.string.common_grant),
+                  style = FluidButtonStyle.Tinted,
+                  onClick = { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                )
+              },
+            )
+          }
+          if (permissionMissing && location != null) FluidListDivider()
+          if (location != null) LocationRemedyRow(location)
         }
       }
     }
@@ -316,6 +324,21 @@ fun NotificationsSettingsScreen(
         deps.onSettingsChanged()
       }
     },
+  )
+}
+
+/**
+ * Che cosa manca alla posizione, col suo rimedio: la stessa riga in Notifiche, Diagnostica e Precisione. Il tasto sta
+ * sotto: accanto, col testo doppio, stringerebbe la spiegazione a poche lettere per riga.
+ */
+@Composable
+internal fun LocationRemedyRow(remedy: LocationRemedy) = Column {
+  FluidListRow(title = remedy.title, subtitle = remedy.text)
+  FluidButton(
+    text = remedy.action,
+    style = FluidButtonStyle.Tinted,
+    onClick = remedy.fix,
+    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
   )
 }
 

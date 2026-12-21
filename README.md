@@ -27,7 +27,8 @@ Serve `local.properties` con `sdk.dir`. Facoltative, sempre fuori da git:
 
 Il radar non chiede chiavi: la mappa e' MapLibre con i tile di OpenFreeMap (prima era Google Maps,
 la cui chiave `maps.apiKey` non si legge piu'). Neanche la posizione passa piu' da Google: e' il
-`LocationManager` di Android, senza Play Services.
+`LocationManager` di Android, senza Play Services. Ad app chiusa si legge solo con «Consenti sempre», che l'app
+chiede a parte e che e' facoltativo: senza, dopo tre ore gli avvisi passano alla prima localita' salvata, col suo nome.
 
 ```bash
 ./gradlew.bat --no-daemon :app:assembleDebug testDebugUnitTest :core-model:test :nowcast:test :testbench:test
