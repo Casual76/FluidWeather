@@ -9,6 +9,7 @@ import dev.pampa.fluidweather.core.model.UnitMath
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WindUnit
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.pow
 
 internal fun pressureSigmaValue(sigmaHpa: Double, unit: PressureUnit, decimals: Int, locale: Locale): String {
@@ -21,6 +22,12 @@ internal fun pressureSigmaValue(sigmaHpa: Double, unit: PressureUnit, decimals: 
     "±" + String.format(locale, "%.${digits}f", value)
   }
 }
+
+/** Un valore che si arrotonda a zero e' zero, non «-0»: la formattazione terrebbe il segno di -0,3. */
+private fun unsignedZero(value: Double, decimals: Int): Double = if (abs(value) * 10.0.pow(decimals) < 0.5) 0.0 else value
+
+fun formatNumber(value: Double, decimals: Int, locale: Locale): String =
+  String.format(locale, "%.${decimals}f", unsignedZero(value, decimals))
 
 /**
  * Il solo posto in cui un numero metrico diventa un testo con la sua unita'. Riceve gradi,
@@ -153,10 +160,10 @@ class UnitFormatter(
 
   // ---------------------------------------------------------------------- numeri
 
-  fun num(value: Double, decimals: Int): String = String.format(locale, "%.${decimals}f", value)
+  fun num(value: Double, decimals: Int): String = formatNumber(value, decimals, locale)
 
   fun signed(value: Double, decimals: Int): String {
-    val text = String.format(locale, "%+.${decimals}f", value)
+    val text = String.format(locale, "%+.${decimals}f", unsignedZero(value, decimals))
     // Il meno tipografico: il trattino corto sparisce accanto ai numeri grandi.
     return if (text.startsWith("-")) "−" + text.substring(1) else text
   }
