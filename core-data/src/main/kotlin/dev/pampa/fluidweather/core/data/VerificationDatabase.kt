@@ -9,6 +9,7 @@ import androidx.room.Query
 import dev.pampa.fluidweather.core.model.ForecastVerification
 import dev.pampa.fluidweather.core.model.HorizonBucket
 import dev.pampa.fluidweather.core.model.PendingPrediction
+import dev.pampa.fluidweather.core.model.VerificationSemantics
 import dev.pampa.fluidweather.core.model.VerificationStore
 
 /**
@@ -136,6 +137,7 @@ class RoomVerificationStore(private val dao: VerificationDao) : VerificationStor
           horizonBucket = it.horizonBucket.name,
           absoluteError = it.absoluteError,
           verifiedAtMillis = it.verifiedAtMillis,
+          semanticsVersion = it.semanticsVersion,
         )
       },
     )
@@ -145,10 +147,10 @@ class RoomVerificationStore(private val dao: VerificationDao) : VerificationStor
     variable: String,
     bucket: HorizonBucket,
   ): List<ForecastVerification> =
-    dao.verificationsFor(variable, bucket.name).map { it.toModel() }
+    dao.verificationsFor(variable, bucket.name).comparable()
 
   override suspend fun allVerifications(sinceMillis: Long): List<ForecastVerification> =
-    dao.allSince(sinceMillis).map { it.toModel() }
+    dao.allSince(sinceMillis).comparable()
 
   /**
    * Butta le verifiche piu' vecchie di [KEEP_MILLIS].
@@ -166,12 +168,17 @@ class RoomVerificationStore(private val dao: VerificationDao) : VerificationStor
     dao.clearVerifications()
   }
 
+  /** Le sole verifiche che misurano ancora la stessa cosa: vedi [VerificationSemantics]. */
+  private fun List<ForecastVerificationEntity>.comparable(): List<ForecastVerification> =
+    filter { VerificationSemantics.isCurrent(it.variable, it.semanticsVersion) }.map { it.toModel() }
+
   private fun ForecastVerificationEntity.toModel() = ForecastVerification(
     providerId = providerId,
     variable = variable,
     horizonBucket = HorizonBucket.valueOf(horizonBucket),
     absoluteError = absoluteError,
     verifiedAtMillis = verifiedAtMillis,
+    semanticsVersion = semanticsVersion,
   )
 
   companion object {

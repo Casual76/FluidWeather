@@ -2,6 +2,10 @@ package dev.pampa.fluidweather.core.data
 
 import android.database.sqlite.SQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
+import dev.pampa.fluidweather.core.model.ForecastVerification
+import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.HorizonBucket
+import dev.pampa.fluidweather.core.model.VerificationSemantics
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -94,6 +98,29 @@ class DatabaseUpgradeTest {
         assertEquals("Bologna", remaining.placeKey)
         assertEquals("peer-analysis-v2", remaining.semanticsVersion)
       }
+    } finally {
+      room.close()
+    }
+  }
+
+  /** Le verifiche sui millimetri di prima confrontavano ore diverse: restano nel database, ma non pesano piu'. */
+  @Test fun oldRainVerificationsStayButNoLongerCount() {
+    seed("9") { database ->
+      database.execSQL("INSERT INTO forecast_verifications (providerId, variable, horizonBucket, absoluteError, verifiedAtMillis) VALUES ('met-norway', 'precipitation', 'SHORT', 3, 10)")
+      database.execSQL("INSERT INTO forecast_verifications (providerId, variable, horizonBucket, absoluteError, verifiedAtMillis) VALUES ('met-norway', 'temperature', 'SHORT', 1, 10)")
+    }
+    val room = FluidWeatherDatabase.buildForName(context, name)
+    try {
+      runBlocking {
+        val store = RoomVerificationStore(room.verificationDao())
+        assertEquals(emptyList<ForecastVerification>(), store.verificationsFor(FusionVariables.PRECIPITATION, HorizonBucket.SHORT))
+        assertEquals(1, store.verificationsFor(FusionVariables.TEMPERATURE, HorizonBucket.SHORT).size)
+        store.addVerifications(listOf(ForecastVerification("met-norway", FusionVariables.PRECIPITATION, HorizonBucket.SHORT, 0.2, 20,
+          VerificationSemantics.of(FusionVariables.PRECIPITATION))))
+        assertEquals(listOf(0.2), store.verificationsFor(FusionVariables.PRECIPITATION, HorizonBucket.SHORT).map { it.absoluteError })
+        assertEquals(1, store.allVerifications(0).count { it.variable == FusionVariables.PRECIPITATION })
+      }
+      assertEquals("2", room.openHelper.writableDatabase.single("SELECT count(*) FROM forecast_verifications WHERE variable = 'precipitation'"))
     } finally {
       room.close()
     }

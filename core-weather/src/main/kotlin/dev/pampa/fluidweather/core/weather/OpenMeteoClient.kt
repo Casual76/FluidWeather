@@ -9,8 +9,9 @@ import dev.pampa.fluidweather.core.model.WeatherKind
 /**
  * Un client, molte fisiche: Open-Meteo espone i modelli nazionali dietro lo stesso contratto,
  * e ogni [ProviderDescriptor] con un [model] diverso e' a tutti gli effetti un provider diverso
- * nella costellazione. `past_hours=6` non e' un vezzo: le ore appena passate (analisi) sono il
- * contesto del nowcast — pioggia recente, rotazione del vento.
+ * nella costellazione. `past_hours=24` non e' un vezzo: le ultime sei ore (analisi) sono il contesto
+ * del nowcast — pioggia recente, rotazione del vento — e le altre servono a massima e minima di oggi
+ * anche a fine giornata. E' la stessa richiesta di prima con 18 righe in piu' su circa 400.
  */
 class OpenMeteoClient(
   override val descriptor: ProviderDescriptor,
@@ -37,7 +38,7 @@ class OpenMeteoClient(
       append("&current=temperature_2m,weather_code,precipitation")
       append("&minutely_15=precipitation,precipitation_probability")
       append("&past_minutely_15=8&forecast_minutely_15=8")
-      append("&past_hours=6&forecast_days=${(descriptor.horizonHours + 23) / 24}")
+      append("&past_hours=24&forecast_days=${(descriptor.horizonHours + 23) / 24}")
       append("&timeformat=unixtime&timezone=auto&wind_speed_unit=kmh")
       if (model != null) append("&models=$model")
     }

@@ -115,7 +115,7 @@ class ProviderCurrentContractTest {
         """{"timezone":$zone,"hourly":{"data":[{"date":"2026-10-25T02:30:00","precipitation":{"total":1}}]}}"""
       )).fetch(43.0, 11.0, "fixture")
       assertTrue(b.hourly.isEmpty())
-      assertEquals(PrecipitationAccumulation(), b.hourlyPrecipitation)
+      assertEquals(PrecipitationAccumulation(3_600_000, AccumulationAnchor.FOLLOWING), b.hourlyPrecipitation)
     }
   }
 }

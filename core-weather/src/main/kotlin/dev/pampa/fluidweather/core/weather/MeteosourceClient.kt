@@ -51,8 +51,8 @@ class MeteosourceClient(
       longitude = longitude,
       hourly = points,
       zoneId = zoneId,
-      // Cadence alone does not establish the accumulation duration/anchor.
-      hourlyPrecipitation = PrecipitationAccumulation(),
+      // Dalla documentazione: «data with timestamp as 12:00:00 is rain accumulated from 12:00:00 to 13:00:00».
+      hourlyPrecipitation = PrecipitationAccumulation(3_600_000L, AccumulationAnchor.FOLLOWING),
     )
   }
 

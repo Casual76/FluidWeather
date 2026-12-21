@@ -13,23 +13,24 @@ object SkyAtmosphereEvidence {
       samePoint(latitude, longitude, it.latitude, it.longitude) &&
         it.fetchedAtMillis <= nowMillis && nowMillis.toDouble() - it.fetchedAtMillis < 90 * 60_000L
     }
-    fun sample(point: HourlyPoint) = SkyAtmosphereSample(
+    // Nuvole, umidita' e vento sono dell'istante della riga; la pioggia e' quella della riga che copre [rainAt].
+    fun sample(point: HourlyPoint, rainAt: Long) = SkyAtmosphereSample(
       point.timestampMillis, bundle?.fetchedAtMillis, point.cloudCoverPercent,
       point.relativeHumidityPercent, point.visibilityMeters, point.windSpeedKmh,
-      rate(point.precipitationMm, bundle?.hourlyPrecipitation),
+      rate(bundle?.rainRowAt(rainAt)?.precipitationMm, bundle?.hourlyPrecipitation),
     )
     val hours = bundle?.hourly.orEmpty().groupBy { it.timestampMillis }.values.mapNotNull { it.singleOrNull() }
     val current = hours.minByOrNull { abs(it.timestampMillis.toDouble() - nowMillis) }
       ?.takeIf { abs(it.timestampMillis.toDouble() - nowMillis) < 90 * 60_000L &&
-        it.cloudCoverPercent?.let { c -> c.isFinite() && c in 0.0..100.0 } == true }?.let(::sample)
+        it.cloudCoverPercent?.let { c -> c.isFinite() && c in 0.0..100.0 } == true }?.let { sample(it, nowMillis) }
     val approaching = hours.filter { it.timestampMillis > nowMillis + 30 * 60_000L &&
       it.timestampMillis <= nowMillis + 120 * 60_000L }
       .maxByOrNull { point ->
         val cloud = point.cloudCoverPercent?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0) ?: 0.0
-        val rain = rate(point.precipitationMm, bundle?.hourlyPrecipitation) ?: 0.0
+        val rain = rate(bundle?.rainRowAt(point.timestampMillis)?.precipitationMm, bundle?.hourlyPrecipitation) ?: 0.0
         (cloud / 100.0 + rain / (rain + 3.0)) *
           (1.0 - (point.timestampMillis.toDouble() - nowMillis) / (150 * 60_000L))
-      }?.let(::sample)
+      }?.let { sample(it, it.timestampMillis) }
     val assessmentCurrent = assessment?.takeIf {
       it.evaluatedAtMillis <= nowMillis && nowMillis.toDouble() - it.evaluatedAtMillis <= 120_000L &&
         it.coordinates?.let { point -> samePoint(latitude, longitude, point.latitude, point.longitude) } != false

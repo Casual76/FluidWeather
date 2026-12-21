@@ -1,7 +1,9 @@
 package dev.pampa.fluidweather.core.weather
 
+import dev.pampa.fluidweather.core.model.AccumulationAnchor
 import dev.pampa.fluidweather.core.model.ForecastBundle
 import dev.pampa.fluidweather.core.model.HourlyPoint
+import dev.pampa.fluidweather.core.model.PrecipitationAccumulation
 import dev.pampa.fluidweather.core.model.WeatherKind
 import java.time.OffsetDateTime
 import java.util.Locale
@@ -48,6 +50,8 @@ class NwsClient(
       latitude = latitude,
       longitude = longitude,
       hourly = points,
+      // Ogni periodo va da `startTime` a `endTime`, un'ora dopo.
+      hourlyPrecipitation = PrecipitationAccumulation(3_600_000L, AccumulationAnchor.FOLLOWING),
     )
   }
 

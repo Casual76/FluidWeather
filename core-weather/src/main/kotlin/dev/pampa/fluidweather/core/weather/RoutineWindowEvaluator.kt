@@ -70,8 +70,7 @@ class RoutineWindowEvaluator {
       limits = sourceLimits + if (interpolated != false) setOf(WeatherEvidenceLimit.POSSIBLY_INTERPOLATED) else emptySet(),
       sourceTimestampMillis = time)
     fun samples(rows: List<Triple<Long, Double?, Double?>>, metadata: PrecipitationAccumulation?, interpolated: Boolean?): List<Sample> {
-      val duration = metadata?.durationMillis
-      if (metadata == null || duration == null || metadata.anchor == AccumulationAnchor.UNKNOWN) {
+      if (metadata?.intervalAt(0L) == null) {
         if (rows.isNotEmpty()) limits += WeatherEvidenceLimit.UNKNOWN_PROVENANCE
         return emptyList()
       }
@@ -79,10 +78,7 @@ class RoutineWindowEvaluator {
         // Even identical duplicates are rejected, rather than summed or silently selected.
         val row = group.singleOrNull() ?: return@mapNotNull null
         val time = row.first
-        val range = try {
-          if (metadata.anchor == AccumulationAnchor.PRECEDING) WeatherInterval(Math.subtractExact(time, duration), time)
-          else WeatherInterval(time, Math.addExact(time, duration))
-        } catch (_: ArithmeticException) { return@mapNotNull null }
+        val range = metadata.intervalAt(time) ?: return@mapNotNull null
         if (range.startMillis < interval.startMillis || range.endMillis > interval.endMillis) return@mapNotNull null
         val amount = row.second?.takeIf { it.isFinite() && it >= 0 }
         val probability = row.third?.takeIf { it.isFinite() && it in 0.0..100.0 }

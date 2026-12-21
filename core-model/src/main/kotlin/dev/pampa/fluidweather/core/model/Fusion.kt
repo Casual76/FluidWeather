@@ -1,5 +1,10 @@
 package dev.pampa.fluidweather.core.model
 
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.math.roundToInt
+
 /**
  * Le variabili su cui la fusione pesa i provider. Stringhe stabili, non enum: finiscono nel
  * database delle verifiche e devono sopravvivere ai refactor.
@@ -89,7 +94,23 @@ data class ForecastVerification(
   val horizonBucket: HorizonBucket,
   val absoluteError: Double,
   val verifiedAtMillis: Long,
+  val semanticsVersion: String = VerificationSemantics.LEGACY,
 )
+
+/**
+ * Con quale definizione della variabile e' nata una verifica. Le verifiche sulla pioggia scritte prima di [RAIN_INTERVAL]
+ * confrontavano fornitori sfasati di un'ora, e OpenWeatherMap con tre ore contro una: restano nel database ma non pesano
+ * piu'. Le altre variabili sono istantanee e non cambiano.
+ */
+object VerificationSemantics {
+  const val LEGACY: String = "legacy"
+  const val RAIN_INTERVAL: String = "rain-interval-1"
+
+  fun of(variable: String): String = if (variable == FusionVariables.PRECIPITATION) RAIN_INTERVAL else LEGACY
+
+  fun isCurrent(variable: String, semanticsVersion: String): Boolean =
+    variable != FusionVariables.PRECIPITATION || semanticsVersion == RAIN_INTERVAL
+}
 
 /**
  * Il magazzino delle verifiche, come interfaccia: Room la implementa sul telefono, una mappa
@@ -125,6 +146,10 @@ data class FusedValue(
   fun effectiveBand(): QuantileBand? = band ?: WeightedQuantiles.fromContributions(contributions)
 }
 
+/**
+ * Un'ora fusa: **da [timestampMillis] all'ora dopo** per pioggia, probabilita' e condizione, qualunque convenzione usi il
+ * fornitore ([ForecastBundle.rainRowAt]); le altre variabili sono dell'istante [timestampMillis].
+ */
 data class FusedHour(
   val timestampMillis: Long,
   val values: Map<String, FusedValue>,
@@ -170,29 +195,62 @@ fun FusedForecast.nearestHour(nowMillis: Long): Pair<FusedHour, Long>? = hours.n
 fun FusedForecast.hourAround(nowMillis: Long, withinMillis: Long = NOW_WINDOW_MILLIS): FusedHour? =
   hours.hourAround(nowMillis, withinMillis)
 
+/** Quanto dura un'ora fusa. */
+const val FUSED_HOUR_MILLIS: Long = 3_600_000L
+
 /**
- * Minima e massima del **giorno locale**, non delle prossime ventiquattro ore.
- *
- * Sono due cose diverse e la seconda inganna: alle undici di sera "massima nelle prossime 24 ore"
- * sarebbe quella di domani. La testata della home dice il giorno, e il widget deve dire lo stesso
- * numero — per questo la funzione sta qui e non in due copie.
- *
- * Null quando la previsione non copre oggi: meglio niente che il massimo di un altro giorno.
+ * Da dove comincia una previsione fusa: ventiquattro ore prima dell'ora in corso, che comprendono la mezzanotte di
+ * qualunque posto. Massima, minima e icona di oggi sono di tutto il giorno; chi disegna il futuro parte da adesso per conto
+ * suo ([overlapping]).
  */
-fun List<FusedHour>.todayRange(
-  nowMillis: Long,
-  zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
-): Pair<Double?, Double?> {
-  val today = java.time.Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
-  val temperatures = this
-    .filter { java.time.Instant.ofEpochMilli(it.timestampMillis).atZone(zone).toLocalDate() == today }
-    .mapNotNull { it.values[FusionVariables.TEMPERATURE]?.value }
-  if (temperatures.isEmpty()) return null to null
-  return temperatures.min() to temperatures.max()
+fun fusedHoursStart(nowMillis: Long): Long =
+  nowMillis - Math.floorMod(nowMillis, FUSED_HOUR_MILLIS) - 24 * FUSED_HOUR_MILLIS
+
+/** L'ora in cui cade [instantMillis]: per la pioggia vale questa, non la piu' vicina (alle 14:40 piove dalle 14 alle 15). */
+fun List<FusedHour>.hourContaining(instantMillis: Long): FusedHour? =
+  filter { it.timestampMillis <= instantMillis && instantMillis < it.timestampMillis + FUSED_HOUR_MILLIS }
+    .maxByOrNull { it.timestampMillis }
+
+/** Le ore che toccano l'intervallo da [startMillis] a [endMillis]: quella in corso e' dentro, quelle gia' finite no. */
+fun List<FusedHour>.overlapping(startMillis: Long, endMillis: Long = Long.MAX_VALUE): List<FusedHour> =
+  filter { it.timestampMillis + FUSED_HOUR_MILLIS > startMillis && it.timestampMillis < endMillis }
+
+/**
+ * L'ora che fa da «temperatura di adesso» quando manca il dato attuale: la piu' vicina **di oggi**. Alle 23:40 la piu'
+ * vicina in assoluto e' la mezzanotte di domani, che puo' stare fuori da massima e minima di oggi.
+ */
+fun List<FusedHour>.nearestHourToday(nowMillis: Long, zone: ZoneId): FusedHour? {
+  val today = localDate(nowMillis, zone)
+  return (filter { localDate(it.timestampMillis, zone) == today }.nearestHour(nowMillis) ?: nearestHour(nowMillis))?.first
 }
 
-fun FusedForecast.todayRange(nowMillis: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()) =
-  hours.todayRange(nowMillis, zone)
+/**
+ * Minima e massima di un giorno locale intero, da mezzanotte a mezzanotte, con la temperatura attuale [current] se e' di
+ * quel giorno: sta scritta accanto, e non puo' starne fuori.
+ *
+ * Null se le ore non coprono tutto il giorno senza buchi: il massimo delle sole ore rimaste non e' la massima di oggi.
+ */
+fun List<FusedHour>.dayRange(date: LocalDate, zone: ZoneId, current: ProviderCurrent? = null): Pair<Double?, Double?> {
+  val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
+  val end = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+  val day = filter { it.timestampMillis in start until end }.sortedBy { it.timestampMillis }
+  val temperatures = day.mapNotNull { it.values[FusionVariables.TEMPERATURE]?.value?.takeIf(Double::isFinite) }
+  val covered = day.isNotEmpty() && temperatures.size == day.size &&
+    day.first().timestampMillis - start < FUSED_HOUR_MILLIS && end - day.last().timestampMillis <= FUSED_HOUR_MILLIS &&
+    day.zipWithNext().all { (a, b) -> b.timestampMillis - a.timestampMillis in 1..FUSED_HOUR_MILLIS }
+  if (!covered) return null to null
+  val all = temperatures + listOfNotNull(current?.temperatureC?.takeIf { current.timestampMillis in start until end })
+  return all.min() to all.max()
+}
+
+/** [dayRange] del giorno locale di adesso, nel fuso del posto. */
+fun List<FusedHour>.todayRange(nowMillis: Long, zone: ZoneId, current: ProviderCurrent? = null): Pair<Double?, Double?> =
+  dayRange(localDate(nowMillis, zone), zone, current)
+
+fun FusedForecast.todayRange(nowMillis: Long, zone: ZoneId, current: ProviderCurrent? = null): Pair<Double?, Double?> =
+  hours.todayRange(nowMillis, zone, current)
+
+internal fun localDate(millis: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
 
 /**
  * Quante ore avanti guarda la probabilita' di pioggia riassunta in un numero solo: sei.
@@ -209,8 +267,8 @@ const val RAIN_OUTLOOK_HOURS: Int = 6
  * l'ombrello, e una media di sei ore annacqua un temporale di un'ora fino a farlo sparire.
  */
 fun List<FusedHour>.rainProbabilityPercent(nowMillis: Long, withinHours: Int = RAIN_OUTLOOK_HOURS): Int? = this
-  .filter { it.timestampMillis >= nowMillis }
+  .overlapping(nowMillis)
   .take(withinHours)
   .mapNotNull { it.values[FusionVariables.PRECIP_PROBABILITY]?.value }
   .maxOrNull()
-  ?.toInt()
+  ?.roundToInt()
