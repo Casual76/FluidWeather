@@ -171,7 +171,7 @@
   <string name="channel_official">Official alerts</string>
   <string name="channel_official_desc">Warnings from national weather services (Meteoalarm, NWS), reported without reinterpretation.</string>
   <string name="channel_precipitation">Precipitation start and end</string>
-  <string name="channel_precipitation_desc">When rain is about to start or stop where you are.</string>
+  <string name="channel_precipitation_desc">When rain is about to start or stop where you are. If your location is missing, it covers your first saved place.</string>
   <string name="channel_stable">Stable</string>
   <string name="channel_stable_desc">Only promoted versions: the ones to keep</string>
   <string name="channel_summary">Daily summary</string>
@@ -654,11 +654,12 @@
   <string name="notif_nowcast_big">The phone\'s barometer sees rain coming %1$s (probability %2$s%%, band %3$s-%4$s%%).</string>
   <string name="notif_nowcast_factors">\nFactors: %1$s.</string>
   <string name="notif_nowcast_text">Rain likely %1$s: %2$s%%</string>
-  <string name="notif_nowcast_title">Barometer alert</string>
+  <string name="notif_nowcast_title">Barometer notice</string>
   <string name="notif_official_area">Area:</string>
   <string name="notif_official_source">Source:</string>
   <string name="notif_official_verbatim">\nText reported as issued, without reinterpretation.</string>
   <string name="notif_onset_text">Starts around %1$s where you are.</string>
+  <string name="notif_onset_text_elsewhere">Starts around %1$s.</string>
   <string name="notif_onset_title">%1$s on the way</string>
   <string name="notif_permission">Permission</string>
   <string name="notif_permission_desc">Without it, Android shows nothing: the channels below stay silent.</string>
@@ -1396,10 +1397,35 @@
     <item quantity="one">+%1$d more</item>
     <item quantity="other">+%1$d more</item>
   </plurals>
+  <!-- Livello e pericolo delle allerte ufficiali: «Arancione · Temporali» in app, notifiche e cartolina. -->
+  <string name="alert_level_green">Green</string>
+  <string name="alert_level_yellow">Yellow</string>
+  <string name="alert_level_orange">Orange</string>
+  <string name="alert_level_red">Red</string>
+  <string name="alert_severity_extreme">Extreme</string>
+  <string name="alert_severity_severe">Severe</string>
+  <string name="alert_severity_moderate">Moderate</string>
+  <string name="alert_severity_minor">Minor</string>
+  <string name="alert_hazard_wind">Wind</string>
+  <string name="alert_hazard_snow_ice">Snow or ice</string>
+  <string name="alert_hazard_thunderstorm">Thunderstorms</string>
+  <string name="alert_hazard_fog">Fog</string>
+  <string name="alert_hazard_heat">Extreme heat</string>
+  <string name="alert_hazard_cold">Extreme cold</string>
+  <string name="alert_hazard_coastal">Coastal hazard</string>
+  <string name="alert_hazard_fire">Forest fires</string>
+  <string name="alert_hazard_avalanche">Avalanches</string>
+  <string name="alert_hazard_rain">Rain</string>
+  <string name="alert_hazard_flood">Flooding</string>
+  <string name="alert_hazard_rain_flood">Rain and flooding</string>
+  <string name="alert_hazard_marine">Marine hazard</string>
+  <string name="alert_hazard_drought">Drought</string>
+  <string name="home_official_alerts_unverified">Official alerts can\'t be checked for this place. See meteoalarm.org.</string>
+  <string name="home_barometer_watch">The barometer is watching</string>
   <string name="home_official_alerts_title">Official alerts</string>
   <string name="home_official_alert_instruction">What to do</string>
   <string name="home_official_alert_open_source">Open official bulletin</string>
-  <string name="home_official_alert_until">Valid until %1$s</string>
+  <string name="home_official_alert_until">Ends: %1$s</string>
   <string name="home_official_alert_a11y">Official alert: %1$s. Tap for details</string>
   <!-- Ondata 2c-1 «Dati in vista»: radar su engine-map, bande P10–P90, prossime 2 ore, curva sole e luna. -->
   <string name="radar_map_retry">Try again</string>

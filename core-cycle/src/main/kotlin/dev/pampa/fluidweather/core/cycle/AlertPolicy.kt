@@ -37,6 +37,10 @@ data class AlertInputs(
   val routineAssessments: List<RoutineWindowAssessment> = emptyList(),
   /** Famiglie ([OfficialAlert.lineageKey]) di allerte ufficiali cancellate da un messaggio CAP `Cancel`. */
   val cancelledOfficialLineages: Set<String> = emptySet(),
+  /** La localita' salvata su cui e' fatto il giro; null = dove sei. Se c'e', ogni notifica la nomina. */
+  val placeName: String? = null,
+  /** Il fuso degli orari scritti nelle notifiche: quello del posto. Fascia silenziosa e budget restano in [zone]. */
+  val placeZone: ZoneId = zone,
 )
 
 /** Mutazione pura e confrontabile per valore su [NotificationLedger], applicata solo a consegna riuscita. */
@@ -169,6 +173,8 @@ data class AlertDecision(
   val cancelPrecipitationAlert: Boolean = false,
   /** ID numerici delle notifiche di allerte ufficiali cancellate da CAP `Cancel` da ritirare. */
   val cancelOfficialNotificationIds: List<Int> = emptyList(),
+  /** Allerte gia' annunciate e prolungate: chi le ha ancora in tendina le aggiorna in silenzio, scadenza compresa. */
+  val extendedOfficialAlerts: List<AppNotification> = emptyList(),
 )
 
 /**
@@ -257,6 +263,13 @@ object AlertPolicy {
 
   internal fun officialMemoryUntil(alert: OfficialAlert, nowMillis: Long): Long =
     alert.expiresMillis?.takeIf { it > nowMillis } ?: (nowMillis + OFFICIAL_MEMORY_FALLBACK_MILLIS)
+
+  /** Quando smette di essere vero «pioggia probabile entro un'ora», «fra una e tre ore»... */
+  internal fun nowcastWindowEnd(window: String, nowMillis: Long): Long = nowMillis + when (window) {
+    "0-1h" -> 3_600_000L
+    "1-3h" -> 3 * 3_600_000L
+    else -> NOWCAST_HORIZON_MILLIS
+  }
 
   fun routineNotificationId(routineId: String): Int = ROUTINE_ID_BASE + (routineId.hashCode() and 0x0FFF)
 
@@ -347,6 +360,9 @@ object AlertPolicy {
       NotificationActionSpec(NotificationActionKeys.FEEDBACK_TOO_FREQUENT, texts.actionTooFrequent(), opensApp = false),
     )
 
+    val place = inputs.placeName?.let(::safeRoutineName)
+    fun titled(title: String): String = if (place != null) "$title · $place" else title
+
     // ------------------------------------------------------ 1) inizio/fine precipitazione + episodi
     var scheduledOnsetIndex: Int? = null
     var scheduledOnsetAtMillis: Long? = null
@@ -397,24 +413,28 @@ object AlertPolicy {
         }
         val isNewEvent = already == null || abs(transition.atMillis - already) > EVENT_DISTINCT_MILLIS
         if (isNewEvent) {
-          val time = texts.time(transition.atMillis, inputs.zone)
+          val time = texts.time(transition.atMillis, inputs.placeZone)
+          // Le ore fuse valgono un'ora: passata quella, «inizia verso le 16» non dice piu' niente.
+          val expiresAt = transition.atMillis + 3_600_000L
           val slotDay = if (transition.kind == TransitionKind.ONSET) reserveOrdinarySlot() else null
           val notification = when (transition.kind) {
             TransitionKind.ONSET -> AppNotification(
               channel = NotificationChannelKind.PRECIPITATION,
               id = PRECIPITATION_ID,
-              title = texts.onsetTitle(transition.weatherKind),
-              text = texts.onsetText(time),
+              title = titled(texts.onsetTitle(transition.weatherKind)),
+              text = texts.onsetText(time, here = inputs.placeName == null),
               urgency = NotificationUrgency.WATCH,
               actions = rainActions,
+              expiresAtMillis = expiresAt,
             )
             TransitionKind.END -> AppNotification(
               channel = NotificationChannelKind.PRECIPITATION,
               id = PRECIPITATION_ID,
-              title = texts.endTitle(transition.weatherKind),
+              title = titled(texts.endTitle(transition.weatherKind)),
               text = texts.endText(time),
               urgency = NotificationUrgency.CLEAR,
               actions = feedbackActions,
+              expiresAtMillis = expiresAt,
             )
           }
           val mutation = when (transition.kind) {
@@ -436,18 +456,19 @@ object AlertPolicy {
         val already = inputs.ledger.precipitationOnsetMillis
         val isNewEvent = already == null || abs(etaStart - already) > EVENT_DISTINCT_MILLIS
         if (isNewEvent) {
-          val startLabel = texts.time(etaStart, inputs.zone)
+          val startLabel = texts.time(etaStart, inputs.placeZone)
           val bodyText = episodeEval.etaEndMillis?.let { endTs ->
-            texts.episodeEtaEndText(startLabel, texts.time(endTs, inputs.zone), episodeEval.peakProbabilityPercent)
+            texts.episodeEtaEndText(startLabel, texts.time(endTs, inputs.placeZone), episodeEval.peakProbabilityPercent)
           } ?: texts.episodeEtaText(startLabel, episodeEval.peakProbabilityPercent)
           val slotDay = reserveOrdinarySlot()
           val notification = AppNotification(
             channel = NotificationChannelKind.PRECIPITATION,
             id = PRECIPITATION_ID,
-            title = texts.onsetTitle(WeatherKind.RAIN),
+            title = titled(texts.onsetTitle(WeatherKind.RAIN)),
             text = bodyText,
             urgency = NotificationUrgency.WATCH,
             actions = rainActions,
+            expiresAtMillis = episodeEval.etaEndMillis ?: (etaStart + 3_600_000L),
           )
           scheduledOnsetIndex = planned.size
           scheduledOnsetAtMillis = etaStart
@@ -514,6 +535,7 @@ object AlertPolicy {
               ),
               urgency = NotificationUrgency.ALARM,
               actions = feedbackActions,
+              expiresAtMillis = nowcastWindowEnd(strongest.window, inputs.nowMillis),
             )
             PlannedNotification(
               notification = notification,
@@ -569,20 +591,21 @@ object AlertPolicy {
         if (!wet) continue
         val key = "${occurrence.routine.id}@$start"
         if (key in inputs.ledger.routineNotifiedKeys) continue
-        val windowLabel = "${texts.time(start, inputs.zone)}–${texts.time(occurrence.interval.endMillis, inputs.zone)}"
+        val windowLabel = "${texts.time(start, inputs.placeZone)}–${texts.time(occurrence.interval.endMillis, inputs.placeZone)}"
         // Il nome della routine lo scrive l'utente (e arriva anche dal sync): niente controlli/bidi, lunghezza limitata.
         val routineName = safeRoutineName(occurrence.routine.name) ?: continue
         val slotDay = reserveOrdinarySlot()
         val notification = AppNotification(
           channel = NotificationChannelKind.PRECIPITATION,
           id = routineNotificationId(occurrence.routine.id),
-          title = texts.routineTitle(routineName),
+          title = titled(texts.routineTitle(routineName)),
           text = texts.routineRainText(routineName, windowLabel),
           urgency = NotificationUrgency.WATCH,
           openDeepLink = "fluidweather://open/hourly",
           actions = feedbackActions,
           // Il nome della routine e' dell'utente («Palestra», «Scuola di Anna»): non a schermo bloccato.
           sensitive = true,
+          expiresAtMillis = occurrence.interval.endMillis,
         )
         planned += PlannedNotification(
           notification = notification,
@@ -597,6 +620,7 @@ object AlertPolicy {
     // rumore. Suona di nuovo solo un'escalation (giallo -> arancione -> rosso); un `Cancel` ritira la
     // notifica della famiglia. Le allerte `Severe`/`Extreme` bucano fascia silenziosa e posticipo; le
     // minori aspettano la fine della fascia (non si perdono: restano fuori dal registro).
+    val extendedOfficial = mutableListOf<AppNotification>()
     if (inputs.settings.officialAlerts) {
       val nowMillis = inputs.nowMillis
       var lineages = baseLedger.officialLineages.filterValues { it.untilMillis > nowMillis }
@@ -666,31 +690,46 @@ object AlertPolicy {
       }
       baseLedger = baseLedger.copy(officialAlertIds = knownIds, officialLineages = lineages)
 
-      toAnnounce.take(MAX_OFFICIAL_PER_ROUND).forEach { (alert, key, deEscalation) ->
+      fun notificationOf(alert: OfficialAlert, key: String, quiet: Boolean): AppNotification {
         // Testo remoto: il contenuto resta quello della fonte, ma senza controlli e caratteri bidi
         // (che rigirerebbero la riga in tendina) e con un tetto di lunghezza.
         val headline = remoteLine(alert.headline, MAX_REMOTE_LINE)
-        val area = remoteLine(alert.areaDescription, MAX_REMOTE_LINE)
-        val notification = AppNotification(
+        val whereAndUntil = listOfNotNull(
+          remoteLine(alert.areaDescription, MAX_REMOTE_LINE),
+          alert.expiresMillis?.let { texts.officialUntil(it, inputs.placeZone) },
+        ).joinToString(" · ").takeIf { it.isNotEmpty() }
+        return AppNotification(
           channel = NotificationChannelKind.OFFICIAL_ALERTS,
           // Per famiglia: l'escalation sostituisce in tendina l'avviso meno grave, non gli si affianca.
           id = officialNotificationId(key, lineages[key]),
-          title = remoteLine(alert.event, MAX_REMOTE_LINE) ?: alert.source.label,
-          text = headline ?: area ?: alert.source.label,
+          title = titled(remoteLine(texts.officialTitle(alert), MAX_REMOTE_LINE) ?: alert.source.label),
+          text = whereAndUntil ?: headline ?: alert.source.label,
           bigText = buildString {
+            whereAndUntil?.let { append(it).append("\n\n") }
             headline?.let { append(it).append("\n\n") }
             remoteParagraph(alert.description)?.let { append(it).append("\n\n") }
             remoteParagraph(alert.instruction)?.let { append(it).append("\n\n") }
-            area?.let { append(texts.officialArea()).append(it).append("\n") }
             append(texts.officialSource()).append(alert.source.label)
             remoteLine(alert.sender, MAX_REMOTE_LINE)?.let { append(" · ").append(it) }
             append(texts.officialVerbatim())
           },
-          urgency = if (deEscalation) NotificationUrgency.INFO else NotificationUrgency.ALARM,
-          onlyAlertOnce = deEscalation,
+          urgency = if (quiet) NotificationUrgency.INFO else NotificationUrgency.ALARM,
+          onlyAlertOnce = quiet,
+          expiresAtMillis = alert.expiresMillis,
         )
+      }
+
+      val announced = toAnnounce.take(MAX_OFFICIAL_PER_ROUND)
+      // Prolungata senza cambiare livello: non suona, ma la notifica gia' in tendina deve durare quanto l'allerta.
+      live.groupBy(::familyOf).filterKeys { key -> announced.none { it.second == key } }.forEach { (key, alerts) ->
+        val before = inputs.ledger.officialLineages[key] ?: return@forEach
+        val latest = alerts.filter { it.severityRank() == before.rank && it.expiresMillis != null }.maxByOrNull { it.expiresMillis!! }
+        if (latest != null && latest.expiresMillis!! > before.untilMillis) extendedOfficial += notificationOf(latest, key, quiet = true)
+      }
+
+      announced.forEach { (alert, key, deEscalation) ->
         planned += PlannedNotification(
-          notification = notification,
+          notification = notificationOf(alert, key, quiet = deEscalation),
           mutation = LedgerMutation.OfficialAlertSent(
             id = alert.id,
             lineageKey = key,
@@ -711,6 +750,7 @@ object AlertPolicy {
       planned = planned,
       cancelPrecipitationAlert = cancelPrecipitation,
       cancelOfficialNotificationIds = cancelOfficialIds.distinct(),
+      extendedOfficialAlerts = extendedOfficial,
     )
   }
 }

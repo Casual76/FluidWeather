@@ -98,6 +98,8 @@ data class NotificationLedger(
   /** L'ultimo ciclo in background: quando e cosa ha fatto, per la diagnostica. */
   val lastCycleAtMillis: Long? = null,
   val lastCycleNote: String? = null,
+  /** Dove ha lavorato quel ciclo (chiave dell'istantanea meteo, o [NO_PLACE]); null = non si sa ancora. */
+  val lastCyclePlaceKey: String? = null,
   /**
    * Famiglie di allerte ufficiali gia' annunciate ([OfficialAlert.lineageKey] -> gravita' e scadenza):
    * un `Update` della stessa famiglia con gravita' uguale o minore non suona di nuovo, un'escalation si'.
@@ -121,10 +123,22 @@ data class NotificationLedger(
   /** Il posto (chiave dell'istantanea meteo) di quella massima: il confronto con ieri vale solo nello stesso posto. */
   val lastSummaryPlaceKey: String? = null,
 ) {
+  /** La memoria della pioggia vale nel suo posto: quella annunciata a Roma non deve zittire quella di qui. */
+  fun forPlace(placeKey: String): NotificationLedger =
+    if (lastCyclePlaceKey == null || lastCyclePlaceKey == NO_PLACE || lastCyclePlaceKey == placeKey) this else copy(
+      precipitationOnsetMillis = null,
+      precipitationEndMillis = null,
+      rainEpisodeActive = false,
+      rainEpisodeClearSinceMillis = null,
+      rainEpisodeEtaMillis = null,
+    )
+
   companion object {
     /** Oltre questi identificativi si dimenticano i piu' vecchi: le allerte scadono comunque. */
     const val MAX_OFFICIAL_IDS = 60
     const val MAX_ROUTINE_KEYS = 40
+    /** Un ciclo senza posizione ne' localita' salvate. */
+    const val NO_PLACE = "none"
   }
 }
 
@@ -165,6 +179,8 @@ data class AppNotification(
    * rientra da arancione a giallo): suona solo se non c'era.
    */
   val onlyAlertOnce: Boolean = false,
+  /** Quando smette di essere vera (UTC): da li' in poi la tendina la toglie. Null = resta finche' la si chiude. */
+  val expiresAtMillis: Long? = null,
 )
 
 /**

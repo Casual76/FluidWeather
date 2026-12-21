@@ -171,7 +171,7 @@
   <string name="channel_official">Allerte ufficiali</string>
   <string name="channel_official_desc">Avvisi dei servizi meteorologici nazionali (Meteoalarm, NWS), riportati senza reinterpretazione.</string>
   <string name="channel_precipitation">Inizio e fine della precipitazione</string>
-  <string name="channel_precipitation_desc">Quando la pioggia sta per iniziare o per smettere dove sei.</string>
+  <string name="channel_precipitation_desc">Quando la pioggia sta per iniziare o per smettere dove sei. Se la posizione manca, vale la prima località salvata.</string>
   <string name="channel_stable">Stabile</string>
   <string name="channel_stable_desc">Solo le versioni promosse: quelle da tenere</string>
   <string name="channel_summary">Riepilogo giornaliero</string>
@@ -654,11 +654,12 @@
   <string name="notif_nowcast_big">Il barometro del telefono vede arrivare la pioggia %1$s (probabilità %2$s%%, banda %3$s-%4$s%%).</string>
   <string name="notif_nowcast_factors">\nFattori: %1$s.</string>
   <string name="notif_nowcast_text">Pioggia probabile %1$s: %2$s%%</string>
-  <string name="notif_nowcast_title">Allerta del barometro</string>
+  <string name="notif_nowcast_title">Avviso del barometro</string>
   <string name="notif_official_area">Area: </string>
   <string name="notif_official_source">Fonte: </string>
   <string name="notif_official_verbatim">\nTesto riportato com\'è stato emesso, senza reinterpretazione.</string>
   <string name="notif_onset_text">Inizia verso le %1$s dove sei.</string>
+  <string name="notif_onset_text_elsewhere">Inizia verso le %1$s.</string>
   <string name="notif_onset_title">%1$s in arrivo</string>
   <string name="notif_permission">Permesso</string>
   <string name="notif_permission_desc">Senza, Android non mostra nulla: i canali qui sotto restano muti.</string>
@@ -1396,10 +1397,35 @@
     <item quantity="one">+%1$d altra</item>
     <item quantity="other">+%1$d altre</item>
   </plurals>
+  <!-- Livello e pericolo delle allerte ufficiali: «Arancione · Temporali» in app, notifiche e cartolina. -->
+  <string name="alert_level_green">Verde</string>
+  <string name="alert_level_yellow">Giallo</string>
+  <string name="alert_level_orange">Arancione</string>
+  <string name="alert_level_red">Rosso</string>
+  <string name="alert_severity_extreme">Estrema</string>
+  <string name="alert_severity_severe">Grave</string>
+  <string name="alert_severity_moderate">Moderata</string>
+  <string name="alert_severity_minor">Lieve</string>
+  <string name="alert_hazard_wind">Vento</string>
+  <string name="alert_hazard_snow_ice">Neve o ghiaccio</string>
+  <string name="alert_hazard_thunderstorm">Temporali</string>
+  <string name="alert_hazard_fog">Nebbia</string>
+  <string name="alert_hazard_heat">Caldo intenso</string>
+  <string name="alert_hazard_cold">Freddo intenso</string>
+  <string name="alert_hazard_coastal">Mareggiate</string>
+  <string name="alert_hazard_fire">Incendi boschivi</string>
+  <string name="alert_hazard_avalanche">Valanghe</string>
+  <string name="alert_hazard_rain">Pioggia</string>
+  <string name="alert_hazard_flood">Alluvioni</string>
+  <string name="alert_hazard_rain_flood">Pioggia e alluvioni</string>
+  <string name="alert_hazard_marine">Pericoli in mare</string>
+  <string name="alert_hazard_drought">Siccità</string>
+  <string name="home_official_alerts_unverified">Le allerte ufficiali non si possono verificare per questo posto. Guarda su meteoalarm.org.</string>
+  <string name="home_barometer_watch">Il barometro è all\'erta</string>
   <string name="home_official_alerts_title">Allerte ufficiali</string>
   <string name="home_official_alert_instruction">Cosa fare</string>
   <string name="home_official_alert_open_source">Apri bollettino ufficiale</string>
-  <string name="home_official_alert_until">Valida fino alle %1$s</string>
+  <string name="home_official_alert_until">Scade: %1$s</string>
   <string name="home_official_alert_a11y">Allerta ufficiale: %1$s. Tocca per i dettagli</string>
   <!-- Ondata 2c-1 «Dati in vista»: radar su engine-map, bande P10–P90, prossime 2 ore, curva sole e luna. -->
   <string name="radar_map_retry">Riprova</string>

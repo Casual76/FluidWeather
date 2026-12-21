@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.core.cycle
 
+import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import java.time.Instant
@@ -32,10 +33,11 @@ object ItalianTexts : NotificationTexts {
       (factors?.let { "\nFattori: $it." } ?: "")
   override fun factorLabel(name: String) = name
   override fun onsetTitle(kind: WeatherKind?) = "${noun(kind)} in arrivo"
-  override fun onsetText(time: String) = "Inizia verso le $time dove sei."
+  override fun onsetText(time: String, here: Boolean) = "Inizia verso le $time${if (here) " dove sei" else ""}."
   override fun endTitle(kind: WeatherKind?) = "${noun(kind)} in esaurimento"
   override fun endText(time: String) = "Smette verso le $time."
-  override fun officialArea() = "Area: "
+  override fun officialTitle(alert: OfficialAlert) = "${alert.level} · ${alert.hazard ?: alert.event}"
+  override fun officialUntil(untilMillis: Long, zone: ZoneId) = "Scade: ${time(untilMillis, zone)}"
   override fun officialSource() = "Fonte: "
   override fun officialVerbatim() = "\nTesto riportato com'e' stato emesso, senza reinterpretazione."
   override fun summaryDataAge(atMillis: Long, zone: ZoneId) = "dati delle $atMillis"

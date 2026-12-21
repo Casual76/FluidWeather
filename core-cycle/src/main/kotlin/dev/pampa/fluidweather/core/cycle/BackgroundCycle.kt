@@ -25,6 +25,7 @@ import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.RainEventStore
 import dev.pampa.fluidweather.core.model.RoutineWindow
+import dev.pampa.fluidweather.core.model.WeatherZones
 import dev.pampa.fluidweather.core.model.hourAround
 import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.weather.AlertCoverage
@@ -377,7 +378,10 @@ class BackgroundCycle(
     // 4) La politica decide, il registro ricorda, la consegna sceglie il mezzo.
     // Stessa soglia della riga in testata: l'app e il centro notifiche devono essere d'accordo su
     // cosa vuol dire "fresco", e un numero solo e' l'unico modo perche' lo restino.
-    val ledger = ledgerStore.current()
+    val ledger = ledgerStore.current().forPlace(key)
+    // Gli orari scritti sono quelli del posto di cui si parla; fascia silenziosa e giorno restano del telefono.
+    val placeZone = WeatherZones.resolve(point.zoneId, snapshot?.zoneId, zone()).zoneId
+    val locationName = point.placeName ?: context?.locality
     // Le ore fuse servono a decidere l'inizio e la fine della pioggia. Dopo la correzione
     // del giro a vuoto qui puo' arrivare la previsione IN CACHE, e annunciare "pioggia alle
     // 16" leggendo un bundle di cinque ore fa sarebbe una bugia con l'orologio sbagliato.
@@ -468,6 +472,8 @@ class BackgroundCycle(
         shortRangeSteps = shortRangeSteps,
         routineAssessments = routineAssessments,
         cancelledOfficialLineages = capResolution.cancelledLineages,
+        placeName = point.placeName,
+        placeZone = placeZone,
       ),
     )
     epoch?.checkCurrent()
@@ -482,6 +488,9 @@ class BackgroundCycle(
       cancel = { id ->
         if (epoch != null) epoch.write { notifier.cancel(id) } else notifier.cancel(id)
       },
+      refresh = { notification ->
+        if (epoch != null) epoch.write { notifier.refresh(notification) } else notifier.refresh(notification)
+      },
     )
     val delivered = delivery.delivered.toMutableList()
     var nextLedger = delivery.ledger
@@ -493,7 +502,7 @@ class BackgroundCycle(
       episodeCleared = decision.cancelPrecipitationAlert,
       episodeStillActive = nextLedger.rainEpisodeActive,
       episodeEtaMillis = nextLedger.rainEpisodeEtaMillis,
-      locationName = context?.locality,
+      locationName = locationName,
     )
 
     // 5) La potatura degli archivi, una volta al giorno.
@@ -521,11 +530,11 @@ class BackgroundCycle(
         val summaryHours = snapshot?.fused?.hours ?: emptyList()
         val summary = DailySummary.compose(
           nowMillis = now,
-          zone = zone(),
+          zone = placeZone,
           hours = summaryHours,
           verdict = verdict,
           pressureTrendHpaPerHour = cleaning?.latest?.trendHpaPerHour,
-          locationName = context?.locality,
+          locationName = locationName,
           texts = texts,
           dataAtMillis = snapshot?.fetchedAtMillis,
           yesterdayMaxTempC = yesterdayMax,
@@ -535,7 +544,7 @@ class BackgroundCycle(
           val posted = if (epoch != null) epoch.write { deliver(enriched) } else deliver(enriched)
           if (posted) {
             delivered += enriched
-            val todayMax = DailySummary.todayMaxTemperatureC(now, zone(), summaryHours)
+            val todayMax = DailySummary.todayMaxTemperatureC(now, placeZone, summaryHours)
             nextLedger = nextLedger.copy(
               summaryEpochDay = today,
               lastSummaryMaxTempC = todayMax ?: nextLedger.lastSummaryMaxTempC,
@@ -564,7 +573,9 @@ class BackgroundCycle(
     // Il «Posticipa» lo scrive l'utente dalla notifica, anche mentre questo giro e' in corso: il ciclo
     // non lo tocca mai, quindi vale quello sul disco adesso, non quello letto a inizio giro.
     val writeLedger: (NotificationLedger) -> NotificationLedger = { onDisk ->
-      nextLedger.copy(lastCycleAtMillis = now, lastCycleNote = note, snoozedUntilMillis = onDisk.snoozedUntilMillis)
+      nextLedger.copy(
+        lastCycleAtMillis = now, lastCycleNote = note, lastCyclePlaceKey = key, snoozedUntilMillis = onDisk.snoozedUntilMillis,
+      )
     }
     if (epoch != null) {
       epoch.write { ledgerStore.update(writeLedger) }
@@ -744,12 +755,12 @@ class BackgroundCycle(
     )
   }
 
+  /** Un giro senza posizione. */
   private suspend fun record(now: Long, outcome: CycleOutcome, epoch: WeatherWipeEpoch?) {
-    if (epoch != null) {
-      epoch.write { ledgerStore.update { it.copy(lastCycleAtMillis = now, lastCycleNote = outcome.note) } }
-    } else {
-      ledgerStore.update { it.copy(lastCycleAtMillis = now, lastCycleNote = outcome.note) }
+    val writeLedger: (NotificationLedger) -> NotificationLedger = {
+      it.copy(lastCycleAtMillis = now, lastCycleNote = outcome.note, lastCyclePlaceKey = NotificationLedger.NO_PLACE)
     }
+    if (epoch != null) epoch.write { ledgerStore.update(writeLedger) } else ledgerStore.update(writeLedger)
   }
 
   /** Cosa fare della sessione «Segui la pioggia» dopo un giro. */
@@ -909,6 +920,7 @@ class BackgroundCycle(
       decision: AlertDecision,
       deliver: suspend (AppNotification) -> Boolean,
       cancel: suspend (Int) -> Unit,
+      refresh: suspend (AppNotification) -> Unit = {},
     ): DeliveryOutcome {
       val delivered = mutableListOf<AppNotification>()
       val cancelled = mutableListOf<Int>()
@@ -943,6 +955,7 @@ class BackgroundCycle(
         cancel(officialId)
         cancelled += officialId
       }
+      decision.extendedOfficialAlerts.forEach { refresh(it) }
       return DeliveryOutcome(delivered = delivered, ledger = nextLedger, cancelledIds = cancelled)
     }
 

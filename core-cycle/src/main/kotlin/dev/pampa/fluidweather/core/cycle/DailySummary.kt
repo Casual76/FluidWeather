@@ -114,6 +114,8 @@ object DailySummary {
       text = text,
       bigText = if (tail.isNotBlank()) "$text\n$tail" else text,
       actions = actions,
+      // A mezzanotte «Oggi» diventa ieri.
+      expiresAtMillis = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(),
     )
   }
 }

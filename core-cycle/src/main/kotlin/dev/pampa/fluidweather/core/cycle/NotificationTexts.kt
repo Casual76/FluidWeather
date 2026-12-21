@@ -1,11 +1,13 @@
 package dev.pampa.fluidweather.core.cycle
 
 import android.content.Context
+import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.TimeFormats
 import dev.pampa.fluidweather.strings.UnitFormatter
+import dev.pampa.fluidweather.strings.displayTitle
 import dev.pampa.fluidweather.strings.featureLabelRes
 import dev.pampa.fluidweather.strings.labelRes
 import dev.pampa.fluidweather.strings.precipitationNounRes
@@ -23,10 +25,13 @@ interface NotificationTexts {
   fun nowcastBigText(window: String, probabilityPercent: Int, lowPercent: Int, highPercent: Int, factors: String?): String
   fun factorLabel(name: String): String
   fun onsetTitle(kind: WeatherKind?): String
-  fun onsetText(time: String): String
+  /** [here] falso = il giro e' su una localita' salvata: il posto lo dice il titolo, mai «dove sei». */
+  fun onsetText(time: String, here: Boolean): String
   fun endTitle(kind: WeatherKind?): String
   fun endText(time: String): String
-  fun officialArea(): String
+  /** «Arancione · Temporali»: il livello per primo, poi il pericolo. */
+  fun officialTitle(alert: OfficialAlert): String
+  fun officialUntil(untilMillis: Long, zone: ZoneId): String
   fun officialSource(): String
   fun officialVerbatim(): String
   fun summaryTitle(locationName: String?): String
@@ -99,15 +104,20 @@ class ResourceNotificationTexts(
 
   override fun onsetTitle(kind: WeatherKind?) = s(R.string.notif_onset_title, s(kind.precipitationNounRes()))
 
-  override fun onsetText(time: String) = s(R.string.notif_onset_text, time)
+  override fun onsetText(time: String, here: Boolean) =
+    s(if (here) R.string.notif_onset_text else R.string.notif_onset_text_elsewhere, time)
 
   override fun endTitle(kind: WeatherKind?) = s(R.string.notif_end_title, s(kind.precipitationNounRes()))
 
   override fun endText(time: String) = s(R.string.notif_end_text, time)
 
-  override fun officialArea() = s(R.string.notif_official_area)
+  override fun officialTitle(alert: OfficialAlert) = alert.displayTitle(context)
 
-  override fun officialSource() = s(R.string.notif_official_source)
+  override fun officialUntil(untilMillis: Long, zone: ZoneId) =
+    s(R.string.home_official_alert_until, TimeFormats.dayTime(untilMillis, zone))
+
+  // Le risorse perdono lo spazio in coda.
+  override fun officialSource() = s(R.string.notif_official_source).trimEnd() + " "
 
   override fun officialVerbatim() = s(R.string.notif_official_verbatim)
 

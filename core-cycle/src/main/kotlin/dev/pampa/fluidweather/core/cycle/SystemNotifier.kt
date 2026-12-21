@@ -2,8 +2,12 @@ package dev.pampa.fluidweather.core.cycle
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlarmManager
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -193,14 +197,51 @@ class SystemNotifier(private val context: Context) {
     // per evitare doppioni accanto alla nuova notifica taggata `fluid.msg/fw-N`.
     runCatching { NotificationManagerCompat.from(context).cancel(notification.id) }
     val message = WeatherNotifyChannels.toMessage(notification)
-    return runCatching {
+    val posted = runCatching {
       notify.post(message).posted
     }.getOrDefault(false)
+    if (posted) expireAt(notification.id, notification.expiresAtMillis)
+    return posted
+  }
+
+  /** Aggiorna in silenzio una notifica ancora in tendina; chi l'ha gia' chiusa non la rivede. */
+  fun refresh(notification: AppNotification) {
+    val tag = "fluid.msg/" + WeatherNotifyChannels.messageId(notification.id)
+    val showing = runCatching {
+      context.getSystemService(NotificationManager::class.java).activeNotifications.any { it.tag == tag }
+    }.getOrDefault(false)
+    if (showing) post(notification)
+  }
+
+  /**
+   * L'engine non ha una scadenza per le notifiche: la toglie una sveglia che non accende il telefono e
+   * scatta al primo risveglio. Un riavvio porta via insieme la sveglia e la notifica.
+   */
+  private fun expireAt(id: Int, atMillis: Long?) {
+    val alarms = context.getSystemService(AlarmManager::class.java) ?: return
+    val expire = PendingIntent.getBroadcast(
+      context, id, Intent(context, NotificationExpiryReceiver::class.java).putExtra(NotificationExpiryReceiver.EXTRA_ID, id),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+    if (atMillis == null) alarms.cancel(expire) else alarms.set(AlarmManager.RTC, atMillis, expire)
   }
 
   fun cancel(id: Int) {
+    expireAt(id, null)
     runCatching { FluidNotify.get(context).cancel(WeatherNotifyChannels.messageId(id)) }
     // Pulisce anche eventuali notifiche numeriche residue pubblicate prima della migrazione a engine-notify.
     runCatching { NotificationManagerCompat.from(context).cancel(id) }
+  }
+}
+
+/** Toglie dalla tendina una notifica che non e' piu' vera ([AppNotification.expiresAtMillis]). */
+class NotificationExpiryReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    val id = intent.getIntExtra(EXTRA_ID, 0)
+    if (id != 0) SystemNotifier(context.applicationContext).cancel(id)
+  }
+
+  internal companion object {
+    const val EXTRA_ID = "notification_id"
   }
 }

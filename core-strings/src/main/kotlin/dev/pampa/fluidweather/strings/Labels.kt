@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.strings
 
+import android.content.Context
 import android.content.res.Resources
 import androidx.annotation.StringRes
 import dev.pampa.fluidweather.core.model.AqiBand
@@ -8,6 +9,10 @@ import dev.pampa.fluidweather.core.model.GlassLevel
 import dev.pampa.fluidweather.core.model.MoonPhase
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
 import dev.pampa.fluidweather.core.model.ObservedCondition
+import dev.pampa.fluidweather.core.model.OfficialAlert
+import dev.pampa.fluidweather.core.model.OfficialAlertHazard
+import dev.pampa.fluidweather.core.model.OfficialAlertLevel
+import dev.pampa.fluidweather.core.model.OfficialAlertSource
 import dev.pampa.fluidweather.core.model.RainBoardIds
 import dev.pampa.fluidweather.core.model.SampleSource
 import dev.pampa.fluidweather.core.model.SamplingMode
@@ -114,6 +119,48 @@ fun NotificationChannelKind.descriptionRes(): Int = when (this) {
   NotificationChannelKind.PRECIPITATION -> R.string.channel_precipitation_desc
   NotificationChannelKind.OFFICIAL_ALERTS -> R.string.channel_official_desc
   NotificationChannelKind.DAILY_SUMMARY -> R.string.channel_summary_desc
+}
+
+@StringRes
+fun OfficialAlertLevel.labelRes(): Int = when (this) {
+  OfficialAlertLevel.GREEN -> R.string.alert_level_green
+  OfficialAlertLevel.YELLOW -> R.string.alert_level_yellow
+  OfficialAlertLevel.ORANGE -> R.string.alert_level_orange
+  OfficialAlertLevel.RED -> R.string.alert_level_red
+}
+
+@StringRes
+fun OfficialAlertHazard.labelRes(): Int = when (this) {
+  OfficialAlertHazard.WIND -> R.string.alert_hazard_wind
+  OfficialAlertHazard.SNOW_ICE -> R.string.alert_hazard_snow_ice
+  OfficialAlertHazard.THUNDERSTORM -> R.string.alert_hazard_thunderstorm
+  OfficialAlertHazard.FOG -> R.string.alert_hazard_fog
+  OfficialAlertHazard.HIGH_TEMPERATURE -> R.string.alert_hazard_heat
+  OfficialAlertHazard.LOW_TEMPERATURE -> R.string.alert_hazard_cold
+  OfficialAlertHazard.COASTAL_EVENT -> R.string.alert_hazard_coastal
+  OfficialAlertHazard.FOREST_FIRE -> R.string.alert_hazard_fire
+  OfficialAlertHazard.AVALANCHE -> R.string.alert_hazard_avalanche
+  OfficialAlertHazard.RAIN -> R.string.alert_hazard_rain
+  OfficialAlertHazard.FLOOD -> R.string.alert_hazard_flood
+  OfficialAlertHazard.RAIN_FLOOD -> R.string.alert_hazard_rain_flood
+  OfficialAlertHazard.MARINE -> R.string.alert_hazard_marine
+  OfficialAlertHazard.DROUGHT -> R.string.alert_hazard_drought
+}
+
+/**
+ * «Arancione · Temporali»: il livello per primo, a parole, cosi' il colore non e' l'unica informazione.
+ * NWS non usa i colori: vale la gravita' che dichiara, con l'evento come l'ha scritto.
+ */
+fun OfficialAlert.displayTitle(context: Context): String {
+  val levelRes = if (source == OfficialAlertSource.METEOALARM) level.labelRes() else when (severityRank()) {
+    4 -> R.string.alert_severity_extreme
+    3 -> R.string.alert_severity_severe
+    2 -> R.string.alert_severity_moderate
+    1 -> R.string.alert_severity_minor
+    else -> null
+  }
+  val hazardText = hazard?.let { context.getString(it.labelRes()) } ?: event
+  return if (levelRes == null) hazardText else "${context.getString(levelRes)} · $hazardText"
 }
 
 @StringRes
