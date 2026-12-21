@@ -1,0 +1,550 @@
+diff --git a/app/src/test/kotlin/dev/pampa/fluidweather/CriticaTaraturaTest.kt b/app/src/test/kotlin/dev/pampa/fluidweather/CriticaTaraturaTest.kt
+new file mode 100644
+index 0000000..b33217f
+--- /dev/null
++++ b/app/src/test/kotlin/dev/pampa/fluidweather/CriticaTaraturaTest.kt
+@@ -0,0 +1,53 @@
++package dev.pampa.fluidweather
++
++import androidx.room.Room
++import dev.pampa.fluidweather.core.data.CalibrationStore
++import dev.pampa.fluidweather.core.data.FluidWeatherDatabase
++import dev.pampa.fluidweather.core.data.PressureRepository
++import dev.pampa.fluidweather.core.model.*
++import dev.pampa.fluidweather.core.sensor.CalibrationController
++import dev.pampa.fluidweather.core.sensor.SamplingEngine
++import dev.pampa.fluidweather.nowcast.cleaning.CalibrationReferenceSample
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.flow.first
++import kotlinx.coroutines.runBlocking
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.RuntimeEnvironment
++import org.robolectric.annotation.Config
++
++/** Prova rossa temporanea della review (non da committare). */
++@RunWith(RobolectricTestRunner::class)
++@Config(sdk = [34], application = android.app.Application::class)
++class CriticaTaraturaTest {
++  @Test fun `B1 riprova la stima dopo una ritaratura offline aggiorna la taratura`() = runBlocking {
++    val app = RuntimeEnvironment.getApplication()
++    val db = Room.inMemoryDatabaseBuilder(app, FluidWeatherDatabase::class.java).allowMainThreadQueries().build()
++    val repo = PressureRepository(db.pressureDao())
++    val now = System.currentTimeMillis()
++    val from = now - 11 * 60_000L
++    repo.record((0 until 600).map { PressureSample(timestampMillis = from + it * 1000L, pressureHpa = 1010.0,
++      source = SampleSource.CALIBRATION, burstId = "nuova", altitudeMeters = 0.0, latitude = 43.8, longitude = 11.2,
++      activity = ActivityKind.STILL, activityConfidence = 90) })
++    val store = CalibrationStore(app)
++    // Taratura vecchia di sei mesi, poi una raffica nuova finita senza rete (NO_REFERENCE).
++    store.save(CalibrationRecord(biasHpa = 3.0, confidence = 0.9, calibratedAtMillis = now - 180L * 86_400_000L,
++      sampleCount = 600, localMslHpa = 1016.0, referenceMslHpa = 1013.0, altitudeMeters = 0.0, segmentCount = 1, spreadHpa = 0.1))
++    store.setPendingBurst(PendingCalibrationBurst("nuova", from, now - 60_000L))
++    store.setOutcome(CalibrationOutcome.NO_REFERENCE)
++    val unsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
++    val engine = Class.forName("sun.misc.Unsafe").getMethod("allocateInstance", Class::class.java)
++      .invoke(unsafe, SamplingEngine::class.java) as SamplingEngine
++    var asked = 0
++    val controller = CalibrationController(app, engine, repo, store,
++      reference = { asked++; CalibrationReferenceSample(now, 1010.0, 15.0, 43.8, 11.2) }, scope = CoroutineScope(Dispatchers.Unconfined))
++    val ok = controller.retryPendingEstimate()
++    println("CRITICA B1 riprova=$ok riferimenti chiesti=$asked bias=${store.current()?.biasHpa} in sospeso=${store.pendingBurst.first()} esito=${store.lastOutcome.first()}")
++    db.close()
++    assertTrue(ok)
++  }
++}
+diff --git a/app/src/test/kotlin/dev/pampa/fluidweather/account/FluidWeatherSyncServiceTest.kt b/app/src/test/kotlin/dev/pampa/fluidweather/account/FluidWeatherSyncServiceTest.kt
+index 81ce271..41647d4 100644
+--- a/app/src/test/kotlin/dev/pampa/fluidweather/account/FluidWeatherSyncServiceTest.kt
++++ b/app/src/test/kotlin/dev/pampa/fluidweather/account/FluidWeatherSyncServiceTest.kt
+@@ -3300,4 +3300,24 @@ class FluidWeatherSyncServiceTest {
+     assertEquals(3, attempts.get())
+     assertTrue(syncGate.value.accountConfirmed)
+   }
++
++  /** CRITICA C13 (temporaneo, review): id negativo dei Luoghi comuni Pampa. */
++  @Test
++  fun criticaC13UnLuogoComunePampaTieneIlSuoIdDopoLaSincronizzazione() = runTest {
++    var now = 1_788_000_000_000L
++    val keys = AppKeyResult.Ok(1, mapOf(1 to PampaCrypto.random(32)))
++    val relay = MemorySyncRelay(now = { now })
++    val devA = TestDevice("dev_c13", tempRoot, relay, accountState = signedIn("acc-1"), appKeys = keys, clockMillis = { now })
++    assertTrue(devA.service.runSync() is SyncRunOutcome.Synced)
++    val id = PampaPlacesMapper.deterministicPlaceId("casa")
++    now += 5_000L
++    devA.gateway.places.add(Place(id, "Casa", null, 43.77, 11.25, "Europe/Rome"))
++    println("CRITICA C13 id prima=" + id)
++    assertTrue(devA.service.runSync() is SyncRunOutcome.Synced)
++    println("CRITICA C13 dopo il primo giro=" + devA.gateway.places.map { it.id })
++    now += 5_000L
++    assertTrue(devA.service.runSync() is SyncRunOutcome.Synced)
++    println("CRITICA C13 dopo il secondo giro=" + devA.gateway.places.map { it.id })
++    assertEquals(listOf(id), devA.gateway.places.map { it.id })
++  }
+ }
+diff --git a/app/src/test/kotlin/dev/pampa/fluidweather/wear/WatchPhoneTest.kt b/app/src/test/kotlin/dev/pampa/fluidweather/wear/WatchPhoneTest.kt
+index c2fc7fc..ab4550d 100644
+--- a/app/src/test/kotlin/dev/pampa/fluidweather/wear/WatchPhoneTest.kt
++++ b/app/src/test/kotlin/dev/pampa/fluidweather/wear/WatchPhoneTest.kt
+@@ -854,4 +854,19 @@ class WatchPhoneTest {
+     assertEquals(1, rounds)
+     assertEquals(4, sender.sent.size)
+   }
++
++  /** CRITICA C1d (temporaneo, review): dopo tre ore senza fix il ciclo porta un punto nullo. */
++  @Test fun criticaC1dUnGiroSenzaPosizioneNonTogliIlMeteoDalPolso() = runBlocking {
++    phone().use2 { phone ->
++      phone.detect()
++      download()
++      phone.update(cycle())
++      println("CRITICA C1d primo invio meteo=" + decoded().location?.weatherAvailable + " stamp=" + phone.archive.stamp())
++      clock += 60 * 60_000L
++      phone.update(GpsCycle(graph.wipeGuard.generation()))
++      println("CRITICA C1d dopo un giro senza punto: invii=" + sender.sent.size + " posizione=" + decoded().location)
++      assertTrue(decoded().location?.weatherAvailable == true)
++    }
++  }
++  private suspend fun WatchPhone.use2(block: suspend (WatchPhone) -> Unit) = block(this)
+ }
+diff --git a/core-ai/src/test/kotlin/dev/pampa/fluidweather/core/ai/tools/CriticaAriaTest.kt b/core-ai/src/test/kotlin/dev/pampa/fluidweather/core/ai/tools/CriticaAriaTest.kt
+new file mode 100644
+index 0000000..e2581f3
+--- /dev/null
++++ b/core-ai/src/test/kotlin/dev/pampa/fluidweather/core/ai/tools/CriticaAriaTest.kt
+@@ -0,0 +1,75 @@
++package dev.pampa.fluidweather.core.ai.tools
++
++import dev.pampa.fluidweather.core.ai.data.AiDataSources
++import dev.pampa.fluidweather.core.ai.data.PlaceResolver
++import dev.pampa.fluidweather.core.data.SavedLocationEntity
++import dev.pampa.fluidweather.core.data.SavedLocationsDao
++import dev.pampa.fluidweather.core.data.SavedLocationsRepository
++import dev.pampa.fluidweather.core.data.SelectedPlaceStore
++import dev.pampa.fluidweather.core.model.UnitPreferences
++import dev.pampa.fluidweather.strings.UnitFormatter
++import java.time.Instant
++import java.time.ZoneId
++import java.util.Locale
++import kotlinx.coroutines.flow.first
++import kotlinx.coroutines.flow.flowOf
++import kotlinx.coroutines.test.runTest
++import kotlinx.serialization.json.buildJsonObject
++import kotlinx.serialization.json.put
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNotEquals
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.RuntimeEnvironment
++import org.robolectric.annotation.Config
++
++/** Prove rosse temporanee della review (non da committare). */
++@RunWith(RobolectricTestRunner::class)
++@Config(sdk = [34])
++class CriticaAriaTest {
++
++  private fun resolver(vararg rows: SavedLocationEntity): PlaceResolver {
++    val dao = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SavedLocationsDao::class.java)) { _, m, _ ->
++      when (m.name) { "all" -> flowOf(rows.toList()); "listAll" -> rows.toList(); else -> error(m.name) }
++    } as SavedLocationsDao
++    val unsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
++    val sources = Class.forName("sun.misc.Unsafe").getMethod("allocateInstance", Class::class.java)
++      .invoke(unsafe, AiDataSources::class.java) as AiDataSources
++    fun set(name: String, value: Any) = AiDataSources::class.java.getDeclaredField(name).apply { isAccessible = true }.set(sources, value)
++    set("savedLocations", SavedLocationsRepository(dao))
++    set("selectedPlaceStore", SelectedPlaceStore())
++    return PlaceResolver(sources)
++  }
++
++  private val now = Instant.parse("2026-06-15T10:00:00Z").toEpochMilli()
++
++  private fun ctx(): ToolContext {
++    val res = RuntimeEnvironment.getApplication().resources
++    return ToolContext(sourcesProvider = { error("sources") }, unitsProvider = { UnitFormatter(res, UnitPreferences.METRIC, Locale.ITALIAN) },
++      resourcesProvider = { res }, locale = Locale.ITALIAN, zone = ZoneId.of("Europe/Rome"), nowMillis = now,
++      selected = null, actionsEnabled = false, actions = ActionSink.Disabled)
++  }
++
++  @Test fun `A1 Milano Marittima non e' Milano`() = runTest {
++    val r = resolver(SavedLocationEntity(1, "Milano", "Lombardia", 45.46, 9.19, 0, "Europe/Rome"))
++    val got = runCatching { r.resolve("Milano Marittima") }
++    println("CRITICA A1 -> $got")
++    // Se passasse al geocoder, qui il client finto darebbe null/eccezione: mai il posto salvato.
++    assertNotEquals("Milano", got.getOrNull()?.name)
++  }
++
++  @Test fun `A2 il sole di Tokyo sta nell'ora di Tokyo e il giorno dura piu' di zero`() = runTest {
++    val r = resolver(SavedLocationEntity(1, "Tokyo", null, 35.68, 139.69, 0, "Asia/Tokyo"))
++    val out = SunTool(r).answer(buildJsonObject { put("luogo", "Tokyo") }, ctx())
++    println("CRITICA A2 Tokyo (alba vera 04:25, tramonto vero 18:58)\n$out")
++    assertFalse(out.contains("durata del giorno: -"))
++    assert(out.contains("04:25"))
++  }
++
++  @Test fun `NUM1 poco sotto lo zero non si scrive meno zero`() {
++    val f = UnitFormatter(RuntimeEnvironment.getApplication().resources, UnitPreferences.METRIC, Locale.ITALIAN)
++    println("CRITICA NUM1 -0.3 -> ${f.temperature(-0.3)}")
++    assertFalse(f.temperature(-0.3).startsWith("-0"))
++  }
++}
+diff --git a/core-cycle/src/test/kotlin/dev/pampa/fluidweather/core/cycle/CriticaCicloTest.kt b/core-cycle/src/test/kotlin/dev/pampa/fluidweather/core/cycle/CriticaCicloTest.kt
+new file mode 100644
+index 0000000..23a8d11
+--- /dev/null
++++ b/core-cycle/src/test/kotlin/dev/pampa/fluidweather/core/cycle/CriticaCicloTest.kt
+@@ -0,0 +1,38 @@
++package dev.pampa.fluidweather.core.cycle
++
++import dev.pampa.fluidweather.core.model.*
++import dev.pampa.fluidweather.core.weather.OpenMeteoClient
++import org.junit.Assert.*
++import org.junit.Test
++
++/** Prove rosse temporanee della review (non da committare). */
++class CriticaCicloTest {
++  private val hour = 3_600_000L
++  private val h12 = 1_781_517_600_000L // 12:00 Europe/Rome
++
++  private fun row(offset: Int, mm: Double) = FusedHour(h12 + offset * hour,
++    mapOf(FusionVariables.PRECIPITATION to FusedValue(mm, emptyList()),
++      FusionVariables.PRECIP_PROBABILITY to FusedValue(if (mm > 0) 90.0 else 5.0, emptyList())), null)
++
++  /** Open-Meteo: la riga delle 15 e' la pioggia caduta fra le 14 e le 15. */
++  @Test fun `C10 alle 13e40 la pioggia delle 14-15 si annuncia per le 14`() {
++    val hours = listOf(row(0, 0.0), row(1, 0.0), row(2, 0.0), row(3, 4.0), row(4, 0.0), row(5, 0.0))
++    val now = h12 + 100 * 60_000L
++    val t = PrecipitationTransitions.next(hours, now)
++    println("CRITICA C10 alle 13:40 -> $t")
++    val at1420 = PrecipitationTransitions.next(hours, h12 + 140 * 60_000L)
++    println("CRITICA C10 alle 14:20 -> ${at1420?.kind} alle +${(at1420!!.atMillis - h12) / hour}h (piove dalle 14:00)")
++    val at1510 = PrecipitationTransitions.next(hours, h12 + 190 * 60_000L)
++    println("CRITICA C10 alle 15:10 -> ${at1510?.kind} alle +${(at1510!!.atMillis - h12) / hour}h (ha smesso alle 15:00)")
++    assertEquals(h12 + 2 * hour, t?.atMillis)
++  }
++
++  @Test fun `C1 dopo tre ore senza fix il giro resta sul telefono`() {
++    val now = h12
++    val last = FixSample(43.83, 11.19, now - 3 * hour - 60_000)
++    val conSalvata = PointResolver.resolve(now, true, null, last, null, Place(7, "Milano", "Lombardia", 45.46, 9.19))
++    val senza = PointResolver.resolve(now, true, null, last, null, null)
++    println("CRITICA C1 con localita' salvata -> $conSalvata ; senza -> $senza")
++    assertEquals(PointSource.LAST_FIX, conSalvata?.source)
++  }
++}
+diff --git a/core-weather/src/test/kotlin/dev/pampa/fluidweather/core/weather/CriticaMeteoTest.kt b/core-weather/src/test/kotlin/dev/pampa/fluidweather/core/weather/CriticaMeteoTest.kt
+new file mode 100644
+index 0000000..784ab64
+--- /dev/null
++++ b/core-weather/src/test/kotlin/dev/pampa/fluidweather/core/weather/CriticaMeteoTest.kt
+@@ -0,0 +1,116 @@
++package dev.pampa.fluidweather.core.weather
++
++import dev.antigravity.fluidengine.net.EngineHttp
++import dev.pampa.fluidweather.core.model.AccumulationAnchor
++import dev.pampa.fluidweather.core.model.DailyAggregate
++import dev.pampa.fluidweather.core.model.ForecastBundle
++import dev.pampa.fluidweather.core.model.FusionVariables
++import dev.pampa.fluidweather.core.model.HourlyPoint
++import dev.pampa.fluidweather.core.model.PrecipitationAccumulation
++import dev.pampa.fluidweather.core.model.SunCalendar
++import dev.pampa.fluidweather.core.model.SunTimes
++import dev.pampa.fluidweather.core.model.todayRange
++import java.nio.file.Files
++import java.time.LocalDate
++import java.time.LocalDateTime
++import java.time.ZoneId
++import java.time.ZoneOffset
++import kotlinx.coroutines.runBlocking
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/** Prove rosse temporanee della review (non da committare). */
++class CriticaMeteoTest {
++  private val rome = ZoneId.of("Europe/Rome")
++  private val hour = 3_600_000L
++
++  private fun fetch(id: String, bundle: ForecastBundle) =
++    ProviderFetch(ProviderRegistry.all.first { it.id == id }, bundle, null)
++
++  private fun fusion() = ForecastFusion(ProviderScoreboard(InMemoryVerificationStore()))
++
++  /** H4: giornata intera nel pacchetto (come con past_hours=6 o anche di piu'), massima 33 alle 15. */
++  @Test fun `H4 la massima di oggi vista alle 21 e' quella del giorno`() = runBlocking {
++    val day = LocalDate.of(2026, 7, 10)
++    val start = day.atStartOfDay(rome).toInstant().toEpochMilli()
++    val hourly = (0 until 48).map { h ->
++      val local = h % 24
++      val t = 26.0 + 7.0 * Math.cos((local - 15) / 24.0 * 2 * Math.PI)
++      HourlyPoint(start + h * hour, temperatureC = t)
++    }
++    val bundle = ForecastBundle(ProviderRegistry.OPEN_METEO, start, 43.77, 11.25, hourly)
++    val now = day.atTime(21, 5).atZone(rome).toInstant().toEpochMilli()
++    val fused = fusion().fuse(listOf(fetch(ProviderRegistry.OPEN_METEO, bundle)), 43.77, 11.25, now)
++    println("CRITICA H4 prima ora fusa=" + java.time.Instant.ofEpochMilli(fused.hours.first().timestampMillis).atZone(rome))
++    val (min, max) = fused.todayRange(now, rome)
++    println("CRITICA H4 min=$min max=$max")
++    assertEquals(33.0, max!!, 0.2)
++  }
++
++  /** H2: alba e tramonto di un giorno a Tokyo / Los Angeles / Sydney. */
++  @Test fun `H2 il tramonto viene dopo l'alba anche lontano da Greenwich`() {
++    val out = StringBuilder()
++    val posti = listOf(
++      Triple("Tokyo", 35.68 to 139.69, "Asia/Tokyo"),
++      Triple("Sydney", -33.87 to 151.21, "Australia/Sydney"),
++      Triple("Los Angeles", 34.05 to -118.24, "America/Los_Angeles"),
++      Triple("New York", 40.71 to -74.0, "America/New_York"),
++      Triple("Roma", 41.9 to 12.5, "Europe/Rome"),
++    )
++    var bad = 0
++    for ((name, p, z) in posti) {
++      val date = LocalDate.of(2026, 6, 15)
++      val t = SunTimes.forDay(date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(), p.first, p.second)
++      val f = { m: Long? -> m?.let { java.time.Instant.ofEpochMilli(it).atZone(ZoneId.of(z)).toLocalDateTime() } }
++      val nulls = SunCalendar.year(2026, p.first, p.second).count { it.lengthMillis == null }
++      out.append("CRITICA H2 $name alba=${f(t.sunriseMillis)} tramonto=${f(t.sunsetMillis)} giorniSenzaDurata=$nulls/365\n")
++      if (t.sunsetMillis!! <= t.sunriseMillis!!) bad++
++    }
++    println(out)
++    assertEquals(0, bad)
++  }
++
++  /** C9: MET Norway dice "dalle 14 alle 15", Open-Meteo "dalle 13 alle 14" nella riga delle 14. */
++  @Test fun `C9 due fonti concordi sulla stessa ora di pioggia restano una sola ora`() = runBlocking {
++    val base = LocalDateTime.of(2026, 7, 10, 12, 0).atZone(rome).toInstant().toEpochMilli()
++    // Piove 4 mm solo fra le 14 e le 15.
++    val om = ForecastBundle(ProviderRegistry.OPEN_METEO, base, 43.77, 11.25,
++      (0..6).map { HourlyPoint(base + it * hour, precipitationMm = if (it == 3) 4.0 else 0.0) },
++      hourlyPrecipitation = PrecipitationAccumulation(hour, AccumulationAnchor.PRECEDING))
++    val met = ForecastBundle(ProviderRegistry.MET_NORWAY, base, 43.77, 11.25,
++      (0..6).map { HourlyPoint(base + it * hour, precipitationMm = if (it == 2) 4.0 else 0.0) },
++      hourlyPrecipitation = PrecipitationAccumulation(hour, AccumulationAnchor.FOLLOWING))
++    val fused = fusion().fuse(listOf(fetch(ProviderRegistry.OPEN_METEO, om), fetch(ProviderRegistry.MET_NORWAY, met)),
++      43.77, 11.25, base)
++    val wet = fused.hours.map { it.values[FusionVariables.PRECIPITATION]!!.value }
++    println("CRITICA C9 fuso=$wet")
++    assertEquals(1, wet.count { it > 0.05 })
++  }
++
++  @Test fun `C6b Venezia non prende le allerte del Friuli`() {
++    assertFalse(MeteoalarmFeedParser.matchesArea("Friuli Venezia Giulia", listOf("Veneto", "Venezia", "Venezia")))
++  }
++
++  @Test fun `C6 telefono in inglese a Firenze`() {
++    assertTrue(MeteoalarmFeedParser.matchesArea("Toscana", listOf("Tuscany", "Metropolitan City of Florence", "Florence")))
++  }
++
++  /** H3: a mezzanotte e venti la prima riga del giornaliero. */
++  @Test fun `H3 DailyAggregate da oggi non contiene ieri`() = runBlocking {
++    val day = LocalDate.of(2026, 7, 10)
++    val start = day.atStartOfDay(rome).toInstant().toEpochMilli()
++    val hourly = (0 until 72).map { h -> HourlyPoint(start + h * hour, temperatureC = 20.0 + h % 24) }
++    val bundle = ForecastBundle(ProviderRegistry.OPEN_METEO, start, 43.77, 11.25, hourly)
++    val now = day.plusDays(1).atTime(0, 20).atZone(rome).toInstant().toEpochMilli()
++    val fused = fusion().fuse(listOf(fetch(ProviderRegistry.OPEN_METEO, bundle)), 43.77, 11.25, now)
++    val firstDay = java.time.Instant.ofEpochMilli(fused.hours.first().timestampMillis).atZone(rome).toLocalDate()
++    println("CRITICA H3 prima ora fusa del giorno $firstDay, oggi e' ${day.plusDays(1)}")
++    val eve = day.atTime(18, 5).atZone(rome).toInstant().toEpochMilli()
++    val f2 = fusion().fuse(listOf(fetch(ProviderRegistry.OPEN_METEO, bundle)), 43.77, 11.25, eve)
++    val d = DailyAggregate.of(f2.hours, rome, null, null, day).first()
++    println("CRITICA H4b giornaliero di oggi alle 18: min=${d.minC} max=${d.maxC}")
++    assertEquals(20.0, d.minC, 0.1)
++  }
++}
+diff --git a/feature-appwidget/src/test/kotlin/dev/pampa/fluidweather/feature/appwidget/CriticaWidgetTest.kt b/feature-appwidget/src/test/kotlin/dev/pampa/fluidweather/feature/appwidget/CriticaWidgetTest.kt
+new file mode 100644
+index 0000000..8a2ce2a
+--- /dev/null
++++ b/feature-appwidget/src/test/kotlin/dev/pampa/fluidweather/feature/appwidget/CriticaWidgetTest.kt
+@@ -0,0 +1,30 @@
++package dev.pampa.fluidweather.feature.appwidget
++
++import dev.pampa.fluidweather.core.data.SavedLocationEntity
++import dev.pampa.fluidweather.core.data.SavedLocationsDao
++import dev.pampa.fluidweather.core.data.SavedLocationsRepository
++import dev.pampa.fluidweather.core.model.*
++import dev.pampa.fluidweather.core.weather.WeatherSnapshot
++import dev.pampa.fluidweather.core.weather.WeatherSnapshotStore
++import java.nio.file.Files
++import kotlinx.coroutines.flow.flowOf
++import kotlinx.coroutines.runBlocking
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++/** Prova rossa temporanea della review (non da committare). */
++class CriticaWidgetTest {
++  @Test fun `C14 col GPS fermo da due giorni e una localita' fresca il widget mostra quella fresca`() = runBlocking {
++    val now = System.currentTimeMillis()
++    val store = WeatherSnapshotStore(Files.createTempDirectory("c14").toFile())
++    val h = FusedForecast(listOf(FusedHour(now, mapOf(FusionVariables.TEMPERATURE to FusedValue(20.0, emptyList())), WeatherKind.CLEAR)), emptyMap())
++    store.write(WeatherSnapshot(WeatherSnapshot.GPS_KEY, 43.8, 11.2, now - 48 * 3_600_000L, emptyList(), h, null))
++    store.write(WeatherSnapshot(WeatherSnapshot.keyFor(7), 45.46, 9.19, now - 10 * 60_000L, emptyList(), h, null))
++    val dao = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SavedLocationsDao::class.java)) { _, m, _ ->
++      when (m.name) { "all" -> flowOf(listOf(SavedLocationEntity(7, "Milano", null, 45.46, 9.19, 0, "Europe/Rome"))); else -> error(m.name) }
++    } as SavedLocationsDao
++    val got = resolveWidgetPlace(store, SavedLocationsRepository(dao))
++    println("CRITICA C14 widget -> gps=${got?.place?.isGps} eta' ore=${(now - got!!.snapshot!!.fetchedAtMillis) / 3_600_000}")
++    assertEquals(7L, got.place.id)
++  }
++}
+diff --git a/feature-home/src/test/kotlin/dev/pampa/fluidweather/feature/home/CriticaHomeTest.kt b/feature-home/src/test/kotlin/dev/pampa/fluidweather/feature/home/CriticaHomeTest.kt
+new file mode 100644
+index 0000000..fac692c
+--- /dev/null
++++ b/feature-home/src/test/kotlin/dev/pampa/fluidweather/feature/home/CriticaHomeTest.kt
+@@ -0,0 +1,44 @@
++package dev.pampa.fluidweather.feature.home
++
++import dev.pampa.fluidweather.core.model.*
++import java.time.ZoneId
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/** Prove rosse temporanee della review (non da committare). */
++class CriticaHomeTest {
++  private val noon = 1_781_517_600_000L
++  private val hour = 3_600_000L
++  private val rome = ZoneId.of("Europe/Rome")
++  private fun row(o: Int, mm: Double) = FusedHour(noon + o * hour, mapOf(
++    FusionVariables.TEMPERATURE to FusedValue(22.0, emptyList()),
++    FusionVariables.PRECIPITATION to FusedValue(mm, emptyList()),
++    FusionVariables.PRECIP_PROBABILITY to FusedValue(if (mm > 0) 90.0 else 5.0, emptyList())), null)
++
++  /** Piove fra le 14 e le 15: per Open-Meteo e' la riga delle 15. Sono le 12:30. */
++  @Test fun `C10 la finestra asciutta non copre l'ora in cui piove`() {
++    val state = HomeUiState(dataAtMillis = noon, fusedHours = listOf(row(0, 0.0), row(1, 0.0), row(2, 0.0), row(3, 4.0), row(4, 0.0), row(5, 0.0)))
++    val chips = HomeDecisionChips.evaluate(state, noon + 30 * 60_000L, rome)
++    println("CRITICA C10 chip: " + chips.joinToString { c -> when (c) {
++      is DecisionChipSpec.UmbrellaFrom -> "ombrello dalle +${(c.atMillis - noon) / hour}h"
++      is DecisionChipSpec.DryWindow -> "asciutto fino a +${(c.endMillis - noon) / hour}h"
++      else -> c.tag } })
++    val dry = chips.filterIsInstance<DecisionChipSpec.DryWindow>().first()
++    assertTrue("asciutto dichiarato fino a +${(dry.endMillis - noon) / hour}h, ma piove da +2h", dry.endMillis <= noon + 2 * hour)
++  }
++
++  /** H3: a mezzanotte e venti, la prima riga del giornaliero in Home. */
++  @Test fun `H3 il giornaliero della Home comincia da oggi`() {
++    val midnight = noon - 12 * hour
++    val hours = (-1..30).map { FusedHour(midnight + it * hour, mapOf(FusionVariables.TEMPERATURE to FusedValue(20.0, emptyList())), null) }
++    val cls = Class.forName("dev.pampa.fluidweather.feature.home.DailyTileModel")
++    val comp = cls.getDeclaredField("Companion").apply { isAccessible = true }.get(null)
++    val of = comp.javaClass.declaredMethods.first { it.name == "of" }.apply { isAccessible = true }
++    val model = of.invoke(comp, hours, rome, midnight + 20 * 60_000L)
++    val days = cls.getDeclaredMethod("getDays").apply { isAccessible = true }.invoke(model) as List<*>
++    val today = cls.getDeclaredMethod("getToday").apply { isAccessible = true }.invoke(model)
++    println("CRITICA H3 giorni=" + days.map { (it as Triple<*, *, *>).first to (it.second as List<*>).size } + " oggi=$today")
++    assertEquals(today, (days.first() as Triple<*, *, *>).first)
++  }
++}
+diff --git a/feature-radar/src/test/kotlin/dev/pampa/fluidweather/feature/radar/RadarScreenUiTest.kt b/feature-radar/src/test/kotlin/dev/pampa/fluidweather/feature/radar/RadarScreenUiTest.kt
+index 7e7102c..9edc956 100644
+--- a/feature-radar/src/test/kotlin/dev/pampa/fluidweather/feature/radar/RadarScreenUiTest.kt
++++ b/feature-radar/src/test/kotlin/dev/pampa/fluidweather/feature/radar/RadarScreenUiTest.kt
+@@ -719,4 +719,68 @@ class RadarScreenUiTest {
+       FluidGlassContainerDiagnostics.resetForTesting()
+     }
+   }
++
++  // CRITICA R1 (temporaneo, review)
++  private class ResumableOwner : androidx.lifecycle.LifecycleOwner {
++    val registry = androidx.lifecycle.LifecycleRegistry(this)
++    override val lifecycle: androidx.lifecycle.Lifecycle get() = registry
++  }
++
++  private fun radarWith(calls: IntArray, answer: () -> RadarFrames?) = RadarDataSource(
++    places = MutableStateFlow(emptyList()), selectedId = MutableStateFlow(Place.GPS_ID), owmKey = MutableStateFlow(null),
++    hasLocationPermission = { false }, locationSnapshot = { null },
++    loadFrames = { calls[0]++; answer() }, loadPointWeather = { emptyList() },
++    probePoint = { _, _ -> dev.pampa.fluidweather.core.weather.radar.RadarSample.Unavailable("") },
++    loadTimelineProfile = { _, _, _ -> emptyList() })
++
++  @Test
++  fun criticaR1SenzaRetePoiTornaEIlRadarSiCarica() {
++    val calls = IntArray(1)
++    var online = false
++    val owner = ResumableOwner()
++    compose.runOnUiThread { owner.registry.currentState = androidx.lifecycle.Lifecycle.State.RESUMED }
++    val source = radarWith(calls) { if (online) sampleFrames() else null }
++    val settings = EngineSettings(themeMode = ThemeMode.DARK)
++    compose.mainClock.autoAdvance = false
++    compose.setContent {
++      CompositionLocalProvider(LocalWeatherEngineSettings provides settings, LocalRadarMapRenderer provides FakeRadarMapRenderer(),
++        androidx.lifecycle.compose.LocalLifecycleOwner provides owner) {
++        FluidTheme(settings = settings, systemBars = false) { RadarScreenContent(dataSource = source, onBack = {}) }
++      }
++    }
++    settle()
++    online = true
++    // Cinque minuti con la rete tornata, poi app in sfondo e di nuovo davanti, poi altri cinque minuti.
++    repeat(10) { settle(30_000L) }
++    compose.runOnUiThread { owner.registry.currentState = androidx.lifecycle.Lifecycle.State.CREATED }
++    settle(1_000L)
++    compose.runOnUiThread { owner.registry.currentState = androidx.lifecycle.Lifecycle.State.RESUMED }
++    repeat(10) { settle(30_000L) }
++    println("CRITICA R1 loadFrames chiamato ${calls[0]} volte in dieci minuti con la rete tornata")
++    compose.onNodeWithTag(RadarTags.PlayPause).assertIsEnabled()
++  }
++
++  @Test
++  fun criticaR1RadarRipresoDopoOreChiedeFotogrammiNuovi() {
++    val calls = IntArray(1)
++    val owner = ResumableOwner()
++    compose.runOnUiThread { owner.registry.currentState = androidx.lifecycle.Lifecycle.State.RESUMED }
++    val source = radarWith(calls) { sampleFrames() }
++    val settings = EngineSettings(themeMode = ThemeMode.DARK)
++    compose.mainClock.autoAdvance = false
++    compose.setContent {
++      CompositionLocalProvider(LocalWeatherEngineSettings provides settings, LocalRadarMapRenderer provides FakeRadarMapRenderer(),
++        androidx.lifecycle.compose.LocalLifecycleOwner provides owner) {
++        FluidTheme(settings = settings, systemBars = false) { RadarScreenContent(dataSource = source, onBack = {}) }
++      }
++    }
++    settle()
++    compose.runOnUiThread { owner.registry.currentState = androidx.lifecycle.Lifecycle.State.CREATED }
++    settle(1_000L)
++    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofHours(3))
++    compose.runOnUiThread { owner.registry.currentState = androidx.lifecycle.Lifecycle.State.RESUMED }
++    repeat(4) { settle(30_000L) }
++    println("CRITICA R1b loadFrames chiamato ${calls[0]} volte dopo tre ore in sfondo")
++    assertTrue("mai ricaricato", calls[0] > 1)
++  }
+ }
+diff --git a/nowcast/src/test/kotlin/dev/pampa/fluidweather/nowcast/cleaning/CriticaSegmentiTest.kt b/nowcast/src/test/kotlin/dev/pampa/fluidweather/nowcast/cleaning/CriticaSegmentiTest.kt
+new file mode 100644
+index 0000000..3cb65f5
+--- /dev/null
++++ b/nowcast/src/test/kotlin/dev/pampa/fluidweather/nowcast/cleaning/CriticaSegmentiTest.kt
+@@ -0,0 +1,26 @@
++package dev.pampa.fluidweather.nowcast.cleaning
++
++import dev.pampa.fluidweather.core.model.ActivityKind
++import dev.pampa.fluidweather.core.model.PressureSample
++import dev.pampa.fluidweather.core.model.SampleSource
++import org.junit.Test
++
++/** Misura temporanea della review (non da committare): telefono fermo, quota GPS rumorosa, un fix ogni 45 s. */
++class CriticaSegmentiTest {
++  @Test fun `B2 quanto tempo utile resta a un telefono fermo`() {
++    for (sigma in listOf(3.0, 5.0, 8.0, 12.0)) {
++      val rnd = java.util.Random(7)
++      val useful = (0 until 400).map {
++        val samples = ArrayList<PressureSample>()
++        var alt = 0.0
++        for (s in 0 until 600) {
++          if (s % 45 == 0) alt = 50.0 + rnd.nextGaussian() * sigma
++          samples += PressureSample(timestampMillis = 1_781_517_600_000L + s * 1000L, pressureHpa = 1010.0, source = SampleSource.CALIBRATION,
++            burstId = "b", altitudeMeters = alt, latitude = 43.8, longitude = 11.2, activity = ActivityKind.STILL, activityConfidence = 90)
++        }
++        CalibrationSegments.usefulSeconds(CalibrationSegments.of(samples))
++      }.sorted()
++      println("CRITICA B2 sigma=$sigma m: tempo utile su 600 s mediana=${useful[200]} p10=${useful[40]} raffiche sotto i 300 s=${useful.count { it < 300 }}/400 zero=${useful.count { it == 0 }}")
++    }
++  }
++}
