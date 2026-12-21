@@ -422,8 +422,7 @@ object ActivityWindows {
       val (upcoming, past) = dayHours.partition { it.timestampMillis + HALF_HOUR_MILLIS > nowMillis }
       val verdicts = upcoming.mapNotNull { h -> scoreHour(activity, h, zone, latitude, longitude)?.let { h to it } }
       val considered = verdicts.filter { usable(activity, it.second) }
-      // «Per oggi e' finita» si riconosce dalle ore gia' passate della giornata: regge finche' l'istantanea tiene almeno
-      // qualche ora di passato (oggi `past_hours=6`); con meno passato la scheda direbbe «previsione non disponibile».
+      // «Per oggi e' finita» si riconosce dalle ore gia' passate della giornata: l'istantanea le tiene ([fusedHoursStart]).
       val pastUsable = past.any { h -> scoreHour(activity, h, zone, latitude, longitude)?.let { usable(activity, it) } == true }
       when {
         considered.isEmpty() && pastUsable -> ActivityDayOutlook(day, null, null, 0, finished = true)

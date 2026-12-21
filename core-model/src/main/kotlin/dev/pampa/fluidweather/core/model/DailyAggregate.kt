@@ -5,20 +5,21 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 
-/** Un giorno visto da lontano: la condizione che domina di giorno, l'escursione, l'acqua, il vento, il sole. */
+/** Un giorno visto da lontano: la condizione che conta, l'escursione, l'acqua, il vento, il sole. */
 data class DaySummary(
   val date: LocalDate,
-  /** La condizione modale fra le 8 e le 20 (o su tutte le ore se il giorno e' monco). */
+  /** Vedi [DailyAggregate.kindOf]. */
   val kind: WeatherKind?,
-  val minC: Double,
-  val maxC: Double,
+  /** Null se le ore non coprono il giorno intero: vedi [dayRange]. */
+  val minC: Double?,
+  val maxC: Double?,
   val precipitationProbabilityMaxPercent: Double?,
   val precipitationMm: Double,
   val windMaxKmh: Double?,
   val windGustMaxKmh: Double?,
   val sunriseMillis: Long?,
   val sunsetMillis: Long?,
-  /** Le ore fuse del giorno, nell'ordine: chi vuole il dettaglio le ha gia' in mano. */
+  /** Le ore fuse del giorno, nell'ordine: chi vuole il dettaglio le ha gia' in mano. Quelle di oggi cominciano da mezzanotte. */
   val hours: List<FusedHour>,
 )
 
@@ -32,6 +33,38 @@ object DailyAggregate {
   /** Le ore "di giorno" che decidono la condizione prevalente: chi guarda il cielo alle 3 dorme. */
   val DAYTIME_HOURS: IntRange = 8..20
 
+  /** Due millimetri in un giorno: un rovescio vero. Un'ora di pioviggine all'alba resta sotto. */
+  const val RAINY_DAY_MM: Double = 2.0
+
+  /** Oppure tre ore di pioggia probabile, anche leggera. */
+  const val RAINY_DAY_HOURS: Int = 3
+
+  private val SNOW = setOf(WeatherKind.SNOW, WeatherKind.HEAVY_SNOW, WeatherKind.SLEET)
+  private val RAIN = setOf(WeatherKind.DRIZZLE, WeatherKind.RAIN, WeatherKind.HEAVY_RAIN)
+
+  /**
+   * L'icona del giorno, una regola sola per tessera, pagina, widget, orologio, Aria e riepilogo.
+   *
+   * Un fenomeno importante vince sul tempo piu' frequente, a qualunque ora: temporale o neve con un'ora probabile o due
+   * possibili, pioggia da [RAINY_DAY_MM] o da [RAINY_DAY_HOURS]. Altrimenti parla la condizione piu' frequente di giorno.
+   * Un'ora che i numeri dicono asciutta non conta, anche se un fornitore ci mette l'icona.
+   */
+  fun kindOf(hours: List<FusedHour>, zone: ZoneId): WeatherKind? {
+    fun mm(hour: FusedHour) = hour.values[FusionVariables.PRECIPITATION]?.value?.takeIf(Double::isFinite) ?: 0.0
+    fun likely(group: List<FusedHour>) = group.count { it.rainLevel == RainLevel.LIKELY }
+    /** Nel gruppo parla la condizione che porta piu' acqua; a parita', quella che dura di piu'. */
+    fun main(group: List<FusedHour>) = group.groupBy { it.kind }.maxWith(compareBy({ it.value.sumOf(::mm) }, { it.value.size })).key
+
+    val wet = hours.filter { it.copy(kind = null).rainLevel != RainLevel.DRY }
+    val storms = wet.filter { it.kind == WeatherKind.THUNDERSTORM }
+    val snow = wet.filter { it.kind in SNOW }
+    val rain = wet.filter { it.kind in RAIN }
+    listOf(storms, snow).firstOrNull { it.size >= 2 || likely(it) >= 1 }?.let { return main(it) }
+    if (rain.sumOf(::mm) >= RAINY_DAY_MM || likely(rain) >= RAINY_DAY_HOURS) return main(rain)
+    val daytime = hours.filter { Instant.ofEpochMilli(it.timestampMillis).atZone(zone).hour in DAYTIME_HOURS }.ifEmpty { hours }
+    return daytime.mapNotNull { it.kind }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+  }
+
   fun of(
     hours: List<FusedHour>,
     zone: ZoneId,
@@ -39,6 +72,8 @@ object DailyAggregate {
     longitude: Double?,
     fromDate: LocalDate,
     maxDays: Int = 10,
+    /** La temperatura attuale dell'istantanea: rientra nell'escursione del suo giorno, come in [todayRange]. */
+    current: ProviderCurrent? = null,
   ): List<DaySummary> {
     val byDay = hours
       .groupBy { Instant.ofEpochMilli(it.timestampMillis).atZone(zone).toLocalDate() }
@@ -48,10 +83,8 @@ object DailyAggregate {
       .take(maxDays)
     return byDay.mapNotNull { (date, dayHours) ->
       val sorted = dayHours.sortedBy { it.timestampMillis }
-      val temps = sorted.mapNotNull { it.values[FusionVariables.TEMPERATURE]?.value }
-      if (temps.isEmpty()) return@mapNotNull null
-      val daytime = sorted.filter { Instant.ofEpochMilli(it.timestampMillis).atZone(zone).hour in DAYTIME_HOURS }.ifEmpty { sorted }
-      val kind = daytime.mapNotNull { it.kind }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+      if (sorted.none { it.values[FusionVariables.TEMPERATURE] != null }) return@mapNotNull null
+      val (minC, maxC) = sorted.dayRange(date, zone, current)
       val sun = if (latitude != null && longitude != null) {
         SunTimes.forDay(date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(), latitude, longitude)
       } else {
@@ -59,9 +92,9 @@ object DailyAggregate {
       }
       DaySummary(
         date = date,
-        kind = kind,
-        minC = temps.min(),
-        maxC = temps.max(),
+        kind = kindOf(sorted, zone),
+        minC = minC,
+        maxC = maxC,
         precipitationProbabilityMaxPercent = sorted.mapNotNull { it.values[FusionVariables.PRECIP_PROBABILITY]?.value }.maxOrNull(),
         precipitationMm = sorted.sumOf { it.values[FusionVariables.PRECIPITATION]?.value ?: 0.0 },
         windMaxKmh = sorted.mapNotNull { it.values[FusionVariables.WIND_SPEED]?.value }.maxOrNull(),

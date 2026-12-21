@@ -15,7 +15,7 @@ data class ArchivedHour(
 /**
  * Ondata 2c-4a · L'archivio corto delle ore passate di un posto, che viaggia dentro l'istantanea meteo.
  *
- * Le istantanee tengono sei ore di passato (`past_hours=6`): per dire «oggi 3° più fresco di ieri» serve ieri intero.
+ * Le istantanee tengono ventiquattro ore di passato: per dire «oggi 3° più fresco di ieri» serve ieri intero.
  * A ogni giro le ore fuse già passate (l'analisi, la stima migliore che c'è) si aggiungono qui e le più vecchie di
  * [KEEP_MILLIS] escono. Niente rete nuova e niente tabella nuova: l'archivio nasce, vive e muore con l'istantanea (anche
  * con «cancella tutti i dati»).
@@ -35,6 +35,9 @@ data class DayArchive(
     latitude.isFinite() && longitude.isFinite() &&
       greatCircleKm(this.latitude, this.longitude, latitude, longitude) <= SAME_PLACE_KM
 
+  /** Le temperature conservate, per istante. */
+  val temperatures: Map<Long, Double>
+    get() = hours.mapNotNull { h -> h.temperatureC?.takeIf { it.isFinite() }?.let { h.timestampMillis to it } }.toMap()
 
   companion object {
     /** Lo stesso posto della 2b: GPS entro 25 km. */
@@ -161,9 +164,7 @@ object DayComparisons {
     val yesterday = today.minusDays(1)
     val sameplace = archive?.takeIf { it.isNear(latitude, longitude) }
 
-    val archivedTemps = sameplace?.hours.orEmpty()
-      .mapNotNull { h -> h.temperatureC?.takeIf { it.isFinite() }?.let { h.timestampMillis to it } }
-      .toMap()
+    val archivedTemps = sameplace?.temperatures.orEmpty()
     val fusedTemps = hours
       .mapNotNull { h -> h.values[FusionVariables.TEMPERATURE]?.value?.takeIf { it.isFinite() }?.let { h.timestampMillis to it } }
       .toMap()
