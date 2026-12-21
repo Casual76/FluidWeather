@@ -32,6 +32,9 @@ interface AppWidgetRuntime {
   val savedLocations: SavedLocationsRepository
   val nowcastHistory: NowcastHistoryStore
 
+  /** Se l'ultima posizione vale ancora «qui»: la stessa risposta che si da' il ciclo in background. */
+  suspend fun gpsIsCurrent(): Boolean
+
   /**
    * Le unita' come stato gia' pronto: il disegno di un widget non puo' sospendere, e un
    * `runBlocking` su una lettura DataStore sarebbe la stessa trappola gia' vista nei testi

@@ -104,14 +104,14 @@ internal object WidgetFamily {
  */
 internal suspend fun readWidgetFamilyInputs(runtime: AppWidgetRuntime, nowMillis: Long): WidgetFamilyInputs {
   if (!runtime.ensureStorageRecovered()) return WidgetFamilyInputs.empty(nowMillis)
-  val fallback = resolveWidgetPlace(runtime.snapshotStore, runtime.savedLocations)
+  val fallback = resolveWidgetPlace(runtime)
   val read = widgetLocalRead {
-    readAppWidgetBrief(runtime.cachedWeatherBriefs) { resolveWidgetPlace(runtime.snapshotStore, runtime.savedLocations) }
+    readAppWidgetBrief(runtime.cachedWeatherBriefs) { resolveWidgetPlace(runtime) }
   }
   val readToken = runtime.cachedWeatherBriefs.cachedInputUpdates.value
-  val place = read?.first ?: fallback?.takeIf { resolveWidgetPlace(runtime.snapshotStore, runtime.savedLocations) == it }
+  val place = read?.first ?: fallback?.takeIf { resolveWidgetPlace(runtime) == it }
   val stable = place != null &&
-    resolveWidgetPlace(runtime.snapshotStore, runtime.savedLocations) == place &&
+    resolveWidgetPlace(runtime) == place &&
     readToken == runtime.cachedWeatherBriefs.cachedInputUpdates.value
   if (place == null || !stable) return WidgetFamilyInputs.empty(nowMillis)
   val snapshot = place.snapshot

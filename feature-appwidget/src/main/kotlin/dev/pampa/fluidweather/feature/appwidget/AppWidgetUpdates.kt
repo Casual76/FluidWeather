@@ -245,7 +245,7 @@ fun installAppWidgetUpdates(
     val runtime = context.applicationContext as? AppWidgetRuntime
     val applies: suspend () -> Boolean = barometerApplies ?: {
       runtime != null && runtime.barometerAvailable &&
-        widgetLocalRead { resolveWidgetPlace(runtime.snapshotStore, runtime.savedLocations) }?.place?.isGps == true
+        widgetLocalRead { resolveWidgetPlace(runtime) }?.place?.isGps == true
     }
     scope.launch(WidgetUpdateErrors) {
       barometerWidgetTicks(
