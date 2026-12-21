@@ -1,0 +1,124 @@
+package dev.pampa.fluidweather.feature.report
+
+import android.Manifest
+import android.content.Context
+import android.location.Location
+import android.location.LocationManager
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performSemanticsAction
+import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.pampa.fluidweather.core.data.ObservationDao
+import dev.pampa.fluidweather.core.data.ObservationEntity
+import dev.pampa.fluidweather.core.data.ObservationRepository
+import dev.pampa.fluidweather.core.model.ObservedCondition
+import dev.pampa.fluidweather.core.sensor.LocationProvider
+import dev.pampa.fluidweather.core.ui.GlassActionTags
+import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.strings.labelRes
+import java.time.Duration
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** N1 · «Segnala» premuto mentre si cerca la posizione la aspetta; se non arriva, la conferma lo dice. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w400dp-h1600dp-xhdpi")
+class ReportLocationTest {
+  @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+  private val app = RuntimeEnvironment.getApplication()
+  private val manager = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+  private val rows = MutableStateFlow(emptyList<ObservationEntity>())
+  private val dao = object : ObservationDao {
+    override suspend fun insert(observation: ObservationEntity): Long {
+      rows.value += observation.copy(id = 1)
+      return 1
+    }
+    override fun recent(limit: Int) = rows
+    override suspend fun since(sinceMillis: Long) = rows.value
+    override suspend fun delete(id: Long) = Unit
+    override suspend fun deleteAll() = Unit
+    override suspend fun maxId() = 0L
+    override suspend fun deleteByIds(ids: Collection<Long>) = Unit
+  }
+
+  private fun advance(ms: Long) = repeat((ms / 16).toInt()) {
+    compose.mainClock.advanceTimeBy(16)
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+  }
+
+  private fun fix(ageMillis: Long) = Location(LocationManager.GPS_PROVIDER).apply {
+    latitude = 43.8
+    longitude = 11.2
+    time = System.currentTimeMillis() - ageMillis
+  }
+
+  private fun shown(id: Int) = compose.onAllNodesWithText(app.getString(id), substring = true).fetchSemanticsNodes().isNotEmpty()
+
+  private fun submit(locating: Boolean = true) {
+    shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+    shadowOf(manager).setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+    compose.mainClock.autoAdvance = false
+    compose.setContent {
+      FluidTheme(settings = EngineSettings(reducedMotion = true), systemBars = false) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+          ReportContent(ReportDependencies(ObservationRepository(dao), LocationProvider(app)))
+        }
+      }
+    }
+    advance(600)
+    assertEquals("si sta ancora cercando", locating, shown(R.string.report_locating))
+    compose.onNode(hasText(app.getString(ObservedCondition.RAIN.labelRes())) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+      .performSemanticsAction(SemanticsActions.OnClick)
+    advance(500)
+    compose.onNodeWithTag(GlassActionTags.Primary).performSemanticsAction(SemanticsActions.OnClick)
+    advance(500)
+    if (locating) assertEquals("non si salva una segnalazione senza aspettare la posizione", 0, rows.value.size)
+  }
+
+  @Test fun laSegnalazioneAspettaLaPosizione() {
+    submit()
+    shadowOf(manager).simulateLocation(fix(ageMillis = 0))
+    advance(3_000)
+    assertEquals(43.8, rows.value.single().latitude!!, 1e-6)
+    assertTrue(shown(R.string.report_thanks))
+  }
+
+  @Test fun seLaPosizioneNonArrivaLaConfermaLoDice() {
+    submit()
+    advance(12_000)
+    assertNull(rows.value.single().latitude)
+    assertTrue(shown(R.string.report_without_place))
+    assertTrue(shown(R.string.report_saved_without_place))
+    assertTrue("non promette quello che non e'", !shown(R.string.report_thanks))
+  }
+
+  @Test fun unaPosizioneDiOreFaNonEDoveSei() {
+    shadowOf(manager).setLastKnownLocation(LocationManager.GPS_PROVIDER, fix(ageMillis = 5 * 3_600_000L))
+    submit(locating = false)
+    advance(12_000)
+    assertNull(rows.value.single().latitude)
+  }
+}

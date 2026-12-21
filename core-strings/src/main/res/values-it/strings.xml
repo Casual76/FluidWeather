@@ -962,6 +962,9 @@
   <string name="report_done">Segnalato</string>
   <string name="report_locating">Cerco la posizione…</string>
   <string name="report_no_position">Senza posizione (permesso assente): l\'osservazione vale solo per l\'archivio.</string>
+  <string name="report_no_fix">Posizione non trovata: l\'osservazione vale solo per l\'archivio.</string>
+  <string name="report_without_place">senza posizione</string>
+  <string name="report_saved_without_place">Salvata senza posizione: resta nel tuo archivio, ma non serve a verificare i provider e il barometro.</string>
   <string name="report_phone_position">Posizione del telefono · %1$s</string>
   <string name="report_pick">Scegli una condizione</string>
   <string name="report_present_only">Solo il momento presente: quello che vedi ora dalla finestra, non una previsione.</string>

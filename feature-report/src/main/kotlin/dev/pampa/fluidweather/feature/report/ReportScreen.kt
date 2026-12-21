@@ -30,6 +30,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -97,6 +98,8 @@ import dev.pampa.fluidweather.strings.labelRes
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -119,6 +122,7 @@ private data class ReportPlace(
   val longitude: Double?,
   val name: String?,
   val wipeGeneration: Long? = null,
+  val permitted: Boolean = true,
 )
 
 /**
@@ -165,13 +169,16 @@ internal fun ReportContent(deps: ReportDependencies) {
   val recent by deps.observations.recent(5).collectAsState(initial = emptyList())
   val place by produceState<ReportPlace?>(initialValue = null) {
     val gen = deps.observations.snapshotWipeGeneration()
-    val here = if (deps.locationProvider.hasPermission()) {
-      deps.locationProvider.snapshot(observedWipeGeneration = gen)
+    val permitted = deps.locationProvider.hasPermission()
+    // L'osservazione vale come verita' del posto: una posizione di ore fa e' un altro posto.
+    val here = if (permitted) {
+      deps.locationProvider.snapshot(observedWipeGeneration = gen)?.takeIf { it.isFreshAt(System.currentTimeMillis()) }
     } else {
       null
     }
+    value = ReportPlace(here?.latitude, here?.longitude, null, wipeGeneration = gen, permitted = permitted)
     val name = here?.let { reverseGeocode(context, it.latitude, it.longitude) }
-    value = ReportPlace(here?.latitude, here?.longitude, name, wipeGeneration = gen)
+    if (name != null) value = value?.copy(name = name)
   }
   var selected by remember { mutableStateOf<ObservedCondition?>(null) }
   var sent by remember { mutableStateOf<Observation?>(null) }
@@ -181,16 +188,17 @@ internal fun ReportContent(deps: ReportDependencies) {
   fun submit() {
     if (submitting) return
     val condition = selected ?: return
-    val here = place
     submitting = true
     scope.launch {
-      val gen = here?.wipeGeneration ?: deps.observations.snapshotWipeGeneration()
+      // Si aspetta la posizione (dieci secondi al massimo): senza, l'osservazione non serve a verificare niente.
+      val here = snapshotFlow { place }.filterNotNull().first()
+      val gen = here.wipeGeneration ?: deps.observations.snapshotWipeGeneration()
       val recorded = deps.observations.recordIfUnchanged(
         condition = condition,
         timestampMillis = System.currentTimeMillis(),
-        latitude = here?.latitude,
-        longitude = here?.longitude,
-        placeName = here?.name,
+        latitude = here.latitude,
+        longitude = here.longitude,
+        placeName = place?.name,
         expectedWipeGeneration = gen,
       )
       if (recorded != null) {
@@ -249,7 +257,10 @@ internal fun ReportContent(deps: ReportDependencies) {
           Column {
             Text(stringResource(done.condition.labelRes()), style = MaterialTheme.typography.titleLarge, color = White)
             Text(
-              "${fmtTime(done.timestampMillis)}${done.placeName?.let { " · $it" } ?: ""}",
+              listOfNotNull(
+                fmtTime(done.timestampMillis),
+                if (done.latitude == null) stringResource(R.string.report_without_place) else done.placeName,
+              ).joinToString(" · "),
               style = MaterialTheme.typography.bodyMedium,
               color = Dim,
             )
@@ -266,6 +277,7 @@ internal fun ReportContent(deps: ReportDependencies) {
             place == null -> stringResource(R.string.report_locating)
             place?.name != null -> "${place!!.name} · ${fmtTime(System.currentTimeMillis())}"
             place?.latitude != null -> stringResource(R.string.report_phone_position, fmtTime(System.currentTimeMillis()))
+            place?.permitted == true -> stringResource(R.string.report_no_fix)
             else -> stringResource(R.string.report_no_position)
           },
           style = MaterialTheme.typography.bodyMedium,
@@ -333,7 +345,15 @@ internal fun ReportContent(deps: ReportDependencies) {
         }
         // Fa parte della conferma anche se sta sotto i tasti: TalkBack lo dice dopo di lei.
         Box(Modifier.semantics(mergeDescendants = true) { if (done != null) liveRegion = LiveRegionMode.Polite }) {
-          BlackSheetNote(stringResource(if (done == null) R.string.report_present_only else R.string.report_thanks))
+          BlackSheetNote(
+            stringResource(
+              when {
+                done == null -> R.string.report_present_only
+                done.latitude == null -> R.string.report_saved_without_place
+                else -> R.string.report_thanks
+              },
+            ),
+          )
         }
 
         if (recent.isNotEmpty()) {

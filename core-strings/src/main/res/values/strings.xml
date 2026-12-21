@@ -962,6 +962,9 @@
   <string name="report_done">Reported</string>
   <string name="report_locating">Looking for the position…</string>
   <string name="report_no_position">Without a position (permission missing): the observation only goes to the archive.</string>
+  <string name="report_no_fix">Location not found: the observation only goes to your archive.</string>
+  <string name="report_without_place">no location</string>
+  <string name="report_saved_without_place">Saved without a location: it stays in your archive but doesn\'t check the providers or the barometer.</string>
   <string name="report_phone_position">Phone position · %1$s</string>
   <string name="report_pick">Pick a condition</string>
   <string name="report_present_only">Only the present moment: what you see out of the window now, not a forecast.</string>

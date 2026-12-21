@@ -122,7 +122,10 @@ class RecordObservationTool : WeatherTool() {
     val raw = args.str("condizione")?.uppercase() ?: return ToolOutput.error("manca la condizione")
     val condition = ObservedCondition.entries.firstOrNull { it.name == raw } ?: return ToolOutput.error("condizione sconosciuta")
     val label = runCatching { ctx.string(condition.labelRes()) }.getOrElse { condition.name.lowercase() }
-    return actionOutput(ctx.actions.perform(AssistantAction.RecordObservation(condition)), "fatto: registrato \"$label\"", execution)
+    return actionOutput(
+      ctx.actions.perform(AssistantAction.RecordObservation(condition)), "fatto: registrato \"$label\"", execution,
+      actionsOffText = ToolFailure.OBSERVATION_NO_POSITION.text(ctx),
+    )
   }
 }
 
