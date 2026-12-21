@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.core.cycle
 
 import android.content.Context
+import android.location.Address
 import android.location.Geocoder
 import dev.pampa.fluidweather.core.data.CalibrationStore
 import dev.pampa.fluidweather.core.data.DataWipeGuard
@@ -28,6 +29,7 @@ import dev.pampa.fluidweather.core.model.hourAround
 import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.weather.AlertCoverage
 import dev.pampa.fluidweather.core.weather.CapResolution
+import dev.pampa.fluidweather.core.weather.MeteoalarmFeeds
 import dev.pampa.fluidweather.core.weather.OfficialAlertsClient
 import dev.pampa.fluidweather.core.weather.NowcastSnapshot
 import dev.pampa.fluidweather.core.weather.NowcastUseCase
@@ -97,29 +99,41 @@ class AppVisibility {
 /** Il paese e i nomi d'area di un punto, dal geocoder del telefono: servono alle allerte ufficiali. */
 data class PlaceContext(
   val countryCode: String?,
+  /** Regione e provincia, mai il comune, nella lingua del paese: vuoto se il geocoder non le ha date. */
   val areaCandidates: List<String>,
+  /** Il nome da mostrare, nella lingua del telefono. */
   val locality: String?,
 )
 
-class PlaceContextResolver(private val context: Context) {
+class PlaceContextResolver(
+  private val lookup: (latitude: Double, longitude: Double, locale: Locale) -> Address?,
+) {
+
+  constructor(context: Context) : this({ latitude, longitude, locale ->
+    @Suppress("DEPRECATION")
+    Geocoder(context, locale).getFromLocation(latitude, longitude, 1)?.firstOrNull()
+  })
 
   private val cache = mutableMapOf<String, PlaceContext>()
 
   suspend fun resolve(latitude: Double, longitude: Double): PlaceContext? {
-    val key = "%.2f,%.2f".format(Locale.ROOT, latitude, longitude)
+    val phone = Locale.getDefault()
+    val key = "%.2f,%.2f,%s".format(Locale.ROOT, latitude, longitude, phone.language)
     synchronized(cache) { cache[key] }?.let { return it }
-    val resolved = withContext(Dispatchers.IO) {
-      runCatching {
-        @Suppress("DEPRECATION")
-        Geocoder(context, Locale.getDefault()).getFromLocation(latitude, longitude, 1)?.firstOrNull()
-      }.getOrNull()
-    } ?: return null
+    suspend fun ask(locale: Locale) = withContext(Dispatchers.IO) {
+      runCatching { lookup(latitude, longitude, locale) }.getOrNull()
+    }
+    val shown = ask(phone) ?: return null
+    // Il feed scrive «Toscana», un telefono in inglese «Tuscany»: i nomi si chiedono come li scrive il feed.
+    val language = shown.countryCode?.let(MeteoalarmFeeds::areaLanguage)
+    val area = if (language == null || language == phone.language) shown else ask(Locale(language, shown.countryCode))
     val result = PlaceContext(
-      countryCode = resolved.countryCode,
-      areaCandidates = listOfNotNull(resolved.adminArea, resolved.subAdminArea, resolved.locality),
-      locality = resolved.locality ?: resolved.subAdminArea ?: resolved.adminArea,
+      countryCode = shown.countryCode,
+      areaCandidates = listOfNotNull(area?.adminArea, area?.subAdminArea),
+      locality = shown.locality ?: shown.subAdminArea ?: shown.adminArea,
     )
-    synchronized(cache) {
+    // Senza i nomi d'area si riprova al prossimo giro.
+    if (area != null) synchronized(cache) {
       if (cache.size > 32) cache.clear()
       cache[key] = result
     }

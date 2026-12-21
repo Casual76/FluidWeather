@@ -1,0 +1,92 @@
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>GR010</value>
+    </cap:geocode>
+    <link title="Ionion Islands" href="https://meteoalarm.org?geocode=EMMA_ID:GR010" hreflang="en"/>
+    <cap:areaDesc>Ionion Islands</cap:areaDesc>
+    <cap:event>Minor Thunderstorm warning</cap:event>
+    <cap:sent>2026-12-20T12:05:00+00:00</cap:sent>
+    <cap:expires>2026-12-20T14:01:00+00:00</cap:expires>
+    <cap:effective>2026-12-20T12:05:00+00:00</cap:effective>
+    <cap:onset>2026-12-20T14:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Minor</cap:severity>
+    <cap:urgency>Expected</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.300.0.GR.261220120500.030000010</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-greece/31c0a3ff-eb38-4468-8ffe-c5bfed450419"/>
+    <link title="Greece" rel="related" href="https://meteoalarm.org?region=GR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-20T12:05:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-greece/31c0a3ff-eb38-4468-8ffe-c5bfed450419?index_info=0&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Green Thunderstorm Warning issued for Greece - Ionion Islands</title>
+    <updated>2026-12-20T12:05:00Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>GR009</value>
+    </cap:geocode>
+    <link title="West Peloponnisos" href="https://meteoalarm.org?geocode=EMMA_ID:GR009" hreflang="en"/>
+    <cap:areaDesc>West Peloponnisos</cap:areaDesc>
+    <cap:event>Green Warning</cap:event>
+    <cap:sent>2026-12-20T12:01:00+00:00</cap:sent>
+    <cap:expires>2026-12-20T14:01:00+00:00</cap:expires>
+    <cap:effective>2026-12-20T12:01:00+00:00</cap:effective>
+    <cap:onset>2026-12-20T14:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Minor</cap:severity>
+    <cap:urgency>Expected</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.300.0.GR.261220120100.020000009</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-greece/7cc14e67-688d-435b-a3ec-89e9109a9cba"/>
+    <link title="Greece" rel="related" href="https://meteoalarm.org?region=GR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-20T12:01:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-greece/7cc14e67-688d-435b-a3ec-89e9109a9cba?index_info=0&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Green Thunderstorm Warning issued for Greece - West Peloponnisos</title>
+    <updated>2026-12-20T12:01:00Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>GR014</value>
+    </cap:geocode>
+    <link title="North East Aegean Islands" href="https://meteoalarm.org?geocode=EMMA_ID:GR014" hreflang="en"/>
+    <cap:areaDesc>North East Aegean Islands</cap:areaDesc>
+    <cap:event>Moderate Wind warning</cap:event>
+    <cap:sent>2026-12-21T14:32:00+00:00</cap:sent>
+    <cap:expires>2026-12-22T08:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-21T14:32:00+00:00</cap:effective>
+    <cap:onset>2026-12-22T00:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Expected</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.300.0.GR.261221143200.100000014</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-greece/a73af3e7-551c-4dbc-9d7d-a54c3521abb4"/>
+    <link title="Greece" rel="related" href="https://meteoalarm.org?region=GR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T14:32:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-greece/a73af3e7-551c-4dbc-9d7d-a54c3521abb4?index_info=0&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Wind Warning issued for Greece - North East Aegean Islands</title>
+    <updated>2026-12-21T14:32:00Z</updated>
+  </entry>
+</feed>

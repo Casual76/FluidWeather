@@ -1,0 +1,62 @@
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>FI042</value>
+    </cap:geocode>
+    <link title="Kainuu, Pohjois-Pohjanmaan Eteläosa, Pudasjärvi, Taivalkoski, Kuusamo, Ranua, Posio, Salla, Kemijärvi, Rovaniemi, Sodankylä, Pelkosenniemi, Savukoski" href="https://meteoalarm.org?geocode=EMMA_ID:FI042" hreflang="en"/>
+    <cap:areaDesc>Kainuu, Pohjois-Pohjanmaan Eteläosa, Pudasjärvi, Taivalkoski, Kuusamo, Ranua, Posio, Salla, Kemijärvi, Rovaniemi, Sodankylä, Pelkosenniemi, Savukoski</cap:areaDesc>
+    <cap:event>Traffic weather warning</cap:event>
+    <cap:sent>2026-12-21T18:05:24+00:00</cap:sent>
+    <cap:expires>2026-12-22T06:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-21T18:05:24+00:00</cap:effective>
+    <cap:onset>2026-12-21T22:00:00+00:00</cap:onset>
+    <cap:certainty>Possible</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.246.0.FI.261221180524.1WX4SZhtP8K833ntGoDM</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-finland/031cf056-a011-4b7f-ab11-acea900e8482"/>
+    <link title="Finland" rel="related" href="https://meteoalarm.org?region=FI" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T18:05:24Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-finland/031cf056-a011-4b7f-ab11-acea900e8482?index_info=2&amp;index_area=0&amp;index_geocode=12</id>
+    <title>Yellow Snow-ice Warning issued for Finland - Kainuu, Pohjois-Pohjanmaan Eteläosa, Pudasjärvi, Taivalkoski, Kuusamo, Ranua, Posio, Salla, Kemijärvi, Rovaniemi, Sodankylä, Pelkosenniemi, Savukoski</title>
+    <updated>2026-12-21T18:05:24Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>FI028</value>
+    </cap:geocode>
+    <link title="Satakunta, Kanta-Häme, Päijät-Häme, Kymenlaakso, Etelä-Karjala, Pirkanmaa, Keski-Suomi, Etelä-Savo, Etelä-Pohjanmaa, Pohjanmaa, Keski-Pohjanmaa" href="https://meteoalarm.org?geocode=EMMA_ID:FI028" hreflang="en"/>
+    <cap:areaDesc>Satakunta, Kanta-Häme, Päijät-Häme, Kymenlaakso, Etelä-Karjala, Pirkanmaa, Keski-Suomi, Etelä-Savo, Etelä-Pohjanmaa, Pohjanmaa, Keski-Pohjanmaa</cap:areaDesc>
+    <cap:event>Pedestrian weather warning</cap:event>
+    <cap:sent>2026-12-21T18:05:24+00:00</cap:sent>
+    <cap:expires>2026-12-21T22:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-21T18:05:24+00:00</cap:effective>
+    <cap:onset>2026-12-21T18:05:24+00:00</cap:onset>
+    <cap:certainty>Possible</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.246.0.FI.261221180524.h4V7CSWhfjVrUqjs8phI</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-finland/39fb2cdf-692f-4e58-84e5-f81a6f596e25"/>
+    <link title="Finland" rel="related" href="https://meteoalarm.org?region=FI" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T18:05:24Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-finland/39fb2cdf-692f-4e58-84e5-f81a6f596e25?index_info=2&amp;index_area=0&amp;index_geocode=10</id>
+    <title>Yellow Snow-ice Warning issued for Finland - Satakunta, Kanta-Häme, Päijät-Häme, Kymenlaakso, Etelä-Karjala, Pirkanmaa, Keski-Suomi, Etelä-Savo, Etelä-Pohjanmaa, Pohjanmaa, Keski-Pohjanmaa</title>
+    <updated>2026-12-21T18:05:24Z</updated>
+  </entry>
+</feed>

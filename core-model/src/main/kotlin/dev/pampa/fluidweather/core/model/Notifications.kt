@@ -180,6 +180,35 @@ enum class OfficialAlertSource(val label: String) {
 }
 
 /**
+ * I livelli di Meteoalarm col loro colore, uno solo per app, orologio e cartolina. Le tinte sono quelle
+ * di Meteoalarm schiarite quanto basta per leggersi sul vetro scuro; [GREEN] vuol dire «niente da temere».
+ */
+enum class OfficialAlertLevel(val argb: Long, internal val rank: Int) {
+  GREEN(0xFF6FD58C, 1),
+  YELLOW(0xFFFFD60A, 2),
+  ORANGE(0xFFFF9F0A, 3),
+  RED(0xFFFF6961, 4),
+}
+
+/** I pericoli di Meteoalarm, dalla parola che il feed scrive nel titolo («Orange [title] Warning issued for…»). */
+enum class OfficialAlertHazard(internal val title: String) {
+  WIND("Wind"),
+  SNOW_ICE("Snow-ice"),
+  THUNDERSTORM("Thunderstorm"),
+  FOG("Fog"),
+  HIGH_TEMPERATURE("High-temperature"),
+  LOW_TEMPERATURE("Low-temperature"),
+  COASTAL_EVENT("Coastalevent"),
+  FOREST_FIRE("Forest-fire"),
+  AVALANCHE("Avalanches"),
+  RAIN("Rain"),
+  FLOOD("Flooding"),
+  RAIN_FLOOD("Rain-flood"),
+  MARINE("Marine-hazard"),
+  DROUGHT("Drought"),
+}
+
+/**
  * Un'allerta ufficiale cosi' com'e' stata emessa: testo non reinterpretato, fonte in chiaro.
  * [id] e' l'identificativo del servizio, stabile per la vita dell'avviso.
  */
@@ -203,13 +232,47 @@ data class OfficialAlert(
   /** Geocodici ufficiali (es. `EMMA_ID`, `UGC`, `SAME`, `FIPS`). */
   val geocodes: Map<String, String> = emptyMap(),
 ) {
-  /** Rango numerico di gravita' CAP: Extreme=4, Severe=3, Moderate=2, Minor=1, Unknown=0. */
-  fun severityRank(): Int = when (severity?.trim()?.lowercase()) {
-    "extreme", "red", "rosso" -> 4
-    "severe", "orange", "arancione" -> 3
-    "moderate", "yellow", "giallo" -> 2
-    "minor", "green", "verde" -> 1
-    else -> 0
+  /**
+   * Il titolo che Meteoalarm compone uguale per tutti i paesi. Serve accanto a `severity`: nei feed veri
+   * un'allerta arancione arriva anche con `Moderate`, e una verde («niente da temere») pure.
+   */
+  private val meteoalarmTitle: MatchResult?
+    get() = headline?.takeIf { source == OfficialAlertSource.METEOALARM }?.let(METEOALARM_TITLE::find)
+
+  private val titleLevel: OfficialAlertLevel?
+    get() = meteoalarmTitle?.let { OfficialAlertLevel.valueOf(it.groupValues[1].uppercase()) }
+
+  /** Il pericolo come lo classifica Meteoalarm; null per NWS o per una parola nuova: vale [event]. */
+  val hazard: OfficialAlertHazard?
+    get() = meteoalarmTitle?.let { match ->
+      OfficialAlertHazard.entries.firstOrNull { it.title.equals(match.groupValues[2], ignoreCase = true) }
+    }
+
+  /** Il livello da mostrare: senza una gravita' dichiarata vale il piu' basso dei tre, mai «niente da temere». */
+  val level: OfficialAlertLevel
+    get() = when (severityRank()) {
+      4 -> OfficialAlertLevel.RED
+      3 -> OfficialAlertLevel.ORANGE
+      else -> titleLevel ?: OfficialAlertLevel.YELLOW
+    }
+
+  /**
+   * Rango numerico di gravita' CAP: Extreme=4, Severe=3, Moderate=2, Minor=1, Unknown=0. Fra `severity` e
+   * il colore del titolo vale il piu' grave, tranne il verde, che smentisce la gravita'.
+   */
+  fun severityRank(): Int {
+    val declared = when (severity?.trim()?.lowercase()) {
+      "extreme", "red", "rosso" -> 4
+      "severe", "orange", "arancione" -> 3
+      "moderate", "yellow", "giallo" -> 2
+      "minor", "green", "verde" -> 1
+      else -> 0
+    }
+    return when (val title = titleLevel) {
+      null -> declared
+      OfficialAlertLevel.GREEN -> title.rank
+      else -> maxOf(title.rank, declared)
+    }
   }
 
   /** Vero per allerte di sicurezza critica (`Severe`/`Extreme`) che scavalcano budget e quiet hours. */
@@ -254,6 +317,7 @@ data class OfficialAlert(
     /** Il registro salva le famiglie in righe `chiave<TAB>...`: niente separatori ne' caratteri invisibili dentro. */
     fun clean(text: String) = text.replace(LINEAGE_UNSAFE, " ").trim()
 
+    val METEOALARM_TITLE = Regex("^(Green|Yellow|Orange|Red) (\\S+) Warning\\b", RegexOption.IGNORE_CASE)
     val LINEAGE_SEPARATORS = Regex("[\\s\\-–—:,]+")
     val LINEAGE_UNSAFE = Regex("[\\p{Cc}\\p{Cf}|]+")
     /** I livelli scritti nell'evento (colori Meteoalarm in inglese e italiano): cambiano con l'escalation. */

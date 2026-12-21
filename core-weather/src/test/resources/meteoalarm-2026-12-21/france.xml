@@ -1,0 +1,122 @@
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+<entry>
+    <cap:geocode>
+      <valueName>NUTS3</valueName>
+      <value>FR626</value>
+    </cap:geocode>
+    <link title="Hautes-Pyrénées" href="https://meteoalarm.org?geocode=EMMA_ID:FR003" hreflang="en"/>
+    <cap:areaDesc>Hautes-Pyrénées</cap:areaDesc>
+    <cap:event>Moderate avalanches warning</cap:event>
+    <cap:sent>2026-12-21T15:00:31+00:00</cap:sent>
+    <cap:expires>2026-12-22T23:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-21T23:00:00+00:00</cap:effective>
+    <cap:onset>2026-12-21T23:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.250.0.FR.20261221160031.483028</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/40614f61-ca94-4c6d-8136-9b6555682a88"/>
+    <link title="France" rel="related" href="https://meteoalarm.org?region=FR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T15:00:31Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/40614f61-ca94-4c6d-8136-9b6555682a88?index_info=1&amp;index_area=12&amp;index_geocode=0</id>
+    <title>Yellow Avalanches Warning issued for France - Hautes-Pyrénées</title>
+    <updated>2026-12-21T15:00:31Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>NUTS3</valueName>
+      <value>FR822</value>
+    </cap:geocode>
+    <link title="Hautes Alpes" href="https://meteoalarm.org?geocode=EMMA_ID:FR033" hreflang="en"/>
+    <cap:areaDesc>Hautes Alpes</cap:areaDesc>
+    <cap:event>Moderate avalanches warning</cap:event>
+    <cap:sent>2026-12-21T15:00:31+00:00</cap:sent>
+    <cap:expires>2026-12-22T23:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-21T23:00:00+00:00</cap:effective>
+    <cap:onset>2026-12-21T23:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.250.0.FR.20261221160031.483028</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/40614f61-ca94-4c6d-8136-9b6555682a88"/>
+    <link title="France" rel="related" href="https://meteoalarm.org?region=FR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T15:00:31Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/40614f61-ca94-4c6d-8136-9b6555682a88?index_info=1&amp;index_area=2&amp;index_geocode=0</id>
+    <title>Yellow Avalanches Warning issued for France - Hautes Alpes</title>
+    <updated>2026-12-21T15:00:31Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>NUTS3</valueName>
+      <value>FR718</value>
+    </cap:geocode>
+    <link title="Haute-Savoie" href="https://meteoalarm.org?geocode=EMMA_ID:FR035" hreflang="en"/>
+    <cap:areaDesc>Haute-Savoie</cap:areaDesc>
+    <cap:event>Moderate avalanches warning</cap:event>
+    <cap:sent>2026-12-21T15:00:31+00:00</cap:sent>
+    <cap:expires>2026-12-22T23:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-21T23:00:00+00:00</cap:effective>
+    <cap:onset>2026-12-21T23:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.250.0.FR.20261221160031.483028</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/40614f61-ca94-4c6d-8136-9b6555682a88"/>
+    <link title="France" rel="related" href="https://meteoalarm.org?region=FR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T15:00:31Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/40614f61-ca94-4c6d-8136-9b6555682a88?index_info=1&amp;index_area=8&amp;index_geocode=0</id>
+    <title>Yellow Avalanches Warning issued for France - Haute-Savoie</title>
+    <updated>2026-12-21T15:00:31Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>NUTS3</valueName>
+      <value>FR717</value>
+    </cap:geocode>
+    <link title="Savoie" href="https://meteoalarm.org?geocode=EMMA_ID:FR036" hreflang="en"/>
+    <cap:areaDesc>Savoie</cap:areaDesc>
+    <cap:event>Moderate avalanches warning</cap:event>
+    <cap:sent>2026-12-21T15:00:31+00:00</cap:sent>
+    <cap:expires>2026-12-22T23:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-21T23:00:00+00:00</cap:effective>
+    <cap:onset>2026-12-21T23:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.250.0.FR.20261221160031.483028</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/40614f61-ca94-4c6d-8136-9b6555682a88"/>
+    <link title="France" rel="related" href="https://meteoalarm.org?region=FR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T15:00:31Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-france/40614f61-ca94-4c6d-8136-9b6555682a88?index_info=1&amp;index_area=7&amp;index_geocode=0</id>
+    <title>Yellow Avalanches Warning issued for France - Savoie</title>
+    <updated>2026-12-21T15:00:31Z</updated>
+  </entry>
+</feed>
