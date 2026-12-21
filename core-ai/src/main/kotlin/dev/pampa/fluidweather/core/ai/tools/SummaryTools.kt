@@ -6,7 +6,9 @@ import dev.pampa.fluidweather.core.ai.data.WeatherPlaceResolver
 import dev.antigravity.fluidengine.ai.tools.Args.int
 import dev.antigravity.fluidengine.ai.tools.Args.list
 import dev.antigravity.fluidengine.ai.tools.Args.str
+import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.nearestHour
 import java.time.Instant
 import java.time.LocalDate
@@ -66,7 +68,7 @@ class ComparePlacesTool(private val resolver: WeatherPlaceResolver) : WeatherToo
       val place = resolver.resolve(name, ctx.selected)
       val snapshot = place?.let { resolver.snapshot(it) }
       val hour = snapshot?.fused?.nearestHour(at)?.first?.takeIf { abs(it.timestampMillis - at) <= 90 * 60_000L }
-      Triple(name, place, hour)
+      Triple(name, place, hour?.withRainOf(snapshot.fused.hours.hourContaining(at)))
     }
     return ToolText.build {
       line("momento", if (offset == 0) "adesso" else "fra $offset ore (${ctx.dayTimeLabel(at)})")
@@ -92,6 +94,12 @@ class ComparePlacesTool(private val resolver: WeatherPlaceResolver) : WeatherToo
       driest?.let { line("meno probabilita' di pioggia", "${it.first.label} (${it.second.roundToInt()}%)") }
     }
   }
+}
+
+/** L'ora piu' vicina a un istante con la pioggia e la condizione dell'ora che lo contiene: alle 14:40 piove dalle 14 alle 15. */
+internal fun FusedHour.withRainOf(rainHour: FusedHour?): FusedHour {
+  val rain = setOf(FusionVariables.PRECIPITATION, FusionVariables.PRECIP_PROBABILITY)
+  return copy(values = values - rain + rainHour?.values.orEmpty().filterKeys { it in rain }, kind = rainHour?.kind)
 }
 
 /** Per i test: la data di oggi nella zona del contesto. */

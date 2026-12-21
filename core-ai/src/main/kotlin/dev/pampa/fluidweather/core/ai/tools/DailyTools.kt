@@ -11,8 +11,12 @@ import dev.pampa.fluidweather.core.ai.data.WeatherPlaceResolver
 import dev.antigravity.fluidengine.ai.tools.Args.int
 import dev.antigravity.fluidengine.ai.tools.Args.str
 import dev.pampa.fluidweather.core.model.DailyAggregate
+import dev.pampa.fluidweather.core.model.DaySummary
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.RainLevels
+import dev.pampa.fluidweather.core.model.overlapping
 import dev.pampa.fluidweather.strings.TimeFormats
+import dev.pampa.fluidweather.strings.UnitFormatter
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
@@ -23,7 +27,7 @@ import kotlinx.serialization.json.JsonObject
 class DailyForecastTool(private val resolver: WeatherPlaceResolver) : WeatherTool() {
   override val name = "previsione_giorni"
   override val group = ToolGroup.DAILY
-  override val description = "I prossimi giorni (max 10): condizione prevalente, minima, massima, probabilita' e quantita' di pioggia, vento massimo, alba e tramonto."
+  override val description = "I prossimi giorni (max 10): condizione, minima, massima, probabilita' e quantita' di pioggia, vento massimo, alba e tramonto."
   override val parameters = Schema.obj(Schema.placeParams("giorni" to Schema.int("quanti giorni (1-10)", 1, 10)))
 
   override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
@@ -32,7 +36,7 @@ class DailyForecastTool(private val resolver: WeatherPlaceResolver) : WeatherToo
     val ctx = ctx.atPlace(place, snapshot)
     val days = (args.int("giorni") ?: 7).coerceIn(1, 10)
     val today = Instant.ofEpochMilli(ctx.nowMillis).atZone(ctx.zone).toLocalDate()
-    val summaries = DailyAggregate.of(snapshot.fused.hours, ctx.zone, place.latitude, place.longitude, today, days)
+    val summaries = DailyAggregate.of(snapshot.fused.hours, ctx.zone, place.latitude, place.longitude, today, days, snapshot.context?.current)
     if (summaries.isEmpty()) return ToolOutput(ToolPhrases.NO_DATA)
     val u = ctx.units
     val text = ToolText.build {
@@ -41,8 +45,7 @@ class DailyForecastTool(private val resolver: WeatherPlaceResolver) : WeatherToo
         val parts = mutableListOf<String>()
         parts += TimeFormats.shortDate(day.date, ctx.locale) + (if (day.date == today) " (oggi)" else if (day.date == today.plusDays(1)) " (domani)" else "")
         parts += ctx.kindLabel(day.kind)
-        val temperatures = day.hours.mapNotNull { it.value(FusionVariables.TEMPERATURE) }
-        if (temperatures.isNotEmpty()) parts += "min ${u.temperature(temperatures.min())} max ${u.temperature(temperatures.max())} (available samples)"
+        parts += extremes(day, u)
         day.precipitationProbabilityMaxPercent?.let { parts += "pioggia fino a ${it.roundToInt()}%" }
         day.hours.mapNotNull { it.value(FusionVariables.PRECIPITATION) }.takeIf { it.isNotEmpty() }?.let {
           parts += "somma dei soli campioni disponibili (${it.size}/${day.hours.size}): ${u.precipitation(it.sum())}"
@@ -60,14 +63,13 @@ class DailyForecastTool(private val resolver: WeatherPlaceResolver) : WeatherToo
       null
     } else if (summaries.size == 1) {
       val only = summaries.single()
-      val temps = only.hours.mapNotNull { it.value(FusionVariables.TEMPERATURE)?.takeIf(Double::isFinite) }
       WeatherToolCards.weatherDay(
         place = place.label,
         date = only.date,
         condition = ctx.kindLabel(only.kind),
         kind = only.kind,
-        minC = temps.minOrNull(),
-        maxC = temps.maxOrNull(),
+        minC = only.minC,
+        maxC = only.maxC,
         rainProbabilityPercent = only.precipitationProbabilityMaxPercent,
         open = WeatherCardLinks.open(WeatherCardPage.DAILY, place),
       )
@@ -87,6 +89,15 @@ class DailyForecastTool(private val resolver: WeatherPlaceResolver) : WeatherToo
   }
 }
 
+/** Minima e massima del giorno intero, le stesse della Home; un giorno non coperto lo dice, invece di dare quelle delle ore che ci sono. */
+private fun extremes(day: DaySummary, units: UnitFormatter): String {
+  val min = day.minC ?: return NO_EXTREMES
+  val max = day.maxC ?: return NO_EXTREMES
+  return "min ${units.temperature(min)} max ${units.temperature(max)}"
+}
+
+private const val NO_EXTREMES = "minima e massima sconosciute: previsione incompleta per questo giorno"
+
 /** Un giorno nelle sue quattro fasce, piu' le ore salienti. */
 class DayDetailTool(private val resolver: WeatherPlaceResolver) : WeatherTool() {
   override val name = "giorno_dettaglio"
@@ -105,17 +116,18 @@ class DayDetailTool(private val resolver: WeatherPlaceResolver) : WeatherTool() 
       "dopodomani" -> today.plusDays(2)
       else -> try { LocalDate.parse(raw) } catch (e: DateTimeParseException) { return ToolOutput(ToolFailure.INVALID_DATE.text(ctx)) }
     }
-    val day = DailyAggregate.of(snapshot.fused.hours, ctx.zone, place.latitude, place.longitude, date, 1).firstOrNull { it.date == date }
+    val day = DailyAggregate.of(snapshot.fused.hours, ctx.zone, place.latitude, place.longitude, date, 1, snapshot.context?.current).firstOrNull { it.date == date }
       ?: return ToolOutput("nessun dato per il ${TimeFormats.shortDate(date, ctx.locale)}: fuori dall'orizzonte dei servizi")
     val u = ctx.units
-    val temperatures = day.hours.mapNotNull { it.value(FusionVariables.TEMPERATURE)?.takeIf(Double::isFinite) }
     val conditionText = ctx.kindLabel(day.kind)
     val text = ToolText.build {
       line(ToolPhrases.header(ctx, place, snapshot))
       line("giorno", TimeFormats.longDate(date, ctx.locale))
-      line("prevalente", conditionText)
-      if (temperatures.isNotEmpty()) line("minima / massima dei campioni", "${u.temperature(temperatures.min())} / ${u.temperature(temperatures.max())}")
-      DailyAggregate.parts(day, ctx.zone).forEach { part ->
+      line("condizione del giorno", conditionText)
+      line("temperature", extremes(day, u))
+      // Di oggi si elenca quello che deve ancora venire; estremi e condizione restano del giorno intero.
+      val ahead = day.hours.overlapping(ctx.nowMillis)
+      DailyAggregate.parts(day.copy(hours = ahead), ctx.zone).forEach { part ->
         val label = when (part.part) {
           DailyAggregate.DayPart.NIGHT -> "notte (0-6)"
           DailyAggregate.DayPart.MORNING -> "mattina (6-12)"
@@ -132,11 +144,11 @@ class DayDetailTool(private val resolver: WeatherPlaceResolver) : WeatherTool() 
         part.windMaxKmh?.let { bits += "vento ${u.wind(it)}" }
         line(label, bits.joinToString(" · "))
       }
-      val wettest = day.hours.maxByOrNull { it.value(FusionVariables.PRECIP_PROBABILITY) ?: 0.0 }
-      wettest?.value(FusionVariables.PRECIP_PROBABILITY)?.takeIf { it >= 30 }?.let {
+      val wettest = ahead.maxByOrNull { it.value(FusionVariables.PRECIP_PROBABILITY) ?: 0.0 }
+      wettest?.value(FusionVariables.PRECIP_PROBABILITY)?.takeIf { it >= RainLevels.POSSIBLE_PERCENT }?.let {
         line("ora piu' a rischio pioggia", "${ctx.timeLabel(wettest.timestampMillis)} (${it.roundToInt()}%)")
       }
-      val windiest = day.hours.maxByOrNull { it.value(FusionVariables.WIND_SPEED) ?: 0.0 }
+      val windiest = ahead.maxByOrNull { it.value(FusionVariables.WIND_SPEED) ?: 0.0 }
       windiest?.value(FusionVariables.WIND_SPEED)?.let { line("ora piu' ventosa", "${ctx.timeLabel(windiest.timestampMillis)} (${u.wind(it)})") }
       val sunrise = day.sunriseMillis
       val sunset = day.sunsetMillis
@@ -151,8 +163,8 @@ class DayDetailTool(private val resolver: WeatherPlaceResolver) : WeatherTool() 
         date = date,
         condition = conditionText,
         kind = day.kind,
-        minC = temperatures.minOrNull(),
-        maxC = temperatures.maxOrNull(),
+        minC = day.minC,
+        maxC = day.maxC,
         rainProbabilityPercent = day.precipitationProbabilityMaxPercent,
         open = WeatherCardLinks.open(WeatherCardPage.DAILY, place),
       )

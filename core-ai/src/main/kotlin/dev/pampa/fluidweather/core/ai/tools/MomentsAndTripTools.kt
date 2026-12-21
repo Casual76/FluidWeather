@@ -27,6 +27,7 @@ import dev.pampa.fluidweather.core.model.WindowDay
 import dev.pampa.fluidweather.core.model.WindowFact
 import dev.pampa.fluidweather.core.model.WindowLimit
 import dev.pampa.fluidweather.core.model.WindowQuality
+import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.strings.R
 import java.time.Instant
@@ -458,8 +459,9 @@ class TripWeatherTool(
     // Un'ora senza fuso vale nel fuso della tappa.
     val at = AgendaWeatherTool.parseIsoMillis(rawTime, local.zone)
       ?: return Leg.Missing(index, place.label, "ora di passaggio non riconosciuta")
-    val hour = snapshot.fused.hours.minByOrNull { abs(it.timestampMillis - at) }?.takeIf { abs(it.timestampMillis - at) <= HOUR_MILLIS }
+    val nearest = snapshot.fused.hours.minByOrNull { abs(it.timestampMillis - at) }?.takeIf { abs(it.timestampMillis - at) <= HOUR_MILLIS }
       ?: return Leg.Missing(index, place.label, "nessuna previsione a quell'ora (fuori dall'orizzonte dei servizi)")
+    val hour = nearest.withRainOf(snapshot.fused.hours.hourContaining(at))
     if (WeatherToolCards.conditionCode(hour.kind) == null) return Leg.Missing(index, place.label, "condizione non nota a quell'ora")
     return Leg.Ok(index, place, snapshot, local, at, hour)
   }
