@@ -1,17 +1,25 @@
 package dev.pampa.fluidweather.core.cycle
 
 import dev.pampa.fluidweather.core.model.AppNotification
+import dev.pampa.fluidweather.core.model.DailyAggregate
 import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.DataFreshness
+import dev.pampa.fluidweather.core.model.DayArchive
+import dev.pampa.fluidweather.core.model.DayComparisons
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.NotificationActionSpec
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
+import dev.pampa.fluidweather.core.model.ProviderCurrent
+import dev.pampa.fluidweather.core.model.RainLevels
+import dev.pampa.fluidweather.core.model.overlapping
+import dev.pampa.fluidweather.core.model.todayRange
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Il riepilogo giornaliero: il tempo di oggi in una riga, dal fuso, con confronto rispetto a ieri
@@ -23,12 +31,13 @@ object DailySummary {
   /** Scarto minimo di temperatura massima rispetto a ieri per menzionarlo nel riepilogo (°C). */
   const val YESTERDAY_DELTA_MIN_CELSIUS: Double = 2.0
 
-  fun todayMaxTemperatureC(nowMillis: Long, zone: ZoneId, hours: List<FusedHour>): Double? {
-    val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
-    return hours
-      .filter { Instant.ofEpochMilli(it.timestampMillis).atZone(zone).toLocalDate() == today }
-      .mapNotNull { it.values[FusionVariables.TEMPERATURE]?.value?.takeIf { v -> v.isFinite() } }
-      .maxOrNull()
+  /**
+   * La massima di ieri dalle ore conservate di questo posto, se coprono il giorno. Vale piu' di quella annotata col
+   * riepilogo di ieri, che le versioni di prima calcolavano sulle sole ore rimaste.
+   */
+  fun yesterdayMaxC(archive: DayArchive?, latitude: Double, longitude: Double, nowMillis: Long, zone: ZoneId): Double? {
+    val here = archive?.takeIf { it.isNear(latitude, longitude) } ?: return null
+    return DayComparisons.dayMaxC(here.temperatures, Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate().minusDays(1), zone)
   }
 
   fun compose(
@@ -49,29 +58,25 @@ object DailySummary {
     dataAtMillis: Long? = null,
     /** Temperatura massima di ieri (dal ledger o dalle ore passate): abilita «Oggi X° piu' fresco/caldo di ieri». */
     yesterdayMaxTempC: Double? = null,
+    /** La temperatura attuale dell'istantanea: rientra in massima e minima, come in tutta l'app. */
+    current: ProviderCurrent? = null,
   ): AppNotification? {
     val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
     val todayHours = hours.filter { Instant.ofEpochMilli(it.timestampMillis).atZone(zone).toLocalDate() == today }
     if (todayHours.isEmpty()) return null
 
-    val temperatures = todayHours.mapNotNull { it.values[FusionVariables.TEMPERATURE]?.value?.takeIf { v -> v.isFinite() } }
-    val daytime = todayHours.filter { Instant.ofEpochMilli(it.timestampMillis).atZone(zone).hour in 8..20 }
-      .ifEmpty { todayHours }
-    val kind = daytime.mapNotNull { it.kind }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
-    val rainiest = todayHours
-      .filter { it.timestampMillis >= nowMillis - 3_600_000L }
+    val (todayMin, todayMax) = hours.todayRange(nowMillis, zone, current)
+    val rainiest = todayHours.overlapping(nowMillis)
       .maxByOrNull { it.values[FusionVariables.PRECIP_PROBABILITY]?.value ?: 0.0 }
     val rainProbability = rainiest?.values?.get(FusionVariables.PRECIP_PROBABILITY)?.value
 
     val parts = mutableListOf<String>()
-    texts.kindLabel(kind)?.let { parts += it }
-    val todayMax = temperatures.maxOrNull()
-    val todayMin = temperatures.minOrNull()
+    texts.kindLabel(DailyAggregate.kindOf(todayHours, zone))?.let { parts += it }
     if (todayMax != null && todayMin != null) {
       parts += texts.summaryTemperatures(todayMax, todayMin)
     }
-    if (rainProbability != null && rainProbability >= 30 && rainiest != null) {
-      parts += texts.summaryRain(rainProbability.toInt(), texts.hour(rainiest.timestampMillis, zone))
+    if (rainProbability != null && rainProbability >= RainLevels.POSSIBLE_PERCENT) {
+      parts += texts.summaryRain(rainProbability.roundToInt(), texts.hour(rainiest.timestampMillis, zone))
     }
     if (parts.isEmpty()) return null
 

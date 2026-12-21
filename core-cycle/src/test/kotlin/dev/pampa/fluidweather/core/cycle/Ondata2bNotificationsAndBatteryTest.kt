@@ -301,16 +301,17 @@ class Ondata2bNotificationsAndBatteryTest {
 
   @Test
   fun `DailySummary aggiunge delta rispetto a ieri e le tre azioni rapide`() {
-    val hours = listOf(
+    // Un giorno intero: con un'ora sola non c'e' una massima di oggi da confrontare.
+    val hours = (-12..11).map { h ->
       FusedHour(
-        timestampMillis = noon,
+        timestampMillis = noon + h * 3_600_000L,
         values = mapOf(
           FusionVariables.TEMPERATURE to FusedValue(18.0, emptyList()),
           FusionVariables.PRECIP_PROBABILITY to FusedValue(45.0, emptyList()),
         ),
         kind = WeatherKind.RAIN,
-      ),
-    )
+      )
+    }
     val summary = DailySummary.compose(
       nowMillis = noon,
       zone = zone,
