@@ -153,7 +153,15 @@ class WeatherPageTest {
     assertTrue(rows.any { it.speech.contains("14:45") })
     assertTrue(rows.any { it.speech.contains("Osservazione") })
     assertTrue(rows.all { it.speech.isNotBlank() })
-    assertEquals("Previsione di pioggia non disponibile", page(at = now + 3_600_000).line("rain-status").text)
+  }
+
+  /** Le ore sotto hanno la loro percentuale: manca solo la stima fresca. Senza nemmeno quella, manca la previsione. */
+  @Test fun missingNowcastDoesNotDenyTheHourlyChances() {
+    val later = now + 3_600_000
+    assertTrue(page(at = later).rows.any { it.key.startsWith("hour-") && it.speech.contains("35%") })
+    assertEquals("Manca solo il dettaglio delle prossime 6 ore", page(at = later).line("rain-status").text)
+    val dry = weather.copy(location = place.copy(nowcast = null, hours = place.hours.map { it.copy(rainPercent = null) }))
+    assertEquals("Previsione di pioggia non disponibile", page(dry).line("rain-status").text)
   }
 
   @Test fun validCheckIsRequiredAndCapTimesAreIndependent() {

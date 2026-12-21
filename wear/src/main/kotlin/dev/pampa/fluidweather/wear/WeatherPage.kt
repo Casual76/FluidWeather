@@ -205,15 +205,18 @@ private class WeatherText(private val context: Context, private val data: WatchW
       add(WeatherLine("humidity", string(R.string.humidity, humidity), speech = string(R.string.humidity, spoken(humidity))))
       data.fetchedAtMillis?.let { add(WeatherLine("time", stamp(it))) }
     }
-    rain(place.nowcast)
+    rain(place)
     forecast(place)
     alerts(place)
   }
 
-  private fun MutableList<WeatherLine>.rain(cast: WatchNowcast?) {
+  private fun MutableList<WeatherLine>.rain(location: WatchLocation) {
+    val cast = location.nowcast
     add(WeatherLine("rain", string(R.string.rain), LineStyle.Section))
     if (cast == null || now - cast.atMillis !in 0L until WatchNowcast.VALID_MILLIS) {
-      add(WeatherLine("rain-status", string(R.string.no_rain)))
+      // Le ore qui sotto hanno la loro percentuale: manca solo la stima fresca delle prossime ore.
+      val hourly = location.hours.any { it.timestampMillis >= now - HourGraceMillis && it.rainPercent != null }
+      add(WeatherLine("rain-status", string(if (hourly) R.string.no_rain_detail else R.string.no_rain)))
       return
     }
     fun window(start: Int, end: Int, probability: Int?) {

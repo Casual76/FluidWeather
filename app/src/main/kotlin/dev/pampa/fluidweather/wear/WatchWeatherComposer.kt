@@ -43,7 +43,7 @@ object WatchWeatherComposer {
     val zone = WeatherZones.resolve(null, gps?.zoneId ?: gps?.context?.zoneId, deviceZone).zoneId
     val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
     val hours = gps?.fused?.hours.orEmpty()
-    val days = DailyAggregate.of(hours, zone, gps?.latitude, gps?.longitude, today, WatchWeather.MAX_DAYS)
+    val days = DailyAggregate.of(hours, zone, gps?.latitude, gps?.longitude, today, WatchWeather.MAX_DAYS, gps?.context?.current)
     val checked = alerts as? WatchAlerts.Checked
     // Un avviso malformato non deve diventare una conferma di assenza di pericolo.
     val active = checked?.alerts.orEmpty().filter { it.isActive(nowMillis) }
@@ -101,7 +101,7 @@ object WatchWeatherComposer {
     }
     val current = WeatherGlanceSummary.current(matched, nowMillis)
     if (current == null && fused.hours.isEmpty()) return null
-    val forecast = WeatherGlanceSummary.forecastHour(fused.hours, nowMillis)
+    val forecast = WeatherGlanceSummary.forecastHour(fused.hours, nowMillis, zone)
     val hour = fused.nearestHour(nowMillis)?.first
     val temperature = hour?.value(FusionVariables.TEMPERATURE)
     val wind = hour?.value(FusionVariables.WIND_SPEED)
@@ -109,10 +109,10 @@ object WatchWeatherComposer {
     val apparent = if (temperature != null && humidity != null && wind != null) {
       ApparentTemperature.celsius(temperature, humidity, wind).finite()
     } else null
-    val (min, max) = fused.todayRange(nowMillis, zone)
+    val (min, max) = fused.hours.todayRange(nowMillis, zone, context?.current)
     return WatchCurrent(
       current?.temperatureC ?: forecast?.value(FusionVariables.TEMPERATURE), apparent,
-      current?.kind ?: forecast?.kind, night(nowMillis), min.finite(), max.finite(), wind, humidity,
+      current?.kind ?: WeatherGlanceSummary.forecastKind(fused.hours, nowMillis, zone), night(nowMillis), min.finite(), max.finite(), wind, humidity,
       staleAfterMillis = if (current != null && matched != null) WeatherGlanceSummary.currentExpiryMillis(matched) else null,
     )
   }

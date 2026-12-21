@@ -2,8 +2,10 @@ package dev.pampa.fluidweather.account
 
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.Place
+import dev.pampa.fluidweather.core.model.RainLevel
 import dev.pampa.fluidweather.core.model.WeatherKind
-import dev.pampa.fluidweather.core.model.nearestHour
+import dev.pampa.fluidweather.core.model.hourContaining
+import dev.pampa.fluidweather.core.model.rainLevel
 import dev.pampa.fluidweather.feature.home.HomeUiState
 import kotlin.math.round
 import kotlin.math.roundToInt
@@ -159,14 +161,14 @@ internal data class SharedWeatherPayload(
       nowMillis: Long,
     ): SharedWeatherPayload {
       val leadAlert = state.officialAlerts.firstOrNull()
-      val nearest = state.fusedHours.nearestHour(nowMillis)?.first
-      val pop = nearest?.values?.get(FusionVariables.PRECIP_PROBABILITY)?.value
+      val hour = state.rainHours.hourContaining(nowMillis)
+      val pop = hour?.values?.get(FusionVariables.PRECIP_PROBABILITY)?.value
         ?.takeIf { it.isFinite() }
         ?.roundToInt()
         ?.coerceIn(0, 100)
       val type = when {
         leadAlert != null -> SharedWeatherType.ALERT
-        (pop ?: 0) >= 50 -> SharedWeatherType.RAIN_WINDOW
+        hour?.rainLevel == RainLevel.LIKELY -> SharedWeatherType.RAIN_WINDOW
         else -> SharedWeatherType.FORECAST
       }
       // Privacy GPS: se la previsione condivisa viene dalla posizione GPS corrente, omettiamo

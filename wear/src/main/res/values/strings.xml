@@ -9,6 +9,7 @@
   <string name="no_location">Location unavailable</string>
   <string name="no_weather">Weather unavailable</string>
   <string name="no_rain">Rain forecast unavailable</string>
+  <string name="no_rain_detail">Only the detail for the next 6 hours is missing</string>
   <string name="no_forecast">Forecast unavailable</string>
   <string name="stale">Out of date as of %1$s</string>
   <string name="data_time">Data from %1$s</string>
