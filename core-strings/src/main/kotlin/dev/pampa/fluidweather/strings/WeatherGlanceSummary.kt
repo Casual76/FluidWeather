@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.strings
 import android.content.res.Resources
 import dev.pampa.fluidweather.core.model.*
 import java.time.Instant
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -15,11 +16,17 @@ object WeatherGlanceSummary {
     it.evidence.isNotEmpty() && it.evidence.all { e -> WeatherSummaryPolicy.usable(e, now, current = true) }
   }
 
-  /** Ripiego di widget e orologio quando manca il dato attuale. Un'ora doppia è ambigua. */
-  fun forecastHour(hours: List<FusedHour>, nowMillis: Long): FusedHour? = hours
+  /**
+   * Ripiego di widget e orologio quando manca il dato attuale. Un'ora doppia è ambigua. La temperatura è dell'ora più
+   * vicina di oggi ([nearestHourToday]); la condizione è di quella in corso, quando c'è ([forecastKind]).
+   */
+  fun forecastHour(hours: List<FusedHour>, nowMillis: Long, zone: ZoneId): FusedHour? = hours
     .filter { kotlin.math.abs(it.timestampMillis - nowMillis) < 3_600_000L }
     .groupBy { it.timestampMillis }.values.mapNotNull { it.singleOrNull() }
-    .minByOrNull { kotlin.math.abs(it.timestampMillis - nowMillis) }
+    .nearestHourToday(nowMillis, zone)
+
+  fun forecastKind(hours: List<FusedHour>, nowMillis: Long, zone: ZoneId): WeatherKind? =
+    (hours.hourContaining(nowMillis) ?: forecastHour(hours, nowMillis, zone))?.kind
 
   fun routineUsable(a: RoutineWindowAssessment, now: Long): Boolean =
     a.evaluatedAtMillis <= now && now < a.evaluatedAtMillis + 60_000L &&

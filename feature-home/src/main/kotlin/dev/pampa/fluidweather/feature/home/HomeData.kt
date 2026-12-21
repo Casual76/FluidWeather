@@ -36,14 +36,17 @@ import dev.pampa.fluidweather.core.model.RainEventVerification
 import dev.pampa.fluidweather.core.model.RainNormInput
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.DayPhase
-import dev.pampa.fluidweather.core.model.FusedForecast
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.NowcastVerdictRecord
+import dev.pampa.fluidweather.core.model.ProviderCurrent
 import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.model.SunTimes
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.model.WeatherZones
+import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.nearestHour
+import dev.pampa.fluidweather.core.model.nearestHourToday
 import dev.pampa.fluidweather.core.model.todayRange
 import dev.pampa.fluidweather.core.sensor.CalibrationController
 import dev.pampa.fluidweather.core.sensor.LocationProvider
@@ -52,6 +55,8 @@ import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.WeatherGlanceSummary
 import dev.pampa.fluidweather.core.weather.AirQualityClient
 import dev.pampa.fluidweather.core.weather.GeocodingClient
+import dev.pampa.fluidweather.core.weather.NextHoursTimeline
+import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
 import dev.pampa.fluidweather.core.weather.NowcastUseCase
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotRefresher
@@ -200,9 +205,30 @@ data class HomeUiState(
   val radarReading: RadarReading? = null,
   /** Ondata 2c-4a · Le ore passate dei giorni scorsi, dello stesso posto (dall'istantanea): ieri contro oggi, benessere. */
   val dayArchive: DayArchive? = null,
-  /** Ondata 2c-4a · Il fuso dell'istantanea (quello dei provider), per i giorni locali delle schede del Laboratorio. */
+  /** Ondata 2c-4a · Il fuso dell'istantanea (quello dei provider): vedi [placeZone]. */
   val snapshotZoneId: String? = null,
-)
+  /** La temperatura attuale dell'istantanea: rientra in massima e minima di oggi. */
+  val providerCurrent: ProviderCurrent? = null,
+  /** Il grafico «prossime 2 ore» del riquadro, gia' passato dalla sua politica ([atTime]); null se non si mostra. */
+  val nextHours: NextHoursTimeline? = null,
+) {
+  /** Il fuso del posto in scena, uno per tutta la Home: «oggi» e gli orari sono i suoi, non quelli del telefono. */
+  val placeZone: ZoneId
+    get() = WeatherZones.resolve(weatherBrief?.precipitation?.place?.zoneId, snapshotZoneId, ZoneId.systemDefault()).zoneId
+
+  /** Le ore da mostrare accanto al riquadro della pioggia, con le sue stesse percentuali dove arriva. */
+  val rainHours: List<FusedHour> by lazy { NextHoursTimelineModel.refine(fusedHours, nextHours) }
+}
+
+/** Cio' che dipende dall'ora oltre che dai dati: massima e minima di oggi e il grafico delle prossime due ore. */
+fun HomeUiState.atTime(nowMillis: Long, timeline: NextHoursTimeline? = null): HomeUiState {
+  val (min, max) = fusedHours.todayRange(nowMillis, placeZone, providerCurrent)
+  return copy(
+    minC = min,
+    maxC = max,
+    nextHours = HomeRainPresentation.nextHours(HomeRainPresentation.forecast(weatherBrief, nowMillis), timeline),
+  )
+}
 
 /** La percepita della tessera Dettagli parte dalla temperatura fusa anche con il riepilogo in testata. */
 fun HomeUiState.detailsApparentC(nowMillis: Long): Double? {
@@ -231,10 +257,10 @@ internal fun HomeUiState.forPlace(placeId: Long, nowMillis: Long): HomeUiState {
 internal fun HomeUiState.headerWeather(nowMillis: Long): HomeHeaderWeather {
   val current = weatherBrief?.current
   if (current?.temperatureC != null && current.kind != null) return HomeHeaderWeather(current.temperatureC, current.kind)
-  val hour = fusedHours.nearestHour(nowMillis)?.first
+  val hour = fusedHours.nearestHourToday(nowMillis, placeZone)
   return HomeHeaderWeather(
     current?.temperatureC ?: if (hour == null) temperatureC else hour.values[FusionVariables.TEMPERATURE]?.value,
-    current?.kind ?: if (hour == null) kind else hour.kind,
+    current?.kind ?: if (hour == null) kind else fusedHours.kindAt(nowMillis),
   )
 }
 
@@ -643,28 +669,32 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
   return remember(holder) { HomeStateHandle(state = holder, refresh = { wiped = false; reloads++ }) }
 }
 
-/** Le ore fuse dell'istantanea dentro lo stato: testata, cielo, dispensa dei widget, accento. */
+/** Le ore fuse dell'istantanea dentro lo stato, e l'accento che ne viene. */
 private fun HomeUiState.applySnapshot(
   snapshot: WeatherSnapshot,
   nowMillis: Long,
   deps: HomeDependencies,
 ): HomeUiState {
+  val applied = withSnapshot(snapshot, nowMillis)
+  if (snapshot.fused.hours.isNotEmpty()) deps.onWeatherAccent(WeatherAccent.presetFor(applied.kind, phase))
+  return applied
+}
+
+/** Le ore fuse dell'istantanea dentro lo stato: testata, cielo, dispensa dei widget. */
+fun HomeUiState.withSnapshot(snapshot: WeatherSnapshot, nowMillis: Long): HomeUiState {
   val fused = snapshot.fused
   // Un'istantanea senza ore non ha niente da dire, e "niente da dire" non vuol dire "cancella
   // quello che c'era": prima azzerava temperatura, tipo, min/max e nuvole, e la home si svuotava
   // sotto gli occhi. Si aggiorna solo l'eta', che e' l'unica cosa che quel giro ha davvero detto.
   if (fused.hours.isEmpty()) return copy(dataAtMillis = snapshot.fetchedAtMillis, dayArchive = snapshot.dayArchive ?: dayArchive)
-  val nowValues = fused.at(nowMillis)
-  val kind = fused.kindAt(nowMillis)
-  val (minToday, maxToday) = fused.todayRange(nowMillis)
-  deps.onWeatherAccent(WeatherAccent.presetFor(kind, phase))
+  val zone = copy(snapshotZoneId = snapshot.zoneId).placeZone
+  val nowValues = fused.hours.nearestHourToday(nowMillis, zone)?.values
   return copy(
     dataAtMillis = snapshot.fetchedAtMillis,
-    temperatureC = nowValues?.get(FusionVariables.TEMPERATURE),
-    kind = kind,
-    minC = minToday,
-    maxC = maxToday,
-    cloudCover = nowValues?.get(FusionVariables.CLOUD_COVER),
+    temperatureC = nowValues?.get(FusionVariables.TEMPERATURE)?.value,
+    kind = fused.hours.kindAt(nowMillis),
+    providerCurrent = snapshot.context?.current,
+    cloudCover = nowValues?.get(FusionVariables.CLOUD_COVER)?.value,
     providersResponding = snapshot.providersResponding,
     fusedHours = fused.hours,
     dayArchive = snapshot.dayArchive,
@@ -694,11 +724,10 @@ private fun SunTimes.Times.lengthMillis(): Long? {
 // Il tetto c'era solo sui valori, non sul tipo: con un'istantanea di due ore fa la testata scriveva
 // "—" e sotto continuava a dire "Sereno". Ed era anche il vero motivo per cui la home sembrava
 // vuota senza rete. Ora si mostra l'ultimo dato che c'e' e a dire quanto e' vecchio ci pensa la
-// riga della testata: e' la decisione presa — nessun tetto, ma sempre datato.
-private fun FusedForecast.at(nowMillis: Long): Map<String, Double>? =
-  nearestHour(nowMillis)?.first?.values?.mapValues { it.value.value }
-
-private fun FusedForecast.kindAt(nowMillis: Long): WeatherKind? = nearestHour(nowMillis)?.first?.kind
+// riga della testata: e' la decisione presa — nessun tetto, ma sempre datato. La condizione pero' vale
+// per l'ora in corso, non per la piu' vicina: solo fuori dalle ore si prende l'ultima che si sa.
+private fun List<FusedHour>.kindAt(nowMillis: Long): WeatherKind? =
+  (hourContaining(nowMillis) ?: nearestHour(nowMillis)?.first)?.kind
 
 /** Senza posizione il cielo non mente ne' spegne: fase grossolana dall'orologio locale. */
 private fun phaseFromClock(): DayPhase {

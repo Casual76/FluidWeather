@@ -42,10 +42,11 @@ class NextHoursTimelineTest {
   @Test
   fun `le soglie dividono asciutto, incerto e pioggia probabile`() {
     assertEquals(NextHoursState.DRY, NextHoursTimelineModel.state(0.0))
-    assertEquals(NextHoursState.DRY, NextHoursTimelineModel.state(29.9))
-    assertEquals(NextHoursState.UNCERTAIN, NextHoursTimelineModel.state(30.0))
-    assertEquals(NextHoursState.UNCERTAIN, NextHoursTimelineModel.state(49.9))
-    assertEquals(NextHoursState.WET, NextHoursTimelineModel.state(50.0))
+    // Le soglie di tutta l'app: 25 e 60 (`RainLevels`).
+    assertEquals(NextHoursState.DRY, NextHoursTimelineModel.state(24.9))
+    assertEquals(NextHoursState.UNCERTAIN, NextHoursTimelineModel.state(25.0))
+    assertEquals(NextHoursState.UNCERTAIN, NextHoursTimelineModel.state(59.9))
+    assertEquals(NextHoursState.WET, NextHoursTimelineModel.state(60.0))
     assertEquals(NextHoursState.WET, NextHoursTimelineModel.state(100.0))
   }
 
@@ -87,8 +88,9 @@ class NextHoursTimelineTest {
     assertEquals(NextHoursOutlook.DRY_WINDOW, timeline.outlook)
     val window = timeline.dryWindow!!
     assertEquals(now + 50 * 60_000L, window.startMillis)
-    assertEquals(now + 85 * 60_000L, window.endMillis)
-    assertEquals(35, window.minutes)
+    // Finisce quando ricomincia la pioggia, non cinque minuti prima.
+    assertEquals(now + 90 * 60_000L, window.endMillis)
+    assertEquals(40, window.minutes)
     assertEquals(0, timeline.firstWetIndex)
   }
 

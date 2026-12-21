@@ -38,7 +38,6 @@ import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.fluidweather.core.model.FusionVariables
-import dev.pampa.fluidweather.core.model.WeatherZones
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.feature.home.*
@@ -60,9 +59,10 @@ fun PrecipitationPage(state: HomeUiState) {
 @Composable
 internal fun PrecipitationForecastSamples(state: HomeUiState, compact: Boolean = false) {
   val now = System.currentTimeMillis()
-  val start = now - Math.floorMod(now, ForecastRainSamples.HOUR) + ForecastRainSamples.HOUR
-  val upcoming = state.fusedHours.filter { it.timestampMillis >= start }
-  val zone = WeatherZones.resolve(state.weatherBrief?.precipitation?.place?.zoneId, null, ZoneId.systemDefault()).zoneId
+  // Dall'ora in corso: la pioggia delle 14 e' quella che cade fino alle 15.
+  val start = now - Math.floorMod(now, ForecastRainSamples.HOUR)
+  val upcoming = state.rainHours.filter { it.timestampMillis >= start }
+  val zone = state.placeZone
   val locale = LocalConfiguration.current.locales[0]
   val next6 = ForecastRainSamples.slots(upcoming, start, start + 6 * ForecastRainSamples.HOUR)
   if (compact) {

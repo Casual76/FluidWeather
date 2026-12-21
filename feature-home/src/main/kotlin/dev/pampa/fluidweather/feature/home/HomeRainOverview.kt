@@ -92,13 +92,17 @@ fun HomeRainOverview(
   val headline = HomeRainPresentation.headline(brief)
   val forecast = HomeRainPresentation.forecast(brief, now)
   val hasForecast = showForecast && forecast.kind != RainForecastKind.NONE
+  // Ondata 2c-1 · La timeline solo se il brief ha una previsione e non la contraddice nella prima ora: una verita' sola nel
+  // riquadro. Quando c'e', titolo, frase, grafico e percentuale vengono tutti da lei.
+  val shownNextHours = if (hasForecast) HomeRainPresentation.nextHours(forecast, nextHours) else null
+  val forecastKind = shownNextHours?.kind ?: forecast.kind
   val forecastLeads = headline == RainHeadline.UNAVAILABLE && hasForecast
   val limits = (brief?.precipitation?.limits.orEmpty() + brief?.precipitation?.evidence.orEmpty().flatMap { it.limits }).toSet()
   val evidence = (brief?.precipitation?.evidence.orEmpty() + current?.evidence.orEmpty() +
     brief?.timeline.orEmpty().flatMap { it.evidence }).distinct()
   var sourcesExpanded by rememberSaveable(locationName) { mutableStateOf(false) }
-  val headlineText = stringResource(if (forecastLeads) when (forecast.kind) {
-    RainForecastKind.DRY -> if (forecast.hasGaps) R.string.rain_quality_forecast_partial_dry else R.string.rain_quality_forecast_dry
+  val headlineText = stringResource(if (forecastLeads) when (forecastKind) {
+    RainForecastKind.DRY -> if (forecast.hasGaps && shownNextHours == null) R.string.rain_quality_forecast_partial_dry else R.string.rain_quality_forecast_dry
     RainForecastKind.WET -> R.string.glance_rain_forecast_wet
     RainForecastKind.UNCERTAIN -> R.string.glance_rain_forecast_uncertain
     RainForecastKind.NONE -> R.string.rain_quality_now_unknown
@@ -132,9 +136,9 @@ fun HomeRainOverview(
         }
       }
       val isConflictOrUncertain = headline in setOf(RainHeadline.CONFLICT, RainHeadline.UNCERTAIN) ||
-        (forecastLeads && forecast.kind == RainForecastKind.UNCERTAIN)
+        (forecastLeads && forecastKind == RainForecastKind.UNCERTAIN)
       val isWetHeadline = headline in setOf(RainHeadline.MODEL_WET, RainHeadline.RADAR_WET, RainHeadline.WET) ||
-        (forecastLeads && forecast.kind == RainForecastKind.WET)
+        (forecastLeads && forecastKind == RainForecastKind.WET)
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (isConflictOrUncertain) {
           FluidIcon(
@@ -144,17 +148,17 @@ fun HomeRainOverview(
             size = 24.dp,
           )
         } else {
-          val iconKind = if (isWetHeadline) {
-            current?.kind?.takeIf {
-              it in setOf(WeatherKind.DRIZZLE, WeatherKind.RAIN, WeatherKind.HEAVY_RAIN, WeatherKind.SLEET, WeatherKind.SNOW, WeatherKind.HEAVY_SNOW, WeatherKind.THUNDERSTORM)
-            } ?: WeatherKind.RAIN
+          val icon = HomeRainPresentation.icon(brief, isWetHeadline, now, zone.zoneId)
+          if (icon != null) {
+            AnimatedWeatherIcon(kind = icon.kind, size = 28.dp, night = icon.night)
           } else {
-            current?.kind ?: WeatherKind.PARTLY_CLOUDY
+            FluidIcon(
+              imageVector = FluidIcons.WaterDrop,
+              contentDescription = null,
+              tint = colors.onSurfaceVariant,
+              size = 24.dp,
+            )
           }
-          AnimatedWeatherIcon(
-            kind = iconKind,
-            size = 28.dp,
-          )
         }
         Text(
           headlineText,
@@ -172,12 +176,10 @@ fun HomeRainOverview(
           modifier = Modifier.testTag("home_rain_transition"))
       }
       // No decorative chart for entirely missing data. Gaps within a useful forecast stay visible.
-      // Ondata 2c-1 · La timeline a passi da 5 minuti solo se il brief ha una previsione e non la contraddice nella
-      // prima ora (HomeRainPresentation.nextHours): una verita' sola nel riquadro. Le metriche restano in tutti e due i casi.
-      val shownNextHours = if (hasForecast) HomeRainPresentation.nextHours(forecast, nextHours) else null
       if (shownNextHours != null) {
-        NextHoursRainTimeline(shownNextHours, zone.zoneId, qualityDescription = rainForecastQuality(forecast))
-        RainForecastMetrics(forecast)
+        // La timeline si ferma al primo buco: non ha tratti assenti, ne' da disegnare ne' da spiegare.
+        NextHoursRainTimeline(shownNextHours, zone.zoneId, qualityDescription = rainForecastQuality(forecast.copy(hasGaps = false)))
+        RainForecastMetrics(shownNextHours.peakPercent, forecast.totalAmountMm, gapsDrawn = false)
       } else if (hasForecast) {
         RainTimeline(brief, now, zone.zoneId, forecast)
       }
@@ -307,7 +309,7 @@ private fun RainTimeline(brief: WeatherBrief?, now: Long, zone: ZoneId,
       }
     }
   }
-  RainForecastMetrics(forecast)
+  RainForecastMetrics(forecast.maximumProbabilityPercent, forecast.totalAmountMm, gapsDrawn = forecast.hasGaps)
 }
 
 /** La risoluzione della previsione del brief e, se ha buchi, «dati parziali»: la parte di qualita' letta da TalkBack. */
@@ -320,23 +322,23 @@ private fun rainForecastQuality(forecast: RainForecastPresentation): String {
 }
 
 /**
- * Le metriche della previsione del brief (probabilita' massima, millimetri totali, la chiave dei buchi), comuni alla barra
- * a periodi e alla timeline a passi da 5 minuti.
+ * I numeri sotto il grafico: la probabilita' massima **del grafico che si vede**, i millimetri della prossima ora e la
+ * chiave dei buchi, solo se il grafico li disegna. Comuni alla barra a periodi e alla timeline.
  */
 @Composable
-private fun RainForecastMetrics(forecast: RainForecastPresentation) {
+private fun RainForecastMetrics(maximumProbabilityPercent: Double?, totalAmountMm: Double?, gapsDrawn: Boolean) {
   val units = rememberUnitFormatter()
   // Separate concise values from the chart's interval semantics so each metric is reachable.
   FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    forecast.maximumProbabilityPercent?.let {
+    maximumProbabilityPercent?.let {
       RainGlanceMetric(FluidIcons.WaterDrop, units.percent(it / 100.0),
         stringResource(R.string.rain_quality_probability, units.percent(it / 100.0)), "home_rain_probability")
     }
-    forecast.totalAmountMm?.takeIf { it > 0 }?.let {
+    totalAmountMm?.takeIf { it > 0 }?.let {
       RainGlanceMetric(FluidIcons.WaterDrop, units.precipitation(it),
         stringResource(R.string.rain_quality_total, units.precipitation(it)), "home_rain_amount")
     }
-    if (forecast.hasGaps) RainGapKey()
+    if (gapsDrawn) RainGapKey()
   }
 }
 

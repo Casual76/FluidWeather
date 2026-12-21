@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="glance_rain_forecast_wet">Rain forecast</string>
-  <string name="glance_rain_forecast_uncertain">Forecast uncertain</string>
+  <string name="glance_rain_forecast_uncertain">Rain possible</string>
   <string name="glance_rain_radar_wet">Radar rain signal</string>
   <string name="glance_rain_no_echo">No radar echoes</string>
   <string name="glance_rain_wet">Rain indicated</string>

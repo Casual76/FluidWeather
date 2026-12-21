@@ -37,7 +37,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import dev.pampa.fluidweather.core.model.WeatherZones
 import dev.pampa.fluidweather.core.ui.CelestialDay
 import dev.pampa.fluidweather.core.ui.CelestialSample
 import dev.pampa.fluidweather.feature.home.HomeUiState
@@ -50,9 +49,8 @@ import kotlin.math.roundToInt
 /** Ondata 2c-1 · Quale astro la curva mette in primo piano: il sole nella sua pagina, la luna nella sua. */
 internal enum class CelestialFocus { SUN, MOON }
 
-/** Ondata 2c-1 · Il fuso della localita': quello del brief, o quello del telefono se non si sa. */
-internal fun celestialZone(state: HomeUiState): ZoneId =
-  WeatherZones.resolve(state.weatherBrief?.precipitation?.place?.zoneId, null, ZoneId.systemDefault()).zoneId
+/** Ondata 2c-1 · Il fuso della localita': lo stesso di tutta la Home. */
+internal fun celestialZone(state: HomeUiState): ZoneId = state.placeZone
 
 /**
  * Ondata 2c-1 · La curva vera del sole e della luna lungo la giornata del posto ([CelestialCurve]), nel **fuso della

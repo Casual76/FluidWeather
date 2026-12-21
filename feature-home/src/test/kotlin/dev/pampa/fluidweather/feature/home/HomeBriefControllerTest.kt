@@ -51,7 +51,8 @@ class HomeBriefControllerTest {
     val state = headerState().copy(fusedHours = listOf(
       hour(noon, 7.0, WeatherKind.CLEAR), hour(noon + 3_600_000, 14.0, WeatherKind.RAIN),
     ))
-    assertEquals(HomeHeaderWeather(14.0, WeatherKind.RAIN), state.forPlace(place.id, noon + 1_800_001).headerWeather(noon + 1_800_001))
+    // La temperatura e' dell'istante piu' vicino; la pioggia delle 13 comincia alle 13, alle 12:30 non piove ancora.
+    assertEquals(HomeHeaderWeather(14.0, WeatherKind.CLEAR), state.forPlace(place.id, noon + 1_800_001).headerWeather(noon + 1_800_001))
     assertEquals(7.0, state.temperatureC!!, 0.0)
   }
 

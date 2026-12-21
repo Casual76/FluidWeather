@@ -145,7 +145,6 @@ import dev.pampa.fluidweather.core.model.PlaceCycle
 import dev.pampa.fluidweather.core.model.SunTimes
 import dev.pampa.fluidweather.core.model.WeatherBrief
 import dev.pampa.fluidweather.core.model.WeatherKind
-import dev.pampa.fluidweather.core.model.WeatherZones
 import dev.pampa.fluidweather.core.ui.AnimatedWeatherIcon
 import dev.pampa.fluidweather.core.ui.BlackSheet
 import dev.pampa.fluidweather.core.ui.BlackSheetNote
@@ -311,7 +310,9 @@ fun HomeScreen(
       }
     }
   }
-  val state = home.state.value.forPlace(selectedPlace.id, nowMillis)
+  val loaded = home.state.value.forPlace(selectedPlace.id, nowMillis)
+  val nextHours = rememberNextHoursTimeline(loaded, nowMillis)
+  val state = remember(loaded, nextHours, nowMillis) { loaded.atTime(nowMillis, nextHours) }
   val headerWeather = state.headerWeather(nowMillis)
   val haptics = rememberFluidHaptics()
 
@@ -1107,10 +1108,8 @@ private fun HomeHeader(
       }
     }
   }
-  val placeZone = remember(state.weatherBrief?.precipitation?.place?.zoneId) {
-    WeatherZones.resolve(state.weatherBrief?.precipitation?.place?.zoneId, null, ZoneId.systemDefault()).zoneId
-  }
-  val decisionChips = remember(state.fusedHours, state.weatherBrief, state.airQuality, state.dataAtMillis, chipNowMillis / 60_000L, placeZone) {
+  val placeZone = state.placeZone
+  val decisionChips = remember(state.fusedHours, state.nextHours, state.weatherBrief, state.airQuality, state.dataAtMillis, chipNowMillis / 60_000L, placeZone) {
     HomeDecisionChips.evaluate(state, chipNowMillis, placeZone)
   }
   Column(Modifier.fillMaxWidth()) {
@@ -1128,7 +1127,7 @@ private fun HomeHeader(
       locationName = state.locationName.orEmpty(),
       onOpenSummary = onOpenSummary,
       showCurrent = false,
-      nextHours = rememberNextHoursTimeline(state),
+      nextHours = state.nextHours,
       modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
     )
   }

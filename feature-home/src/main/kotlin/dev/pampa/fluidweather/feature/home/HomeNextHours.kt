@@ -15,10 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -37,9 +35,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.fluidengine.ui.fluid.FluidScrubber
 import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
 import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
@@ -50,7 +45,6 @@ import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.TimeFormats
 import java.time.ZoneId
 import kotlin.math.roundToInt
-import kotlinx.coroutines.delay
 
 /**
  * Ondata 2c-1 · I passi da 5 minuti delle prossime due ore per la home, ricalcolati al minuto. Le ore dei modelli passano
@@ -58,17 +52,8 @@ import kotlinx.coroutines.delay
  * pioggia dei prossimi minuti. Il barometro entra solo dove e' il telefono ([HomeUiState.barometerApplies]).
  */
 @Composable
-internal fun rememberNextHoursTimeline(state: HomeUiState): NextHoursTimeline? {
-  var minute by remember { mutableLongStateOf(System.currentTimeMillis() / 60_000L) }
-  val lifecycle = LocalLifecycleOwner.current.lifecycle
-  LaunchedEffect(lifecycle) {
-    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-      while (true) {
-        minute = System.currentTimeMillis() / 60_000L
-        delay(60_000L - System.currentTimeMillis() % 60_000L)
-      }
-    }
-  }
+internal fun rememberNextHoursTimeline(state: HomeUiState, nowMillis: Long): NextHoursTimeline? {
+  val minute = nowMillis / 60_000L
   return remember(state.fusedHours, state.dataAtMillis, state.radarReading, state.verdict, state.cleaning, state.barometerApplies, minute) {
     val local = state.barometerApplies
     // Ondata 2c-3 · La stessa strada dei widget e del riquadro rapido (NextHoursTimelineModel.build): una funzione sola.
@@ -84,20 +69,21 @@ internal fun rememberNextHoursTimeline(state: HomeUiState): NextHoursTimeline? {
 }
 
 /**
- * Ondata 2c-1 · La timeline «prossime 2 ore» 2.0: una barra per ogni passo da 5 minuti (alta quanto la probabilita'), la
- * finestra asciutta evidenziata, e sotto lo scrubber dell'engine ([FluidScrubber]) che la percorre a passi, con un `Tick`
- * per passo e un `Threshold` quando il dito entra o esce dalla finestra asciutta.
+ * Ondata 2c-1 · La timeline «prossime 2 ore» 2.0: una barra per ogni tratto con un valore solo ([NextHoursTimeline.blocks]:
+ * un'ora, o meno se il radar vede un cambio), alta quanto la probabilita', la finestra asciutta evidenziata, e sotto lo
+ * scrubber dell'engine ([FluidScrubber]) che la percorre a tratti, con un `Tick` per tratto e un `Threshold` quando il dito
+ * entra o esce dalla finestra asciutta.
  *
  * **TalkBack.** Il riassunto in testa e' una frase («Finestra asciutta dalle 14:20 alle 15:05»); lo scrubber e' uno slider
- * a passi che annuncia ogni passo per intero (ora, tra quanti minuti, asciutto o pioggia, probabilita', intensita', radar)
- * e ha le azioni per avanzare e tornare di un passo. Il disegno e' decorativo.
+ * a tratti che annuncia ogni tratto per intero (ore, tra quanti minuti, asciutto o pioggia, probabilita', intensita',
+ * radar) e ha le azioni per avanzare e tornare di uno. Il disegno e' decorativo.
  */
 @Composable
 internal fun NextHoursRainTimeline(
   timeline: NextHoursTimeline,
   zone: ZoneId,
   modifier: Modifier = Modifier,
-  /** La risoluzione e i «dati parziali» del brief, per TalkBack in coda al riassunto. */
+  /** La risoluzione del dato, per TalkBack in coda al riassunto. */
   qualityDescription: String? = null,
 ) {
   val locale = LocalConfiguration.current.locales[0]
@@ -106,10 +92,12 @@ internal fun NextHoursRainTimeline(
   val colors = MaterialTheme.colorScheme
   val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
   val steps = timeline.steps
+  val blocks = timeline.blocks
   val window = timeline.dryWindow
   var selected by remember { mutableIntStateOf(0) }
-  val index = selected.coerceIn(0, steps.lastIndex)
-  fun time(i: Int): String = TimeFormats.time(steps[i].timestampMillis, zone, locale)
+  val index = selected.coerceIn(0, blocks.lastIndex)
+  fun clock(millis: Long): String = TimeFormats.time(millis, zone, locale)
+  fun time(i: Int): String = clock(steps[i].timestampMillis)
 
   val stateLabels = mapOf(
     NextHoursState.DRY to stringResource(R.string.next_hours_step_dry),
@@ -122,15 +110,18 @@ internal fun NextHoursRainTimeline(
   val nowFormat = stringResource(R.string.next_hours_step_now_a11y)
   val laterFormat = stringResource(R.string.next_hours_step_a11y)
   val descriptions = remember(timeline, units, locale, zone, stateLabels, probabilityFormat, rateFormat, radarWord, nowFormat, laterFormat) {
-    steps.mapIndexed { i, step ->
+    blocks.map { block ->
+      val step = steps[block.first]
+      val end = timeline.endMillis(block.last)
+      val span = if (end > step.timestampMillis) time(block.first) + "–" + clock(end) else time(block.first)
       val details = buildList {
         add(stateLabels.getValue(step.state))
         add(String.format(locale, probabilityFormat, units.percent(step.probabilityPercent / 100.0)))
         step.rateMmPerHour?.takeIf { it >= 0.05 }?.let { add(String.format(locale, rateFormat, units.precipitation(it))) }
         if (step.radar) add(radarWord)
       }.joinToString(", ")
-      if (step.leadMinutes == 0) String.format(locale, nowFormat, time(i), details)
-      else String.format(locale, laterFormat, time(i), step.leadMinutes, details)
+      if (step.leadMinutes == 0) String.format(locale, nowFormat, span, details)
+      else String.format(locale, laterFormat, span, step.leadMinutes, details)
     }
   }
 
@@ -145,14 +136,14 @@ internal fun NextHoursRainTimeline(
     NextHoursOutlook.RAIN_LATER -> stringResource(R.string.next_hours_rain_later, time(timeline.firstWetIndex ?: 0)).let { it to it }
     NextHoursOutlook.DRY_WINDOW -> {
       val w = window!!
-      stringResource(R.string.next_hours_dry_window, time(w.firstIndex), time(w.lastIndex)) to
-        stringResource(R.string.next_hours_dry_window_a11y, time(w.firstIndex), time(w.lastIndex))
+      stringResource(R.string.next_hours_dry_window, clock(w.startMillis), clock(w.endMillis)) to
+        stringResource(R.string.next_hours_dry_window_a11y, clock(w.startMillis), clock(w.endMillis))
     }
   }
 
   val select: (Int) -> Unit = { target ->
-    val next = target.coerceIn(0, steps.lastIndex)
-    if (next != selected && NextHoursTimelineModel.crossesWindowEdge(selected, next, window)) {
+    val next = target.coerceIn(0, blocks.lastIndex)
+    if (next != index && NextHoursTimelineModel.crossesWindowEdge(blocks[index].first, blocks[next].first, window)) {
       haptics.play(FluidHapticEvent.Threshold)
     }
     selected = next
@@ -178,7 +169,7 @@ internal fun NextHoursRainTimeline(
           contentDescription = listOfNotNull(summarySpoken, qualityDescription?.takeIf { it.isNotBlank() }).joinToString(". ")
         },
     )
-    // Il passo sotto il dito, per chi guarda; TalkBack lo sente dallo scrubber.
+    // Il tratto sotto il dito, per chi guarda; TalkBack lo sente dallo scrubber.
     Text(
       descriptions[index],
       style = MaterialTheme.typography.bodySmall,
@@ -218,9 +209,10 @@ internal fun NextHoursRainTimeline(
       }
       val inset = minOf(1.2.dp.toPx(), slot / 4f)
       val usable = size.height - 9.dp.toPx()
-      steps.forEachIndexed { i, step ->
-        val x = left(i) + inset
-        val width = (slot - 2 * inset).coerceAtLeast(1.5f)
+      blocks.forEachIndexed { i, block ->
+        val step = steps[block.first]
+        val x = minOf(left(block.first), left(block.last)) + inset
+        val width = (slot * (block.last - block.first + 1) - 2 * inset).coerceAtLeast(1.5f)
         val isSelected = i == index
         when (step.state) {
           NextHoursState.DRY -> drawLine(
@@ -263,8 +255,8 @@ internal fun NextHoursRainTimeline(
           }
         }
       }
-      // Il passo scelto: guida verticale luminosa e pallino indicatore in cima.
-      val cx = left(index) + slot / 2f
+      // Il tratto scelto: guida verticale luminosa e pallino indicatore in cima.
+      val cx = (left(blocks[index].first) + left(blocks[index].last) + slot) / 2f
       drawLine(
         color = ink.copy(alpha = 0.35f),
         start = Offset(cx, 5.dp.toPx()),
@@ -273,16 +265,17 @@ internal fun NextHoursRainTimeline(
       )
       drawCircle(color = ink, radius = 2.5.dp.toPx(), center = Offset(cx, 3.dp.toPx()))
     }
-    FluidScrubber(
+    // Con un tratto solo non c'e' niente da percorrere.
+    if (blocks.size > 1) FluidScrubber(
       position = { index.toFloat() },
       onSeek = { select(it.roundToInt()) },
       modifier = Modifier.fillMaxWidth().testTag("home_next_hours_scrubber"),
-      valueRange = 0f..steps.lastIndex.toFloat(),
+      valueRange = 0f..blocks.lastIndex.toFloat(),
       step = 1f,
-      marks = listOfNotNull(window?.firstIndex?.toFloat(), window?.lastIndex?.toFloat()),
+      marks = window?.let { w -> blocks.indices.filter { w.firstIndex in blocks[it] || w.lastIndex in blocks[it] }.map { it.toFloat() } }.orEmpty(),
       onScrub = { select(it.roundToInt()) },
       contentDescription = stringResource(R.string.next_hours_scrubber_a11y),
-      valueDescription = { value, _ -> descriptions[value.roundToInt().coerceIn(0, steps.lastIndex)] },
+      valueDescription = { value, _ -> descriptions[value.roundToInt().coerceIn(0, blocks.lastIndex)] },
       keyStep = 1f,
     )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
