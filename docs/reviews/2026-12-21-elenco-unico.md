@@ -8,8 +8,7 @@ in `D:\fluidweather-qa\review-grafica-20a7c78\`). Nessuna correzione ancora fatt
 **Ricontrollati nel codice dall'orchestratore:** tutti i P1 (C1, C10, H4, C6, G1, G2, G3) e C2, R1/G22, A1, C13, B1, H2,
 G11, G12, G19, G27, G32. Tutti confermati. C1, C10 e H4 sono già nella 2.1.3 pubblica.
 **Doppioni fra le due review:** R1 = G22, H6 = G25.
-**Non è un difetto:** il modello v3 in produzione (`AppGraph.kt:331`, dall'8/12) contraddice la decisione D-07 scritta il
-7/12. Il mandato della review diceva v2 per errore dell'orchestratore. Aspetta la conferma di Alessio.
+**Decisioni di Alessio (21/12):** via a tutti i lotti (D-19), modello v3 confermato (D-17), permesso «Consenti sempre» sì (D-18).
 
 ## Lotti, in ordine di importanza
 
@@ -69,7 +68,5 @@ Tasto del menu senza nome = G12. «pioggi» tagliato = P3 della grafica. «Bolog
 dispositivo», punto 3. In più, non trovata dalle review: la tessera Precipitazioni legge a TalkBack l'orario grezzo
 (`17:00 +01:00 [Europe/Rome]`) e «MODELLO» in maiuscolo → lotto 4.
 
-## Da decidere
-- Permesso «Consenti sempre» per la posizione (C1).
-- Modello v3 confermato, e D-07 aggiornata.
-- Sospetti S1–S14 e la parte «Da vedere sul dispositivo» della grafica: nella prossima finestra sui dispositivi.
+## Da provare sui dispositivi
+Sospetti S1–S14 e la parte «Da vedere sul dispositivo» della grafica: nella prossima finestra.
