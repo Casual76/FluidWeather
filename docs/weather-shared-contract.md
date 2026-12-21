@@ -102,6 +102,8 @@ provenance. Supply the actual source interval for each evidence item. For Open-M
 precipitation the timestamp marks the END of the preceding accumulation interval; hourly
 and 15-minute products have different durations. This document does not change the
 numerical behavior of `rainSoonMm` or `rainLastHourMm`; corrections belong to F2.
+Since 21/12/2026 the interval of an hourly row comes only from `PrecipitationAccumulation.intervalAt`, and fused hours
+always mean "from T to one hour later" (see `weather-current-contract.md`).
 
 No evidence / location unavailable:
 
