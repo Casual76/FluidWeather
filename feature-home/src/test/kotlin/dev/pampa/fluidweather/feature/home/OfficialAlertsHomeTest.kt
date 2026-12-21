@@ -1,0 +1,121 @@
+package dev.pampa.fluidweather.feature.home
+
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
+import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.pampa.fluidweather.core.model.OfficialAlert
+import dev.pampa.fluidweather.core.model.OfficialAlertSource
+import dev.pampa.fluidweather.core.model.Place
+import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
+import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
+import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
+import java.time.ZoneId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** H5, Grafica 2 e 27 · Le allerte in Home: livello scritto, in ordine di gravita', via quando scadono. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "it-rIT-w360dp-h800dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class OfficialAlertsHomeTest {
+  @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+  private val now = 1_781_517_600_000L
+  private val hour = 3_600_000L
+
+  private fun alert(color: String, type: String, severity: String? = "Moderate", expires: Long? = now + 6 * hour) = OfficialAlert(
+    id = "$color-$type", source = OfficialAlertSource.METEOALARM, event = "$color $type Warning", severity = severity,
+    headline = "$color $type Warning issued for Italy - Toscana", description = null, instruction = null,
+    areaDescription = "Toscana", sender = null, onsetMillis = now, expiresMillis = expires, link = null,
+  )
+
+  private val expiring = alert("Red", "Rain", expires = now + hour)
+  private val lasting = alert("Yellow", "Wind")
+
+  @Test fun aHomeApertaLAllertaScadutaSparisceAlMinutoDopo() {
+    val state = HomeUiState(officialAlerts = listOf(lasting, expiring))
+    assertEquals(2, state.forPlace(Place.GPS_ID, now).officialAlerts.size)
+    assertEquals(listOf(lasting), state.forPlace(Place.GPS_ID, now + hour).officialAlerts)
+    assertTrue(state.forPlace(Place.GPS_ID, now + 6 * hour).officialAlerts.isEmpty())
+  }
+
+  @Test fun laCartolinaPortaLaPiuGraveAncoraValida() {
+    val state = HomeUiState(officialAlerts = listOf(lasting, expiring))
+    assertEquals(expiring, state.leadOfficialAlert(now))
+    assertEquals(lasting, state.leadOfficialAlert(now + hour))
+    assertNull(state.leadOfficialAlert(now + 6 * hour))
+  }
+
+  @Test fun arancioneERossaSalgonoSottoLaTestata() {
+    // Nei feed veri un'allerta arancione arriva anche con gravita' «Moderate».
+    assertTrue(HomeUiState(officialAlerts = listOf(lasting, alert("Orange", "Thunderstorm"))).hasSevereAlert)
+    assertFalse(HomeUiState(officialAlerts = listOf(lasting)).hasSevereAlert)
+  }
+
+  private fun scene(block: @androidx.compose.runtime.Composable () -> Unit) = compose.setContent {
+    FluidTheme(settings = EngineSettings(reducedMotion = true), systemBars = false) { Column(Modifier.width(332.dp)) { block() } }
+  }
+
+  @Test fun laBarraArancioneStaSottoLaTestataEPrimaDellaPioggia() {
+    var state by mutableStateOf(HomeUiState(locationName = "Firenze", loading = false, officialAlerts = listOf(alert("Orange", "Thunderstorm"))))
+    scene {
+      HomeHeader(state, HomeHeaderWeather(12.0, null), rememberLazyGridState(), remember { HeaderCollapseState() }, {}, {}, {})
+    }
+    val bar = compose.onNodeWithTag("home_official_alert_banner").getUnclippedBoundsInRoot()
+    assertTrue(bar.top > compose.onNodeWithText("Firenze", useUnmergedTree = true).getUnclippedBoundsInRoot().top)
+    assertTrue(bar.bottom <= compose.onNodeWithTag("home_rain_overview").getUnclippedBoundsInRoot().top)
+    // La gialla resta piu' in basso, fuori dalla testata.
+    state = state.copy(officialAlerts = listOf(lasting))
+    compose.onNodeWithTag("home_official_alert_banner").assertDoesNotExist()
+  }
+
+  /** Il pericolo piu' lungo, a 360 dp e col testo doppio: niente si taglia. */
+  private fun titleIsWhole(fontScale: Float) {
+    RuntimeEnvironment.setFontScale(fontScale)
+    scene { OfficialAlertBanner(listOf(alert("Orange", "Rain-flood"), lasting), ZoneId.of("Europe/Rome")) {} }
+    val layouts = mutableListOf<TextLayoutResult>()
+    val title = compose.onNodeWithText("Arancione · Pioggia e alluvioni", useUnmergedTree = true).fetchSemanticsNode()
+    title.config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+    val shown = layouts.single()
+    assertFalse("titolo tagliato a $fontScale", shown.didOverflowHeight || shown.isLineEllipsized(shown.lineCount - 1))
+    compose.onNodeWithText("+1 altra", useUnmergedTree = true).assertExists()
+  }
+
+  @Test fun ilTitoloSiLeggeIntero() = titleIsWhole(1f)
+  @Test fun ilTitoloSiLeggeInteroColTestoDoppio() = titleIsWhole(2f)
+
+  @Test fun lAvvisoDelBarometroSiTocca() {
+    var opened = 0
+    scene { BarometerAlertRow(NowcastVerdict(listOf(WindowVerdict("0-1h", 0.7, 0.6, 0.8, emptyList())), AlertLevel.ALLERTA)) { opened++ } }
+    compose.onNodeWithText("Avviso del barometro").assertExists()
+    compose.onNodeWithTag("home_barometer_alert").performClick()
+    assertEquals(1, opened)
+    val label = compose.onNodeWithTag("home_barometer_alert").fetchSemanticsNode().config[SemanticsActions.OnClick].label
+    assertTrue("TalkBack dice dove porta: $label", label!!.contains("Pressione"))
+  }
+}

@@ -2,10 +2,12 @@ package dev.pampa.fluidweather.core.ui
 
 import dev.antigravity.fluidengine.foundation.FluidConditions
 import dev.antigravity.fluidengine.foundation.FluidThermal
+import androidx.compose.ui.graphics.Color
 import dev.pampa.fluidweather.core.model.AppearanceSettings
 import dev.pampa.fluidweather.core.model.AqiBand
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.GlassLevel
+import dev.pampa.fluidweather.core.model.OfficialAlertLevel
 import dev.pampa.fluidweather.core.model.WeatherKind
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -139,9 +141,10 @@ class Ondata1aCoreUiTest {
     assertEquals(WeatherColors.Danger, WeatherColors.uv(9.0))
     assertEquals(WeatherColors.Extreme, WeatherColors.uv(11.5))
     assertEquals(WeatherColors.Positive, WeatherColors.uv(Double.NaN))
-    assertEquals(WeatherColors.Extreme, WeatherColors.alertSeverity("Extreme"))
-    assertEquals(WeatherColors.Danger, WeatherColors.alertSeverity("Severe"))
-    assertEquals(WeatherColors.Warning, WeatherColors.alertSeverity("Moderate"))
-    assertEquals(WeatherColors.RainLight, WeatherColors.alertSeverity(null))
+    // Giallo, arancione e rosso di Meteoalarm: prima la rossa era magenta, l'arancione rossa e chi non diceva
+    // la gravita' azzurro pioggia.
+    assertEquals(Color(0xFFFF6961), WeatherColors.alertLevel(OfficialAlertLevel.RED))
+    assertEquals(Color(0xFFFF9F0A), WeatherColors.alertLevel(OfficialAlertLevel.ORANGE))
+    assertEquals(Color(0xFFFFD60A), WeatherColors.alertLevel(OfficialAlertLevel.YELLOW))
   }
 }

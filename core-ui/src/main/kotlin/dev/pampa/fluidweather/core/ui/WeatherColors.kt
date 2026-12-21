@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.core.ui
 
 import androidx.compose.ui.graphics.Color
 import dev.pampa.fluidweather.core.model.AqiBand
+import dev.pampa.fluidweather.core.model.OfficialAlertLevel
 import dev.pampa.fluidweather.core.model.WeatherKind
 
 /**
@@ -66,13 +67,8 @@ object WeatherColors {
     else -> Extreme
   }
 
-  /** Colore per gravita' CAP / MeteoAlarm / NWS di un'allerta ufficiale. */
-  fun alertSeverity(severity: String?): Color = when (severity?.trim()?.lowercase()) {
-    "extreme", "red" -> Extreme
-    "severe", "orange" -> Danger
-    "moderate", "yellow" -> Warning
-    else -> RainLight
-  }
+  /** Il colore del livello di un'allerta ufficiale: giallo, arancione, rosso, gli stessi al polso e sulla cartolina. */
+  fun alertLevel(level: OfficialAlertLevel): Color = Color(level.argb)
 
   /** Colore semantico per tipo di precipitazione nei badge del radar. */
   fun precipitationFor(kind: WeatherKind?): Color = when (kind) {

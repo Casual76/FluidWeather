@@ -43,6 +43,7 @@ import dev.pampa.fluidweather.core.model.NowcastVerdictRecord
 import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.model.SunTimes
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.model.WeatherZones
 import dev.pampa.fluidweather.core.model.nearestHour
 import dev.pampa.fluidweather.core.model.todayRange
 import dev.pampa.fluidweather.core.sensor.CalibrationController
@@ -51,6 +52,8 @@ import dev.pampa.fluidweather.core.ui.WeatherAccent
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.WeatherGlanceSummary
 import dev.pampa.fluidweather.core.weather.AirQualityClient
+import dev.pampa.fluidweather.core.weather.AlertCoverage
+import dev.pampa.fluidweather.core.weather.CapResolution
 import dev.pampa.fluidweather.core.weather.GeocodingClient
 import dev.pampa.fluidweather.core.weather.NowcastUseCase
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
@@ -121,7 +124,8 @@ class HomeDependencies(
   /** Optional name lookup, isolated from the weather/local-data load. */
   val resolveLocationName: suspend (Context, Double, Double) -> String? = ::resolveGpsLocationName,
   /** Optional official CAP/MeteoAlarm/NWS alert lookup (`null` = transient failure, preserve existing). */
-  val fetchOfficialAlerts: suspend (latitude: Double, longitude: Double, nowMillis: Long) -> List<OfficialAlert>? = { _, _, _ -> emptyList() },
+  val fetchOfficialAlerts: suspend (latitude: Double, longitude: Double, nowMillis: Long) -> CapResolution? =
+    { _, _, _ -> CapResolution(emptyList(), coverage = AlertCoverage.OFF) },
   /**
    * Ondata 2c-4a · I giudizi della classifica pioggia emessi da [sinceMillis] (il diario «Chi ci ha preso, per te»). Sola
    * lettura dal database locale, niente rete; di serie vuoto (nessun diario).
@@ -193,6 +197,8 @@ data class HomeUiState(
   val routineReadError: Boolean = false,
   /** Allerte ufficiali attive (MeteoAlarm / NWS) per la localita' in scena. */
   val officialAlerts: List<OfficialAlert> = emptyList(),
+  /** Il servizio risponde ma non si riconosce l'area del posto: il silenzio non vuol dire «nessuna allerta». */
+  val officialAlertsUnverified: Boolean = false,
   /**
    * Ondata 2c-1 · La lettura del radar che il brief ha gia' fatto per questo punto (dalla cache, senza rete): la
    * timeline «prossime 2 ore» la fonde con le ore dei modelli e col barometro. Null se non c'e' o non e' usabile.
@@ -216,7 +222,22 @@ fun HomeUiState.detailsApparentC(nowMillis: Long): Double? {
 
 internal data class HomeHeaderWeather(val temperatureC: Double?, val kind: WeatherKind?)
 
+/** Gli orari di cio' che si dice di un posto sono nel suo fuso. */
+internal fun HomeUiState.placeZone(): ZoneId =
+  WeatherZones.resolve(weatherBrief?.precipitation?.place?.zoneId, snapshotZoneId, ZoneId.systemDefault()).zoneId
+
+/** Arancione o rossa: la barra sale subito sotto la testata. */
+internal val HomeUiState.hasSevereAlert: Boolean get() = officialAlerts.any { it.isSafetyCritical }
+
+/** L'allerta piu' grave ancora valida, dove ce ne sta una sola. */
+fun HomeUiState.leadOfficialAlert(nowMillis: Long): OfficialAlert? =
+  sortOfficialAlerts(officialAlerts).firstOrNull { it.isActive(nowMillis) }
+
 internal fun HomeUiState.forPlace(placeId: Long, nowMillis: Long): HomeUiState {
+  // A Home aperta un'allerta sparisce alla sua scadenza, senza aspettare un altro giro.
+  if (officialAlerts.any { !it.isActive(nowMillis) }) {
+    return copy(officialAlerts = officialAlerts.filter { it.isActive(nowMillis) }).forPlace(placeId, nowMillis)
+  }
   val brief = weatherBrief ?: return this
   val assessment = brief.precipitation
   if (assessment.place?.id != placeId || assessment.coordinates != homePoint(latitude, longitude)) {
@@ -461,7 +482,10 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
         val official = homeCatching { deps.fetchOfficialAlerts(latitude, longitude, now) }.getOrNull()
         if (homeReadIsCurrent(deps.dataGeneration, loadGeneration)) {
           if (official != null) {
-            value = value.copy(officialAlerts = official.filter { it.isActive(now) })
+            value = value.copy(
+              officialAlerts = official.active.filter { it.isActive(now) },
+              officialAlertsUnverified = official.coverage == AlertCoverage.UNKNOWN,
+            )
           } else if (value.officialAlerts.any { !it.isActive(now) }) {
             value = value.copy(officialAlerts = value.officialAlerts.filter { it.isActive(now) })
           }
