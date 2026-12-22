@@ -15,6 +15,12 @@ data class Measurement(
    * riapre la propria incertezza invece di leggere il gradino come una tendenza.
    */
   val levelStep: Boolean = false,
+  /**
+   * Da qui il livello non si confronta con quello di prima: un altro posto di cui la quota non si sa, un piano diverso.
+   * Il filtro riparte da questa misura e ci riallinea la storia, cosi' chi fa la differenza con tre o dodici ore fa
+   * legge il tempo e non le scale: ottocento metri di salita sarebbero un crollo di novanta hPa.
+   */
+  val newDatum: Boolean = false,
   /** Orologio monotono del sensore per proteggere il passo `dt` da salti NTP/manuali dell'orologio. */
   val monotonicNanos: Long? = null,
   /** Contatore di boot (`Settings.Global.BOOT_COUNT`): distingue stesso boot da riavvio. */
@@ -124,6 +130,17 @@ class PressureKalmanFilter(
 
       val r = measurement.varianceFloor()
       val innovation = measurement.valueHpa - level
+      if (measurement.newDatum) {
+        output.replaceAll { it.copy(levelHpa = it.levelHpa + innovation) }
+        // La tendenza resta quella di prima, meno sicura: del salto non sa niente (p01).
+        level = measurement.valueHpa
+        p00 = r
+        p01 = 0.0
+        p11 += stepTrendSigmaHpaPerHour * stepTrendSigmaHpaPerHour
+        consecutiveGated = 0
+        output += FilteredPoint(lastMillis, level, trend, sqrt(p00), sqrt(p11))
+        continue
+      }
       var announced = measurement.levelStep
 
       if (!announced) {

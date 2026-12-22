@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.core.ai.tools
 
 import dev.antigravity.fluidengine.ai.tools.ToolCard
 import dev.pampa.fluidweather.core.ai.data.ResolvedPlace
+import dev.pampa.fluidweather.core.model.Place
 
 /**
  * R36 · FW-05 · Le pagine della Home che le schede meteo aprono al tocco in PampAI. Gli [id] sono quelli di
@@ -31,7 +32,7 @@ object WeatherCardLinks {
     val address = PREFIX + page.id
     return when {
       place.isGps -> address + GPS_QUERY
-      place.isSaved && id != null && id > 0L -> "$address?placeId=$id"
+      place.isSaved && id != null && id != 0L -> "$address?placeId=${Place.linkId(id)}"
       else -> null // Un posto cercato al volo non ha una pagina nell'app.
     }
   }

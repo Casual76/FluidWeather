@@ -11,6 +11,7 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import dev.pampa.fluidweather.core.data.LatestActivity
 import dev.pampa.fluidweather.core.data.LatestActivityStore
+import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.nowcast.cleaning.TransitRule
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.sqrt
@@ -87,11 +88,12 @@ class ActivityRecognizer(
 
   /**
    * Giudica [motion] con la velocita' [speedMetersPerSecond] (quella che la posizione conosce, o
-   * null) e la scrive come ultima attivita'. Senza misura non scrive niente.
+   * null) e la scrive come ultima attivita'. Senza misura, o coi sensori muti, non scrive niente.
    */
   suspend fun record(motion: MotionFeatures?, speedMetersPerSecond: Double?): LatestActivity? {
     motion ?: return null
     val found = MotionClassifier.classify(motion.copy(speedMetersPerSecond = speedMetersPerSecond))
+    if (motion.silent && found.kind == ActivityKind.UNKNOWN) return null
     val activity = LatestActivity(kind = found.kind, confidence = found.confidence, observedAtMillis = clock())
     // Lo stesso criterio della pulizia del segnale: "in auto o in bici" lo decide una regola sola, e
     // qui serve a sapere da quando l'ultimo fix GPS non e' piu' "qui".

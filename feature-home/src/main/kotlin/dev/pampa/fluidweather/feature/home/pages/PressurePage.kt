@@ -1,5 +1,7 @@
 package dev.pampa.fluidweather.feature.home.pages
 
+import dev.pampa.fluidweather.strings.TimeFormats
+import java.time.ZoneId
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -90,8 +92,7 @@ internal fun PressurePage(state: HomeUiState, deps: HomeDependencies) {
     PageNote(stringResource(R.string.pressure_no_series))
     state.latestRawPressureHpa?.let { StatRow(stringResource(R.string.pressure_last_raw), units.pressure(it, 1)) }
   } else {
-    BigStat(units.pressureValue(latest.levelHpa, 1), units.pressureSymbol(), stringResource(state.cleaning.tide.source.pressureCaptionRes()))
-    Spacer(Modifier.height(8.dp))
+    SeaLevelNow(state.cleaning, latest.levelHpa)
     val threeHoursAgo = state.cleaning.filtered
       .minByOrNull { abs(it.timestampMillis - (latest.timestampMillis - 3 * 3_600_000L)) }
       ?.takeIf { abs(it.timestampMillis - (latest.timestampMillis - 3 * 3_600_000L)) <= 45 * 60_000L }
@@ -133,6 +134,7 @@ internal fun PressurePage(state: HomeUiState, deps: HomeDependencies) {
       PressureFluidChart(
         samples = shown.filtered.map { it.timestampMillis to UnitMath.pressure(it.levelHpa, units.units.pressure) },
         maxGapMillis = 30 * 60_000L,
+        zone = state.placeZone,
         seriesLabel = stringResource(R.string.pressure_clean_msl),
         unitSymbol = units.pressureSymbol(),
         decimals = units.pressureChartDecimals() + 1,
@@ -143,7 +145,8 @@ internal fun PressurePage(state: HomeUiState, deps: HomeDependencies) {
       PageSection(stringResource(R.string.pressure_raw_station))
       CurveWithLabels(
         values = units.pressureSeries(shown.cleaned.map { it.stationPressureHpa }),
-        labels = timeLabels(shown.cleaned.map { it.timestampMillis }),
+        labels = timeLabels(shown.cleaned.map { it.timestampMillis }, state.placeZone),
+        zone = state.placeZone,
         timestamps = shown.cleaned.map { it.timestampMillis },
         color = PageAmber,
         unit = " " + units.pressureSymbol(),
@@ -219,7 +222,7 @@ fun ProviderPressurePage(state: HomeUiState) {
 
   val (firstMillis, current) = series.first()
   PageSection(stringResource(R.string.quality_forecast_valid,
-    dev.pampa.fluidweather.strings.TimeFormats.dayTime(firstMillis, zone(),
+    TimeFormats.dayTime(firstMillis, state.placeZone,
       androidx.compose.ui.platform.LocalConfiguration.current.locales[0])))
   BigStat(
     units.pressureValue(current, 1),
@@ -254,6 +257,7 @@ fun ProviderPressurePage(state: HomeUiState) {
   PressureFluidChart(
     samples = series.map { it.first to UnitMath.pressure(it.second, units.units.pressure) },
     maxGapMillis = 90 * 60_000L,
+    zone = state.placeZone,
     seriesLabel = stringResource(R.string.pressure_provider_series),
     unitSymbol = units.pressureSymbol(),
     decimals = units.pressureChartDecimals() + 1,
@@ -270,13 +274,14 @@ fun ProviderPressurePage(state: HomeUiState) {
 private fun PressureFluidChart(
   samples: List<Pair<Long, Double>>,
   maxGapMillis: Long,
+  zone: ZoneId,
   seriesLabel: String,
   unitSymbol: String,
   decimals: Int,
   color: androidx.compose.ui.graphics.Color,
 ) {
-  val regular = remember(samples, maxGapMillis) {
-    buildRegularChartSeries(samples = samples, maxGapMillis = maxGapMillis, maxSlots = 72)
+  val regular = remember(samples, maxGapMillis, zone) {
+    buildRegularChartSeries(samples = samples, maxGapMillis = maxGapMillis, zone = zone, maxSlots = 72)
   }
   if (regular == null) {
     PageNote(stringResource(R.string.page_no_curve))
@@ -320,6 +325,18 @@ private fun PressureFluidChart(
   }
   if (regular.hasGaps) {
     PageNote(stringResource(R.string.quality_curve_gaps, (maxGapMillis / 60_000).toInt()))
+  }
+}
+
+/** Il valore di adesso, e quanto fidarsene: ridotto con la quota di un altro posto puo' sbagliare di decine di hPa. */
+@Composable
+internal fun SeaLevelNow(cleaning: CleaningResult, levelHpa: Double) {
+  val units = rememberUnitFormatter()
+  BigStat(units.pressureValue(levelHpa, 1), units.pressureSymbol(), stringResource(cleaning.tide.source.pressureCaptionRes()))
+  Spacer(Modifier.height(8.dp))
+  if (!cleaning.altitudeKnown) {
+    PageNote(stringResource(R.string.pressure_altitude_unknown))
+    Spacer(Modifier.height(8.dp))
   }
 }
 

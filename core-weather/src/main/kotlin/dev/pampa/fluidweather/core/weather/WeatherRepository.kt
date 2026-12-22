@@ -5,6 +5,7 @@ import dev.pampa.fluidweather.nowcast.features.ContextSlots
 import dev.pampa.fluidweather.core.data.ProviderKeysStore
 import dev.pampa.fluidweather.core.model.ForecastBundle
 import dev.pampa.fluidweather.core.model.HourlyPoint
+import dev.pampa.fluidweather.core.model.WeatherPoint
 import dev.pampa.fluidweather.nowcast.features.NowcastContext
 import dev.pampa.fluidweather.nowcast.truth.RainWindows
 import kotlinx.coroutines.async

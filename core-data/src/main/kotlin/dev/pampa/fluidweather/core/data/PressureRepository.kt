@@ -3,8 +3,16 @@ package dev.pampa.fluidweather.core.data
 import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.SampleSource
+import kotlin.math.cos
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+
+/**
+ * Quante righe toglie una potatura per volta: poche decine di millisecondi. Un `DELETE` solo su un anno di campioni
+ * terrebbe fermo chiunque voglia scrivere nel database per tutto il tempo.
+ */
+const val PRUNE_CHUNK_ROWS: Int = 5_000
 
 /** L'unico punto da cui si scrive e si legge l'archivio barometrico. */
 class PressureRepository(private val dao: PressureDao) {
@@ -21,8 +29,9 @@ class PressureRepository(private val dao: PressureDao) {
   suspend fun halfHourlyStationarySamplesSince(sinceMillis: Long): List<PressureSample> =
     dao.halfHourlyStationarySamplesSince(sinceMillis).map { it.toModel() }
 
+  /** Room ridice le stesse righe a ogni scrittura, anche quando [prune] ne toglie di vecchie: si parla solo se cambiano. */
   fun latest(limit: Int): Flow<List<PressureSample>> =
-    dao.latest(limit).map { entities -> entities.map { it.toModel() } }
+    dao.latest(limit).distinctUntilChanged().map { entities -> entities.map { it.toModel() } }
 
   fun count(): Flow<Long> = dao.count()
 
@@ -40,11 +49,26 @@ class PressureRepository(private val dao: PressureDao) {
   suspend fun samplesOfBurst(burstId: String): List<PressureSample> =
     dao.samplesOfBurst(burstId).map { it.toModel() }
 
+  /**
+   * La quota gia' misurata attorno a un punto, dagli ultimi campioni presi li'. Null se non ce ne sono, o se non vanno
+   * d'accordo: un paese in salita ha piu' di una quota, e sceglierne una a caso varrebbe hPa interi.
+   */
+  suspend fun altitudeNear(latitude: Double, longitude: Double, radiusMeters: Double): Double? {
+    val north = radiusMeters / METERS_PER_DEGREE
+    val east = north / cos(Math.toRadians(latitude)).coerceAtLeast(0.01)
+    val altitudes = dao.samplesWithAltitude(latitude - north, latitude + north, longitude - east, longitude + east, ALTITUDE_SAMPLES)
+      .filter { (it.verticalAccuracyMeters ?: 0.0) <= MAX_VERTICAL_ERROR_METERS }
+      .mapNotNull { it.altitudeMeters }.sorted()
+    if (altitudes.isEmpty()) return null
+    val spread = altitudes[altitudes.size * 9 / 10] - altitudes[altitudes.size / 10]
+    return altitudes[altitudes.size / 2].takeIf { spread <= BarometerBaselineStore.SNAP_METERS }
+  }
+
   /** Dati e privacy: l'archivio intero. */
   suspend fun clear() = dao.deleteOlderThan(Long.MAX_VALUE)
 
-  /** Butta i campioni piu' vecchi di [KEEP_MILLIS]. */
-  suspend fun prune(nowMillis: Long) = dao.deleteOlderThan(nowMillis - KEEP_MILLIS)
+  /** Butta un pezzo ([PRUNE_CHUNK_ROWS]) dei campioni piu' vecchi di [KEEP_MILLIS] e dice quanti erano: zero, finito. */
+  suspend fun prune(nowMillis: Long): Int = dao.deleteOldest(nowMillis - KEEP_MILLIS, PRUNE_CHUNK_ROWS)
 
   companion object {
     /**
@@ -58,6 +82,11 @@ class PressureRepository(private val dao: PressureDao) {
      * tiene due anni di vettori gia' ridotti.
      */
     const val KEEP_MILLIS: Long = 30L * 24 * 3_600_000L
+
+    private const val METERS_PER_DEGREE = 111_195.0
+    private const val ALTITUDE_SAMPLES = 300
+    /** Oltre, la pulizia del segnale non si fida della quota: qui nemmeno. */
+    private const val MAX_VERTICAL_ERROR_METERS = 25.0
   }
 
   private fun PressureSample.toEntity() = PressureSampleEntity(

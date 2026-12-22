@@ -319,4 +319,20 @@ class TransitionsAndSummaryTest {
     )
     assertEquals(ListenableWorker.Result.failure(), exhausted)
   }
+
+  @Test
+  fun `senza dati per il riepilogo si riprova, ma non oltre la mattina ne' all'infinito`() = runTest {
+    // S7 · Rete assente alle 7:30: il riepilogo del giorno era perso, perche' lo scatto dopo e' domani.
+    val scheduled = noon - 4 * 3_600_000L - 30 * 60_000L // 07:30
+    var rescheduled = 0
+    suspend fun at(now: Long, attempt: Int, missing: Boolean) = DailySummaryWorker.execute(
+      mode = DailySummaryWorker.MODE_RUN, scheduledAtMillis = scheduled, nowMillis = now, zone = zone, runAttemptCount = attempt,
+      ensureRecovered = { true }, runSummary = {}, reschedule = { rescheduled++ }, summaryMissing = { missing },
+    )
+    assertEquals(ListenableWorker.Result.retry(), at(scheduled, 0, missing = true))
+    assertEquals("domani e' comunque programmato", 1, rescheduled)
+    assertEquals(ListenableWorker.Result.success(), at(scheduled + 10 * 60_000L, 1, missing = false))
+    assertEquals(ListenableWorker.Result.success(), at(scheduled + 5 * 3_600_000L, 3, missing = true))
+    assertEquals(ListenableWorker.Result.success(), at(scheduled + 3_600_000L, DailySummaryWorker.MAX_RETRY_ATTEMPTS, missing = true))
+  }
 }

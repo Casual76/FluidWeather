@@ -7,7 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import dev.antigravity.fluidengine.ui.fluid.FluidSheetDetent
-import dev.pampa.fluidweather.core.model.WeatherZones
+import dev.pampa.fluidweather.core.model.WeatherZoneSource
 import dev.pampa.fluidweather.core.ui.BlackSheet
 import dev.pampa.fluidweather.core.ui.BlackSheetNote
 import dev.pampa.fluidweather.core.ui.HomeWidget
@@ -71,7 +71,7 @@ internal fun WidgetSheetHost(
 @Composable
 internal fun WidgetPageBody(shown: HomeWidget, state: HomeUiState, deps: HomeDependencies) {
   // Ondata 2c-1 · Sole e Luna scrivono gli orari nel fuso della localita' e lo dicono da se' (celestial_zone_note):
-  // la nota sul fuso del telefono qui li contraddirebbe.
+  // la nota sul fuso qui sarebbe scritta due volte.
   if (shown !in setOf(HomeWidget.PRECIPITATION, HomeWidget.NOWCAST, HomeWidget.SUN, HomeWidget.MOON)) DetailClockNote(state)
   when (shown) {
     HomeWidget.NOWCAST -> if (state.barometerApplies) {
@@ -91,13 +91,14 @@ internal fun WidgetPageBody(shown: HomeWidget, state: HomeUiState, deps: HomeDep
   }
 }
 
-/** Legacy detail clocks use the device zone; disclose it whenever it differs from the place. */
+/** Gli orari di ogni pagina sono nel fuso del posto: si dice quando non e' quello del telefono, o quando non si conosce. */
 @Composable
 internal fun DetailClockNote(state: HomeUiState) {
   val device = ZoneId.systemDefault()
-  val resolved = WeatherZones.resolve(state.weatherBrief?.precipitation?.place?.zoneId, null, device)
-  if (resolved.source == dev.pampa.fluidweather.core.model.WeatherZoneSource.DEVICE_FALLBACK || resolved.zoneId != device) {
-    BlackSheetNote(stringResource(R.string.quality_device_times, device.id))
+  val resolved = state.resolvedZone
+  when {
+    resolved.source == WeatherZoneSource.DEVICE_FALLBACK -> BlackSheetNote(stringResource(R.string.quality_device_times, device.id))
+    resolved.zoneId != device -> BlackSheetNote(stringResource(R.string.celestial_zone_note, resolved.zoneId.id))
   }
 }
 

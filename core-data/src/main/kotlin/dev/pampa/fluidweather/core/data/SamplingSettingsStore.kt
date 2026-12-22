@@ -260,11 +260,6 @@ class LatestActivityStore(private val context: Context) {
   /** L'ultima volta che il telefono non era fermo di sicuro; null se non e' mai successo. */
   suspend fun lastMovedMillis(): Long? = context.fluidWeatherStore.data.map { it[Keys.MovedAt] }.first()
 
-  /** Da quando non lo si vede muovere, se anche adesso ([freshMillis] al massimo) e' fermo; null altrimenti. */
-  suspend fun stillSinceMillis(nowMillis: Long, freshMillis: Long): Long? =
-    current()?.takeIf { it.kind == ActivityKind.STILL && nowMillis - it.observedAtMillis <= freshMillis }
-      ?.let { lastMovedMillis() ?: Long.MIN_VALUE }
-
   /** Cancella l'ultima attivita' riconosciuta e l'orario di transito (wipe dati/account). */
   suspend fun clear() {
     context.fluidWeatherStore.edit { preferences ->

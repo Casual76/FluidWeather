@@ -133,12 +133,13 @@ class WeatherBriefService(
                 check(e)
                 try {
                   withTimeoutOrNull(loadTimeoutMillis) { radarLoader(point.latitude, point.longitude) }
-                    ?: RadarSample.Unavailable("assessment-timeout")
+                    ?: RadarSample.Unavailable(TIMED_OUT)
                 } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { RadarSample.Unavailable("assessment-load-failed") }
+                catch (_: Exception) { RadarSample.Unavailable(LOAD_FAILED) }
               }
               currentCoroutineContext().ensureActive()
               check(e)
+              if (result.gaveNoAnswer) lastGood(point, e)?.let { return@async it }
               publicationMutex.withLock {
                 // A newer request supersedes older in-flight work for persistence only;
                 // its original caller still receives its own correctly matched assessment.
@@ -169,9 +170,17 @@ class WeatherBriefService(
     }
     task?.start()
     return immediate ?: if (task != null) {
-      withTimeoutOrNull(loadTimeoutMillis) { task!!.await() } ?: RadarSample.Unavailable("assessment-timeout")
+      withTimeoutOrNull(loadTimeoutMillis) { task!!.await() } ?: lastGood(point, e) ?: RadarSample.Unavailable(TIMED_OUT)
     } else RadarSample.Unavailable("assessment-capacity")
   }
+
+  /** Vero se si e' smesso di aspettare: diverso dal radar che risponde «non disponibile», che vale piu' di una lettura di prima. */
+  private val RadarSample.gaveNoAnswer: Boolean
+    get() = this is RadarSample.Unavailable && (reason == TIMED_OUT || reason == LOAD_FAILED)
+
+  /** L'ultima lettura buona di questo posto, finche' il suo fotogramma vale ancora: due secondi di rete lenta non la cancellano. */
+  private suspend fun lastGood(point: GeoPoint, e: Epoch): RadarSample? =
+    radarCache?.read(point, e.disk!!)?.takeIf { (it as? RadarSample.Ok)?.reading?.isUsableAt(clock()) == true }
 
   /** No guard acquisition here: safe inside the parent's shared wipe callback. */
   suspend fun clear(): Unit = mutex.withLock {
@@ -180,5 +189,10 @@ class WeatherBriefService(
     pending.clear(); cache.clear(); latestLoad.clear()
     radarCache?.clear()
     if (radarCache == null) localUpdates.value++
+  }
+
+  private companion object {
+    const val TIMED_OUT = "assessment-timeout"
+    const val LOAD_FAILED = "assessment-load-failed"
   }
 }

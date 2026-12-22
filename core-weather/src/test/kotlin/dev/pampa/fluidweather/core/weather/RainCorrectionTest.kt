@@ -239,6 +239,40 @@ class RainCorrectionTest {
   }
 
   @Test
+  fun `cio' che si e' letto col telefono avanti non vale quando torna l'ora giusta`() {
+    val now = at(14, 5)
+    val tomorrow = now + 24 * hour
+    val ahead = RainCorrection(tomorrow, point).withBarometer(tomorrow, verdict(0.9), 24.0)
+    assertEquals(rainy, snapshot(now).copy(rain = ahead).hoursAt(now))
+    assertNull("il verdetto di domani non rientra col radar di adesso", ahead.withRadar(now, radar(now, 0)).verdict)
+    // Un minuto di differenza fra due letture non e' un salto.
+    assertNotNull(RainCorrection(now, point).withBarometer(now + 60_000L, verdict(0.9), 24.0).withRadar(now, radar(now, 0)).verdict)
+  }
+
+  @Test
+  fun `la pulizia toglie la correzione con la sua previsione e la lascia ai posti che restano`() = runTest {
+    val directory = Files.createTempDirectory("istantanee").toFile()
+    val now = at(14, 5)
+    val written = WeatherSnapshotStore(directory)
+    val past = listOf(ArchivedHour(now - 80 * hour, 20.0, 0.0), ArchivedHour(now - 2 * hour, 20.0, 0.0))
+    written.write(snapshot(now).copy(dayArchive = DayArchive(point.latitude, point.longitude, past)))
+    val old = now - DataAge.SHOWABLE_AGE_MILLIS - 60 * hour
+    written.write(snapshot(old, listOf(FusedHour(old, emptyMap(), null))).copy(placeKey = "place-7"))
+    val here = written.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withBarometer(now, verdict(0.1), 24.0) }!!.rain
+    assertNotNull(written.correctRain("place-7", point) { it.withBarometer(old, verdict(0.1), 24.0) }!!.rain)
+    // Resta da sola se il telefono si spegne fra una cancellazione e l'altra.
+    java.io.File(directory, "place-9.rain").writeBytes(byteArrayOf(1))
+
+    // Un processo appena nato: la previsione che resta si riscrive senza le ore scadute, e la sua correzione non si perde.
+    val store = WeatherSnapshotStore(directory)
+    store.prune(now)
+    assertEquals(listOf("gps.json", "gps.rain"), directory.list()!!.sorted())
+    assertEquals(1, store.read(WeatherSnapshot.GPS_KEY)!!.dayArchive!!.hours.size)
+    assertEquals(here!!.atMillis, store.read(WeatherSnapshot.GPS_KEY)!!.rain?.atMillis)
+    assertEquals(here.atMillis, WeatherSnapshotStore(directory).read(WeatherSnapshot.GPS_KEY)!!.rain?.atMillis)
+  }
+
+  @Test
   fun `chi legge mentre arriva la correzione non la cancella`() = runTest {
     val directory = Files.createTempDirectory("istantanee").toFile()
     val now = at(14, 5)

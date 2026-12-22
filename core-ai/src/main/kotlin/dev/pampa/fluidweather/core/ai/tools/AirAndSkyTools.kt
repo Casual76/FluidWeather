@@ -11,10 +11,9 @@ import dev.pampa.fluidweather.core.model.SunTimes
 import dev.pampa.fluidweather.core.model.Twilight
 import dev.pampa.fluidweather.strings.TimeFormats
 import dev.pampa.fluidweather.strings.labelRes
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
 import java.time.format.DateTimeParseException
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonObject
 
@@ -29,8 +28,10 @@ class AirQualityTool(private val resolver: PlaceResolver) : WeatherTool() {
     val place = resolver.resolveFromArgs(args, ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
     val air = runCatching { ctx.sources.airQualityClient.now(place.latitude, place.longitude) }.getOrNull()
       ?: return "qualita' dell'aria non disponibile per ${place.label}"
+    val local = resolver.contextAt(place, ctx)
     return ToolText.build {
       line("luogo", place.label)
+      line("fuso orario", local.zone.id)
       line("indice EAQI", "${air.europeanAqi} (${ctx.string(air.band.labelRes())})")
       line("inquinante dominante", air.dominantPollutant?.let { d -> "$d" + (air.dominantValue?.let { " ${"%.0f".format(ctx.locale, it)} µg/m³" } ?: "") })
       if (air.pollutants.isNotEmpty()) {
@@ -50,14 +51,14 @@ class AirQualityTool(private val resolver: PlaceResolver) : WeatherTool() {
       if (forecast.isNotEmpty()) {
         val worst = forecast.maxBy { it.europeanAqi }
         val best = forecast.minBy { it.europeanAqi }
-        line("prossime 12 ore", "da ${best.europeanAqi} (${ctx.timeLabel(best.timestampMillis)}) a ${worst.europeanAqi} (${ctx.timeLabel(worst.timestampMillis)})")
+        line("prossime 12 ore", "da ${best.europeanAqi} (${local.timeLabel(best.timestampMillis)}) a ${worst.europeanAqi} (${local.timeLabel(worst.timestampMillis)})")
       }
     }
   }
 }
 
 private fun ToolContext.parseDate(raw: String?): LocalDate? {
-  val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+  val today = today()
   return when (raw?.lowercase()) {
     null, "", "oggi", "today" -> today
     "domani", "tomorrow" -> today.plusDays(1)
@@ -75,33 +76,34 @@ class SunTool(private val resolver: PlaceResolver) : WeatherTool() {
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
     val place = resolver.resolveFromArgs(args, ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
-    val date = ctx.parseDate(args.str("data")) ?: return "errore: data non capita"
-    val dayStart = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-    val times = SunTimes.forDay(dayStart, place.latitude, place.longitude)
-    val civil = SunTimes.forDay(dayStart, place.latitude, place.longitude, Twilight.CIVIL)
-    val nautical = SunTimes.forDay(dayStart, place.latitude, place.longitude, Twilight.NAUTICAL)
-    val astronomical = SunTimes.forDay(dayStart, place.latitude, place.longitude, Twilight.ASTRONOMICAL)
-    val yesterday = SunTimes.forDay(dayStart - 86_400_000L, place.latitude, place.longitude)
-    val (noonMillis, noonElevation) = SunTimes.solarNoon(dayStart, place.latitude, place.longitude)
-    fun t(millis: Long?): String = millis?.let { ctx.timeLabel(it) } ?: "—"
-    fun length(t: SunTimes.Times): Long? = if (t.sunriseMillis != null && t.sunsetMillis != null) t.sunsetMillis!! - t.sunriseMillis!! else null
+    val local = resolver.contextAt(place, ctx)
+    val date = local.parseDate(args.str("data")) ?: return "errore: data non capita"
+    fun sun(day: LocalDate, horizon: Double = SunTimes.HORIZON_DEGREES) =
+      SunTimes.forDay(day, local.zone, place.latitude, place.longitude, horizon)
+    val times = sun(date)
+    val civil = sun(date, Twilight.CIVIL)
+    val nautical = sun(date, Twilight.NAUTICAL)
+    val astronomical = sun(date, Twilight.ASTRONOMICAL)
+    fun t(millis: Long?): String = millis?.let { local.timeLabel(it) } ?: "—"
     return ToolText.build {
       line("luogo", place.label)
+      line("fuso orario", local.zone.id)
       line("giorno", TimeFormats.longDate(date, ctx.locale))
       line("alba / tramonto", "${t(times.sunriseMillis)} / ${t(times.sunsetMillis)}")
-      if (times.sunriseMillis == null) line("nota", "sole sotto o sopra l'orizzonte tutto il giorno a questa latitudine")
-      line("mezzogiorno solare", "${ctx.timeLabel(noonMillis)} (altezza ${noonElevation.roundToInt()}°)")
+      if (times.sunriseMillis == null && times.sunsetMillis == null) {
+        line("nota", "il sole resta ${if (times.lengthMillis > 0) "sopra" else "sotto"} l'orizzonte tutto il giorno")
+      }
+      line("mezzogiorno solare", "${t(times.noonMillis)} (altezza ${times.noonElevationDegrees.roundToInt()}°)")
       line("crepuscolo civile", "${t(civil.sunriseMillis)} / ${t(civil.sunsetMillis)}")
       line("crepuscolo nautico", "${t(nautical.sunriseMillis)} / ${t(nautical.sunsetMillis)}")
       line("crepuscolo astronomico", "${t(astronomical.sunriseMillis)} / ${t(astronomical.sunsetMillis)}")
-      val today = length(times)
-      val before = length(yesterday)
-      if (today != null) {
-        val h = today / 3_600_000
-        val m = (today % 3_600_000) / 60_000
-        val delta = before?.let { (today - it) / 60_000.0 }
-        line("durata del giorno", "${h} h ${m} min" + (delta?.let { " (${if (it >= 0) "+" else "−"}${"%.1f".format(ctx.locale, kotlin.math.abs(it))} min rispetto al giorno prima)" } ?: ""))
-      }
+      val length = times.lengthMillis
+      val delta = (length - sun(date.minusDays(1)).lengthMillis) / 60_000.0
+      line(
+        "durata del giorno",
+        "${length / 3_600_000} h ${(length % 3_600_000) / 60_000} min " +
+          "(${if (delta >= 0) "+" else "−"}${"%.1f".format(ctx.locale, abs(delta))} min rispetto al giorno prima)",
+      )
       val elevationNow = SolarEphemeris.elevationDegrees(ctx.nowMillis, place.latitude, place.longitude)
       line("altezza del sole adesso", "${elevationNow.roundToInt()}° (${if (elevationNow > 0) "sopra" else "sotto"} l'orizzonte)")
     }
@@ -117,32 +119,34 @@ class MoonTool(private val resolver: PlaceResolver) : WeatherTool() {
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
     val place = resolver.resolveFromArgs(args, ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
-    val date = ctx.parseDate(args.str("data")) ?: return "errore: data non capita"
-    val dayStart = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-    val at = if (date == Instant.ofEpochMilli(ctx.nowMillis).atZone(ctx.zone).toLocalDate()) ctx.nowMillis else dayStart + 12 * 3_600_000L
+    val local = resolver.contextAt(place, ctx)
+    val date = local.parseDate(args.str("data")) ?: return "errore: data non capita"
+    val isToday = date == local.today()
+    val at = if (isToday) local.nowMillis else date.atTime(12, 0).atZone(local.zone).toInstant().toEpochMilli()
     val phase = Moon.phase(at)
     val illumination = Moon.illuminatedFraction(at)
     val age = Moon.ageDays(at)
-    val riseSet = MoonEphemeris.riseSet(dayStart, place.latitude, place.longitude)
+    val riseSet = MoonEphemeris.riseSet(date, local.zone, place.latitude, place.longitude)
     val distance = MoonEphemeris.distanceKm(at)
     val nextFull = Moon.nextFullMoonMillis(at)
     val nextNew = at + ((Moon.SYNODIC_MONTH_DAYS - age) * 86_400_000L).toLong()
     val u = ctx.units
     return ToolText.build {
       line("luogo", place.label)
+      line("fuso orario", local.zone.id)
       line("giorno", TimeFormats.longDate(date, ctx.locale))
       line("fase", "${ctx.string(phase.labelRes())}, illuminata al ${(illumination * 100).roundToInt()}%, eta' ${"%.1f".format(ctx.locale, age)} giorni")
-      line("sorge / tramonta", "${riseSet.riseMillis?.let { ctx.timeLabel(it) } ?: "—"} / ${riseSet.setMillis?.let { ctx.timeLabel(it) } ?: "—"}")
+      line("sorge / tramonta", "${riseSet.riseMillis?.let { local.timeLabel(it) } ?: "—"} / ${riseSet.setMillis?.let { local.timeLabel(it) } ?: "—"}")
       val where = when {
         distance < (MoonEphemeris.PERIGEE_KM + MoonEphemeris.APOGEE_KM) / 2 - 10_000 -> "vicina al perigeo"
         distance > (MoonEphemeris.PERIGEE_KM + MoonEphemeris.APOGEE_KM) / 2 + 10_000 -> "vicina all'apogeo"
         else -> "a meta' strada fra perigeo e apogeo"
       }
       line("distanza", "${u.distanceGrouped(distance)} ($where)")
-      line("prossima luna piena", ctx.dayTimeLabel(nextFull))
-      line("prossima luna nuova", ctx.dayTimeLabel(nextNew))
+      line("prossima luna piena", local.dayTimeLabel(nextFull))
+      line("prossima luna nuova", local.dayTimeLabel(nextNew))
       val altitude = MoonEphemeris.altitudeDegrees(at, place.latitude, place.longitude)
-      line("altezza della luna ${if (at == ctx.nowMillis) "adesso" else "a mezzogiorno"}", "${altitude.roundToInt()}°")
+      line("altezza della luna ${if (isToday) "adesso" else "a mezzogiorno"}", "${altitude.roundToInt()}°")
     }
   }
 }

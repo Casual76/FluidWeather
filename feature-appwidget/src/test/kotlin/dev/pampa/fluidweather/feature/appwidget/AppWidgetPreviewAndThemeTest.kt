@@ -325,7 +325,7 @@ class AppWidgetPreviewAndThemeTest {
 
   @Test
   fun showcaseSampleProducesPopulatedModelsForAllTiers() {
-    val models = WidgetShowcaseSample.models("Milano", nowMillis = 1_781_517_600_000L)
+    val models = WidgetShowcaseSample.models("Milano", nowMillis = 1_781_517_600_000L, zone = java.time.ZoneId.of("Europe/Rome"))
     assertEquals(AppWidgetTier.entries.toSet(), models.keys)
     models.values.forEach { assertFalse(it.isEmpty) }
     val large = models.getValue(AppWidgetTier.LARGE)

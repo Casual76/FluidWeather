@@ -1,5 +1,7 @@
 package dev.pampa.fluidweather.core.model
 
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.math.PI
 import kotlin.math.asin
 import kotlin.math.atan2
@@ -94,20 +96,21 @@ object MoonEphemeris {
   }
 
   /**
-   * Sorgere e tramonto della luna nel giorno UTC che parte da [dayStartUtcMillis]: si scandisce
-   * la giornata a passi di 10 minuti e si raffina per bisezione, come per il sole. La soglia e'
+   * Sorgere e tramonto della luna nella giornata [date] del posto, da mezzanotte a mezzanotte nel fuso [zone]: si scandisce
+   * a passi di 10 minuti e si raffina per bisezione. La soglia e'
    * quella di Meeus per il bordo superiore rifratto, al netto della parallasse (che per la luna
    * vale quasi un grado: ignorarla sposta il sorgere di minuti). Un giorno al mese la luna non
    * sorge, o non tramonta: null, non un'invenzione.
    */
-  fun riseSet(dayStartUtcMillis: Long, latitude: Double, longitude: Double): Times {
-    val parallaxDeg = Math.toDegrees(asin(EARTH_RADIUS_KM / distanceKm(dayStartUtcMillis + 12 * 3_600_000L)))
+  fun riseSet(date: LocalDate, zone: ZoneId, latitude: Double, longitude: Double): Times {
+    val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
+    val end = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    val parallaxDeg = Math.toDegrees(asin(EARTH_RADIUS_KM / distanceKm(start + (end - start) / 2)))
     val horizon = 0.7275 * parallaxDeg - 0.5667
     var rise: Long? = null
     var set: Long? = null
-    var previous = altitudeDegrees(dayStartUtcMillis, latitude, longitude)
-    for (minute in 10..1440 step 10) {
-      val t = dayStartUtcMillis + minute * 60_000L
+    var previous = altitudeDegrees(start, latitude, longitude)
+    for (t in start + 10 * 60_000L..end step 10 * 60_000L) {
       val altitude = altitudeDegrees(t, latitude, longitude)
       if (previous < horizon && altitude >= horizon && rise == null) {
         rise = refine(t - 10 * 60_000L, t, latitude, longitude, horizon, rising = true)

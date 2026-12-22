@@ -4,20 +4,35 @@ import android.Manifest
 import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
+import android.location.Location
+import android.location.LocationManager
 import android.os.Looper
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.net.EngineHttp
+import dev.antigravity.fluidengine.net.EngineHttpResponse
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.pampa.fluidweather.account.ForecastSharePostcard
+import dev.pampa.fluidweather.core.data.LatestActivity
 import dev.pampa.fluidweather.core.model.AccumulationAnchor
+import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.core.model.ForecastBundle
 import dev.pampa.fluidweather.core.model.FusedForecast
 import dev.pampa.fluidweather.core.model.FusedHour
@@ -26,17 +41,29 @@ import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.LastFix
 import dev.pampa.fluidweather.core.model.MinutePoint
 import dev.pampa.fluidweather.core.model.NotificationSettings
+import dev.pampa.fluidweather.core.model.ObservedCondition
+import dev.pampa.fluidweather.core.model.OfficialAlert
+import dev.pampa.fluidweather.core.model.OfficialAlertSource
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.PrecipitationAccumulation
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.sensor.Movement
+import dev.pampa.fluidweather.core.ui.AppDestination
+import dev.pampa.fluidweather.core.ui.AppRequest
+import dev.pampa.fluidweather.core.ui.AppScreen
 import dev.pampa.fluidweather.core.weather.ProviderRegistry
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.feature.settings.NotificationsDependencies
 import dev.pampa.fluidweather.feature.settings.NotificationsSettingsScreen
 import dev.pampa.fluidweather.navigation.FluidWeatherNavHost
+import dev.pampa.fluidweather.navigation.reportDependencies
 import dev.pampa.fluidweather.strings.R
+import java.io.IOException
 import java.time.Duration
+import java.time.ZoneId
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -116,7 +143,33 @@ class WiringTest {
     runBlocking { graph.notificationSettingsStore.replace(NotificationSettings(officialAlerts = true)) }
     scene { FluidWeatherNavHost(graph, startAtOnboarding = false) }
     await("non verificabili") { shown(app.getString(R.string.home_official_alerts_unverified)) }
-    assertTrue("in Europa si manda su MeteoAlarm", shown("meteoalarm.org"))
+    assertFalse("senza il paese non si manda su un sito che potrebbe non coprirlo", shown("meteoalarm.org"))
+  }
+
+  /** «Segnala» salva in un ambito che resta vivo quando il foglio si chiude: uno gia' spento non salverebbe niente. */
+  @Test fun laSegnalazioneSiSalvaNellAmbitoDellApp() {
+    val deps = reportDependencies(graph)
+    val saved = runBlocking { deps.saveScope.async { deps.observations.record(ObservedCondition.RAIN, System.currentTimeMillis(), null, null, null) }.await() }
+    assertEquals(ObservedCondition.RAIN, saved.condition)
+    assertTrue(graph.applicationScope.isActive)
+    graph.applicationScope.cancel()
+    assertFalse("e' proprio quello dell'app", deps.saveScope.isActive)
+  }
+
+  /** Chi riceve la cartolina non ha l'app: fonte ed emissione devono stare nell'immagine (termini di MeteoAlarm, §5). */
+  @Test fun laCartolinaPortaFonteEmissioneEInizio() {
+    val now = 1_781_517_600_000L
+    val alert = OfficialAlert(
+      "a", OfficialAlertSource.METEOALARM, "Orange Wind Warning", "Severe", "Orange Wind Warning issued for Italy - Toscana", null, null, "Toscana",
+      null, now + 2 * hour, now + 6 * hour, null, sentMillis = now - hour,
+    )
+    scene {
+      ForecastSharePostcard("Firenze", "15°", "Nuvoloso", WeatherKind.CLOUDY, false, null, null, alert, ZoneId.of("Europe/Rome"), now, "Dati delle 12:00")
+    }
+    compose.mainClock.advanceTimeBy(100)
+    assertTrue(shown("EUMETNET – MeteoAlarm · Emessa: "))
+    assertTrue(shown("11:00"))
+    assertTrue(shown("Inizia: "))
   }
 
   /** Chi ha gia' l'app non ripassa dal primo avvio: «Consenti sempre» lo trova in Home. */
@@ -153,6 +206,64 @@ class WiringTest {
     assertFalse(shown(app.getString(R.string.home_rain_model_dry)))
   }
 
+  /** Il telefono era un anno avanti: quella previsione sembrerebbe fresca fino ad allora, e la Home non ne chiederebbe piu'. */
+  @Test fun laHomeRichiedeUnaPrevisioneDatataNelFuturo() {
+    val asked = java.util.concurrent.atomic.AtomicInteger()
+    graph.applicationScope.cancel()
+    graph = AppGraph(app, null, object : EngineHttp() {
+      override suspend fun get(url: String, headers: Map<String, String>, ifNoneMatch: String?, ifModifiedSince: String?): EngineHttpResponse {
+        if ("/v1/forecast" in url) asked.incrementAndGet()
+        throw IOException("senza rete")
+      }
+    })
+    val ahead = System.currentTimeMillis() + 365 * 24 * hour
+    runBlocking {
+      graph.savedLocationsRepository.save(Place(7, "Milano", null, 45.46, 9.19, "Europe/Rome"))
+      graph.weatherSnapshotStore.write(WeatherSnapshot(WeatherSnapshot.keyFor(7), 45.46, 9.19, ahead, emptyList(), FusedForecast(emptyList(), emptyMap()), null))
+    }
+    graph.selectedPlaceStore.select(7)
+    scene { FluidWeatherNavHost(graph, startAtOnboarding = false) }
+    await("un giro nuovo") { asked.get() > 0 }
+  }
+
+  // --- L2, L3: i collegamenti e l'introduzione ---
+
+  @Test fun unCollegamentoAlRadarNonSaltaLIntroduzione() {
+    var consumed = false
+    scene {
+      FluidWeatherNavHost(graph, startAtOnboarding = true, request = AppRequest(AppDestination.Screen(AppScreen.RADAR), 1L), onRequestConsumed = { consumed = true })
+    }
+    await("la richiesta") { consumed }
+    await("il benvenuto") { shown(app.getString(R.string.onb_welcome_title)) }
+    repeat(60) { compose.mainClock.advanceTimeBy(32); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32)) }
+    val panes = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).fetchSemanticsNodes()
+      .map { it.config[SemanticsProperties.PaneTitle] }
+    assertTrue("$panes", app.getString(R.string.onb_welcome_title) in panes)
+    assertFalse("niente radar: $panes", shown(app.getString(R.string.radar_map_failed)))
+  }
+
+  /** Dalle Informazioni e' una rilettura: niente ultima pagina che fa partire la taratura, e alla fine si torna li'. */
+  @Test fun riverLIntroduzioneFinisceDoveEraCominciata() {
+    scene { FluidWeatherNavHost(graph, startAtOnboarding = false, request = AppRequest(AppDestination.Screen(AppScreen.SETTINGS), 1L)) }
+    fun tap(id: Int) {
+      await(app.getString(id)) {
+        runCatching { compose.onAllNodes(hasScrollAction()).fetchSemanticsNodes().size }.isSuccess &&
+          compose.onAllNodes(hasText(app.getString(id)) and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
+      }
+      compose.onAllNodes(hasText(app.getString(id)) and hasClickAction()).onLast().performSemanticsAction(SemanticsActions.OnClick)
+    }
+    tap(R.string.settings_about)
+    tap(R.string.about_replay_onboarding)
+    await("il benvenuto") { shown(app.getString(R.string.onb_welcome_title)) }
+    val pager = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange) and SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).onFirst()
+    // Senza barometro restano cinque pagine: la quinta e' l'ultima solo per chi rivede.
+    pager.performSemanticsAction(SemanticsActions.ScrollToIndex) { it(4) }
+    await("Chiudi") { shown(app.getString(R.string.common_close)) }
+    assertFalse(shown(app.getString(R.string.onb_begin)))
+    tap(R.string.common_close)
+    await("di nuovo le Informazioni") { shown(app.getString(R.string.about_replay_onboarding)) && !shown(app.getString(R.string.onb_welcome_title)) }
+  }
+
   private fun notifications() = scene {
     NotificationsSettingsScreen(
       NotificationsDependencies(graph.notificationSettingsStore, graph.notificationLedgerStore, graph.systemNotifier, {}, { "" }), onBack = {},
@@ -178,6 +289,25 @@ class WiringTest {
     await("la riga se ne va") { !shown(app.getString(R.string.notif_official_unverified)) }
   }
 
+  /** Qui il barometro non c'e': la quota non serve a nessuno, e il GPS non si accende per cercarla. */
+  @Test fun senzaBarometroIlGpsNonCercaLaQuota() {
+    whileOpen()
+    assertFalse(graph.barometer.isAvailable)
+    val manager = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    for (name in listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)) shadowOf(manager).setProviderEnabled(name, true)
+    // Per Android e' appena presa, per l'app ha sei minuti: la chiede, e la riceve senza quota.
+    shadowOf(manager).setLastKnownLocation(LocationManager.NETWORK_PROVIDER, Location(LocationManager.NETWORK_PROVIDER).apply {
+      latitude = 43.8; longitude = 11.2; accuracy = 30f; time = System.currentTimeMillis() - 6 * 60_000L
+      elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+    })
+    val fix = graph.applicationScope.async { graph.locationProvider.routineFix(Movement()) }
+    await("la posizione") { fix.isCompleted }
+    assertEquals(43.8, runBlocking { fix.await() }!!.latitude, 1e-6)
+    val asks = runBlocking { graph.lastFixStore.asks() }
+    assertTrue("alla rete si chiede", asks.atMillis != null)
+    assertEquals(emptyList<Long>(), asks.gpsAtMillis)
+  }
+
   /** L'app vera, senza avviarla: la domanda che fanno i widget. */
   @Test fun iWidgetNonChiamanoQuiUnaPosizioneScaduta() = runBlocking {
     whileOpen()
@@ -188,6 +318,20 @@ class WiringTest {
     assertFalse(real.gpsIsCurrent())
     graph.lastFixStore.record(LastFix(43.8, 11.2, System.currentTimeMillis() - hour))
     assertTrue(real.gpsIsCurrent())
+    // In viaggio: la posizione del giro di dodici minuti fa e' gia' superata, ma il giro dopo deve ancora venire.
+    val now = System.currentTimeMillis()
+    graph.latestActivityStore.store(LatestActivity(ActivityKind.IN_VEHICLE, 85, now - 12 * 60_000L), inTransit = true)
+    assertFalse(real.gpsIsCurrent())
+    graph.notificationLedgerStore.update { it.copy(lastCycleAtMillis = now - 12 * 60_000L, lastCyclePlaceKey = WeatherSnapshot.GPS_KEY) }
+    assertTrue("un ridisegno fra due giri non salta altrove", real.gpsIsCurrent())
+    graph.notificationLedgerStore.update { it.copy(lastCycleAtMillis = now - 40 * 60_000L) }
+    assertFalse("i giri si sono fermati", real.gpsIsCurrent())
+    graph.notificationLedgerStore.update { it.copy(lastCycleAtMillis = now, lastCyclePlaceKey = "place-7") }
+    assertFalse("il giro parla gia' di un altro posto", real.gpsIsCurrent())
+    graph.notificationLedgerStore.update { it.copy(lastCyclePlaceKey = WeatherSnapshot.GPS_KEY) }
+    shadowOf(app).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+    assertFalse("permesso tolto", real.gpsIsCurrent())
+    graph.latestActivityStore.clear()
     assertEquals(app.packageName, real.packageName)
   }
 }

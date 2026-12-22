@@ -68,6 +68,7 @@ import dev.pampa.fluidweather.core.data.BarometerBaselineStore
 import dev.pampa.fluidweather.core.data.CalibrationStore
 import dev.pampa.fluidweather.core.data.FusionSettingsStore
 import dev.pampa.fluidweather.core.data.HomeLayoutStore
+import dev.pampa.fluidweather.core.data.ProvenClock
 import dev.pampa.fluidweather.core.data.ProviderKeysStore
 import dev.pampa.fluidweather.core.data.RoomVerificationStore
 import dev.pampa.fluidweather.core.data.SamplingSettingsStore
@@ -135,13 +136,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import dev.pampa.fluidweather.feature.settings.ReleaseSettingsStore
+import dev.pampa.fluidweather.feature.radar.RadarDependencies
 import dev.pampa.fluidweather.feature.settings.UpdateDependencies
 
 /**
  * La DI dell'app, a mano: un grafo costruito una volta nell'Application. Niente framework —
  * ogni dipendenza si legge, si segue e si sostituisce con un costruttore.
  */
-class AppGraph internal constructor(context: Context, watchTransport: WatchPayloadTransport?) {
+class AppGraph internal constructor(context: Context, watchTransport: WatchPayloadTransport?, http: EngineHttp? = null) {
   constructor(context: Context) : this(context, null)
 
   private val appContext: Context = context.applicationContext
@@ -186,6 +188,9 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
 
   /** Barriera di durabilita' SQLite (sovrascrivibile nei test di fault injection sul checkpoint). */
   internal var databaseSyncAction: () -> Unit = { database.syncToDiskStrict() }
+
+  /** L'ora per tutto cio' che scade: quella del telefono puo' saltare, e cancellare per un salto non si rimedia. */
+  val provenClock = ProvenClock(context)
 
   val pressureRepository = PressureRepository(database.pressureDao())
   val nowcastHistoryStore = NowcastHistoryStore(database.nowcastHistoryDao())
@@ -232,12 +237,14 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
   val barometer = Barometer(context)
   // Ogni fix che legge lo ricorda: in background il fix nuovo non sempre arriva, e l'ultimo recente
   // dice ancora dov'e' il telefono (vedi PointResolver).
-  val locationProvider = LocationProvider(context, lastFixStore, wipeGuard = wipeGuard)
+  val locationProvider = LocationProvider(
+    context, lastFixStore, wipeGuard = wipeGuard, altitudeNear = if (barometer.isAvailable) pressureRepository::altitudeNear else null,
+  )
   private val surveillanceController = SurveillanceController(context)
 
   // Un solo EngineHttp per tutta l'app, con lo User-Agent descrittivo che MET Norway pretende
   // e gli altri apprezzano: lo usano i provider (fase 6), l'updater e la config remota (fase 18).
-  private val engineHttp = EngineHttp(userAgent = Release.userAgent)
+  private val engineHttp = http ?: EngineHttp(userAgent = Release.userAgent)
 
   // Il rilascio (fase 18): l'aggiornamento in-app e la meta' remota dell'engine leggono lo
   // stesso manifest.json del Pampa Store; il canale seguito e' una scelta dell'utente.
@@ -262,10 +269,11 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
   val providerKeysStore = ProviderKeysStore(context)
   private val providerHttp = ProviderHttp(
     http = engineHttp,
-    cache = UrlCache(File(context.cacheDir, "providers")),
+    cache = UrlCache(File(context.cacheDir, "providers"), System::currentTimeMillis, provenClock::expiryNow),
     wipeGuard = wipeGuard,
     // FW-10 (R36): richieste HTTP condizionali con ETag/If-Modified-Since e gestione 304 Not Modified.
     conditionalRequests = true,
+    onServiceTime = provenClock::heard,
   )
   val weatherRepository = WeatherRepository(
     clients = buildWeatherClients(providerHttp),
@@ -278,10 +286,14 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
 
   // Radar (fase 12): i fotogrammi RainViewer e il "adesso" dei pin in una chiamata sola.
   val rainViewerClient = RainViewerClient(providerHttp)
-  val radarTiles = RadarTileStore(File(appContext.cacheDir, "radar-tiles"), engineHttp, wipeGuard = wipeGuard)
+  val radarTiles = RadarTileStore(
+    File(appContext.cacheDir, "radar-tiles"), engineHttp, wipeGuard = wipeGuard, expiryNow = provenClock::expiryNow,
+  )
   val radarSampler = RadarSampler(
     frames = { rainViewerClient.frames() },
     tiles = radarTiles,
+    // L'eta' di un fotogramma si misura con l'ora di chi l'ha fatto, non con quella del telefono.
+    clock = { provenClock.serviceNow() ?: System.currentTimeMillis() },
     prune = { radarTiles.prune() },
   )
   val radarAssessmentCache = dev.pampa.fluidweather.core.weather.RadarAssessmentCache(
@@ -300,7 +312,7 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
   val fusionCoordinator = FusionCoordinator(
     repository = weatherRepository,
     // La pioggia non passa piu' di qui: la iscrive il registratore dei giri e la giudica il pannello.
-    verifier = ForecastVerifier(store = verificationStore, wipeGuard = wipeGuard),
+    verifier = ForecastVerifier(store = verificationStore, clock = provenClock::expiryNow, wipeGuard = wipeGuard),
     fusion = ForecastFusion(
       ProviderScoreboard(
         store = verificationStore,
@@ -366,6 +378,7 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     onBarometerOutcome = { roundId, window, rained ->
       learningRepository.recordOutcome(NowcastOutcomeRecord(roundId, window, rained))
     },
+    clock = provenClock::expiryNow,
     wipeGuard = wipeGuard,
   )
 
@@ -442,6 +455,18 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
   val selectedPlaceStore = SelectedPlaceStore()
   val geocodingClient = GeocodingClient(providerHttp)
 
+  fun radarDependencies() = RadarDependencies(
+    engineSettings = engineSettingsStore,
+    rainViewer = rainViewerClient,
+    pointWeather = pointWeatherClient,
+    savedLocations = savedLocationsRepository,
+    selectedPlaceStore = selectedPlaceStore,
+    locationProvider = locationProvider,
+    providerKeys = providerKeysStore,
+    radarSampler = radarSampler,
+    serviceNow = provenClock::serviceNow,
+  )
+
   // Ciclo in background e notifiche (fase 11): l'istantanea che la home legge subito, i
   // quattro canali, la memoria di cio' che e' gia' stato detto.
   val weatherSnapshotStore = WeatherSnapshotStore(File(context.filesDir, "snapshots"), wipeGuard = wipeGuard)
@@ -450,6 +475,7 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     store = weatherSnapshotStore,
     onGpsRoundRegistered = { round -> localRoundRegistrar.register(round) },
     wipeGuard = wipeGuard,
+    expiryNow = provenClock::expiryNow,
   )
 
   /** Giudizio e climatologia della pioggia, al piu' una volta l'ora: dal ciclo e all'apertura dell'app. */
@@ -464,6 +490,19 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
   suspend fun storedGps(nowMillis: Long = System.currentTimeMillis()): ResolvedPoint? = resolveStoredGps(
     nowMillis, locationProvider.hasPermission(), lastFixStore.current(), latestActivityStore.lastInTransitMillis(),
   )
+
+  /**
+   * Il widget sta dov'e' il ciclo: quando la posizione vale ancora e, fra un giro e l'altro, dove l'ha messo l'ultimo.
+   * In viaggio la posizione invecchia prima del giro dopo, e un ridisegno a meta' non deve saltare altrove.
+   */
+  suspend fun widgetIsHere(nowMillis: Long = System.currentTimeMillis()): Boolean {
+    if (storedGps(nowMillis) != null) return true
+    if (!locationProvider.hasPermission() || lastFixStore.current() == null) return false
+    val ledger = notificationLedgerStore.current()
+    val sinceCycle = nowMillis - (ledger.lastCycleAtMillis ?: return false)
+    return ledger.lastCyclePlaceKey == WeatherSnapshot.GPS_KEY &&
+      sinceCycle in 0..(samplingSettingsStore.current().mode.cadenceMinutes + LATE_CYCLE_MINUTES) * 60_000L
+  }
 
   val officialAlertsClient = OfficialAlertsClient(providerHttp)
   val placeContextResolver = PlaceContextResolver(context)
@@ -509,6 +548,7 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     inAppAlerts = inAppAlerts,
     appVisibility = appVisibility,
     texts = notificationTexts,
+    expiryNow = provenClock::expiryNow,
     // Solo un risparmio: con tutto spento non si sveglia un giro che aspetterebbe dieci timeout.
     networkLikelyAvailable = { networkLikelyAvailable(appContext) },
     afterCycle = { rainTruthMaintenance.runIfDue() },
@@ -562,10 +602,12 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     reference = { observedWipeGen -> calibrationReference(observedWipeGen) },
     scope = applicationScope,
     wipeGuard = wipeGuard,
+    pastReference = ::calibrationReference,
   )
 
   /**
-   * La pressione al mare dei provider adesso, per il punto del telefono: il riferimento.
+   * La pressione al mare dei provider ad [atMillis], per il punto del telefono: il riferimento. Le ore fuse coprono anche
+   * le ultime ventiquattro.
    *
    * Porta con se' **il suo dove**, non solo il suo quanto: la taratura confronta ogni tratto fermo
    * col riferimento piu' vicino nel tempo e nello spazio, e senza coordinate non potrebbe.
@@ -574,7 +616,10 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
    * un wipe concorrente annulla sia la lettura GPS sia l'eventuale `snapshotRefresher.refresh(...)`
    * senza mai salvare uno snapshot con coordinate pre-wipe nella nuova generazione.
    */
-  private suspend fun calibrationReference(observedWipeGeneration: Long?): CalibrationReferenceSample? {
+  private suspend fun calibrationReference(
+    observedWipeGeneration: Long?,
+    atMillis: Long = System.currentTimeMillis(),
+  ): CalibrationReferenceSample? {
     val observed = observedWipeGeneration ?: wipeGuard.snapshotGeneration()
     if (wipeGuard.generation() != observed) return null
     val epoch = WeatherWipeEpoch(wipeGuard, observed)
@@ -608,11 +653,11 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
         weatherSnapshotStore.read(WeatherSnapshot.GPS_KEY)?.takeIf { it.ageMillis(now) <= REFERENCE_MAX_AGE_MILLIS }
       } ?: return@withContext null
       if (!epoch.isCurrent()) return@withContext null
-      val hour = snapshot.fused.nearestHour(now)?.first ?: return@withContext null
-      if (abs(hour.timestampMillis - now) > 90 * 60_000L) return@withContext null
+      val hour = snapshot.fused.nearestHour(atMillis)?.first ?: return@withContext null
+      if (abs(hour.timestampMillis - atMillis) > 90 * 60_000L) return@withContext null
       val msl = hour.values[FusionVariables.PRESSURE_MSL]?.value ?: return@withContext null
       CalibrationReferenceSample(
-        atMillis = now,
+        atMillis = atMillis,
         mslHpa = msl,
         temperatureCelsius = hour.values[FusionVariables.TEMPERATURE]?.value,
         latitude = here?.latitude ?: snapshot.latitude,
@@ -1341,6 +1386,9 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
      * al mare si muove piano, ma non e' immobile, e un bias sbagliato resta sbagliato per giorni.
      */
     const val REFERENCE_MAX_AGE_MILLIS = 3 * 3_600_000L
+
+    /** Di quanto un giro puo' tardare sulla sua cadenza prima che il widget smetta di fidarsi del precedente. */
+    private const val LATE_CYCLE_MINUTES = 15
 
     /**
      * Persiste atomicamente l'epoca di remote wipe (`fsync` + `ATOMIC_MOVE`, nessun fallback non

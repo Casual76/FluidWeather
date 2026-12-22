@@ -44,7 +44,7 @@ class Ondata2aMeteoFusionTest {
     val engine = object : EngineHttp() {
       override suspend fun readText(url: String, headers: Map<String, String>): String = routes(url)
     }
-    return ProviderHttp(engine, UrlCache(cacheDir), clock = { now })
+    return ProviderHttp(engine, UrlCache(cacheDir) { now }, clock = { now })
   }
 
   @Test

@@ -35,6 +35,10 @@ data class DayArchive(
     latitude.isFinite() && longitude.isFinite() &&
       greatCircleKm(this.latitude, this.longitude, latitude, longitude) <= SAME_PLACE_KM
 
+  /** Le sole ore degli ultimi [KEEP_MILLIS]; null se non ne resta nessuna. */
+  fun trimmed(nowMillis: Long): DayArchive? =
+    copy(hours = hours.filter { it.timestampMillis >= nowMillis - KEEP_MILLIS }).takeIf { it.hours.isNotEmpty() }
+
   /** Le temperature conservate, per istante. */
   val temperatures: Map<Long, Double>
     get() = hours.mapNotNull { h -> h.temperatureC?.takeIf { it.isFinite() }?.let { h.timestampMillis to it } }.toMap()
@@ -50,6 +54,9 @@ data class DayArchive(
      * L'archivio dopo un giro: quello di prima (se è dello stesso posto) più le ore di [hours] già passate a [nowMillis],
      * meno quelle più vecchie di [KEEP_MILLIS]. Per uno stesso istante vince il giro nuovo (l'analisi più recente). Null
      * se non resta nessuna ora.
+     *
+     * [expiryMillis] e' l'ora con cui le vecchie escono; null = non si sa, restano. Le conservate piu' avanti di [nowMillis]
+     * non si toccano: e' il telefono che e' tornato indietro.
      */
     fun carry(
       previous: DayArchive?,
@@ -57,12 +64,14 @@ data class DayArchive(
       longitude: Double,
       hours: List<FusedHour>,
       nowMillis: Long,
+      expiryMillis: Long? = nowMillis,
     ): DayArchive? {
       if (!latitude.isFinite() || !longitude.isFinite()) return null
       val keepFrom = nowMillis - KEEP_MILLIS
       val base = previous?.takeIf { it.isNear(latitude, longitude) }
       val merged = sortedMapOf<Long, ArchivedHour>()
-      base?.hours?.forEach { if (it.timestampMillis in keepFrom..nowMillis && it.timestampMillis.isWholeHour()) merged[it.timestampMillis] = it }
+      val expired = expiryMillis?.let { it - KEEP_MILLIS } ?: Long.MIN_VALUE
+      base?.hours?.forEach { if (it.timestampMillis >= expired && it.timestampMillis.isWholeHour()) merged[it.timestampMillis] = it }
       hours.forEach { hour ->
         if (hour.timestampMillis !in keepFrom..nowMillis) return@forEach
         val temperature = hour.values[FusionVariables.TEMPERATURE]?.value?.takeIf { it.isFinite() }

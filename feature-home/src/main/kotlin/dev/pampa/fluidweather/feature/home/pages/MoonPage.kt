@@ -40,6 +40,7 @@ import dev.pampa.fluidweather.core.ui.Charts
 import dev.pampa.fluidweather.feature.home.HomeUiState
 import dev.pampa.fluidweather.feature.home.moonPhaseLabel
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -127,7 +128,7 @@ internal fun MoonPage(state: HomeUiState) {
 
   val month = YearMonth.from(date)
   PageSection(stringResource(R.string.moon_calendar_of) + DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault()).format(month).replaceFirstChar { it.uppercase() })
-  MonthCalendar(month = month, selected = date, today = today)
+  MonthCalendar(month = month, selected = date, today = today, zone = zone)
   PageDisclosure {
     PageNote(stringResource(R.string.moon_skip_note))
     PageNote(stringResource(R.string.moon_method_note))
@@ -200,7 +201,7 @@ private fun DayScrubber(offsetDays: Int, onOffsetChange: (Int) -> Unit) {
 }
 
 @Composable
-private fun MonthCalendar(month: YearMonth, selected: LocalDate, today: LocalDate) {
+private fun MonthCalendar(month: YearMonth, selected: LocalDate, today: LocalDate, zone: ZoneId) {
   val first = month.atDay(1)
   val leading = first.dayOfWeek.value - 1 // lunedi' = 0
   val cells = List(leading) { null } + (1..month.lengthOfMonth()).map { month.atDay(it) }
@@ -216,7 +217,7 @@ private fun MonthCalendar(month: YearMonth, selected: LocalDate, today: LocalDat
       week.forEach { day ->
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
           if (day != null) {
-            val noon = day.atTime(12, 0).atZone(zone()).toInstant().toEpochMilli()
+            val noon = day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
             val age = Moon.ageDays(noon)
             Charts.MoonDisc(
               illuminatedFraction = Moon.illuminatedFraction(noon),

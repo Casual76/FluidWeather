@@ -662,6 +662,42 @@ class WeatherSnapshotStore(
     }
   }
 
+  /**
+   * La pulizia di ogni giorno: via i posti che nessuno mostra piu' (cercati al volo da Aria, localita' tolte), con la loro
+   * correzione della pioggia, e in quelli che restano via le ore passate oltre le 72 promesse in «Dati e privacy», che senza
+   * giri nuovi non uscirebbero mai. Chi osserva non lo sa: una Home aperta prenderebbe un posto sparito per una
+   * cancellazione.
+   */
+  suspend fun prune(nowMillis: Long) {
+    val generation = weatherWipeEpoch(wipeGuard)
+    withContext(ioContext) {
+      // Una correzione senza la sua previsione non la legge nessuno: si passa anche da lei.
+      val keys = directory.listFiles { file -> file.extension == "json" || file.extension == "rain" }.orEmpty()
+        .map { it.nameWithoutExtension }.distinct()
+      for (key in keys) {
+        suspend fun sweep() = lock.withLock {
+          val snapshot = stored(key)
+          // La data del giro e' quella del telefono, che allora poteva essere indietro; le ore vengono dai servizi, e le prime
+          // sono di quel giorno.
+          fun madeAt(of: WeatherSnapshot) = maxOf(of.fetchedAtMillis, of.fused.hours.firstOrNull()?.timestampMillis ?: 0L)
+          if (snapshot == null || nowMillis - madeAt(snapshot) > DataAge.SHOWABLE_AGE_MILLIS) {
+            memory.remove(key)
+            fileFor(key).delete()
+            rainFileFor(key).delete()
+            return@withLock
+          }
+          val archive = snapshot.dayArchive?.trimmed(nowMillis)
+          if (archive != snapshot.dayArchive) {
+            val kept = snapshot.copy(dayArchive = archive)
+            replace(fileFor(key), WeatherSnapshotCodec.encode(kept).toByteArray())
+            memory[key] = kept
+          }
+        }
+        if (generation == null) sweep() else generation.write { sweep() }
+      }
+    }
+  }
+
   /** Dati e privacy: memoria e file, e chi osserva vede il vuoto. */
   suspend fun clear() {
     clearEpoch.incrementAndGet()
@@ -733,6 +769,8 @@ class WeatherSnapshotRefresher(
   private val onGpsRoundRegistered: suspend (RegisteredRound) -> Unit = {},
   private val clock: () -> Long = System::currentTimeMillis,
   private val wipeGuard: DataWipeGuard? = null,
+  /** L'ora con cui le ore passate escono dall'archivio; null = non si sa, restano. */
+  private val expiryNow: () -> Long? = clock,
 ) {
   // Preserve historical trailing-clock lambda call sites.
   constructor(coordinator: RoundSource, store: WeatherSnapshotStore, clock: () -> Long) :
@@ -782,6 +820,9 @@ class WeatherSnapshotRefresher(
    */
   suspend fun lastKnown(placeKey: String): WeatherSnapshot? = store.read(placeKey)
 
+  /** La pulizia quotidiana delle istantanee: vedi [WeatherSnapshotStore.prune]. */
+  suspend fun prune(nowMillis: Long) = store.prune(nowMillis)
+
   /** Vedi [WeatherSnapshotStore.correctRain]. */
   suspend fun correctRain(placeKey: String, point: GeoPoint, change: (RainCorrection) -> RainCorrection): WeatherSnapshot? =
     store.correctRain(placeKey, point, change)
@@ -795,7 +836,8 @@ class WeatherSnapshotRefresher(
     maxDistanceKm: Double = MAX_DISTANCE_KM,
   ): WeatherSnapshot? {
     val snapshot = store.read(placeKey) ?: return null
-    if (snapshot.ageMillis(clock()) > maxAgeMillis) return null
+    // Un giro "di domani" e' di quando il telefono era avanti: senza questo limite resterebbe fresco fino a domani.
+    if (snapshot.ageMillis(clock()) !in -CLOCK_SKEW_MILLIS..maxAgeMillis) return null
     if (snapshot.distanceKmTo(latitude, longitude) > maxDistanceKm) return null
     return snapshot
   }
@@ -860,7 +902,7 @@ class WeatherSnapshotRefresher(
           val now = clock()
           val previous = store.read(placeKey)
           val lastRegistration = previous?.predictionsRegisteredAtMillis
-          val register = registerPredictions ?: (lastRegistration == null || now - lastRegistration >= REGISTRATION_INTERVAL_MILLIS)
+          val register = registerPredictions ?: (lastRegistration == null || now - lastRegistration !in 0 until REGISTRATION_INTERVAL_MILLIS)
           val round = coordinator.refresh(latitude, longitude, registerPredictions = register)
           currentCoroutineContext().ensureActive()
           generation?.checkCurrent()
@@ -874,7 +916,7 @@ class WeatherSnapshotRefresher(
           if (!round.producedAnything) throw EmptyRoundException(fresh.fetches)
           // Ondata 2c-4a · Le ore passate di questo giro si aggiungono all'archivio dello stesso posto (ieri contro oggi).
           val snap = store.write(fresh.carryingContextFrom(previous, now).keepingSeenHoursOf(previous, now).copy(
-            dayArchive = DayArchive.carry(previous?.dayArchive, latitude, longitude, round.fused.hours, now),
+            dayArchive = DayArchive.carry(previous?.dayArchive, latitude, longitude, round.fused.hours, now, expiryNow()),
           ))
           if (register && placeKey == WeatherSnapshot.GPS_KEY) {
             try {
@@ -935,6 +977,9 @@ class WeatherSnapshotRefresher(
   companion object {
     /** Le previsioni si seminano al piu' una volta l'ora: gli orizzonti sono a ore intere. */
     const val REGISTRATION_INTERVAL_MILLIS: Long = 55 * 60_000L
+
+    /** Di quanto un giro puo' stare nel futuro per un orologio appena corretto. */
+    const val CLOCK_SKEW_MILLIS: Long = 5 * 60_000L
 
     /** Oltre tre km l'istantanea e' di un altro posto: la scala di un modello e' ~2 km. */
     const val MAX_DISTANCE_KM: Double = 3.0

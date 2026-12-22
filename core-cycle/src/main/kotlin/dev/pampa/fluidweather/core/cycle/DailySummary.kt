@@ -56,6 +56,8 @@ object DailySummary {
      * di ieri sera per oggi valgono ancora qualcosa — ma non finge che siano di stamattina.
      */
     dataAtMillis: Long? = null,
+    /** Il giro l'ha fatto il telefono: la sua ora si dice nel fuso del telefono, non in quello del posto. */
+    phoneZone: ZoneId = zone,
     /** Temperatura massima di ieri (dal ledger o dalle ore passate): abilita «Oggi X° piu' fresco/caldo di ieri». */
     yesterdayMaxTempC: Double? = null,
     /** La temperatura attuale dell'istantanea: rientra in massima e minima, come in tutta l'app. */
@@ -105,7 +107,7 @@ object DailySummary {
     val text = parts.joinToString(" · ")
     val age = dataAtMillis
       ?.takeIf { DataAge.of(it, nowMillis) != DataFreshness.FRESH }
-      ?.let { texts.summaryDataAge(it, zone) }
+      ?.let { texts.summaryDataAge(it, phoneZone) }
     val tail = listOfNotNull(deltaLine, barometer.takeIf { it.isNotBlank() }, age).joinToString("\n")
     val actions = listOf(
       NotificationActionSpec(NotificationActionKeys.OPEN_RADAR, texts.actionOpenRadar(), opensApp = true),

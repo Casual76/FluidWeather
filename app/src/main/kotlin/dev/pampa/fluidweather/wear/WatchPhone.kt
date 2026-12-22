@@ -53,6 +53,8 @@ internal class WatchPhone(
   private val updates = Mutex()
   private val firstContact = Mutex()
   @Volatile private var last: GpsCycle? = null
+  /** L'ultimo giro che sapeva dov'era: vale ancora, coi suoi controlli, se quello dopo non trova la posizione. */
+  @Volatile private var located: GpsCycle? = null
   private var deferred: Job? = null
   @Volatile private var searchedGeneration: Long? = null
   @Volatile private var failed = Failed()
@@ -230,13 +232,19 @@ internal class WatchPhone(
   /** Anche senza osservatori il ciclo aggiorna questo solo riferimento. Nessuna lettura
    * di file, composizione o chiamata al Data Layer nel percorso del ciclo. */
   fun rememberGps(cycle: GpsCycle) = synchronized(archive) {
-    if (cycle.generation == graph.wipeGuard.generation()) last = cycle
+    if (cycle.generation == graph.wipeGuard.generation()) keep(cycle)
+  }
+
+  private fun keep(cycle: GpsCycle) {
+    last = cycle
+    if (cycle.point != null) located = cycle
   }
 
   /** Sotto DataWipeGuard solo stato locale. Non si prende il mutex di put/delete. */
   suspend fun clear() = withContext(Dispatchers.IO) {
     synchronized(archive) {
       last = null
+      located = null
       deferred?.cancel()
       deferred = null
       archive.clear()
@@ -282,7 +290,7 @@ internal class WatchPhone(
 
     synchronized(archive) {
       if (generation != archive.generation) return@withLock
-      if (cycle != null && last === previous) last = cycle
+      if (cycle != null && last === previous) keep(cycle)
     }
     val wait = publisher.update(connected = true, force = force,
       newCycle = hasGpsCycle && weather.locationAvailable, generation = generation) { weather }
@@ -316,7 +324,8 @@ internal class WatchPhone(
     // Chi ha toccato «Aggiorna» aspetta una risposta: riceve lo stesso meteo, con il suo posto e la sua ora, e il perché.
     if (lost != null && !asked) return null
     val point = current ?: lost?.let { ResolvedPoint(WeatherSnapshot.GPS_KEY, it.latitude, it.longitude, PointSource.LAST_FIX) }
-    val result = cycle ?: last?.takeIf { it.generation == observed }
+    // Senza posizione vale ancora l'ultimo controllo fatto lì: un tocco non deve togliere dal polso un'allerta in vigore.
+    val result = if (lost != null) located?.takeIf { it.generation == observed } else cycle ?: last?.takeIf { it.generation == observed }
     // A processo freddo il primo segnale del bus non ha né verdetto né controllo CAP.
     // Mantieni l'istantanea già consegnata, salvo la perdita della posizione.
     if (result == null && point != null && !archive.stamp().isNullOrBlank()) return null

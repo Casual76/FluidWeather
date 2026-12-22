@@ -208,6 +208,8 @@ data class HomeAriaContext(
   val sunTimesToday: SunTimes.Times?,
   val activeWidget: HomeWidget?,
   val dataAtMillis: Long?,
+  /** Il fuso del posto: Aria legge gli stessi orari della Home. */
+  val zone: ZoneId,
 )
 
 internal fun HomeUiState.ariaContext(
@@ -229,6 +231,7 @@ internal fun HomeUiState.ariaContext(
   sunTimesToday = sunTimesToday,
   activeWidget = activeWidget,
   dataAtMillis = dataAtMillis,
+  zone = placeZone,
 )
 
 /**
@@ -777,9 +780,7 @@ private fun HomeShell(
       }
       OfficialAlertsSheet(
         visible = officialAlertsOpen && state.officialAlerts.isNotEmpty(),
-        alerts = state.officialAlerts,
-        unverified = state.officialAlertsUnverified,
-        zone = state.placeZone,
+        state = state,
         onDetentChange = { detent -> officialAlertsLarge = detent == FluidSheetDetent.Large },
         onDismiss = {
           officialAlertsLarge = false
@@ -796,7 +797,7 @@ private fun HomeShell(
         origin = { pillBounds },
         places = places,
         selectedId = selectedPlace.id,
-        deps = deps,
+        search = { deps.geocodingClient.search(it) },
         sharedPlaces = sharedPlaces,
         onDismiss = { locationOpen = false },
         onSelect = { place -> deps.selectedPlaceStore.select(place.id) },
@@ -993,7 +994,7 @@ private fun HomeGrid(
       }
     } else if (state.officialAlerts.isEmpty() && state.officialAlertsUnverified) {
       item(key = OFFICIAL_ALERTS_KEY, span = { GridItemSpan(maxLineSpan) }) {
-        OfficialAlertsUnverifiedRow(officialAlertsSite(state.latitude, state.longitude))
+        OfficialAlertsUnverifiedRow(officialAlertsSite(state.officialAlertsSource))
       }
     }
     item(key = ROUTINES_KEY, span = { GridItemSpan(maxLineSpan) }) {
@@ -1430,12 +1431,11 @@ internal fun OfficialAlertBanner(alerts: List<OfficialAlert>, zone: ZoneId, modi
   }
 }
 
-/** Dove guardare a mano le allerte di un punto: MeteoAlarm in Europa, NWS negli Stati Uniti; altrove non si sa. */
-internal fun officialAlertsSite(latitude: Double?, longitude: Double?): String? = when {
-  latitude == null || longitude == null || latitude < 15.0 -> null
-  longitude in -32.0..60.0 -> "meteoalarm.org"
-  longitude < -60.0 -> "weather.gov"
-  else -> null
+/** Dove guardare a mano le allerte del posto. Senza paese non si manda da nessuna parte: Toronto non e' su weather.gov. */
+internal fun officialAlertsSite(source: OfficialAlertSource?): String? = when (source) {
+  OfficialAlertSource.METEOALARM -> "meteoalarm.org"
+  OfficialAlertSource.NWS -> "weather.gov"
+  null -> null
 }
 
 /**
@@ -1459,14 +1459,12 @@ internal fun OfficialAlertsUnverifiedRow(site: String?) {
 @Composable
 internal fun OfficialAlertsSheet(
   visible: Boolean,
-  alerts: List<OfficialAlert>,
-  zone: ZoneId,
-  /** L'ultimo controllo non e' riuscito: queste sono di quello prima. */
-  unverified: Boolean = false,
+  state: HomeUiState,
   onDetentChange: (FluidSheetDetent) -> Unit,
   onDismiss: () -> Unit,
 ) {
-  val ordered = remember(alerts) { sortOfficialAlerts(alerts) }
+  val zone = state.placeZone
+  val ordered = remember(state.officialAlerts) { sortOfficialAlerts(state.officialAlerts) }
   val uriHandler = LocalUriHandler.current
   BlackSheet(
     title = stringResource(R.string.home_official_alerts_title),
@@ -1474,7 +1472,8 @@ internal fun OfficialAlertsSheet(
     visible = visible,
     onDetentChange = onDetentChange,
   ) {
-    if (unverified) {
+    // L'ultimo controllo non e' riuscito: queste sono di quello prima.
+    if (state.officialAlertsUnverified) {
       BlackSheetNote(stringResource(R.string.home_official_alerts_kept))
       Spacer(Modifier.height(10.dp))
     }

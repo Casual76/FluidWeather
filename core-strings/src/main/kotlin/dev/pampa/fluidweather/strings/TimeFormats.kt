@@ -13,22 +13,28 @@ import java.util.concurrent.ConcurrentHashMap
  * vede "15:05", senza un'impostazione in piu' (decisione 2026-09-02). Gli scheletri ICU
  * ("jm", "EEEdMMM") chiedono al sistema il pattern migliore; se il pattern che torna non piace
  * a java.time si ripiega su uno fisso, mai su un'eccezione.
+ *
+ * Il fuso lo dice sempre chi chiama: con un valore predefinito gli orari di Tokyo uscivano nell'ora di Roma, e nessuno se
+ * ne accorgeva.
  */
 object TimeFormats {
 
-  fun time(millis: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
+  fun time(millis: Long, zone: ZoneId, locale: Locale = Locale.getDefault()): String =
     formatter("jm", "HH:mm", locale).format(Instant.ofEpochMilli(millis).atZone(zone))
 
-  /** Solo l'ora: "15" o "3 PM". */
-  fun hour(millis: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
-    formatter("j", "HH", locale).format(Instant.ofEpochMilli(millis).atZone(zone))
+  /** Solo l'ora: "15" o "3 PM". Nei fusi a mezz'ora (India, Nepal) le ore delle previsioni cadono alle 15:30, e si dice. */
+  fun hour(millis: Long, zone: ZoneId, locale: Locale = Locale.getDefault()): String {
+    val local = Instant.ofEpochMilli(millis).atZone(zone)
+    val wholeHours = local.offset.totalSeconds % 3_600 == 0
+    return (if (wholeHours) formatter("j", "HH", locale) else formatter("jm", "HH:mm", locale)).format(local)
+  }
 
   /** "gio 4 set" / "Thu, Sep 4". */
-  fun day(millis: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
+  fun day(millis: Long, zone: ZoneId, locale: Locale = Locale.getDefault()): String =
     capitalize(formatter("EEEdMMM", "EEE d MMM", locale).format(Instant.ofEpochMilli(millis).atZone(zone)))
 
   /** "4 set" / "Sep 4". */
-  fun shortDate(millis: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
+  fun shortDate(millis: Long, zone: ZoneId, locale: Locale = Locale.getDefault()): String =
     formatter("dMMM", "d MMM", locale).format(Instant.ofEpochMilli(millis).atZone(zone))
 
   fun shortDate(date: LocalDate, locale: Locale = Locale.getDefault()): String =
@@ -39,11 +45,11 @@ object TimeFormats {
     capitalize(formatter("EEEEdMMMM", "EEEE d MMMM", locale).format(date))
 
   /** "4 set 15:05" / "Sep 4, 3:05 PM". */
-  fun dayTime(millis: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
+  fun dayTime(millis: Long, zone: ZoneId, locale: Locale = Locale.getDefault()): String =
     formatter("dMMMjm", "d MMM HH:mm", locale).format(Instant.ofEpochMilli(millis).atZone(zone))
 
   /** "15:05:09": i secondi servono solo alla diagnostica. */
-  fun timeWithSeconds(millis: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
+  fun timeWithSeconds(millis: Long, zone: ZoneId, locale: Locale = Locale.getDefault()): String =
     formatter("jms", "HH:mm:ss", locale).format(Instant.ofEpochMilli(millis).atZone(zone))
 
   /** L'orario di un'impostazione (ore e minuti scelti): "07:30" o "7:30 AM". */

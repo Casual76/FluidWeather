@@ -10,6 +10,7 @@ import dev.antigravity.fluidengine.ai.tools.ToolOutcome
 import dev.antigravity.fluidengine.ai.tools.ToolOutput
 import dev.antigravity.fluidengine.ai.tools.ToolResultDetails
 import dev.antigravity.fluidengine.ai.tools.ToolText
+import dev.pampa.fluidweather.core.ai.data.PlaceSearchException
 import dev.pampa.fluidweather.core.ai.data.ResolvedPlace
 import dev.pampa.fluidweather.core.ai.data.WeatherPlaceResolver
 import dev.pampa.fluidweather.core.model.ApparentTemperature
@@ -101,7 +102,13 @@ class AgendaWeatherTool(private val resolver: WeatherPlaceResolver) : WeatherToo
       }
       val placeKey = placeCacheKey(eventObj)
       val cachedEntry = placeCache[placeKey] ?: run {
-        val resolved = resolver.resolveFromArgs(eventObj, ctx.selected)
+        val resolved = try {
+          resolver.resolveFromArgs(eventObj, ctx.selected)
+        } catch (unreachable: PlaceSearchException) {
+          lines += "- $title: ${ToolFailure.of(unreachable).text(ctx)}"
+          failedCount++
+          return@forEachIndexed
+        }
         val pair = resolved?.let { it to resolver.snapshot(it) }
         if (pair != null) {
           placeCache[placeKey] = pair

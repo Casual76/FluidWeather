@@ -1,5 +1,7 @@
 package dev.pampa.fluidweather.core.model
 
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.math.PI
 import kotlin.math.cos
 
@@ -68,74 +70,75 @@ object Moon {
 }
 
 /**
- * Alba e tramonto per una data: si cercano gli attraversamenti dell'orizzonte (-0,833 gradi,
- * rifrazione inclusa) scandendo la giornata e raffinando per bisezione. Meno elegante di una
- * formula chiusa, ma funziona identico ovunque — poli compresi, dove semplicemente non trova
- * attraversamenti e lo dice con dei null.
+ * Alba e tramonto di una data **del posto**, attorno al suo mezzogiorno solare: l'alba e' nelle dodici ore prima, il
+ * tramonto nelle dodici dopo. Il giorno UTC non va bene (a Tokyo finisce alle nove del mattino: l'alba sarebbe quella di
+ * domani) e nemmeno la mezzanotte dell'orologio, che d'estate a Reykjavik separa il tramonto delle 00:03 dal suo giorno.
+ *
+ * Fra il mezzogiorno e la mezzanotte solare l'altezza va in un verso solo, quindi basta una bisezione; ai poli, dove non
+ * c'e' passaggio, lo si dice con dei null.
  */
 object SunTimes {
 
   /** Il bordo superiore del sole, rifrazione inclusa: e' l'alba e il tramonto "visti". */
   const val HORIZON_DEGREES = -0.833
 
-  data class Times(val sunriseMillis: Long?, val sunsetMillis: Long?)
+  private const val HALF_DAY_MILLIS = 12 * 3_600_000L
+
+  data class Times(
+    val sunriseMillis: Long?,
+    val sunsetMillis: Long?,
+    /** Il mezzogiorno solare, e quanto e' alto il sole in quel momento. */
+    val noonMillis: Long,
+    val noonElevationDegrees: Double,
+    /** Quanto il sole sta sopra la soglia: 24 ore col sole di mezzanotte, zero nella notte polare. */
+    val lengthMillis: Long,
+  )
 
   /**
-   * Gli attraversamenti di [horizonDegrees] nel giorno: con la soglia di default sono alba e
-   * tramonto, con quelle di [Twilight] l'inizio e la fine dei crepuscoli.
+   * Gli attraversamenti di [horizonDegrees] nella giornata [date] di chi vive nel fuso [zone]: con la soglia di default
+   * sono alba e tramonto, con quelle di [Twilight] l'inizio e la fine dei crepuscoli.
    */
   fun forDay(
-    dayStartUtcMillis: Long,
+    date: LocalDate,
+    zone: ZoneId,
+    latitude: Double,
+    longitude: Double,
+    horizonDegrees: Double = HORIZON_DEGREES,
+  ): Times = around(date.atTime(12, 0).atZone(zone).toInstant().toEpochMilli(), latitude, longitude, horizonDegrees)
+
+  /** La giornata solare che comprende [instantMillis]: il mezzogiorno piu' vicino e i passaggi ai suoi due lati. */
+  fun around(
+    instantMillis: Long,
     latitude: Double,
     longitude: Double,
     horizonDegrees: Double = HORIZON_DEGREES,
   ): Times {
-    var sunrise: Long? = null
-    var sunset: Long? = null
-    var previous = SolarEphemeris.elevationDegrees(dayStartUtcMillis, latitude, longitude)
-    for (minute in 10..1440 step 10) {
-      val t = dayStartUtcMillis + minute * 60_000L
-      val elevation = SolarEphemeris.elevationDegrees(t, latitude, longitude)
-      if (previous < horizonDegrees && elevation >= horizonDegrees && sunrise == null) {
-        sunrise = refine(t - 10 * 60_000L, t, latitude, longitude, horizonDegrees, rising = true)
-      }
-      if (previous >= horizonDegrees && elevation < horizonDegrees) {
-        sunset = refine(t - 10 * 60_000L, t, latitude, longitude, horizonDegrees, rising = false)
-      }
-      previous = elevation
-    }
-    return Times(sunrise, sunset)
+    // Quindici gradi l'ora; la seconda passata toglie i secondi che l'equazione del tempo cambia in mezza giornata.
+    var noon = instantMillis
+    repeat(2) { noon -= (SolarEphemeris.hourAngleDegrees(noon, longitude) / 15.0 * 3_600_000.0).toLong() }
+    fun above(t: Long) = SolarEphemeris.elevationDegrees(t, latitude, longitude) >= horizonDegrees
+
+    val before = noon - HALF_DAY_MILLIS
+    val after = noon + HALF_DAY_MILLIS
+    val noonAbove = above(noon)
+    val rise = if (noonAbove && !above(before)) crossing(before, noon) { above(it) } else null
+    val set = if (noonAbove && !above(after)) crossing(noon, after) { !above(it) } else null
+    return Times(
+      sunriseMillis = rise,
+      sunsetMillis = set,
+      noonMillis = noon,
+      noonElevationDegrees = SolarEphemeris.elevationDegrees(noon, latitude, longitude),
+      lengthMillis = if (noonAbove) (set ?: after) - (rise ?: before) else 0L,
+    )
   }
 
-  /** Il mezzogiorno solare: l'istante di massima elevazione nel giorno, e quanto e' alto. */
-  fun solarNoon(dayStartUtcMillis: Long, latitude: Double, longitude: Double): Pair<Long, Double> {
-    var bestMillis = dayStartUtcMillis
-    var bestElevation = -90.0
-    for (minute in 0 until 1440) {
-      val t = dayStartUtcMillis + minute * 60_000L
-      val elevation = SolarEphemeris.elevationDegrees(t, latitude, longitude)
-      if (elevation > bestElevation) {
-        bestElevation = elevation
-        bestMillis = t
-      }
-    }
-    return bestMillis to bestElevation
-  }
-
-  private fun refine(
-    fromMillis: Long,
-    toMillis: Long,
-    latitude: Double,
-    longitude: Double,
-    horizonDegrees: Double,
-    rising: Boolean,
-  ): Long {
-    var low = fromMillis
-    var high = toMillis
-    repeat(12) {
+  /** Il punto fra [from] e [to] in cui [passed] diventa vero, al decimo di secondo. */
+  private inline fun crossing(from: Long, to: Long, passed: (Long) -> Boolean): Long {
+    var low = from
+    var high = to
+    repeat(19) {
       val mid = (low + high) / 2
-      val above = SolarEphemeris.elevationDegrees(mid, latitude, longitude) >= horizonDegrees
-      if (above == rising) high = mid else low = mid
+      if (passed(mid)) high = mid else low = mid
     }
     return (low + high) / 2
   }
@@ -149,25 +152,18 @@ object Twilight {
 }
 
 /**
- * La durata del giorno lungo un anno intero, per una latitudine: la curva della pagina del
+ * La durata del giorno lungo un anno intero, in un posto: la curva della pagina del
  * sole, con i suoi due estremi (solstizi) e i due punti in cui vale dodici ore (equinozi).
  */
 object SunCalendar {
 
-  data class DayLength(val date: java.time.LocalDate, val lengthMillis: Long?)
+  data class DayLength(val date: LocalDate, val lengthMillis: Long)
 
-  fun year(year: Int, latitude: Double, longitude: Double): List<DayLength> {
-    val first = java.time.LocalDate.of(year, 1, 1)
-    return (0 until first.lengthOfYear()).map { offset ->
-      val date = first.plusDays(offset.toLong())
-      val dayStart = date.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
-      val times = SunTimes.forDay(dayStart, latitude, longitude)
-      val length = if (times.sunriseMillis != null && times.sunsetMillis != null) {
-        (times.sunsetMillis - times.sunriseMillis).takeIf { it > 0 }
-      } else {
-        null
-      }
-      DayLength(date, length)
+  fun year(year: Int, zone: ZoneId, latitude: Double, longitude: Double): List<DayLength> {
+    val first = LocalDate.of(year, 1, 1)
+    return (0L until first.lengthOfYear()).map { offset ->
+      val date = first.plusDays(offset)
+      DayLength(date, SunTimes.forDay(date, zone, latitude, longitude).lengthMillis)
     }
   }
 }

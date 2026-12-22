@@ -23,14 +23,14 @@ class NotificationLedgerCodecTest {
       officialLineages = mapOf(
         "METEOALARM|toscana|rain warning|20619" to OfficialLineageMark(rank = 3, untilMillis = 1_781_604_000_000L, notificationId = 41_234),
         "NWS|urn:A" to OfficialLineageMark(rank = 2, untilMillis = 1_781_600_000_000L),
-        "METEOALARM|it009|wind|20619" to OfficialLineageMark(2, 1_781_600_000_000L, null, rankUntilMillis = 1_781_590_000_000L, shown = -77),
+        "METEOALARM|it009|wind|20619" to OfficialLineageMark(2, 1_781_600_000_000L, null, rankUntilMillis = 1_781_590_000_000L, shown = -77, area = "IT toscana"),
       ),
       officialAlertsUnverified = true,
       nowcastShownUntilMillis = 1_781_521_200_000L,
       rainPlaceKey = "gps",
-      rainElsewhere = mapOf("place-7" to RainMemory(1L, null, true, null, 5L, 6L, true, 7L), "gps@43.77,11.25" to RainMemory()),
+      rainElsewhere = mapOf("place-7" to RainMemory(1L, null, true, null, 5L, 6L, 7L, true), "gps@43.77,11.25" to RainMemory()),
       rainEndSaid = true,
-      rainLookedAtMillis = 1_781_521_100_000L,
+      rainSeenAtMillis = 1_781_521_200_000L,
     )
     val prefs = mutablePreferencesOf()
     prefs.write(ledger)
@@ -39,6 +39,15 @@ class NotificationLedgerCodecTest {
     assertEquals(ledger.officialAlertIds, read.officialAlertIds)
     assertEquals("place-7", read.lastCyclePlaceKey)
     assertEquals(ledger, read)
+  }
+
+  @Test
+  fun `la data dell'ultima pulizia sopravvive, e prima dell'aggiornamento non c'e'`() {
+    val prefs = mutablePreferencesOf()
+    prefs.write(NotificationLedger(archivesPrunedAtMillis = 1_781_604_000_000L))
+    assertEquals(1_781_604_000_000L, prefs.toLedger().archivesPrunedAtMillis)
+    prefs.write(NotificationLedger())
+    assertEquals(null, prefs.toLedger().archivesPrunedAtMillis)
   }
 
   @Test

@@ -44,6 +44,8 @@ data class AlertInputs(
   val routineAssessments: List<RoutineWindowAssessment> = emptyList(),
   /** Famiglie ([OfficialAlert.lineageKey]) di allerte ufficiali cancellate da un messaggio CAP `Cancel`. */
   val cancelledOfficialLineages: Set<String> = emptySet(),
+  /** L'area di cui [officialAlerts] dice tutto ([dev.pampa.fluidweather.core.weather.CapResolution.area]); null se il controllo e' fallito. */
+  val officialArea: String? = null,
   /** La localita' salvata su cui e' fatto il giro; null = dove sei. Se c'e', ogni notifica la nomina. */
   val placeName: String? = null,
   /** Il fuso degli orari scritti nelle notifiche: quello del posto. Fascia silenziosa e budget restano in [zone]. */
@@ -117,26 +119,13 @@ sealed interface LedgerMutation {
   }
 
   data class OfficialAlertSent(
-    val id: String,
-    val lineageKey: String = id,
-    val severityRank: Int = 0,
-    val untilMillis: Long = Long.MAX_VALUE,
-    /** Un rientro (arancione -> giallo): la gravita' della famiglia scende a [severityRank]. */
-    val deEscalation: Boolean = false,
-    val rankUntilMillis: Long? = null,
-    val shown: Int? = null,
+    /** Tutte le voci della famiglia: la notifica le dice a turno, quindi sono gia' annunciate. */
+    val ids: List<String>,
+    val lineageKey: String,
+    val mark: OfficialLineageMark,
   ) : LedgerMutation {
     override fun apply(ledger: NotificationLedger): NotificationLedger {
-      val updatedIds = (ledger.officialAlertIds.filterNot { it == id } + id)
-        .takeLast(NotificationLedger.MAX_OFFICIAL_IDS)
-      val previous = ledger.officialLineages[lineageKey]
-      val mark = OfficialLineageMark(
-        rank = if (deEscalation) severityRank else maxOf(severityRank, previous?.rank ?: Int.MIN_VALUE),
-        untilMillis = maxOf(untilMillis, previous?.untilMillis ?: Long.MIN_VALUE),
-        notificationId = previous?.notificationId,
-        rankUntilMillis = rankUntilMillis,
-        shown = shown,
-      )
+      val updatedIds = (ledger.officialAlertIds - ids.toSet() + ids).takeLast(NotificationLedger.MAX_OFFICIAL_IDS)
       // Si tengono le famiglie che scadono piu' tardi: le altre si dimenticano per prime.
       val updatedLineages = (ledger.officialLineages + (lineageKey to mark))
         .entries
@@ -216,9 +205,10 @@ data class AlertDecision(
  *    di serie 2) valgono per gli avvisi ordinari: barometro, inizio pioggia, momenti. La fine della
  *    pioggia non consuma il budget. Le allerte ufficiali `Severe`/`Extreme` passano sempre;
  *  - allerte ufficiali: si annuncia una famiglia ([OfficialAlert.lineageKey]) una volta; un `Update`
- *    con un id nuovo tace finche' la gravita' non sale, e allora sostituisce la notifica; un
- *    `Cancel` la ritira. Al massimo [MAX_OFFICIAL_PER_ROUND] per giro (le altre al giro dopo:
- *    non e' un bollettino, e' una tendina).
+ *    con un id nuovo tace finche' la gravita' non sale, e allora sostituisce la notifica; se scende la
+ *    aggiorna in silenzio, e solo se e' ancora li'. La ritira un `Cancel`, o un controllo riuscito della
+ *    stessa area che non la trova piu'. Al massimo [MAX_OFFICIAL_PER_ROUND] per giro (le altre al giro
+ *    dopo: non e' un bollettino, e' una tendina).
  */
 object AlertPolicy {
 
@@ -416,7 +406,7 @@ object AlertPolicy {
       val outlook = RainOutlook.of(NextHoursTimelineModel.of(inputs.shortRangeSteps), inputs.fusedHours, now)
       val dryNow = outlook.now == RainLevel.DRY && !inputs.rainingNow
       val open = inputs.ledger.rainOpenAtMillis
-      val transition = PrecipitationTransitions.next(outlook, open != null, inputs.ledger.rainLookedAtMillis)
+      val transition = PrecipitationTransitions.next(outlook, open != null, inputs.ledger.rainSeenAtMillis)
         // Se si vede piovere, un'ora che i modelli danno asciutta non e' la fine.
         ?.takeUnless { it.kind == TransitionKind.END && it.atMillis <= now && inputs.rainingNow }
       fun endNotification(atMillis: Long, kind: WeatherKind?) = AppNotification(
@@ -455,7 +445,7 @@ object AlertPolicy {
           else -> open
         },
         rainEndSaid = inputs.ledger.rainEndSaid && !dryNow,
-        rainLookedAtMillis = if (outlook.now == RainLevel.UNKNOWN) inputs.ledger.rainLookedAtMillis else now,
+        rainSeenAtMillis = if (outlook.now == RainLevel.UNKNOWN) inputs.ledger.rainSeenAtMillis else now,
       )
       val episodeEval = if (inputs.shortRangeSteps.isNotEmpty() || inputs.ledger.rainEpisodeActive) {
         RainEpisodeTracker.evaluate(
@@ -608,7 +598,7 @@ object AlertPolicy {
           val lastAt = inputs.ledger.nowcastAlertAtMillis
           val lastProbability = inputs.ledger.nowcastAlertProbability ?: 0.0
           val due = lastAt == null ||
-            inputs.nowMillis - lastAt >= NOWCAST_REPEAT_MILLIS ||
+            inputs.nowMillis - lastAt !in 0 until NOWCAST_REPEAT_MILLIS ||
             strongest.probability >= lastProbability + NOWCAST_ESCALATION
           if (due) {
             val slotDay = if (sameRoundOnsetCoversHorizon) {
@@ -708,7 +698,8 @@ object AlertPolicy {
     // Meteoalarm riemette lo stesso avviso come `Update` con un id nuovo, e suonare a ogni riemissione e'
     // rumore. Suona di nuovo solo un'escalation (giallo -> arancione -> rosso); un `Cancel` ritira la
     // notifica della famiglia. Le allerte `Severe`/`Extreme` bucano fascia silenziosa e posticipo; le
-    // minori aspettano la fine della fascia (non si perdono: restano fuori dal registro).
+    // minori aspettano la fine della fascia (non si perdono: restano fuori dal registro). Aspetta solo
+    // cio' che suona: la tendina si corregge subito.
     // Una famiglia ha una notifica sola: quando una voce finisce ci entra la successiva ([AppNotification.next]),
     // cosi' la tendina non resta mai vuota con un'allerta in vigore.
     if (inputs.settings.officialAlerts) {
@@ -718,8 +709,12 @@ object AlertPolicy {
       // Un `Cancel` senza inizio ritira area e pericolo di ogni giorno: non pero' una famiglia che ha ancora
       // un'allerta in feed (quella del giorno dopo), che altrimenti sparirebbe dalla tendina mentre vale.
       val liveKeys = live.flatMapTo(mutableSetOf()) { it.lineageKeyCandidates() }
+      // Meteoalarm non mette i `Cancel` nei feed: un'allerta annullata sparisce e basta. Vale solo per l'area
+      // controllata: di quella di un altro posto questo feed non dice niente.
+      val area = inputs.officialArea?.let { remoteLine(it, MAX_REMOTE_LINE) }
       val cancelledLineages = lineages.keys.filter { key ->
-        key !in liveKeys && inputs.cancelledOfficialLineages.any { cancelsLineage(it, key) }
+        key !in liveKeys &&
+          (inputs.cancelledOfficialLineages.any { cancelsLineage(it, key) } || (area != null && lineages[key]?.area == area))
       }
       // L'id ereditato e quello della chiave: il secondo, se mai usato, non resta orfano.
       cancelledLineages.forEach { key ->
@@ -792,31 +787,30 @@ object AlertPolicy {
         val lead = voices.first()
         val rank = lead.severityRank()
         val mark = lineages[key]
-        // La voce che dava il livello e' finita: quella rimasta e' il seguito gia' annunciato, e la tendina lo dice da sola.
-        val ended = mark?.rankUntilMillis?.let { it <= nowMillis } == true
-        val seen = mark?.let { if (ended) minOf(it.rank, rank) else it.rank }
-        val shown = notificationOf(voices, key, quiet = true).fingerprint()
-        val change = LedgerMutation.OfficialAlertSent(
-          id = lead.id,
-          lineageKey = key,
-          severityRank = rank,
+        // Dopo la fine di cio' che si e' annunciato a quel livello, un'altra finestra uguale e' una notizia.
+        val again = mark?.rankUntilMillis?.let { it <= nowMillis && rank == mark.rank && (lead.onsetMillis ?: 0L) >= it } == true
+        val rings = mark == null || rank > mark.rank || again
+        val notification = notificationOf(voices, key, quiet = !rings)
+        val shown = notification.fingerprint()
+        val now = OfficialLineageMark(
+          rank = rank,
           untilMillis = voices.maxOf { officialMemoryUntil(it, nowMillis) },
-          deEscalation = seen != null && rank < seen,
-          rankUntilMillis = lead.expiresMillis,
+          notificationId = mark?.notificationId,
+          // Tutte le finestre di quel livello sono nella stessa notifica: il livello dura fino all'ultima.
+          rankUntilMillis = voices.filter { it.severityRank() == rank }.map { it.expiresMillis }.let { ends -> if (null in ends) null else ends.maxOf { it!! } },
           shown = shown,
+          area = area ?: mark?.area,
         )
-        if (seen == null || rank != seen) {
-          // Nuova, aggravata, o rientrata (arancione -> giallo): la prima e la seconda suonano, la terza sostituisce in silenzio.
-          val waits = !lead.isSafetyCritical && (inQuietHours || inSnooze)
-          if (waits || announced == MAX_OFFICIAL_PER_ROUND) continue
+        if (rings && announced < MAX_OFFICIAL_PER_ROUND && (lead.isSafetyCritical || !(inQuietHours || inSnooze))) {
           announced++
-          planned += PlannedNotification(notificationOf(voices, key, quiet = change.deEscalation), change)
-        } else {
-          // Stesso livello: silenzio. Ma la tendina, se la notifica c'e' ancora, deve dire quello che vale adesso:
-          // scadenza allungata o accorciata, inizio, una finestra in piu'.
-          if (mark?.shown != shown) refreshed += notificationOf(voices, key, quiet = true)
-          knownIds = (knownIds - voices.map { it.id }.toSet() + voices.map { it.id }).takeLast(NotificationLedger.MAX_OFFICIAL_IDS)
-          lineages = lineages + (key to mark!!.copy(rank = rank, rankUntilMillis = lead.expiresMillis, shown = shown))
+          planned += PlannedNotification(notification, LedgerMutation.OfficialAlertSent(voices.map { it.id }, key, now))
+        } else if (mark != null) {
+          // Silenzio. Ma la tendina, se la notifica c'e' ancora, deve dire quello che vale adesso: livello sceso, scadenza
+          // allungata o accorciata, inizio, una finestra in piu'. Chi l'ha chiusa non la rivede.
+          if (mark.shown != shown) refreshed += notification.copy(urgency = NotificationUrgency.INFO, onlyAlertOnce = true)
+          // Se avrebbe dovuto suonare e aspetta, il livello annunciato resta quello: suonera' dopo.
+          lineages = lineages + (key to if (rings) mark.copy(shown = shown, area = now.area) else now)
+          if (!rings) knownIds = (knownIds - voices.map { it.id }.toSet() + voices.map { it.id }).takeLast(NotificationLedger.MAX_OFFICIAL_IDS)
         }
       }
       baseLedger = baseLedger.copy(officialAlertIds = knownIds, officialLineages = lineages)

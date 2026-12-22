@@ -147,8 +147,8 @@ data class FusedValue(
 }
 
 /**
- * Un'ora fusa: **da [timestampMillis] all'ora dopo** per pioggia, probabilita' e condizione, qualunque convenzione usi il
- * fornitore ([ForecastBundle.rainRowAt]); le altre variabili sono dell'istante [timestampMillis].
+ * Un'ora fusa: **da [timestampMillis] all'ora dopo** per pioggia, probabilita', condizione, raffica massima e UV, qualunque
+ * convenzione usi il fornitore ([ForecastBundle.rainRowAt]); le altre variabili sono dell'istante [timestampMillis].
  */
 data class FusedHour(
   val timestampMillis: Long,

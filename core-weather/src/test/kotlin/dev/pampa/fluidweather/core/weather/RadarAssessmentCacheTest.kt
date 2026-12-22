@@ -28,7 +28,9 @@ class RadarAssessmentCacheTest {
     assertTrue(cache.put(point, original, cache.epoch()))
     val reopened = RadarAssessmentCache(dir, guard) { f.noon + 1000 }
     assertEquals(original, reopened.read(point))
-    assertNull(reopened.read(f.point))
+    // Un fix a un milionesimo di metro e' lo stesso posto (S6): qui si pretendevano coordinate identiche al bit.
+    assertEquals(original, reopened.read(f.point))
+    assertNull(reopened.read(GeoPoint(44.01, 11.0)))
     assertEquals(1, dir.listFiles()!!.size)
   }
 

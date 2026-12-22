@@ -1,6 +1,9 @@
 package dev.pampa.fluidweather.core.model
 
 import kotlin.math.abs
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -49,14 +52,18 @@ class EaqiAndMoonEphemerisTest {
     error("nessun attraversamento")
   }
 
-  private fun dayStartOf(millis: Long): Long = millis - Math.floorMod(millis, 86_400_000L)
+  private fun dayOf(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+
+  private fun sunOn(day: LocalDate, horizon: Double = SunTimes.HORIZON_DEGREES) =
+    SunTimes.forDay(day, ZoneOffset.UTC, florenceLat, florenceLon, horizon)
+
+  private fun moonOn(day: LocalDate) = MoonEphemeris.riseSet(day, ZoneOffset.UTC, florenceLat, florenceLon)
 
   @Test
   fun `al plenilunio la luna sorge quando il sole tramonta`() {
     val fullMoon = nextElongation(1_700_000_000_000L, 180.0)
-    val dayStart = dayStartOf(fullMoon)
-    val sunset = SunTimes.forDay(dayStart, florenceLat, florenceLon).sunsetMillis!!
-    val moonrise = MoonEphemeris.riseSet(dayStart, florenceLat, florenceLon).riseMillis
+    val sunset = sunOn(dayOf(fullMoon)).sunsetMillis!!
+    val moonrise = moonOn(dayOf(fullMoon)).riseMillis
     assertNotNull(moonrise)
     assertTrue("moonrise-sunset ${(moonrise!! - sunset) / 60_000} min", abs(moonrise - sunset) < 75 * 60_000L)
     // E la fase del modello medio e' d'accordo con l'effemeride vera, a meno di qualche ora.
@@ -66,9 +73,8 @@ class EaqiAndMoonEphemerisTest {
   @Test
   fun `al novilunio la luna sorge col sole`() {
     val newMoon = nextElongation(1_700_000_000_000L, 0.0)
-    val dayStart = dayStartOf(newMoon)
-    val sunrise = SunTimes.forDay(dayStart, florenceLat, florenceLon).sunriseMillis!!
-    val moonrise = MoonEphemeris.riseSet(dayStart, florenceLat, florenceLon).riseMillis
+    val sunrise = sunOn(dayOf(newMoon)).sunriseMillis!!
+    val moonrise = moonOn(dayOf(newMoon)).riseMillis
     assertNotNull(moonrise)
     assertTrue("moonrise-sunrise ${(moonrise!! - sunrise) / 60_000} min", abs(moonrise - sunrise) < 75 * 60_000L)
     assertTrue(Moon.illuminatedFraction(newMoon) < 0.03)
@@ -87,9 +93,9 @@ class EaqiAndMoonEphemerisTest {
 
   @Test
   fun `la luna guadagna circa cinquanta minuti al giorno sul sorgere`() {
-    val dayStart = dayStartOf(1_700_000_000_000L)
-    val first = MoonEphemeris.riseSet(dayStart, florenceLat, florenceLon).riseMillis!!
-    val next = MoonEphemeris.riseSet(dayStart + 86_400_000L, florenceLat, florenceLon).riseMillis!!
+    val day = dayOf(1_700_000_000_000L)
+    val first = moonOn(day).riseMillis!!
+    val next = moonOn(day.plusDays(1)).riseMillis!!
     val gainMinutes = (next - first - 86_400_000L) / 60_000.0
     assertTrue("guadagno $gainMinutes min", gainMinutes in 20.0..80.0)
   }
@@ -99,28 +105,27 @@ class EaqiAndMoonEphemerisTest {
   @Test
   fun `i crepuscoli si allungano in ordine e il giorno piu' lungo e' a giugno`() {
     // 2024-03-20 a Sesto Fiorentino.
-    val dayStart = 1_710_892_800_000L
-    val sun = SunTimes.forDay(dayStart, florenceLat, florenceLon)
-    val civil = SunTimes.forDay(dayStart, florenceLat, florenceLon, Twilight.CIVIL)
-    val nautical = SunTimes.forDay(dayStart, florenceLat, florenceLon, Twilight.NAUTICAL)
-    val astronomical = SunTimes.forDay(dayStart, florenceLat, florenceLon, Twilight.ASTRONOMICAL)
+    val day = LocalDate.parse("2024-03-20")
+    val sun = sunOn(day)
+    val civil = sunOn(day, Twilight.CIVIL)
+    val nautical = sunOn(day, Twilight.NAUTICAL)
+    val astronomical = sunOn(day, Twilight.ASTRONOMICAL)
     assertTrue(astronomical.sunriseMillis!! < nautical.sunriseMillis!!)
     assertTrue(nautical.sunriseMillis!! < civil.sunriseMillis!!)
     assertTrue(civil.sunriseMillis!! < sun.sunriseMillis!!)
     assertTrue(sun.sunsetMillis!! < civil.sunsetMillis!!)
 
-    val (noonMillis, elevation) = SunTimes.solarNoon(dayStart, florenceLat, florenceLon)
-    assertTrue(noonMillis in sun.sunriseMillis!!..sun.sunsetMillis!!)
+    assertTrue(sun.noonMillis in sun.sunriseMillis!!..sun.sunsetMillis!!)
     // All'equinozio l'altezza a mezzogiorno vale 90 - latitudine.
-    assertEquals(90.0 - florenceLat, elevation, 1.0)
+    assertEquals(90.0 - florenceLat, sun.noonElevationDegrees, 1.0)
 
-    val year = SunCalendar.year(2024, florenceLat, florenceLon)
+    val year = SunCalendar.year(2024, ZoneOffset.UTC, florenceLat, florenceLon)
     assertEquals(366, year.size)
-    val longest = year.maxByOrNull { it.lengthMillis ?: 0L }!!
-    val shortest = year.filter { it.lengthMillis != null }.minByOrNull { it.lengthMillis!! }!!
+    val longest = year.maxBy { it.lengthMillis }
+    val shortest = year.minBy { it.lengthMillis }
     assertEquals(6, longest.date.monthValue)
     assertEquals(12, shortest.date.monthValue)
-    assertTrue(longest.lengthMillis!! > 15 * 3_600_000L)
-    assertTrue(shortest.lengthMillis!! < 9 * 3_600_000L)
+    assertTrue(longest.lengthMillis > 15 * 3_600_000L)
+    assertTrue(shortest.lengthMillis < 9 * 3_600_000L)
   }
 }

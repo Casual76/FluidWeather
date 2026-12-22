@@ -57,7 +57,9 @@ import dev.pampa.fluidweather.core.model.PrecipitationState
 import dev.pampa.fluidweather.core.model.RainLevel
 import dev.pampa.fluidweather.core.model.RainLevels
 import dev.pampa.fluidweather.core.model.WeatherBriefPresentation
+import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.nearestHour
+import dev.pampa.fluidweather.core.model.overlapping
 import dev.pampa.fluidweather.core.ui.HomeWidget
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.icons.Air
@@ -169,7 +171,7 @@ object HomeDecisionChips {
   fun evaluate(
     state: HomeUiState,
     nowMillis: Long,
-    zone: ZoneId = ZoneId.systemDefault(),
+    zone: ZoneId,
   ): List<DecisionChipSpec> {
     val chips = mutableListOf<DecisionChipSpec>()
     val usableHours = if (state.dataAtMillis != null) {
@@ -203,7 +205,7 @@ object HomeDecisionChips {
       val temp = currentHour.values[FusionVariables.TEMPERATURE]?.value?.takeIf { it.isFinite() }
       val humidity = currentHour.values[FusionVariables.HUMIDITY]?.value?.takeIf { it.isFinite() }
       val wind = currentHour.values[FusionVariables.WIND_SPEED]?.value?.takeIf { it.isFinite() }
-      val gust = currentHour.values[FusionVariables.WIND_GUST]?.value?.takeIf { it.isFinite() }
+      val gust = usableHours.hourContaining(nowMillis)?.values?.get(FusionVariables.WIND_GUST)?.value?.takeIf { it.isFinite() }
       val apparent = if (temp != null && humidity != null && wind != null) {
         ApparentTemperature.celsius(temp, humidity, wind).takeIf { it.isFinite() }
       } else {
@@ -221,9 +223,8 @@ object HomeDecisionChips {
 
     // 3. Finestra UV alto (>= 6) nelle ore rimanenti di oggi.
     val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
-    val remainingToday = usableHours.filter {
-      it.timestampMillis >= nowMillis - 30 * 60_000L &&
-        Instant.ofEpochMilli(it.timestampMillis).atZone(zone).toLocalDate() == today
+    val remainingToday = usableHours.overlapping(nowMillis).filter {
+      Instant.ofEpochMilli(it.timestampMillis).atZone(zone).toLocalDate() == today
     }
     val highUvHours = remainingToday.filter { hour ->
       val uv = hour.values[FusionVariables.UV_INDEX]?.value
@@ -273,7 +274,7 @@ object HomeDecisionChips {
 internal fun HomeDecisionChipRow(
   chips: List<DecisionChipSpec>,
   onOpenWidget: (HomeWidget) -> Unit,
-  zone: ZoneId = ZoneId.systemDefault(),
+  zone: ZoneId,
   modifier: Modifier = Modifier,
 ) {
   if (chips.isEmpty()) return

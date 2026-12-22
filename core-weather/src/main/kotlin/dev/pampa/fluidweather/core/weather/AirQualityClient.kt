@@ -6,6 +6,7 @@ import dev.pampa.fluidweather.core.model.AqiPoint
 import dev.pampa.fluidweather.core.model.Eaqi
 import dev.pampa.fluidweather.core.model.Pollutant
 import dev.pampa.fluidweather.core.model.PollenLevels
+import dev.pampa.fluidweather.core.model.WeatherPoint
 import kotlinx.serialization.json.JsonElement
 
 /**

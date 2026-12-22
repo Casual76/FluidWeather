@@ -32,6 +32,7 @@ import dev.pampa.fluidweather.core.ui.*
 import dev.pampa.fluidweather.wear.contract.WatchLocation
 import dev.pampa.fluidweather.wear.contract.WatchWeather
 import java.time.Instant
+import java.time.ZoneId
 import kotlin.math.exp
 import kotlin.math.hypot
 
@@ -225,6 +226,7 @@ internal fun WatchSkyScene(sky: WatchSky) {
       frameIntervalMillis = interval,
       liveSky = true,
       bodyOverride = sky.body,
+      zone = ZoneId.systemDefault(),
     )
   }
   val veil = remember(sky) {

@@ -59,7 +59,7 @@ class RainEndTest {
       val here = place(now)
       if (here != null) {
         val models = hours(now)
-        val decision = AlertPolicy.decide(texts = ItalianTexts, inputs = AlertInputs(now, rome, settings, ledger.forPlace(here, BackgroundCycle::sameRainPlace), null,
+        val decision = AlertPolicy.decide(texts = ItalianTexts, inputs = AlertInputs(now, rome, settings, ledger.forPlace(here, now, BackgroundCycle::sameRainPlace), null,
           rain(now)?.applyTo(models, now) ?: models, emptyList(), shortRangeSteps = NextHoursTimelineModel.fuse(now, models, rain(now), horizonMinutes = 180)))
         ledger = decision.baseLedger
         decision.planned.forEach { plan ->
@@ -248,7 +248,7 @@ class RainEndTest {
 
   @Test
   fun `posticipa rimanda la fine, non la cancella`() {
-    val raining = NotificationLedger(rainOpenAtMillis = noon + 2 * hour, rainLookedAtMillis = noon + 2 * hour, rainPlaceKey = "gps")
+    val raining = NotificationLedger(rainOpenAtMillis = noon + 2 * hour, rainSeenAtMillis = noon + 2 * hour, rainPlaceKey = "gps")
     val tray = Tray()
     val said = rounds(noon + 125 * minute, noon + 6 * hour, 15, tray = tray, start = raining.copy(snoozedUntilMillis = noon + 165 * minute)) { now -> if (now < noon + 140 * minute) day("..LLLLLL...") else day("...........") }
     assertEquals(listOf(noon + 170 * minute), said.filter { it.kind == TransitionKind.END }.map { it.at })
@@ -272,22 +272,24 @@ class RainEndTest {
   fun `tornando in un posto non si racconta la fine della pioggia di quando si e' partiti`() {
     fun ends(ledger: NotificationLedger, now: Long) =
       AlertPolicy.decide(AlertInputs(now, rome, quietless, ledger, null, day("L.........."), emptyList()), ItalianTexts).planned.size
-    val raining = NotificationLedger(rainOpenAtMillis = noon, rainLookedAtMillis = noon, rainPlaceKey = "gps")
-    val away = raining.forPlace("place-7")
+    val raining = NotificationLedger(rainOpenAtMillis = noon, rainSeenAtMillis = noon, rainPlaceKey = "gps")
+    val away = raining.forPlace("place-7", noon)
     assertEquals(null, away.rainOpenAtMillis)
-    val back = away.copy(rainLookedAtMillis = noon + 5 * hour).forPlace("gps")
-    assertEquals(noon, back.rainOpenAtMillis)
+    fun back(at: Long) = away.copy(rainSeenAtMillis = at).forPlace("gps", at)
+    assertEquals(noon, back(noon + 2 * hour).rainOpenAtMillis)
     // L'ultimo giro e' di un quarto d'ora fa, ma era altrove.
-    assertEquals(0, ends(back, noon + 5 * hour + 15 * minute))
+    assertEquals(0, ends(back(noon + 2 * hour), noon + 2 * hour + 15 * minute))
     // Ne' vale uno sguardo «di domani», di quando il telefono era avanti.
-    assertEquals(0, ends(raining.copy(rainLookedAtMillis = noon + 29 * hour), noon + 5 * hour + 15 * minute))
+    assertEquals(0, ends(raining.copy(rainSeenAtMillis = noon + 29 * hour), noon + 5 * hour + 15 * minute))
     // Chi non si e' mosso la legge.
-    assertEquals(1, ends(raining.copy(rainLookedAtMillis = noon + 5 * hour), noon + 5 * hour + 15 * minute))
+    assertEquals(1, ends(raining.copy(rainSeenAtMillis = noon + 5 * hour), noon + 5 * hour + 15 * minute))
+    // Dopo ore che nessuno guarda, quella pioggia e' finita chissa' quando: non resta aperta per il giro dopo ancora.
+    assertEquals(null, back(noon + 5 * hour).rainOpenAtMillis)
   }
 
   @Test
   fun `chi vede piovere non legge che ha smesso, e nella fascia silenziosa si aspetta`() {
-    val raining = AlertInputs(noon, rome, quietless, NotificationLedger(rainOpenAtMillis = noon - 15 * minute, rainLookedAtMillis = noon - 15 * minute),
+    val raining = AlertInputs(noon, rome, quietless, NotificationLedger(rainOpenAtMillis = noon - 15 * minute, rainSeenAtMillis = noon - 15 * minute),
       null, day("....."), emptyList(), rainingNow = true)
     assertTrue(AlertPolicy.decide(raining, ItalianTexts).planned.isEmpty())
     assertEquals(noon, AlertPolicy.decide(raining, ItalianTexts).baseLedger.rainOpenAtMillis)

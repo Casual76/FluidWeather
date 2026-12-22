@@ -392,6 +392,8 @@ internal class RadarFramePacer(private val ledger: RadarTileLedger = RadarTileLe
   /** L'elenco dei fotogrammi: uno nuovo ricomincia il ritmo (il registro resta, i fotogrammi rimasti sono gli stessi). */
   fun sync(frames: RadarFrames, now: Long) {
     if (frames == this.frames) return
+    // Un fotogramma con una tessera persa si richiede tutto, anche se resta nell'elenco nuovo.
+    broken.forEach(::forgetBroken)
     releaseAll(now)
     this.frames = frames
     service = RadarTileService.of(frames)
@@ -745,7 +747,12 @@ internal class RadarFramePacer(private val ledger: RadarTileLedger = RadarTileLe
  * [play], [pause], [failed], [setVisible], [setPrecipitation] per i gesti e la vita della pagina. Gli stati sono di
  * Compose: la schermata li legge e si ricompone. Sul thread principale.
  */
-internal class RadarPlayback(val pacer: RadarFramePacer) {
+internal class RadarPlayback(
+  val pacer: RadarFramePacer,
+  /** Dopo una rotazione: l'istante che si guardava (null: il presente) e se si stava riproducendo. */
+  private val resumeAt: Long? = null,
+  private val resumePlaying: Boolean = true,
+) {
 
   var frames: RadarFrames? by mutableStateOf(null)
     private set
@@ -788,7 +795,8 @@ internal class RadarPlayback(val pacer: RadarFramePacer) {
   private var shownBroken: Boolean by mutableStateOf(false)
 
   private var nextStepAt: Long = Long.MAX_VALUE
-  private var scrubbedAt: Long = Long.MIN_VALUE
+  /** Nessuno scrub ancora: cosi' lontano che un elenco rinnovato in pausa non aspetta un dito che non c'e'. */
+  private var scrubbedAt: Long = Long.MIN_VALUE / 2
   private var lastNow: Long = 0L
 
   /** Vero se il fotogramma scelto ha una tessera persa: «non disponibile», finche' non si riprepara. */
@@ -805,19 +813,41 @@ internal class RadarPlayback(val pacer: RadarFramePacer) {
 
   private val count: Int get() = frames?.all?.size ?: 0
 
+  /** L'istante scelto dalla persona, null se segue il presente. */
+  val watchedMillis: Long?
+    get() = frames.let { list ->
+      if (list == null) resumeAt else list.all.getOrNull(selected)?.timeMillis?.takeIf { selected != list.nowIndex }
+    }
+
+  /** Dove cade [millis] in [list]: lo stesso fotogramma, o il piu' vecchio rimasto se e' appena uscito dall'elenco. */
+  private fun find(list: RadarFrames, millis: Long?): Int? = millis?.let { at ->
+    list.all.indices.minByOrNull { kotlin.math.abs(list.all[it].timeMillis - at) }
+      ?.takeIf { kotlin.math.abs(list.all[it].timeMillis - at) <= list.cadenceMillis }
+  }
+
+  /** Il fotogramma da mostrare quando [list] e' appena arrivato: quello che si guardava, o il presente. */
+  fun openingIndex(list: RadarFrames): Int =
+    find(list, watchedMillis) ?: list.nowIndex.coerceIn(0, (list.all.size - 1).coerceAtLeast(0))
+
+  /**
+   * L'elenco dei fotogrammi, il primo o uno rinnovato. Chi guardava un istante resta su quello, chi seguiva il presente
+   * passa a quello nuovo; intanto la mappa tiene il fotogramma che ha gia', e pausa e riproduzione restano com'erano.
+   */
   fun load(frames: RadarFrames, now: Long) {
     if (frames == this.frames) return
+    val old = this.frames
+    val target = openingIndex(frames)
+    val onMap = find(frames, old?.all?.getOrNull(shown)?.timeMillis)
     this.frames = frames
-    val present = frames.nowIndex.coerceIn(0, (frames.all.size - 1).coerceAtLeast(0))
-    selected = present
-    shown = present
+    selected = target
+    shown = onMap ?: target
     pending = null
     previous = null
     ahead = null
     preparing = null
     pacer.sync(frames, now)
-    playing = pacer.service.freshMillis > 0L
-    nextStepAt = now + RadarTimeline.frameDelayMillis(present, frames.all.size)
+    playing = (if (old == null) resumePlaying else playing) && pacer.service.freshMillis > 0L
+    nextStepAt = now + RadarTimeline.frameDelayMillis(shown, frames.all.size)
     lastNow = max(lastNow, now)
   }
 

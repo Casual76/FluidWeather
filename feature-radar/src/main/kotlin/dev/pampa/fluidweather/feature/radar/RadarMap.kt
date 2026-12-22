@@ -15,6 +15,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -147,9 +149,13 @@ internal val LocalRadarMapRenderer = staticCompositionLocalOf<RadarMapRenderer> 
  * La prima camera e' un salto, anche se MapLibre si collega prima della misura. Prima di quel salto
  * non si chiedono tessere del radar sull'Italia quando la localita' scelta e' gia' nota.
  */
-internal class EngineRadarMapController(private val scope: CoroutineScope) : RadarMapSurfaceController {
+internal class EngineRadarMapController(
+  private val scope: CoroutineScope,
+  /** Dove si apre: l'Italia, o la vista di prima di una rotazione. */
+  start: FluidMapCamera = FluidMapCamera(RadarCamera.Italy, RadarMapCatalog.zoom(RadarCamera.INITIAL_GOOGLE_ZOOM)),
+) : RadarMapSurfaceController {
 
-  val mapState = FluidMapState(FluidMapCamera(RadarCamera.Italy, RadarMapCatalog.zoom(RadarCamera.INITIAL_GOOGLE_ZOOM))).apply {
+  val mapState = FluidMapState(start).apply {
     minZoom = RadarMapCatalog.MIN_ZOOM
     maxZoom = RadarMapCatalog.MAX_ZOOM
     rotateGesturesEnabled = false
@@ -176,6 +182,10 @@ internal class EngineRadarMapController(private val scope: CoroutineScope) : Rad
     val at = mapState.projector()?.toScreen(FluidGeoPoint(latitude.coerceIn(-90.0, 90.0), longitude)) ?: return null
     return PointF(at.x, at.y)
   }
+
+  /** La vista da ritrovare dopo una rotazione: il centro della parte libera, che cambia posto con la forma dello schermo. */
+  fun view(): FluidMapCamera =
+    opening ?: freeCenterGeo()?.let { FluidMapCamera(it, mapState.camera.zoom) } ?: mapState.camera
 
   /** La sonda di TalkBack punta al centro della fascia libera, anche dopo un gesto. */
   fun freeCenterGeo(): FluidGeoPoint? {
@@ -232,7 +242,15 @@ internal object EngineRadarMapRenderer : RadarMapRenderer {
   @Composable
   override fun rememberController(): RadarMapSurfaceController {
     val scope = rememberCoroutineScope()
-    return remember(scope) { EngineRadarMapController(scope) }
+    val saver = remember(scope) {
+      listSaver<EngineRadarMapController, Double>(
+        save = { map -> map.view().let { listOf(it.center.latitude, it.center.longitude, it.zoom) } },
+        restore = { (latitude, longitude, zoom) ->
+          EngineRadarMapController(scope, FluidMapCamera(FluidGeoPoint(latitude, longitude), zoom))
+        },
+      )
+    }
+    return rememberSaveable(saver = saver) { EngineRadarMapController(scope) }
   }
 
   @Composable

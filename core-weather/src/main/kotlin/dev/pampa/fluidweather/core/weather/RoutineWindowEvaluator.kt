@@ -66,7 +66,9 @@ class RoutineWindowEvaluator {
     fun unavailable(evidence: List<WeatherEvidence> = emptyList()) = RoutineWindowAssessment(o, now,
       evidence = evidence, limits = limits + WeatherEvidenceLimit.PARTIAL_COVERAGE, assessedInterval = interval)
     if (b == null || b.providerId.isBlank()) return unavailable()
-    val fresh = b.fetchedAtMillis <= now && now - b.fetchedAtMillis <= 3_600_000L
+    // La soglia di tutta l'app. Con un'ora sola, a batteria bassa (un giro nuovo ogni 75 minuti) una passata su due non
+    // diceva niente, e se era l'unica prima di uscire l'avviso non partiva.
+    val fresh = b.fetchedAtMillis <= now && now - b.fetchedAtMillis < DataAge.STALE_AFTER_MILLIS
     if (!fresh) limits += WeatherEvidenceLimit.STALE
     limits += WeatherEvidenceLimit.MODEL_ONLY
     // Accumulation duration is retained in effectiveInterval; native model resolution is unknown.

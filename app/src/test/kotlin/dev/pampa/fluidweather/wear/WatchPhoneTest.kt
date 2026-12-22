@@ -1,5 +1,9 @@
 package dev.pampa.fluidweather.wear
 
+import dev.pampa.fluidweather.core.model.OfficialAlertSource
+import dev.pampa.fluidweather.core.model.OfficialAlert
+import dev.pampa.fluidweather.core.model.ActivityKind
+import dev.pampa.fluidweather.core.data.LatestActivity
 import android.Manifest
 import android.app.Application
 import android.content.Context
@@ -299,6 +303,35 @@ class WatchPhoneTest {
     assertTrue(decoded().location!!.weatherAvailable)
   }
 
+  /** In auto la posizione si perde e qualcuno tocca «Aggiorna»: l'allerta gia' controllata vale ancora, con la sua ora. */
+  @Test fun aggiornaSenzaPosizioneNonToglieUnAllertaInVigore() = runBlocking {
+    val phone = phone()
+    phone.detect()
+    download(length = 24)
+    val red = OfficialAlert(
+      "r", OfficialAlertSource.METEOALARM, "Red Wind Warning", "Extreme", "Red Wind Warning issued for Italy - Toscana", null, null, "Toscana",
+      null, clock, clock + 6 * 3_600_000L, null, sentMillis = clock - 3_600_000L,
+    )
+    val checked = cycle().copy(alerts = CapResolution(listOf(red), coverage = AlertCoverage.COVERED, downloadedAtMillis = clock))
+    phone.rememberGps(checked)
+    phone.update(checked)
+    val before = decoded().location!!.alerts.single()
+    assertTrue("fonte ed emissione anche al polso: ${before.source}", before.source.startsWith("EUMETNET – MeteoAlarm · Issued: "))
+    clock += 11 * 60_000L
+    graph.latestActivityStore.store(LatestActivity(ActivityKind.IN_VEHICLE, 85, clock - 60_000L), inTransit = true)
+    // Il ciclo segna anche i giri a vuoto, prima di rispondere.
+    val lost = GpsCycle(graph.wipeGuard.generation())
+    phone.rememberGps(lost)
+    phone.update(lost, force = true)
+    assertTrue(decoded().positionMissed)
+    assertEquals(listOf(before), decoded().location!!.alerts)
+    // Passata la validita' del controllo non si tiene per buona.
+    clock += 60 * 60_000L
+    phone.update(lost, force = true)
+    assertTrue("${decoded().location!!.alertsValidUntilMillis}", (decoded().location!!.alertsValidUntilMillis ?: 0L) < clock)
+    graph.latestActivityStore.clear()
+  }
+
   /** Chi tocca «Aggiorna» aspetta una risposta anche quando la posizione non si trova: lo stesso meteo, e il perché. */
   @Test fun aggiornaSenzaPosizioneRispondeConLUltimoMeteoELoDice() = runBlocking {
     val phone = phone()
@@ -315,6 +348,7 @@ class WatchPhoneTest {
     assertEquals("l'ora del meteo resta la sua", before.fetchedAtMillis, decoded().fetchedAtMillis)
     assertTrue(decoded().location!!.weatherAvailable)
     // Il giro dopo, con la posizione, torna tutto normale.
+    clock += WATCH_INTERVAL_MILLIS
     download()
     phone.update(cycle())
     assertFalse(decoded().positionMissed)

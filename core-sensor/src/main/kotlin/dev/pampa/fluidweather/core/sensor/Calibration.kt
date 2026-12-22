@@ -68,6 +68,9 @@ class CalibrationController(
   private val reference: suspend (observedWipeGeneration: Long?) -> CalibrationReferenceSample?,
   private val scope: CoroutineScope,
   private val wipeGuard: DataWipeGuard? = null,
+  /** Come [reference], ma per un momento gia' passato; null quando i provider non lo coprono piu'. */
+  private val pastReference: suspend (observedWipeGeneration: Long?, atMillis: Long) -> CalibrationReferenceSample? =
+    { observed, _ -> reference(observed) },
 ) {
 
   data class Progress(
@@ -264,7 +267,8 @@ class CalibrationController(
         }
         return CalibrationOutcome.NO_REFERENCE
       }
-      val record = CalibrationMath.estimateSegments(segments, references, System.currentTimeMillis())
+      val endedAt = System.currentTimeMillis()
+      val record = CalibrationMath.estimateSegments(segments, references, endedAt)?.copy(measuredAtMillis = endedAt)
       if (record == null) {
         writeStore { store.setOutcome(CalibrationOutcome.TOO_FEW) }
         return CalibrationOutcome.TOO_FEW
@@ -285,8 +289,7 @@ class CalibrationController(
    *
    * La frase che l'utente legge quando manca il riferimento ("la raffica e' in archivio, riprova
    * la stima") prometteva questo da sempre, e questo non esisteva: `run()` ripartiva ogni volta da
-   * capo. Adesso la chiamano l'avvio dell'app e il ciclo in background, che prima o poi la rete ce
-   * l'hanno.
+   * capo. Adesso la chiamano l'avvio dell'app e il tasto delle impostazioni.
    *
    * Vero se la taratura e' stata salvata adesso.
    */
@@ -295,9 +298,11 @@ class CalibrationController(
     val guard = wipeGuard
     val observed = guard?.snapshotGeneration()
     val pending = runCatching { store.pendingBurst.first() }.getOrNull() ?: return false
-    // Qualcuno ha tarato nel frattempo (a mano, o un altro percorso): non c'e' piu' niente da
-    // ritentare, e lasciare la raffica in sospeso significherebbe riprovare per sempre.
-    if (runCatching { store.current() }.getOrNull() != null) {
+    // Una taratura misurata dopo questa raffica la supera: non c'e' piu' niente da ritentare. Una piu' vecchia e' proprio
+    // quella che l'utente ha voluto rifare, anche se intanto un giro in background l'ha ritoccata; e se non si sa quando e'
+    // stata misurata, o la data e' nel futuro (telefono allora avanti), vince la raffica.
+    val saved = runCatching { store.current() }.getOrNull()
+    if (saved?.measuredAtMillis?.let { it in pending.endedAtMillis..System.currentTimeMillis() } == true) {
       if (guard != null && observed != null) {
         guard.writeIfUnchanged(observed) { runCatching { store.setPendingBurst(null) } }
       } else {
@@ -328,10 +333,13 @@ class CalibrationController(
       }
       return false
     }
-    // Il riferimento e' quello di adesso, e [CalibrationReferenceSample.weightFor] lo sconta per
-    // la distanza nel tempo: la pressione al mare si muove piano, ma non e' immobile.
-    val target = runCatching { reference(observed) }.getOrNull() ?: return false
+    // Il riferimento giusto e' la pressione di quando si e' misurato. Quella di adesso puo' distare diversi hPa: meglio di
+    // niente se una taratura non c'e', mai al posto di una buona.
+    val target = runCatching { pastReference(observed, pending.endedAtMillis) }.getOrNull()
+      ?: (if (saved == null) runCatching { reference(observed) }.getOrNull() else null)
+      ?: return false
     val record = CalibrationMath.estimateSegments(segments, listOf(target), System.currentTimeMillis())
+      ?.copy(measuredAtMillis = pending.endedAtMillis)
       ?: return false
     val writeRecord: suspend () -> Boolean = {
       try {

@@ -40,7 +40,7 @@ internal data class WidgetFamilyInputs(
   val nowMillis: Long,
 ) {
   companion object {
-    fun empty(nowMillis: Long, zone: ZoneId = ZoneId.systemDefault()) = WidgetFamilyInputs(
+    fun empty(nowMillis: Long, zone: ZoneId) = WidgetFamilyInputs(
       placeName = null, placeId = null, snapshot = null, brief = null, cleaning = null,
       barometerApplies = false, zone = zone, zoneFallback = true, nowMillis = nowMillis,
     )
@@ -90,7 +90,7 @@ internal object WidgetFamily {
  * brief devono essere ancora quelli alla fine della lettura, se no si disegna come se non ci fosse niente.
  */
 internal suspend fun readWidgetFamilyInputs(runtime: AppWidgetRuntime, nowMillis: Long): WidgetFamilyInputs {
-  if (!runtime.ensureStorageRecovered()) return WidgetFamilyInputs.empty(nowMillis)
+  if (!runtime.ensureStorageRecovered()) return WidgetFamilyInputs.empty(nowMillis, ZoneId.systemDefault())
   val fallback = resolveWidgetPlace(runtime)
   val read = widgetLocalRead {
     readAppWidgetBrief(runtime.cachedWeatherBriefs) { resolveWidgetPlace(runtime) }
@@ -100,7 +100,7 @@ internal suspend fun readWidgetFamilyInputs(runtime: AppWidgetRuntime, nowMillis
   val stable = place != null &&
     resolveWidgetPlace(runtime) == place &&
     readToken == runtime.cachedWeatherBriefs.cachedInputUpdates.value
-  if (place == null || !stable) return WidgetFamilyInputs.empty(nowMillis)
+  if (place == null || !stable) return WidgetFamilyInputs.empty(nowMillis, ZoneId.systemDefault())
   val snapshot = place.snapshot
   val local = place.place.isGps && runtime.barometerAvailable
   val cleaning = if (local) widgetLocalRead { runtime.barometerCleaning(nowMillis - 24 * 3_600_000L) } else null
@@ -234,7 +234,7 @@ internal suspend fun buildWidgetFamilyBundle(
 /** Il ripiego quando la lettura non riesce: vuoto e dichiarato, sul cielo di serie. */
 internal fun emptyWidgetFamilyBundle(context: Context, runtime: AppWidgetRuntime, tiers: Set<AppWidgetTier>): WidgetFamilyBundle {
   val now = System.currentTimeMillis()
-  val inputs = WidgetFamilyInputs.empty(now)
+  val inputs = WidgetFamilyInputs.empty(now, ZoneId.systemDefault())
   val (models, sky) = WidgetFamily.models(inputs)
   val surfaces = widgetFamilySurfaces(context, WidgetStyle.SKY, EngineSettings(), null, sky, tiers, now, inputs.zone)
   return WidgetFamilyBundle(models, surfaces, runtime.unitPreferences.value, now, inputs.zone, null, widgetHomeIntent(runtime, null))

@@ -118,6 +118,7 @@ import dev.pampa.fluidweather.core.ui.rememberLocationAccess
 import dev.pampa.fluidweather.core.ui.deviceGlassTier
 import dev.pampa.fluidweather.core.ui.toSceneQuality
 import java.time.LocalTime
+import java.time.ZoneId
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -146,8 +147,10 @@ class OnboardingDependencies(
  */
 private enum class OnboardingPage { WELCOME, LOCATION, NOTIFICATIONS, ACTIVITY, GLASS, SAMPLING, BACKGROUND, ASSISTANT, FINISH }
 
-private fun pagesFor(barometer: Boolean): List<OnboardingPage> = OnboardingPage.entries.filter { page ->
-  barometer || page !in setOf(OnboardingPage.ACTIVITY, OnboardingPage.SAMPLING, OnboardingPage.BACKGROUND)
+/** Chi la rivede non fa partire niente: l'ultima pagina, che annuncia la taratura, e' solo del primo avvio. */
+private fun pagesFor(barometer: Boolean, review: Boolean): List<OnboardingPage> = OnboardingPage.entries.filter { page ->
+  (barometer || page !in setOf(OnboardingPage.ACTIVITY, OnboardingPage.SAMPLING, OnboardingPage.BACKGROUND)) &&
+    !(review && page == OnboardingPage.FINISH)
 }
 
 @Composable
@@ -177,7 +180,12 @@ private val PageMaxWidth = 560.dp
  * taratura di dieci minuti IN BACKGROUND: nessuno resta inchiodato a una schermata.
  */
 @Composable
-fun OnboardingScreen(deps: OnboardingDependencies, onFinished: () -> Unit) {
+fun OnboardingScreen(
+  deps: OnboardingDependencies,
+  onFinished: () -> Unit,
+  /** «Rivedi introduzione» dalle Impostazioni: si guarda e si chiude, senza rifare la taratura. */
+  review: Boolean = false,
+) {
   val context = LocalContext.current
   val phase = remember { phaseFromClock() }
   val baseSettings = LocalWeatherEngineSettings.current
@@ -201,6 +209,7 @@ fun OnboardingScreen(deps: OnboardingDependencies, onFinished: () -> Unit) {
         state = SkyState(phase, WeatherKind.PARTLY_CLOUDY, 35.0),
         quality = remember(glassTier) { glassTier.toSceneQuality() },
         liveSky = true,
+        zone = ZoneId.systemDefault(),
         modifier = Modifier
           .fillMaxSize()
           .glassBackdropSource(skyBackdrop),
@@ -213,7 +222,7 @@ fun OnboardingScreen(deps: OnboardingDependencies, onFinished: () -> Unit) {
           LocalWeatherGlassLevel provides glassTier,
           LocalFluidSurfaceSide provides true,
         ) {
-          OnboardingPages(deps, phase, onFinished)
+          OnboardingPages(deps, phase, review, onFinished)
         }
       }
     }
@@ -221,10 +230,10 @@ fun OnboardingScreen(deps: OnboardingDependencies, onFinished: () -> Unit) {
 }
 
 @Composable
-private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFinished: () -> Unit) {
+private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, review: Boolean, onFinished: () -> Unit) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  val pages = remember(deps.barometerAvailable) { pagesFor(deps.barometerAvailable) }
+  val pages = remember(deps.barometerAvailable, review) { pagesFor(deps.barometerAvailable, review) }
   val pagerState = rememberPagerState(pageCount = { pages.size })
   val appearance by deps.appearanceStore.settings.collectAsState(initial = AppearanceSettings())
   val sampling by deps.samplingSettings.settings.collectAsState(initial = SamplingSettings())
@@ -377,6 +386,7 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
         GlassAction(stringResource(R.string.onb_later), onClick = ::next),
       )
     }
+    if (review && page == pages.last()) return StageActions(GlassAction(stringResource(R.string.common_close), onClick = onFinished))
     if (page == OnboardingPage.FINISH) return StageActions(GlassAction(stringResource(R.string.onb_begin), onClick = ::finish))
     val restore = candidate?.takeIf { page == OnboardingPage.WELCOME }?.let {
       GlassAction(
@@ -439,7 +449,7 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
           body = when (locationStep) {
             LocationStep.PRECISE -> stringResource(R.string.onb_location_approximate_text)
             LocationStep.ALWAYS -> alwaysLocationOffer()
-            else -> stringResource(R.string.onb_location_text)
+            else -> stringResource(if (deps.barometerAvailable) R.string.onb_location_text else R.string.onb_location_text_no_barometer)
           },
         ) {
           PermissionGranted(locationStep == LocationStep.DONE)

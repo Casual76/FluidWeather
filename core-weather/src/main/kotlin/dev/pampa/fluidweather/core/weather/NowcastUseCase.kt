@@ -223,8 +223,10 @@ class NowcastUseCase(
     // senza contesto, che e' onesto sull'ignoranza.
     val context = usable?.takeIf { !engine.speaksV3 || it.rainSlotsMm?.firstOrNull() != null }
     val tier = if (detected.hasContext && context == null) noContextTier(priors) else detected
-    val referenceKnown = (baseline?.referenceAltitudeMeters ?: calibration?.altitudeMeters) != null
-    val features = cleaning?.let { featuresOf(engine, it, context, normal, nowMillis, priors, referenceKnown) }
+    val referenceKnown = cleaning?.altitudeKnown == true
+    // La normale e' ridotta con la quota di casa: in un posto di cui la quota non si sa, l'anomalia sarebbe il dislivello.
+    val comparable = normal.takeIf { referenceKnown || refAltitude == null }
+    val features = cleaning?.let { featuresOf(engine, it, context, comparable, nowMillis, priors, referenceKnown) }
 
     val learning = learningState(nowMillis)
     // Due passate: la prima senza osservazione, per sapere se vale la pena accendere il radar;
@@ -240,7 +242,7 @@ class NowcastUseCase(
     }
     val explanation = if (observation == null) blind else features?.let { engine.evaluate(it, learning, observation, tier) }
     val soloTier = noContextTier(priors)
-    val solo = if (withSoloShadow) cleaning?.let { soloOf(engine, it, normal, learning, nowMillis, soloTier, priors, referenceKnown) } else null
+    val solo = if (withSoloShadow) cleaning?.let { soloOf(engine, it, comparable, learning, nowMillis, soloTier, priors, referenceKnown) } else null
 
     if (record) explanation?.verdict?.let { verdict ->
       writeGuarded(epoch) { nowcastHistory.record(verdict.toRecord(nowMillis)) }

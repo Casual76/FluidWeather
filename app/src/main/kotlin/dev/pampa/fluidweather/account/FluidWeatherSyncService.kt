@@ -2961,10 +2961,12 @@ internal class FluidWeatherSyncService(
               null
             } else {
               reversePlaceMap[recId] ?: disappearingMappedPlaces.firstOrNull { (oldId, oldSnap) ->
-                oldId > 0L && oldId !in computedIdToRec && isSamePlace(oldSnap, snap)
+                oldId !in computedIdToRec && isSamePlace(oldSnap, snap)
               }?.first
             }
-            val localId = mappedLocalId?.takeIf { it > 0L && it !in computedIdToRec }
+            // Anche gli id negativi sono buoni: sono i Luoghi comuni Pampa, e un id nuovo farebbe perdere la selezione e la
+            // previsione gia' scaricata.
+            val localId = mappedLocalId?.takeIf { it !in computedIdToRec }
               ?: run {
                 while (nextSyntheticId in usedIds || nextSyntheticId in computedIdToRec) nextSyntheticId++
                 val allocated = nextSyntheticId++

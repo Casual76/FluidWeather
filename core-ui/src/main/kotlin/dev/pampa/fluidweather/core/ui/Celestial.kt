@@ -6,6 +6,7 @@ import dev.pampa.fluidweather.core.model.MoonPhase
 import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.model.SunTimes
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.PI
 import kotlin.math.sin
@@ -58,13 +59,13 @@ object Celestial {
     nowMillis: Long,
     latitude: Double?,
     longitude: Double?,
-    zone: ZoneId = ZoneId.systemDefault(),
+    zone: ZoneId,
   ): CelestialBody? = at(nowMillis, latitude, longitude, zone, null)
 
   /**
-   * Ondata 2c-2 · Come [at], con albe e tramonti presi da [days]: lo scrub del grafico orario passa per molte ore dello
-   * stesso giorno, e `MoonEphemeris.riseSet` (che cerca gli attraversamenti lungo tutta la giornata) si calcola una
-   * volta per giorno e luogo invece che a ogni ora sotto il dito. Lo stesso astro, allo stesso posto.
+   * Ondata 2c-2 · Come [at], col sorgere e il tramonto della luna presi da [days]: lo scrub del grafico orario passa per
+   * molte ore dello stesso giorno, e `MoonEphemeris.riseSet` (che cerca gli attraversamenti lungo tutta la giornata) si
+   * calcola una volta per giorno e luogo invece che a ogni ora sotto il dito. Lo stesso astro, allo stesso posto.
    */
   fun at(
     nowMillis: Long,
@@ -76,8 +77,7 @@ object Celestial {
     if (latitude == null || longitude == null) return fromClock(nowMillis, zone)
     val sunElevation = SolarEphemeris.elevationDegrees(nowMillis, latitude, longitude)
     if (sunElevation > SUN_VISIBLE_ABOVE_DEG) {
-      val dayStart = dayStartUtc(nowMillis, zone)
-      val times = days?.sun(dayStart, latitude, longitude) ?: SunTimes.forDay(dayStart, latitude, longitude)
+      val times = SunTimes.around(nowMillis, latitude, longitude)
       return CelestialBody(
         kind = CelestialBody.Kind.SUN,
         x = arcX(nowMillis, times.sunriseMillis to times.sunsetMillis, zone),
@@ -91,8 +91,8 @@ object Celestial {
     if (moonAltitude <= MOON_VISIBLE_ABOVE_DEG) return null
     val illuminated = Moon.illuminatedFraction(nowMillis).toFloat()
     if (illuminated < MOON_INVISIBLE_BELOW) return null
-    val dayStart = dayStartUtc(nowMillis, zone)
-    val times = days?.moon(dayStart, latitude, longitude) ?: MoonEphemeris.riseSet(dayStart, latitude, longitude)
+    val date = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+    val times = days?.moon(date, zone, latitude, longitude) ?: MoonEphemeris.riseSet(date, zone, latitude, longitude)
     return CelestialBody(
       kind = CelestialBody.Kind.MOON,
       x = arcX(nowMillis, times.riseMillis to times.setMillis, zone),
@@ -167,10 +167,6 @@ object Celestial {
     return (SKY_BOTTOM - normalized * (SKY_BOTTOM - SKY_TOP)).toFloat()
   }
 
-  private fun dayStartUtc(nowMillis: Long, zone: ZoneId): Long =
-    Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
-      .atStartOfDay(ZoneId.of("UTC")).toInstant().toEpochMilli()
-
   private fun MoonPhase.isWaxing(): Boolean = when (this) {
     MoonPhase.WAXING_CRESCENT, MoonPhase.FIRST_QUARTER, MoonPhase.WAXING_GIBBOUS -> true
     else -> false
@@ -182,29 +178,22 @@ object Celestial {
 }
 
 /**
- * Ondata 2c-2 · Albe e tramonti (del sole e della luna) gia' calcolati, per giorno e luogo. Una manciata di giorni
+ * Ondata 2c-2 · Il sorgere e il tramonto della luna gia' calcolati, per giorno e luogo. Una manciata di giorni
  * basta: lo scrub ne tocca al massimo due, e chi cambia luogo svuota da se' le chiavi vecchie. Non e' fatto per i fili
- * paralleli: lo usa la composizione, sul filo principale.
+ * paralleli: lo usa la composizione, sul filo principale. (Il sole non ne ha bisogno: costa una bisezione.)
  */
 class CelestialDays(
-  private val sunTimes: (Long, Double, Double) -> SunTimes.Times = { day, la, lo -> SunTimes.forDay(day, la, lo) },
-  private val moonTimes: (Long, Double, Double) -> MoonEphemeris.Times = { day, la, lo -> MoonEphemeris.riseSet(day, la, lo) },
+  private val moonTimes: (LocalDate, ZoneId, Double, Double) -> MoonEphemeris.Times = MoonEphemeris::riseSet,
 ) {
-  private data class Key(val dayStartUtc: Long, val latitude: Double, val longitude: Double)
+  private data class Key(val date: LocalDate, val zone: ZoneId, val latitude: Double, val longitude: Double)
 
-  private val suns = LinkedHashMap<Key, SunTimes.Times>()
   private val moons = LinkedHashMap<Key, MoonEphemeris.Times>()
 
-  fun sun(dayStartUtc: Long, latitude: Double, longitude: Double): SunTimes.Times =
-    remember(suns, Key(dayStartUtc, latitude, longitude)) { sunTimes(dayStartUtc, latitude, longitude) }
-
-  fun moon(dayStartUtc: Long, latitude: Double, longitude: Double): MoonEphemeris.Times =
-    remember(moons, Key(dayStartUtc, latitude, longitude)) { moonTimes(dayStartUtc, latitude, longitude) }
-
-  private inline fun <T> remember(cache: LinkedHashMap<Key, T>, key: Key, compute: () -> T): T {
-    cache[key]?.let { return it }
-    if (cache.size >= MAX_DAYS) cache.remove(cache.keys.first())
-    return compute().also { cache[key] = it }
+  fun moon(date: LocalDate, zone: ZoneId, latitude: Double, longitude: Double): MoonEphemeris.Times {
+    val key = Key(date, zone, latitude, longitude)
+    moons[key]?.let { return it }
+    if (moons.size >= MAX_DAYS) moons.remove(moons.keys.first())
+    return moonTimes(date, zone, latitude, longitude).also { moons[key] = it }
   }
 
   private companion object {

@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.core.weather
 
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.model.WeatherPoint
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 
