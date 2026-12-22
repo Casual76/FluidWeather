@@ -46,7 +46,9 @@ class PhoneManifestTest {
     val rules = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/res/xml/data_extraction_rules.xml"))
     val everything = setOf("root", "file", "database", "sharedpref", "external",
       "device_root", "device_file", "device_database", "device_sharedpref")
-    for (way in listOf("cloud-backup", "device-transfer")) {
+    // Verso un iPhone, da Android 16 QPR2.
+    assertEquals("ios", (rules.getElementsByTagName("cross-platform-transfer").item(0) as Element).getAttribute("platform"))
+    for (way in listOf("cloud-backup", "device-transfer", "cross-platform-transfer")) {
       val section = rules.getElementsByTagName(way).item(0) as Element
       assertEquals("$way: niente di incluso", 0, section.getElementsByTagName("include").length)
       val excluded = section.getElementsByTagName("exclude").let { list -> List(list.length) { list.item(it) as Element } }

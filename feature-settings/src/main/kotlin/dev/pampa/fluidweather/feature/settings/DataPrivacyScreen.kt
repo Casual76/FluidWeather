@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -60,7 +61,10 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.pampa.fluidweather.strings.R
@@ -220,6 +224,9 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
         // «Consenti sempre» esiste da Android 10: prima la posizione concessa vale gia' ad app chiusa.
         val whenClosed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) R.string.data_privacy_location else R.string.data_privacy_location_old_android
         FluidSectionFootnote(text = stringResource(R.string.data_privacy_note, stringResource(whenClosed)))
+      }
+      item {
+        FluidSectionFootnote(text = stringResource(R.string.data_new_phone_note))
       }
       item {
         FluidSectionFootnote(text = stringResource(R.string.data_watch_note))
@@ -522,24 +529,33 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
 
 private enum class DeleteStep { IDLE, ASK, RUNNING, FAILED }
 
+/** La cancellazione in corso non e' della schermata: dopo una rotazione se ne aspetta l'esito, non se ne fa un'altra. */
+private val wipeScope = MainScope()
+private var wiping: Deferred<Boolean>? = null
+
 /** «Cancella tutti i dati»: la conferma prima, e se qualcosa resta sul telefono lo si dice invece di tacere. */
 @Composable
 internal fun DeleteAllData(wipeAll: suspend () -> Unit, onFinished: () -> Unit) {
-  val scope = rememberCoroutineScope()
-  var step by remember { mutableStateOf(DeleteStep.IDLE) }
+  var step by rememberSaveable { mutableStateOf(DeleteStep.IDLE) }
+  LaunchedEffect(step) {
+    if (step != DeleteStep.RUNNING) return@LaunchedEffect
+    val failed = wiping?.await() == false
+    wiping = null
+    step = if (failed) DeleteStep.FAILED else DeleteStep.IDLE
+    onFinished()
+  }
   fun delete() {
-    step = DeleteStep.RUNNING
-    scope.launch {
-      step = try {
+    wiping = wipeScope.async {
+      try {
         wipeAll()
-        DeleteStep.IDLE
+        true
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
-        DeleteStep.FAILED
+        false
       }
-      onFinished()
     }
+    step = DeleteStep.RUNNING
   }
   FluidListGroup {
     FluidListRow(
