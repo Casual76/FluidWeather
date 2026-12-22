@@ -26,8 +26,8 @@ class NextHoursTimelineBuildTest {
 
   @Test
   fun `con un giro fresco la timeline e' quella della fusione a passi di 5 minuti`() {
-    val built = NextHoursTimelineModel.build(now, hours, now - 10 * 60_000L, null, null, 0.0)
-    val manual = NextHoursTimelineModel.of(NextHoursTimelineModel.fuse(now, hours, null, null, 0.0))
+    val built = NextHoursTimelineModel.build(now, hours, now - 10 * 60_000L, null)
+    val manual = NextHoursTimelineModel.of(NextHoursTimelineModel.fuse(now, hours, null))
     assertEquals(manual, built)
     assertEquals(NextHoursTimelineModel.HORIZON_MINUTES, built!!.horizonMinutes)
   }
@@ -35,7 +35,7 @@ class NextHoursTimelineBuildTest {
   @Test
   fun `con un giro vecchio le ore non decidono, e senza radar non c'e' timeline`() {
     val old = now - DataAge.STALE_AFTER_MILLIS
-    assertNull(NextHoursTimelineModel.build(now, hours, old, null, null, 0.0))
-    assertNull(NextHoursTimelineModel.build(now, hours, null, null, null, 0.0))
+    assertNull(NextHoursTimelineModel.build(now, hours, old, null))
+    assertNull(NextHoursTimelineModel.build(now, hours, null, null))
   }
 }

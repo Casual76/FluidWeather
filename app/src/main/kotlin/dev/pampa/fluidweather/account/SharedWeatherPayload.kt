@@ -162,7 +162,7 @@ internal data class SharedWeatherPayload(
       nowMillis: Long,
     ): SharedWeatherPayload {
       val leadAlert = state.leadOfficialAlert(nowMillis)
-      val hour = state.rainHours.hourContaining(nowMillis)
+      val hour = state.fusedHours.hourContaining(nowMillis)
       val pop = hour?.values?.get(FusionVariables.PRECIP_PROBABILITY)?.value
         ?.takeIf { it.isFinite() }
         ?.roundToInt()

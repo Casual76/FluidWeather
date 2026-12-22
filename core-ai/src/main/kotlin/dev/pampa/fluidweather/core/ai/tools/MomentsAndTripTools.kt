@@ -82,7 +82,7 @@ class ActivityWindowTool(private val resolver: WeatherPlaceResolver) : WeatherTo
       ?: return ToolOutput.error(ToolPhrases.PLACE_NOT_FOUND.removePrefix("errore:").trim())
     val snapshot = resolver.snapshot(place) ?: return noData(ToolPhrases.NO_DATA, null)
     val local = ctx.atPlace(place, snapshot)
-    val outlook = ActivityWindows.outlook(activity, snapshot.fused.hours, local.nowMillis, local.zone, place.latitude, place.longitude)
+    val outlook = ActivityWindows.outlook(activity, snapshot.hoursAt(local.nowMillis), local.nowMillis, local.zone, place.latitude, place.longitude)
     val days = outlook.days.filter { day == null || it.day == day }
     val freshness = snapshotFreshness(snapshot, local.nowMillis)
     val missing = days.filter { it.best == null && !it.finished && it.limit == WindowLimit.NO_DATA }
@@ -99,7 +99,7 @@ class ActivityWindowTool(private val resolver: WeatherPlaceResolver) : WeatherTo
     }
     if (missing.size == days.size) return noData(text, freshness)
     val chosen = days.firstNotNullOfOrNull { it.best }
-    val card = if (freshness.stale == true || chosen == null) null else windowCard(place, activityName, chosen, snapshot.fused.hours, local)
+    val card = if (freshness.stale == true || chosen == null) null else windowCard(place, activityName, chosen, snapshot.hoursAt(local.nowMillis), local)
     return ToolOutput(
       text = text,
       result = ToolResultDetails(
@@ -461,7 +461,7 @@ class TripWeatherTool(
       ?: return Leg.Missing(index, place.label, "ora di passaggio non riconosciuta")
     val nearest = snapshot.fused.hours.minByOrNull { abs(it.timestampMillis - at) }?.takeIf { abs(it.timestampMillis - at) <= HOUR_MILLIS }
       ?: return Leg.Missing(index, place.label, "nessuna previsione a quell'ora (fuori dall'orizzonte dei servizi)")
-    val hour = nearest.withRainOf(snapshot.fused.hours.hourContaining(at))
+    val hour = nearest.withRainOf(snapshot.hoursAt(local.nowMillis).hourContaining(at))
     if (WeatherToolCards.conditionCode(hour.kind) == null) return Leg.Missing(index, place.label, "condizione non nota a quell'ora")
     return Leg.Ok(index, place, snapshot, local, at, hour)
   }

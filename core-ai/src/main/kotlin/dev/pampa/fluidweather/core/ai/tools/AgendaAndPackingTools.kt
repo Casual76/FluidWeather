@@ -135,7 +135,7 @@ class AgendaWeatherTool(private val resolver: WeatherPlaceResolver) : WeatherToo
         anyStale = true
       }
 
-      val windowHours = snapshot.fused.hours.overlapping(startMillis, endMillis).sortedBy { it.timestampMillis }
+      val windowHours = snapshot.hoursAt(localCtx.nowMillis).overlapping(startMillis, endMillis).sortedBy { it.timestampMillis }
       val timeSpan = "${localCtx.dayTimeLabel(startMillis)}–${localCtx.timeLabel(endMillis)}"
       if (windowHours.isEmpty()) {
         lines += "- $title · $timeSpan · ${place.label}: nessun dato nell'intervallo (fuori orizzonte)"
@@ -286,7 +286,7 @@ class WhatToPackTool(private val resolver: WeatherPlaceResolver) : WeatherTool()
           return ToolOutput.error(ToolFailure.INVALID_DATE.text(localCtx))
         }
       }
-      hours = snapshot.fused.hours.filter {
+      hours = snapshot.hoursAt(localCtx.nowMillis).filter {
         val sameDay = Instant.ofEpochMilli(it.timestampMillis).atZone(localCtx.zone).toLocalDate() == targetDate
         if (targetDate == today) sameDay && it.timestampMillis + FUSED_HOUR_MILLIS > localCtx.nowMillis else sameDay
       }.sortedBy { it.timestampMillis }
@@ -294,7 +294,7 @@ class WhatToPackTool(private val resolver: WeatherPlaceResolver) : WeatherTool()
     } else {
       val horizon = (args.int("ore") ?: 12).coerceIn(1, 48)
       val end = localCtx.nowMillis + horizon * 3_600_000L
-      hours = snapshot.fused.hours.overlapping(localCtx.nowMillis, end).sortedBy { it.timestampMillis }
+      hours = snapshot.hoursAt(localCtx.nowMillis).overlapping(localCtx.nowMillis, end).sortedBy { it.timestampMillis }
       windowDescription = "prossime $horizon ore"
     }
 

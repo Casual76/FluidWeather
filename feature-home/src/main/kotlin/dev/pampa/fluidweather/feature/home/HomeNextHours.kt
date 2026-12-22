@@ -38,35 +38,12 @@ import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidScrubber
 import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
 import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
-import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.TimeFormats
 import java.time.ZoneId
 import kotlin.math.roundToInt
-
-/**
- * Ondata 2c-1 · I passi da 5 minuti delle prossime due ore per la home, ricalcolati al minuto. Le ore dei modelli passano
- * dalla stessa soglia di freschezza delle notifiche ([DataAge.hoursForDecisions]): un giro troppo vecchio non decide la
- * pioggia dei prossimi minuti. Il barometro entra solo dove e' il telefono ([HomeUiState.barometerApplies]).
- */
-@Composable
-internal fun rememberNextHoursTimeline(state: HomeUiState, nowMillis: Long): NextHoursTimeline? {
-  val minute = nowMillis / 60_000L
-  return remember(state.fusedHours, state.dataAtMillis, state.radarReading, state.verdict, state.cleaning, state.barometerApplies, minute) {
-    val local = state.barometerApplies
-    // Ondata 2c-3 · La stessa strada dei widget e del riquadro rapido (NextHoursTimelineModel.build): una funzione sola.
-    NextHoursTimelineModel.build(
-      nowMillis = minute * 60_000L,
-      fusedHours = state.fusedHours,
-      dataAtMillis = state.dataAtMillis,
-      radar = state.radarReading,
-      verdict = state.verdict.takeIf { local },
-      barometerHistoryHours = if (local) state.cleaning?.historyHours ?: 0.0 else 0.0,
-    )
-  }
-}
 
 /**
  * Ondata 2c-1 · La timeline «prossime 2 ore» 2.0: una barra per ogni tratto con un valore solo ([NextHoursTimeline.blocks]:
@@ -116,7 +93,7 @@ internal fun NextHoursRainTimeline(
       val span = if (end > step.timestampMillis) time(block.first) + "–" + clock(end) else time(block.first)
       val details = buildList {
         add(stateLabels.getValue(step.state))
-        add(String.format(locale, probabilityFormat, units.percent(step.probabilityPercent / 100.0)))
+        if (step.hasProbability) add(String.format(locale, probabilityFormat, units.percent(step.probabilityPercent / 100.0)))
         step.rateMmPerHour?.takeIf { it >= 0.05 }?.let { add(String.format(locale, rateFormat, units.precipitation(it))) }
         if (step.radar) add(radarWord)
       }.joinToString(", ")
@@ -153,21 +130,27 @@ internal fun NextHoursRainTimeline(
     modifier.fillMaxWidth().padding(top = 4.dp).testTag("home_next_hours"),
     verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
+    // «Pioggia possibile» sotto «Pioggia possibile adesso» sarebbe la stessa riga due volte: chi ascolta la sente comunque.
+    val repeatsHeadline = timeline.outlook == NextHoursOutlook.RAIN_NOW ||
+      timeline.outlook == NextHoursOutlook.UNCERTAIN && timeline.now == NextHoursState.UNCERTAIN
+    val title = stringResource(R.string.next_hours_title)
+    val spoken = listOfNotNull(summarySpoken, qualityDescription?.takeIf { it.isNotBlank() }).joinToString(". ")
     Text(
-      stringResource(R.string.next_hours_title),
+      title,
       style = MaterialTheme.typography.labelMedium,
       color = colors.onSurfaceVariant,
-      modifier = Modifier.semantics { heading() },
+      modifier = Modifier.semantics {
+        heading()
+        if (repeatsHeadline) contentDescription = "$title. $spoken"
+      },
     )
-    Text(
+    if (!repeatsHeadline) Text(
       summary,
       style = MaterialTheme.typography.titleSmall,
       color = colors.onSurface,
       modifier = Modifier
         .testTag("home_next_hours_summary")
-        .clearAndSetSemantics {
-          contentDescription = listOfNotNull(summarySpoken, qualityDescription?.takeIf { it.isNotBlank() }).joinToString(". ")
-        },
+        .clearAndSetSemantics { contentDescription = spoken },
     )
     // Il tratto sotto il dito, per chi guarda; TalkBack lo sente dallo scrubber.
     Text(

@@ -8,6 +8,7 @@ import dev.pampa.fluidweather.core.weather.NextHoursWindow
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.RainLevels
 import dev.pampa.fluidweather.core.model.WeatherEvidenceType
 import dev.pampa.fluidweather.core.weather.ShortRangeRainStep
 import dev.pampa.fluidweather.core.weather.ShortRangeSourceWeights
@@ -41,13 +42,13 @@ class NextHoursTimelineTest {
 
   @Test
   fun `le soglie dividono asciutto, incerto e pioggia probabile`() {
-    assertEquals(NextHoursState.DRY, NextHoursTimelineModel.state(0.0))
+    assertEquals(NextHoursState.DRY, NextHoursTimelineModel.state(RainLevels.of(0.0, null)))
     // Le soglie di tutta l'app: 25 e 60 (`RainLevels`).
-    assertEquals(NextHoursState.DRY, NextHoursTimelineModel.state(24.9))
-    assertEquals(NextHoursState.UNCERTAIN, NextHoursTimelineModel.state(25.0))
-    assertEquals(NextHoursState.UNCERTAIN, NextHoursTimelineModel.state(59.9))
-    assertEquals(NextHoursState.WET, NextHoursTimelineModel.state(60.0))
-    assertEquals(NextHoursState.WET, NextHoursTimelineModel.state(100.0))
+    assertEquals(NextHoursState.DRY, NextHoursTimelineModel.state(RainLevels.of(24.9, null)))
+    assertEquals(NextHoursState.UNCERTAIN, NextHoursTimelineModel.state(RainLevels.of(25.0, null)))
+    assertEquals(NextHoursState.UNCERTAIN, NextHoursTimelineModel.state(RainLevels.of(59.9, null)))
+    assertEquals(NextHoursState.WET, NextHoursTimelineModel.state(RainLevels.of(60.0, null)))
+    assertEquals(NextHoursState.WET, NextHoursTimelineModel.state(RainLevels.of(100.0, null)))
   }
 
   @Test
@@ -187,7 +188,7 @@ class NextHoursTimelineTest {
         kind = null,
       )
     }
-    val steps = NextHoursTimelineModel.fuse(now, hours, radar = null, verdict = null, barometerHistoryHours = 0.0)
+    val steps = NextHoursTimelineModel.fuse(now, hours, null)
     assertEquals((0..120 step 5).toList(), steps.map { it.leadMinutes })
     val timeline = NextHoursTimelineModel.of(steps)!!
     assertEquals(NextHoursOutlook.ALL_WET, timeline.outlook)

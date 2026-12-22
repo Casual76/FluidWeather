@@ -6,7 +6,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.imageResource
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.pampa.fluidweather.core.model.AppearanceSettings
-import dev.pampa.fluidweather.core.model.NowcastVerdictRecord
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WeatherBrief
 import dev.pampa.fluidweather.core.model.WeatherZoneSource
@@ -17,26 +16,22 @@ import dev.pampa.fluidweather.core.ui.AppDestination
 import dev.pampa.fluidweather.core.ui.HomeWidget
 import dev.pampa.fluidweather.core.ui.WeatherAccent
 import dev.pampa.fluidweather.core.weather.NextHoursRainPolicy
-import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
-import dev.pampa.fluidweather.core.weather.radar.RadarReading
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
 import dev.pampa.fluidweather.strings.WidgetSharedRainFormatter
 import java.time.ZoneId
 import kotlinx.coroutines.flow.first
 
 /**
- * Ondata 2c-3 · Tutto quello che la famiglia Widget 4.0 legge, **solo dalla cache**: l'istantanea del ciclo, il brief in
- * cache, la lettura del radar gia' fatta (`WeatherBriefService.cachedRadarSample`), l'ultimo verdetto dello storico e il
- * segnale del barometro di qui. Nessuna rete: e' la stessa promessa del widget di oggi.
+ * Ondata 2c-3 · Tutto quello che la famiglia Widget 4.0 legge, **solo dalla cache**: l'istantanea del ciclo (con radar e
+ * barometro gia' nelle ore), il brief in cache e il segnale del barometro di qui. Nessuna rete: e' la stessa promessa del
+ * widget di oggi.
  */
 internal data class WidgetFamilyInputs(
   val placeName: String?,
   val placeId: Long?,
   val snapshot: WeatherSnapshot?,
   val brief: WeatherBrief?,
-  val radar: RadarReading?,
-  val verdictRecord: NowcastVerdictRecord?,
   val cleaning: CleaningResult?,
   /** Il barometro vale solo dove e' il telefono (la posizione GPS) e solo se il telefono ne ha uno. */
   val barometerApplies: Boolean,
@@ -46,8 +41,8 @@ internal data class WidgetFamilyInputs(
 ) {
   companion object {
     fun empty(nowMillis: Long, zone: ZoneId = ZoneId.systemDefault()) = WidgetFamilyInputs(
-      placeName = null, placeId = null, snapshot = null, brief = null, radar = null, verdictRecord = null,
-      cleaning = null, barometerApplies = false, zone = zone, zoneFallback = true, nowMillis = nowMillis,
+      placeName = null, placeId = null, snapshot = null, brief = null, cleaning = null,
+      barometerApplies = false, zone = zone, zoneFallback = true, nowMillis = nowMillis,
     )
   }
 }
@@ -58,24 +53,15 @@ internal object WidgetFamily {
   fun models(inputs: WidgetFamilyInputs): Pair<WidgetFamilyModels, AppWidgetModel> {
     val now = inputs.nowMillis
     val snapshot = inputs.snapshot
-    val hours = snapshot?.fused?.hours.orEmpty()
-    val local = inputs.barometerApplies
-    val timeline = NextHoursTimelineModel.build(
-      nowMillis = now,
-      fusedHours = hours,
-      dataAtMillis = snapshot?.fetchedAtMillis,
-      radar = inputs.radar,
-      verdict = if (local) WidgetVerdicts.of(inputs.verdictRecord, now) else null,
-      barometerHistoryHours = if (local) inputs.cleaning?.historyHours ?: 0.0 else 0.0,
-    )
-    // La stessa porta della Home: la timeline si mostra solo se il brief non la contraddice nella prima ora.
-    val shown = NextHoursRainPolicy.shown(NextHoursRainPolicy.forecast(inputs.brief, now), timeline)
-    val headline = WidgetSharedRainFormatter.headline(inputs.brief, now)
+    val hours = snapshot?.hoursAt(now).orEmpty()
+    // La stessa porta della Home: titolo, frase e barre escono da qui gia' d'accordo.
+    val shown = NextHoursRainPolicy.shown(inputs.brief, now, snapshot?.nextHoursAt(now))
+    val headline = WidgetSharedRainFormatter.headline(NextHoursRainPolicy.agreed(inputs.brief, shown), now)
     val hint = RainForecastHint.of(inputs.brief, now)
     // L'eta' della pioggia e' quella dell'ingresso piu' recente che la timeline ha davvero potuto usare.
     val rainAt = listOfNotNull(
       snapshot?.fetchedAtMillis,
-      inputs.radar?.takeIf { it.isUsableAt(now) }?.frameTimeMillis,
+      snapshot?.rain?.takeIf { it.isValidAt(now) }?.radar?.frameTimeMillis,
     ).maxOrNull()
     val main = AppWidgetModelBuilder.of(
       snapshot = snapshot,
@@ -92,7 +78,7 @@ internal object WidgetFamily {
       rain = RainBarSpan.entries.associateWith { span -> RainWidgetModels.of(shown, span, hint, headline, rainAt, now) },
       compactRain = RainWidgetModels.compact(shown, hint, headline, rainAt, now),
       compactNow = CompactNowModels.of(main, now),
-      barometer = BarometerWidgetModels.of(local, inputs.cleaning, hours, snapshot?.fetchedAtMillis, now),
+      barometer = BarometerWidgetModels.of(inputs.barometerApplies, inputs.cleaning, hours, snapshot?.fetchedAtMillis, now),
     )
     return models to main
   }
@@ -115,15 +101,8 @@ internal suspend fun readWidgetFamilyInputs(runtime: AppWidgetRuntime, nowMillis
     readToken == runtime.cachedWeatherBriefs.cachedInputUpdates.value
   if (place == null || !stable) return WidgetFamilyInputs.empty(nowMillis)
   val snapshot = place.snapshot
-  val point = place.point
   val local = place.place.isGps && runtime.barometerAvailable
-  val radar = point?.let { widgetLocalRead { runtime.cachedRadarReading(it) } }
   val cleaning = if (local) widgetLocalRead { runtime.barometerCleaning(nowMillis - 24 * 3_600_000L) } else null
-  val record = if (local) {
-    widgetLocalRead { runtime.nowcastHistory.since(nowMillis - WidgetVerdicts.MAX_AGE_MILLIS).lastOrNull() }
-  } else {
-    null
-  }
   val zone = WeatherZones.resolve(
     place.place.zoneId,
     snapshot?.zoneId ?: snapshot?.context?.zoneId,
@@ -134,8 +113,6 @@ internal suspend fun readWidgetFamilyInputs(runtime: AppWidgetRuntime, nowMillis
     placeId = place.place.id,
     snapshot = snapshot,
     brief = read?.second,
-    radar = radar,
-    verdictRecord = record,
     cleaning = cleaning,
     barometerApplies = local,
     zone = zone.zoneId,

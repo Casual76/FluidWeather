@@ -106,10 +106,7 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
   override val mainActivity get() = ComponentName(this, MainActivity::class.java)
   override suspend fun ensureStorageRecovered(): Boolean = graph.recoverStorageOnStartup()
 
-  // Ondata 2c-3 · La famiglia Widget 4.0 e il riquadro «Pioggia»: il radar gia' letto (mai la rete) e il barometro di
-  // qui pulito dalla stessa pipeline della Home.
-  override suspend fun cachedRadarReading(point: dev.pampa.fluidweather.core.model.GeoPoint) =
-    (graph.weatherBriefService.cachedRadarSample(point) as? dev.pampa.fluidweather.core.weather.radar.RadarSample.Ok)?.reading
+  // Ondata 2c-3 · La famiglia Widget 4.0: il barometro di qui pulito dalla stessa pipeline della Home.
   override val barometerAvailable: Boolean get() = graph.barometer.isAvailable
   override suspend fun barometerCleaning(sinceMillis: Long) = graph.nowcastUseCase.clean(sinceMillis)
 

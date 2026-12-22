@@ -37,10 +37,11 @@ import dev.pampa.fluidweather.core.weather.AlertCoverage
 import dev.pampa.fluidweather.core.weather.CapResolution
 import dev.pampa.fluidweather.core.weather.MeteoalarmFeeds
 import dev.pampa.fluidweather.core.weather.OfficialAlertsClient
+import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
 import dev.pampa.fluidweather.core.weather.NowcastSnapshot
 import dev.pampa.fluidweather.core.weather.NowcastUseCase
+import dev.pampa.fluidweather.core.weather.RainCorrection
 import dev.pampa.fluidweather.core.weather.RoutineWindowEvaluator
-import dev.pampa.fluidweather.core.weather.ShortRangeRainFusion
 import dev.pampa.fluidweather.core.weather.ShortRangeRainStep
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotRefresher
@@ -392,14 +393,14 @@ class BackgroundCycle(
     // 16" leggendo un bundle di cinque ore fa sarebbe una bugia con l'orologio sbagliato.
     // Il barometro invece continua: quello e' il sensore di questo telefono e non aspetta
     // nessuno — ed e' proprio quando manca la rete che serve di piu'.
-    val decisionHours = DataAge.hoursForDecisions(snapshot?.fused?.hours.orEmpty(), snapshot?.fetchedAtMillis, now)
+    val modelHours = DataAge.hoursForDecisions(snapshot?.fused?.hours.orEmpty(), snapshot?.fetchedAtMillis, now)
     // Chi sta gia' prendendo la pioggia non ha bisogno che il telefono gliela annunci.
     val rainingNow = nowcast?.observation?.rainingNow == true
     // Il radar costa tile e batteria a ogni giro (in sorveglianza, ogni minuto): si legge solo se
     // puo' cambiare qualcosa — un episodio aperto, «Segui la pioggia» avviato, pioggia in atto o
     // possibile nelle prossime ore secondo le ore fuse.
     val radarWorthReading = rainFollowController?.isFollowing() == true ||
-      (settings.precipitation && (ledger.rainEpisodeActive || rainingNow || rainPossibleSoon(decisionHours, now)))
+      (settings.precipitation && (ledger.rainEpisodeActive || rainingNow || rainPossibleSoon(modelHours, now)))
     val radarReading = if (radarWorthReading && radarReadingProvider != null) {
       try {
         radarReadingProvider.invoke(latitude, longitude)
@@ -411,20 +412,29 @@ class BackgroundCycle(
     } else {
       null
     }
-    val shortRangeSteps = if (decisionHours.isNotEmpty() || radarReading != null || verdict != null) {
-      ShortRangeRainFusion.fuse(
-        nowMillis = now,
-        fusedHours = decisionHours,
-        radar = radarReading,
-        verdict = verdict,
-        barometerHistoryHours = cleaning?.historyHours ?: 0.0,
-        stepMinutes = 15,
-        horizonMinutes = 180,
-      )
-    } else {
-      emptyList()
+    // Radar e barometro entrano nelle ore qui, una volta per tutti: notifiche, riepilogo, widget, orologio, Aria e Home
+    // leggono poi le stesse.
+    val spot = GeoPoint(latitude, longitude)
+    val sense = { before: RainCorrection ->
+      val barometer = if (here) before.withBarometer(now, verdict, cleaning?.historyHours ?: 0.0) else before
+      if (radarReading != null) barometer.withRadar(now, radarReading) else barometer
     }
-    val routineAssessments = if (settings.precipitation && settings.routineMoments && routineWindowsProvider != null && snapshot != null) {
+    val weather = if (snapshot == null) null else try {
+      refresher.correctRain(key, spot, sense) ?: snapshot
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      snapshot
+    }
+    val decisionHours = DataAge.hoursForDecisions(weather?.hoursAt(now).orEmpty(), weather?.fetchedAtMillis, now)
+    val shortRangeSteps = NextHoursTimelineModel.fuse(
+      nowMillis = now,
+      fusedHours = modelHours,
+      // Senza nemmeno un'istantanea parlano i sensori da soli.
+      correction = if (weather != null) weather.rain else sense(RainCorrection(now, spot)),
+      horizonMinutes = 180,
+    )
+    val routineAssessments = if (settings.precipitation && settings.routineMoments && routineWindowsProvider != null && weather != null) {
       try {
         val windows = routineWindowsProvider.invoke()
         if (windows.isEmpty()) {
@@ -439,7 +449,7 @@ class BackgroundCycle(
               region = null,
               latitude = latitude,
               longitude = longitude,
-              zoneId = snapshot.zoneId,
+              zoneId = weather.zoneId,
             )
           } else {
             savedLocations.places.first().firstOrNull { !it.isGps && WeatherSnapshot.keyFor(it.id) == key }
@@ -448,7 +458,7 @@ class BackgroundCycle(
             windows = windows,
             place = placeForRoutine,
             coordinates = GeoPoint(latitude, longitude),
-            snapshot = snapshot,
+            snapshot = weather,
             evaluatedAtMillis = now,
             deviceZone = zone(),
             limit = 4,
@@ -532,7 +542,7 @@ class BackgroundCycle(
         } else {
           null
         }
-        val summaryHours = snapshot?.fused?.hours ?: emptyList()
+        val summaryHours = weather?.hoursAt(now) ?: emptyList()
         val summary = DailySummary.compose(
           nowMillis = now,
           zone = placeZone,
@@ -575,7 +585,7 @@ class BackgroundCycle(
     val gps = if (here) {
       GpsCycle(epoch?.observed, point, context?.locality, nowcast, capResolution, cadenceMillis, now)
     } else GpsCycle(epoch?.observed)
-    val outcome = CycleOutcome(note, snapshot, verdict, delivered, gps)
+    val outcome = CycleOutcome(note, weather, verdict, delivered, gps)
     // Il «Posticipa» lo scrive l'utente dalla notifica, anche mentre questo giro e' in corso: il ciclo
     // non lo tocca mai, quindi vale quello sul disco adesso, non quello letto a inizio giro.
     val writeLedger: (NotificationLedger) -> NotificationLedger = { onDisk ->
@@ -690,7 +700,7 @@ class BackgroundCycle(
     } else {
       null
     }
-    val cachedWet = cached?.fused?.hours?.hourContaining(nowMillis)?.rainLevel == RainLevel.LIKELY
+    val cachedWet = cached?.hoursAt(nowMillis)?.hourContaining(nowMillis)?.rainLevel == RainLevel.LIKELY
     return base.copy(
       pressureTrendHpaPerHour = cleaning?.latest?.trendHpaPerHour ?: cleaning?.dynamics?.slope3hHpaPerHour,
       barometricRegime = cleaning?.dynamics?.regime,

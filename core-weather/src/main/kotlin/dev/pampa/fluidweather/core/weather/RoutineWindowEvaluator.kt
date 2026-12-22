@@ -3,7 +3,10 @@ package dev.pampa.fluidweather.core.weather
 import dev.pampa.fluidweather.core.model.*
 import java.time.*
 
-/** Pure evaluation of original model products. No current, fused weather, radar or IO. */
+/**
+ * Pure evaluation of original model products. No current, radar or IO. The shown chance is the one exception: it is the
+ * highest of the hours everybody else shows ([WeatherSnapshot.hoursAt]), never a second number for the same hour.
+ */
 class RoutineWindowEvaluator {
   fun nextOccurrences(
     windows: List<RoutineWindow>, evaluatedAtMillis: Long,
@@ -47,7 +50,11 @@ class RoutineWindowEvaluator {
     if (coordinates != null && snapshot != null && (local == null || (local.context != null && bundle == null)))
       baseLimits += WeatherEvidenceLimit.LOCATION_MISMATCH
     return nextOccurrences(windows, evaluatedAtMillis, zone, limit).map { occurrence ->
-      assess(occurrence, evaluatedAtMillis, bundle, baseLimits)
+      val own = assess(occurrence, evaluatedAtMillis, bundle, baseLimits)
+      val shown = local?.hoursAt(evaluatedAtMillis).orEmpty()
+        .overlapping(maxOf(occurrence.interval.startMillis, evaluatedAtMillis), occurrence.interval.endMillis)
+        .mapNotNull { it.values[FusionVariables.PRECIP_PROBABILITY]?.value?.takeIf { p -> p.isFinite() && p in 0.0..100.0 } }.maxOrNull()
+      own.copy(maxProbabilityPercent = own.maxProbabilityPercent?.let { shown ?: it })
     }
   }
 

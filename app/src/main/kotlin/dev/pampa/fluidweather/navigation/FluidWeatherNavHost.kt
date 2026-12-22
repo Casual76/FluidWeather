@@ -295,60 +295,7 @@ private fun FluidWeatherRoutes(
       // Con le pagine dell'engine la home resta composta sotto le altre: il cielo e le due
       // registrazioni di vetro a schermo intero devono fermarsi finche' c'e' una pagina sopra.
       val coveredByPage = isCovered
-      val homeDeps = remember(graph) {
-        HomeDependencies(
-          snapshotRefresher = graph.snapshotRefresher,
-          snapshotStore = graph.weatherSnapshotStore,
-          weatherBriefService = graph.weatherBriefService,
-          weatherSummaryGateway = graph.weatherSummaryService,
-          routineWindowStore = graph.routineWindowStore,
-          dataGeneration = graph.wipeGuard::generation,
-          samplingSettings = graph.samplingSettingsStore,
-          locationProvider = graph.locationProvider,
-          pressureRepository = graph.pressureRepository,
-          nowcastHistory = graph.nowcastHistoryStore,
-          calibrationStore = graph.calibrationStore,
-          calibrationController = graph.calibrationController,
-          learningRepository = graph.learningRepository,
-          learningStore = graph.learningStore,
-          nowcast = graph.nowcastUseCase,
-          airQualityClient = graph.airQualityClient,
-          appearanceStore = graph.appearanceSettingsStore,
-          layoutStore = graph.homeLayoutStore,
-          savedLocations = graph.savedLocationsRepository,
-          selectedPlaceStore = graph.selectedPlaceStore,
-          geocodingClient = graph.geocodingClient,
-          onWeatherAccent = { graph.weatherAccent.value = it },
-          barometerAvailable = graph.barometer.isAvailable,
-          fetchOfficialAlerts = { lat, lon, _ ->
-            withContext(Dispatchers.Default) {
-              if (!graph.notificationSettingsStore.current().officialAlerts) {
-                CapResolution(emptyList(), coverage = AlertCoverage.OFF)
-              } else {
-                val ctx = graph.placeContextResolver.resolve(lat, lon)
-                if (ctx == null) {
-                  null
-                } else {
-                  graph.officialAlertsClient.forPointResolved(lat, lon, ctx.countryCode, ctx.areaCandidates)
-                }
-              }
-            }
-          },
-          // Ondata 2c-4a · Il diario «Chi ci ha preso, per te»: i giudizi della classifica pioggia, dal database locale.
-          rainVerificationsSince = { since -> graph.rainEventStore.verifications(ModelVersions.TAG, since) },
-          // Ondata 2c-4a · La norma della pioggia: la climatologia della cella gia' su disco, mai la rete.
-          rainNorm = { lat, lon, now, zone ->
-            graph.localClimatology.cached(lat, lon)?.climatology?.let { climatology ->
-              RainNorms.input(
-                rateAt = { t -> climatology.rate(RainNorms.HOUR_WINDOW, t) },
-                samples = climatology.samples(RainNorms.HOUR_WINDOW),
-                nowMillis = now,
-                zone = zone,
-              )
-            }
-          },
-        )
-      }
+      val homeDeps = remember(graph) { homeDependencies(graph) }
       // Ondata 2c-4a · Le funzioni «Per te» accese nel Laboratorio: la Home le mostra subito, senza riavvio.
       val labPages by remember(graph) { WeatherLabPages.enabled(graph.lab) }
         .collectAsState(initial = remember(graph) { WeatherLabPages.enabledNow(graph.lab) })
@@ -813,6 +760,60 @@ private fun FluidWeatherRoutes(
     }
   }
 }
+
+/** Di che cosa vive la Home in produzione: anche le prove trasversali partono da qui. */
+internal fun homeDependencies(graph: AppGraph): HomeDependencies = HomeDependencies(
+  snapshotRefresher = graph.snapshotRefresher,
+  snapshotStore = graph.weatherSnapshotStore,
+  weatherBriefService = graph.weatherBriefService,
+  weatherSummaryGateway = graph.weatherSummaryService,
+  routineWindowStore = graph.routineWindowStore,
+  dataGeneration = graph.wipeGuard::generation,
+  samplingSettings = graph.samplingSettingsStore,
+  locationProvider = graph.locationProvider,
+  pressureRepository = graph.pressureRepository,
+  nowcastHistory = graph.nowcastHistoryStore,
+  calibrationStore = graph.calibrationStore,
+  calibrationController = graph.calibrationController,
+  learningRepository = graph.learningRepository,
+  learningStore = graph.learningStore,
+  nowcast = graph.nowcastUseCase,
+  airQualityClient = graph.airQualityClient,
+  appearanceStore = graph.appearanceSettingsStore,
+  layoutStore = graph.homeLayoutStore,
+  savedLocations = graph.savedLocationsRepository,
+  selectedPlaceStore = graph.selectedPlaceStore,
+  geocodingClient = graph.geocodingClient,
+  onWeatherAccent = { graph.weatherAccent.value = it },
+  barometerAvailable = graph.barometer.isAvailable,
+  fetchOfficialAlerts = { lat, lon, _ ->
+    withContext(Dispatchers.Default) {
+      if (!graph.notificationSettingsStore.current().officialAlerts) {
+        CapResolution(emptyList(), coverage = AlertCoverage.OFF)
+      } else {
+        val ctx = graph.placeContextResolver.resolve(lat, lon)
+        if (ctx == null) {
+          null
+        } else {
+          graph.officialAlertsClient.forPointResolved(lat, lon, ctx.countryCode, ctx.areaCandidates)
+        }
+      }
+    }
+  },
+  // Ondata 2c-4a · Il diario «Chi ci ha preso, per te»: i giudizi della classifica pioggia, dal database locale.
+  rainVerificationsSince = { since -> graph.rainEventStore.verifications(ModelVersions.TAG, since) },
+  // Ondata 2c-4a · La norma della pioggia: la climatologia della cella gia' su disco, mai la rete.
+  rainNorm = { lat, lon, now, zone ->
+    graph.localClimatology.cached(lat, lon)?.climatology?.let { climatology ->
+      RainNorms.input(
+        rateAt = { t -> climatology.rate(RainNorms.HOUR_WINDOW, t) },
+        samples = climatology.samples(RainNorms.HOUR_WINDOW),
+        nowMillis = now,
+        zone = zone,
+      )
+    }
+  },
+)
 
 /**
  * Espone il titolo leggero per `FluidComposerPagePill` e un provider live `() -> AiAssistPage`

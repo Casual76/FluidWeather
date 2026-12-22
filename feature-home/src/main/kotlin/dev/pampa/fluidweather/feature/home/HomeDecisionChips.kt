@@ -59,15 +59,16 @@ import dev.pampa.fluidweather.core.model.RainLevels
 import dev.pampa.fluidweather.core.model.nearestHour
 import dev.pampa.fluidweather.core.model.overlapping
 import dev.pampa.fluidweather.core.model.rainLevel
+import dev.pampa.fluidweather.core.model.rainStart
 import dev.pampa.fluidweather.core.ui.HomeWidget
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.icons.Air
 import dev.pampa.fluidweather.core.ui.icons.Thermostat
 import dev.pampa.fluidweather.core.ui.icons.WaterDrop
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
+import dev.pampa.fluidweather.core.weather.NextHoursRainPolicy
 import dev.pampa.fluidweather.core.weather.NextHoursState
 import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
-import dev.pampa.fluidweather.core.weather.RainForecastKind
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.TimeFormats
 import java.time.Instant
@@ -179,42 +180,32 @@ object HomeDecisionChips {
   ): List<DecisionChipSpec> {
     val chips = mutableListOf<DecisionChipSpec>()
     val usableHours = if (state.dataAtMillis != null) {
-      DataAge.hoursForDecisions(state.rainHours, state.dataAtMillis, nowMillis)
+      DataAge.hoursForDecisions(state.fusedHours, state.dataAtMillis, nowMillis)
     } else {
-      state.rainHours
+      state.fusedHours
     }.sortedBy { it.timestampMillis }
 
-    // 1. Pioggia / Ombrello / Finestra asciutta (prossime 6 ore).
-    // Con `weatherBrief` presente rispettiamo il suo stato a 4 valori:
-    // - UNCERTAIN (radar e modelli in disaccordo): nessun chip pioggia/asciutto per non contraddire il riepilogo.
-    // - UNAVAILABLE: nessun "Piove adesso" o "Finestra asciutta", al piu' la pioggia prevista piu' avanti.
-    // Solo se `weatherBrief == null` ripieghiamo sull'ora in corso del modello.
+    // 1. Pioggia / Ombrello / Finestra asciutta (prossime 6 ore), dalla stessa risposta del riquadro: «adesso» e' il suo primo
+    // tratto. Senza grafico lo dicono l'ora in corso e il brief, messi d'accordo allo stesso modo ([NextHoursRainPolicy.now]).
+    // - UNCERTAIN (radar e modelli in disaccordo): nessun chip di pioggia, lo dice il titolo.
+    // - UNAVAILABLE senza grafico: nessun "Piove adesso" o "Finestra asciutta", al piu' la pioggia prevista piu' avanti.
+    val assessment = state.weatherBrief?.precipitation?.state
     val stretches = rainStretches(state, usableHours, nowMillis)
-    val current = stretches.firstOrNull()?.takeIf { it.startMillis <= nowMillis }
-    val rainingNow = when (state.weatherBrief?.precipitation?.state) {
-      PrecipitationState.WET -> true
-      PrecipitationState.DRY -> false
-      null -> when (current?.level) {
-        RainLevel.LIKELY -> true
-        RainLevel.POSSIBLE, RainLevel.DRY -> false
-        RainLevel.UNKNOWN, null -> null
-      }
-      PrecipitationState.UNAVAILABLE, PrecipitationState.UNCERTAIN -> null
-    }
+    val now = stretches.firstOrNull()?.takeIf { it.startMillis <= nowMillis }?.level
     val ahead = stretches.filter { it.startMillis > nowMillis }
     when {
-      rainingNow == true -> {
+      assessment == PrecipitationState.UNCERTAIN -> Unit
+      assessment == PrecipitationState.UNAVAILABLE && state.nextHours == null ->
+        rainAhead(state, usableHours, ahead, nowMillis)?.let { chips += it }
+      now == RainLevel.LIKELY -> {
         chips += DecisionChipSpec.RainNow
         // Se dopo la pioggia attuale si apre una finestra asciutta entro 6 h, segnalala!
         dryWindow(ahead.dropWhile { it.level != RainLevel.DRY })?.let { chips += it }
       }
-      rainingNow == false -> {
-        rainAhead(stretches, nowMillis)?.let { rain ->
-          chips += rain
-          dryWindow(stretches)?.let { chips += it }
-        }
+      now == RainLevel.POSSIBLE || now == RainLevel.DRY -> rainAhead(state, usableHours, stretches, nowMillis)?.let { rain ->
+        chips += rain
+        dryWindow(stretches)?.let { chips += it }
       }
-      state.weatherBrief?.precipitation?.state == PrecipitationState.UNAVAILABLE -> rainAhead(ahead, nowMillis)?.let { chips += it }
     }
 
     // 2. Comfort termico (percepiti) o raffiche forti.
@@ -271,33 +262,38 @@ object HomeDecisionChips {
     return chips.take(MAX_CHIPS)
   }
 
-  /**
-   * Le prossime sei ore a tratti, dalla stessa fonte del riquadro: il grafico delle prossime due ore fin dove arriva, poi le
-   * ore. Senza grafico la prima ora la giudica il brief: se non e' d'accordo con le ore, la pioggia e' «possibile».
-   */
+  /** Le prossime sei ore a tratti: il grafico delle prossime due ore fin dove arriva, poi le ore, che hanno gli stessi numeri. */
   private fun rainStretches(state: HomeUiState, hours: List<FusedHour>, nowMillis: Long): List<RainStretch> {
-    val timeline = state.nextHours
-    val near = timeline?.blocks.orEmpty().map { block ->
-      RainStretch(timeline!!.steps[block.first].timestampMillis, timeline.endMillis(block.last), when (timeline.steps[block.first].state) {
-        NextHoursState.DRY -> RainLevel.DRY
-        NextHoursState.UNCERTAIN -> RainLevel.POSSIBLE
-        NextHoursState.WET -> RainLevel.LIKELY
-      })
-    }.filter { it.endMillis > it.startMillis }
+    val near = state.nextHours?.let { timeline ->
+      timeline.blocks.map { RainStretch(timeline.steps[it.first].timestampMillis, timeline.endMillis(it.last), levelOf(timeline.steps[it.first].state)) }
+    }.orEmpty().filter { it.endMillis > it.startMillis }
     // Come il grafico: si parte dai cinque minuti tondi, non dalle 14:22.
     val from = near.lastOrNull()?.endMillis ?: (nowMillis - Math.floorMod(nowMillis, STEP_MILLIS))
-    val brief = if (timeline == null) HomeRainPresentation.forecast(state.weatherBrief, nowMillis).kind else RainForecastKind.NONE
-    val later = hours.overlapping(from, nowMillis + RAIN_HORIZON_MILLIS).map { hour ->
-      val disputed = hour.timestampMillis < nowMillis + HOUR_MILLIS &&
-        (brief == RainForecastKind.DRY && hour.rainLevel == RainLevel.LIKELY || brief == RainForecastKind.WET && hour.rainLevel == RainLevel.DRY)
-      RainStretch(maxOf(hour.timestampMillis, from), hour.timestampMillis + HOUR_MILLIS, if (disputed) RainLevel.POSSIBLE else hour.rainLevel)
+    val later = hours.overlapping(from, nowMillis + RAIN_HORIZON_MILLIS)
+      .map { RainStretch(maxOf(it.timestampMillis, from), it.timestampMillis + HOUR_MILLIS, it.rainLevel) }
+    if (near.isNotEmpty()) return near + later
+    return later.mapIndexed { i, stretch ->
+      if (i > 0 || stretch.startMillis > nowMillis || stretch.level == RainLevel.UNKNOWN) stretch
+      else stretch.copy(level = levelOf(NextHoursRainPolicy.now(state.weatherBrief, NextHoursTimelineModel.state(stretch.level))))
     }
-    return near + later
   }
 
-  /** La pioggia probabile, o in mancanza quella possibile, e da quando. */
-  private fun rainAhead(stretches: List<RainStretch>, nowMillis: Long): DecisionChipSpec? {
-    stretches.firstOrNull { it.level == RainLevel.LIKELY }?.let { return DecisionChipSpec.UmbrellaFrom(maxOf(it.startMillis, nowMillis)) }
+  private fun levelOf(state: NextHoursState): RainLevel = when (state) {
+    NextHoursState.DRY -> RainLevel.DRY
+    NextHoursState.UNCERTAIN -> RainLevel.POSSIBLE
+    NextHoursState.WET -> RainLevel.LIKELY
+  }
+
+  /** La pioggia probabile, da quando comincia davvero ([rainStart]); se non c'e' o non si sa da quando, quella possibile. */
+  private fun rainAhead(state: HomeUiState, hours: List<FusedHour>, stretches: List<RainStretch>, nowMillis: Long): DecisionChipSpec? {
+    val likely = stretches.firstOrNull { it.level == RainLevel.LIKELY && it.startMillis > nowMillis }
+    if (likely != null) {
+      val chart = state.nextHours
+      val inChart = chart != null && likely.startMillis < chart.steps.last().timestampMillis
+      val start = if (inChart && chart?.firstWetIndex != null) likely.startMillis
+        else hours.firstOrNull { it.timestampMillis + HOUR_MILLIS > likely.startMillis }?.let(hours::rainStart)
+      if (start != null && start > nowMillis) return DecisionChipSpec.UmbrellaFrom(start)
+    }
     return stretches.firstOrNull { it.level == RainLevel.POSSIBLE }
       ?.let { possible -> DecisionChipSpec.RainPossible(possible.startMillis.takeIf { it > nowMillis }) }
   }

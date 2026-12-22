@@ -57,9 +57,11 @@ import dev.pampa.fluidweather.core.weather.AirQualityClient
 import dev.pampa.fluidweather.core.weather.AlertCoverage
 import dev.pampa.fluidweather.core.weather.CapResolution
 import dev.pampa.fluidweather.core.weather.GeocodingClient
+import dev.pampa.fluidweather.core.weather.NextHoursRainPolicy
 import dev.pampa.fluidweather.core.weather.NextHoursTimeline
 import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
 import dev.pampa.fluidweather.core.weather.NowcastUseCase
+import dev.pampa.fluidweather.core.weather.RainCorrection
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotRefresher
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotStore
@@ -80,7 +82,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.catch
 import dev.pampa.fluidweather.core.weather.WeatherBriefService
-import dev.pampa.fluidweather.core.weather.radar.RadarReading
 import dev.pampa.fluidweather.core.weather.radar.RadarSample
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -156,7 +157,10 @@ data class HomeUiState(
   val phase: DayPhase = DayPhase.DAY,
   val verdict: NowcastVerdict? = null,
   val providersResponding: Int = 0,
-  /** Le ore fuse (passato recente incluso): la dispensa di tutti i widget. */
+  /**
+   * Le ore fuse (passato recente incluso): la dispensa di tutti i widget. Dopo [atTime] portano gia' la correzione di radar
+   * e barometro, la stessa di tutta l'app ([WeatherSnapshot.hoursAt]).
+   */
   val fusedHours: List<FusedHour> = emptyList(),
   val airQuality: AirQualityNow? = null,
   /** Il segnale barometrico pulito (stadi 1-3): pressione e nowcast ci leggono dentro. */
@@ -203,11 +207,8 @@ data class HomeUiState(
   val officialAlerts: List<OfficialAlert> = emptyList(),
   /** Il servizio risponde ma non si riconosce l'area del posto: il silenzio non vuol dire «nessuna allerta». */
   val officialAlertsUnverified: Boolean = false,
-  /**
-   * Ondata 2c-1 · La lettura del radar che il brief ha gia' fatto per questo punto (dalla cache, senza rete): la
-   * timeline «prossime 2 ore» la fonde con le ore dei modelli e col barometro. Null se non c'e' o non e' usabile.
-   */
-  val radarReading: RadarReading? = null,
+  /** Radar e barometro di qui, dall'istantanea: li applica [atTime]. */
+  val rain: RainCorrection? = null,
   /** Ondata 2c-4a · Le ore passate dei giorni scorsi, dello stesso posto (dall'istantanea): ieri contro oggi, benessere. */
   val dayArchive: DayArchive? = null,
   /** Ondata 2c-4a · Il fuso dell'istantanea (quello dei provider): vedi [placeZone]. */
@@ -220,18 +221,24 @@ data class HomeUiState(
   /** Il fuso del posto in scena, uno per tutta la Home: «oggi» e gli orari sono i suoi, non quelli del telefono. */
   val placeZone: ZoneId
     get() = WeatherZones.resolve(weatherBrief?.precipitation?.place?.zoneId, snapshotZoneId, ZoneId.systemDefault()).zoneId
-
-  /** Le ore da mostrare accanto al riquadro della pioggia, con le sue stesse percentuali dove arriva. */
-  val rainHours: List<FusedHour> by lazy { NextHoursTimelineModel.refine(fusedHours, nextHours) }
 }
 
-/** Cio' che dipende dall'ora oltre che dai dati: massima e minima di oggi e il grafico delle prossime due ore. */
-fun HomeUiState.atTime(nowMillis: Long, timeline: NextHoursTimeline? = null): HomeUiState {
+/**
+ * Cio' che dipende dall'ora oltre che dai dati: le ore con radar e barometro, il grafico delle prossime due ore, massima e
+ * minima di oggi. Si applica allo stato caricato, una volta: la correzione ([HomeUiState.rain]) esce gia' spesa.
+ */
+fun HomeUiState.atTime(nowMillis: Long): HomeUiState {
   val (min, max) = fusedHours.todayRange(nowMillis, placeZone, providerCurrent)
+  val chart = NextHoursRainPolicy.shown(weatherBrief, nowMillis, NextHoursTimelineModel.build(nowMillis, fusedHours, dataAtMillis, rain))
+  val hours = rain?.takeIf { it.isValidAt(nowMillis) }?.applyTo(fusedHours) ?: fusedHours
   return copy(
     minC = min,
     maxC = max,
-    nextHours = HomeRainPresentation.nextHours(HomeRainPresentation.forecast(weatherBrief, nowMillis), timeline),
+    kind = hours.kindAt(nowMillis) ?: kind,
+    fusedHours = hours,
+    rain = null,
+    nextHours = chart,
+    weatherBrief = NextHoursRainPolicy.agreed(weatherBrief, chart),
   )
 }
 
@@ -246,10 +253,6 @@ fun HomeUiState.detailsApparentC(nowMillis: Long): Double? {
 }
 
 internal data class HomeHeaderWeather(val temperatureC: Double?, val kind: WeatherKind?)
-
-/** Gli orari di cio' che si dice di un posto sono nel suo fuso. */
-internal fun HomeUiState.placeZone(): ZoneId =
-  WeatherZones.resolve(weatherBrief?.precipitation?.place?.zoneId, snapshotZoneId, ZoneId.systemDefault()).zoneId
 
 /** Arancione o rossa: la barra sale subito sotto la testata. */
 internal val HomeUiState.hasSevereAlert: Boolean get() = officialAlerts.any { it.isSafetyCritical }
@@ -266,7 +269,7 @@ internal fun HomeUiState.forPlace(placeId: Long, nowMillis: Long): HomeUiState {
   val brief = weatherBrief ?: return this
   val assessment = brief.precipitation
   if (assessment.place?.id != placeId || assessment.coordinates != homePoint(latitude, longitude)) {
-    return copy(weatherBrief = null, radarReading = null)
+    return copy(weatherBrief = null)
   }
   if (brief.current != null && WeatherGlanceSummary.current(brief, nowMillis) == null) {
     return copy(weatherBrief = brief.copy(current = null))
@@ -357,7 +360,7 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
           backfill = { if (!place.isGps) deps.savedLocations.backfillZoneId(place.id, it.zoneId) },
         )
         if (!homeReadIsCurrent(deps.dataGeneration, loadGeneration)) return@coroutineScope
-        if (deps.dataGeneration() == loadGeneration) briefSnapshot = known
+        if (deps.dataGeneration() == loadGeneration) briefSnapshot = known?.copy(rain = null)
         if (known != null) {
           value = value.copy(
             hasLocation = true,
@@ -436,7 +439,7 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
           ?.takeIf { homeSnapshotMatches(place, homePoint(latitude, longitude), it) && (invalidatedBefore == null || it.fetchedAtMillis > invalidatedBefore!!) }
           ?: snapshotCandidate?.takeIf { homeSnapshotMatches(place, homePoint(latitude, longitude), it) && (invalidatedBefore == null || it.fetchedAtMillis > invalidatedBefore!!) }
         if (!homeReadIsCurrent(deps.dataGeneration, loadGeneration)) return@coroutineScope
-        briefSnapshot = snapshot
+        briefSnapshot = snapshot?.copy(rain = null)
         if (!place.isGps && snapshot != null) deps.savedLocations.backfillZoneId(place.id, snapshot.zoneId)
         if (!homeReadIsCurrent(deps.dataGeneration, loadGeneration)) return@coroutineScope
         if (snapshot != null && snapshot !== known) value = value.applySnapshot(snapshot, now, deps)
@@ -470,6 +473,9 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
           // Ordinary local failures preserve the last local fields and cannot abort
           // weather work. homeCatching still propagates structured cancellation.
           if (nowcast != null) {
+            homeCatching { deps.snapshotStore.correctRain(key, GeoPoint(latitude, longitude)) {
+              it.withBarometer(now, nowcast.verdict, nowcast.historyHours)
+            } }
             val history = homeCatching { deps.nowcastHistory.since(now - 24 * 3_600_000L) }.getOrElse { value.verdictHistory }
             value = value.copy(
               barometerApplies = true,
@@ -597,7 +603,8 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
       if (!place.isGps) deps.savedLocations.backfillZoneId(place.id, fresh.zoneId)
       currentCoroutineContext().ensureActive()
       if (deps.dataGeneration() != readGeneration) return@collect
-      briefSnapshot = fresh
+      // Senza la correzione della pioggia: il brief non la legge, e la Home stessa la scrive quando il brief cambia.
+      briefSnapshot = fresh.copy(rain = null)
       val now = System.currentTimeMillis()
       holder.value = holder.value.copy(
         latitude = fresh.latitude, longitude = fresh.longitude, hasLocation = true,
@@ -637,8 +644,9 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
     }
   }
 
-  // Ondata 2c-1 · La lettura del radar gia' in cache per il brief di adesso: la timeline «prossime 2 ore» della home la
-  // usa senza chiedere niente alla rete. Segue ogni brief nuovo (anche quello che arriva col radar dopo quello subito).
+  // Ondata 2c-1 · La lettura del radar gia' in cache per il brief di adesso, senza chiedere niente alla rete: entra nelle ore
+  // di tutta l'app ([WeatherSnapshotStore.correctRain]) e da li' torna qui. Segue ogni brief nuovo (anche quello che arriva
+  // col radar dopo quello subito).
   LaunchedEffect(deps, place, lifecycle, active, wiped) {
     if (!active || wiped) return@LaunchedEffect
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -653,8 +661,8 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
           } catch (_: Exception) {
             null
           }
-          if (deps.dataGeneration() == observed && holder.value.radarReading != reading) {
-            holder.value = holder.value.copy(radarReading = reading)
+          if (reading != null && point != null && deps.dataGeneration() == observed) {
+            homeCatching { deps.snapshotStore.correctRain(key, point) { it.withRadar(System.currentTimeMillis(), reading) } }
           }
         }
     }
@@ -720,6 +728,7 @@ fun HomeUiState.withSnapshot(snapshot: WeatherSnapshot, nowMillis: Long): HomeUi
     cloudCover = nowValues?.get(FusionVariables.CLOUD_COVER)?.value,
     providersResponding = snapshot.providersResponding,
     fusedHours = fused.hours,
+    rain = snapshot.rain,
     dayArchive = snapshot.dayArchive,
     snapshotZoneId = snapshot.zoneId,
     observedPrecipitation = snapshot.context?.hourly

@@ -4,6 +4,7 @@ import dev.pampa.fluidweather.core.weather.NextHoursTimeline
 import dev.pampa.fluidweather.core.weather.RainForecastKind
 import dev.pampa.fluidweather.core.weather.RainForecastPresentation
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -71,8 +72,8 @@ fun HomeRainOverview(
   /** Detail pages with their own forecast chart only need the shared rain-now status. */
   showForecast: Boolean = true,
   /**
-   * Ondata 2c-1 · La timeline 2.0 a passi da 5 minuti sulle prossime due ore ([rememberNextHoursTimeline]): quando c'e'
-   * prende il posto della barra dell'ora a periodi del brief, che resta per chi non la passa (le prove strumentali).
+   * Ondata 2c-1 · La timeline 2.0 a passi da 5 minuti sulle prossime due ore ([HomeUiState.nextHours], gia' passata da
+   * `NextHoursRainPolicy.shown`): quando c'e' prende il posto della barra dell'ora a periodi del brief.
    */
   nextHours: NextHoursTimeline? = null,
 ) {
@@ -92,17 +93,14 @@ fun HomeRainOverview(
   val headline = HomeRainPresentation.headline(brief)
   val forecast = HomeRainPresentation.forecast(brief, now)
   val hasForecast = showForecast && forecast.kind != RainForecastKind.NONE
-  // Ondata 2c-1 · La timeline solo se il brief ha una previsione e non la contraddice nella prima ora: una verita' sola nel
-  // riquadro. Quando c'e', titolo, frase, grafico e percentuale vengono tutti da lei.
-  val shownNextHours = if (hasForecast) HomeRainPresentation.nextHours(forecast, nextHours) else null
-  val forecastKind = shownNextHours?.kind ?: forecast.kind
+  val shownNextHours = nextHours.takeIf { hasForecast }
   val forecastLeads = headline == RainHeadline.UNAVAILABLE && hasForecast
   val limits = (brief?.precipitation?.limits.orEmpty() + brief?.precipitation?.evidence.orEmpty().flatMap { it.limits }).toSet()
   val evidence = (brief?.precipitation?.evidence.orEmpty() + current?.evidence.orEmpty() +
     brief?.timeline.orEmpty().flatMap { it.evidence }).distinct()
   var sourcesExpanded by rememberSaveable(locationName) { mutableStateOf(false) }
-  val headlineText = stringResource(if (forecastLeads) when (forecastKind) {
-    RainForecastKind.DRY -> if (forecast.hasGaps && shownNextHours == null) R.string.rain_quality_forecast_partial_dry else R.string.rain_quality_forecast_dry
+  val headlineText = stringResource(if (forecastLeads) when (forecast.kind) {
+    RainForecastKind.DRY -> if (forecast.hasGaps) R.string.rain_quality_forecast_partial_dry else R.string.rain_quality_forecast_dry
     RainForecastKind.WET -> R.string.glance_rain_forecast_wet
     RainForecastKind.UNCERTAIN -> R.string.glance_rain_forecast_uncertain
     RainForecastKind.NONE -> R.string.rain_quality_now_unknown
@@ -115,6 +113,7 @@ fun HomeRainOverview(
     RainHeadline.DRY -> R.string.glance_rain_dry
     RainHeadline.CONFLICT -> R.string.glance_rain_conflict
     RainHeadline.UNCERTAIN -> R.string.home_rain_uncertain
+    RainHeadline.POSSIBLE -> R.string.home_rain_model_possible
     RainHeadline.UNAVAILABLE -> R.string.rain_quality_now_unknown
   })
   GlassTile(modifier.testTag("home_rain_overview")) {
@@ -136,9 +135,9 @@ fun HomeRainOverview(
         }
       }
       val isConflictOrUncertain = headline in setOf(RainHeadline.CONFLICT, RainHeadline.UNCERTAIN) ||
-        (forecastLeads && forecastKind == RainForecastKind.UNCERTAIN)
-      val isWetHeadline = headline in setOf(RainHeadline.MODEL_WET, RainHeadline.RADAR_WET, RainHeadline.WET) ||
-        (forecastLeads && forecastKind == RainForecastKind.WET)
+        (forecastLeads && forecast.kind == RainForecastKind.UNCERTAIN)
+      val isWetHeadline = headline.isWet ||
+        (forecastLeads && forecast.kind == RainForecastKind.WET)
       Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (isConflictOrUncertain) {
           FluidIcon(
@@ -179,7 +178,8 @@ fun HomeRainOverview(
       if (shownNextHours != null) {
         // La timeline si ferma al primo buco: non ha tratti assenti, ne' da disegnare ne' da spiegare.
         NextHoursRainTimeline(shownNextHours, zone.zoneId, qualityDescription = rainForecastQuality(forecast.copy(hasGaps = false)))
-        RainForecastMetrics(shownNextHours.peakPercent, forecast.totalAmountMm, gapsDrawn = false)
+        RainForecastMetrics(shownNextHours.peakPercent, shownNextHours.totalMm?.takeIf { it >= 0.05 }, gapsDrawn = false,
+          totalDescription = R.string.next_hours_total)
       } else if (hasForecast) {
         RainTimeline(brief, now, zone.zoneId, forecast)
       }
@@ -322,11 +322,12 @@ private fun rainForecastQuality(forecast: RainForecastPresentation): String {
 }
 
 /**
- * I numeri sotto il grafico: la probabilita' massima **del grafico che si vede**, i millimetri della prossima ora e la
- * chiave dei buchi, solo se il grafico li disegna. Comuni alla barra a periodi e alla timeline.
+ * I numeri sotto il grafico, tutti **del grafico che si vede**: la probabilita' massima, i millimetri e la chiave dei buchi,
+ * solo se il grafico li disegna. Comuni alla barra a periodi e alla timeline.
  */
 @Composable
-private fun RainForecastMetrics(maximumProbabilityPercent: Double?, totalAmountMm: Double?, gapsDrawn: Boolean) {
+private fun RainForecastMetrics(maximumProbabilityPercent: Double?, totalAmountMm: Double?, gapsDrawn: Boolean,
+  @StringRes totalDescription: Int = R.string.rain_quality_total) {
   val units = rememberUnitFormatter()
   // Separate concise values from the chart's interval semantics so each metric is reachable.
   FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -336,7 +337,7 @@ private fun RainForecastMetrics(maximumProbabilityPercent: Double?, totalAmountM
     }
     totalAmountMm?.takeIf { it > 0 }?.let {
       RainGlanceMetric(FluidIcons.WaterDrop, units.precipitation(it),
-        stringResource(R.string.rain_quality_total, units.precipitation(it)), "home_rain_amount")
+        stringResource(totalDescription, units.precipitation(it)), "home_rain_amount")
     }
     if (gapsDrawn) RainGapKey()
   }

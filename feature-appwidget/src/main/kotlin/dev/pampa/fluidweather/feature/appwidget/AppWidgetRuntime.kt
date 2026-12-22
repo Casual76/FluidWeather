@@ -7,10 +7,8 @@ import dev.antigravity.fluidengine.ui.theme.AccentPreset
 import dev.pampa.fluidweather.core.data.NowcastHistoryStore
 import dev.pampa.fluidweather.core.data.SavedLocationsRepository
 import dev.pampa.fluidweather.core.model.AppearanceSettings
-import dev.pampa.fluidweather.core.model.GeoPoint
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotStore
-import dev.pampa.fluidweather.core.weather.radar.RadarReading
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,13 +54,6 @@ interface AppWidgetRuntime {
 
   /** Risolve eventuali WAL provvisori o wipe interrotti prima che il widget legga le localita'. */
   suspend fun ensureStorageRecovered(): Boolean = true
-
-  /**
-   * Ondata 2c-3 · La lettura del radar gia' fatta per [point], dal disco o dalla memoria
-   * (`WeatherBriefService.cachedRadarSample`). **Mai la rete**: e' la stessa lettura che la Home usa per «Prossime 2 ore».
-   * Null se non c'e'.
-   */
-  suspend fun cachedRadarReading(point: GeoPoint): RadarReading? = null
 
   /** Ondata 2c-3 · Il telefono ha un barometro: senza, la pressione dei widget viene dai provider. */
   val barometerAvailable: Boolean get() = false

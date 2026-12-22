@@ -7,6 +7,7 @@ import dev.pampa.fluidweather.core.ai.tools.ToolContext
 import dev.pampa.fluidweather.core.model.GeoPoint
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.WeatherZones
+import dev.pampa.fluidweather.core.weather.NextHoursRainPolicy
 import dev.pampa.fluidweather.core.weather.RoutineWindowEvaluator
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.weather.haversineKm
@@ -43,7 +44,7 @@ suspend fun sharedWeatherFactsOutcome(
   )
   val brief = sources.weatherBriefService.brief(domain, point, snapshot)
   val latest = sources.snapshotStore.read(place.snapshotKey)
-  if (generation != sources.generation() || latest != snapshot || windows != sources.routineWindowStore.current()) {
+  if (generation != sources.generation() || latest?.copy(rain = null) != snapshot?.copy(rain = null) || windows != sources.routineWindowStore.current()) {
     val msg = if (ctx.isItalian) {
       "Il contesto o i dati sono cambiati. Ripeti la domanda per una risposta aggiornata."
     } else {
@@ -53,7 +54,8 @@ suspend fun sharedWeatherFactsOutcome(
   }
   val now = ctx.clock()
   val displayPlace = domain.copy(zoneId = WeatherZones.validId(domain.zoneId) ?: consultedSnapshotZone(place, snapshot))
-  val enriched = brief.copy(
+  val chart = NextHoursRainPolicy.shown(brief, now, snapshot?.nextHoursAt(now))
+  val enriched = NextHoursRainPolicy.agreed(brief, chart)!!.copy(
     precipitation = brief.precipitation.copy(place = displayPlace),
     routines = RoutineWindowEvaluator().evaluate(windows, domain, point, snapshot, now, ZoneId.systemDefault(), Int.MAX_VALUE),
   )

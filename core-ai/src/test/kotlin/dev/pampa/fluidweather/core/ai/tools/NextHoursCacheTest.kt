@@ -1,37 +1,29 @@
 package dev.pampa.fluidweather.core.ai.tools
 
 import dev.pampa.fluidweather.core.ai.data.ResolvedPlace
-import dev.pampa.fluidweather.core.model.FusedForecast
-import dev.pampa.fluidweather.core.model.FusedHour
-import dev.pampa.fluidweather.core.model.FusedValue
-import dev.pampa.fluidweather.core.model.FusionVariables
-import dev.pampa.fluidweather.core.model.GeoPoint
-import dev.pampa.fluidweather.core.model.Place
-import dev.pampa.fluidweather.core.model.WeatherBrief
-import dev.pampa.fluidweather.core.model.WeatherKind
-import dev.pampa.fluidweather.core.weather.NowcastSnapshot
+import dev.pampa.fluidweather.core.model.*
+import dev.pampa.fluidweather.core.weather.RainCorrection
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
+import dev.pampa.fluidweather.core.weather.radar.GeographicCoverage
 import dev.pampa.fluidweather.core.weather.radar.RadarReading
-import dev.pampa.fluidweather.core.weather.radar.RadarSample
 import dev.pampa.fluidweather.core.weather.radar.RadarTrend
 import java.time.Instant
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Ondata 2c-4b · La timeline «prossime 2 ore» di `pioggia_prossime_ore` legge solo dati gia' sul telefono: il radar dalla
- * cache (l'unico accesso al radar che ha), il barometro solo per la posizione del telefono con un sensore, e il brief in
- * cache come porta (la stessa della Home): senza brief la timeline non si mostra.
+ * Ondata 2c-4b · La timeline «prossime 2 ore» di `pioggia_prossime_ore` legge solo dati gia' sul telefono: l'istantanea, che
+ * porta con se' cio' che hanno visto radar e barometro, e il brief in cache come porta (la stessa della Home): senza una
+ * previsione del brief la timeline non si mostra.
  */
 class NextHoursCacheTest {
 
   private val now = Instant.parse("2026-12-08T11:00:00Z").toEpochMilli()
   private val saved = ResolvedPlace("Firenze", null, 43.77, 11.25, "place-1", 1L, true, true, false)
-  private val gps = ResolvedPlace("Qui", null, 43.8, 11.2, WeatherSnapshot.GPS_KEY, Place.GPS_ID, true, false, true)
 
   private val snapshot = WeatherSnapshot(
     placeKey = saved.snapshotKey, latitude = saved.latitude, longitude = saved.longitude, fetchedAtMillis = now - 60_000L,
@@ -57,67 +49,30 @@ class NextHoursCacheTest {
     frameTimeMillis = now - 5 * 60_000L, frameAgeMin = 5, boxKm = 30, atPointDbz = 0, nearest = null, searchedKm = 30.0,
     areaRainingPct = 0, maxDbz = 0, trend = RadarTrend.NO_ECHO, trendDbzPer10Min = 0.0, motion = null, eta = null,
     nowcastAtPoint = emptyList(), coverage = 1.0, confidence = 0.8, notes = emptyList(),
+    geographicCoverage = GeographicCoverage.SUPPORTED, complete = true,
   )
 
-  private class FakeCache(
-    private val radarSample: RadarSample? = null,
-    private val sensor: Boolean = false,
-    private val briefValue: WeatherBrief? = null,
-  ) : NextHoursCache {
-    val radarPoints = mutableListOf<GeoPoint>()
-    val nowcastPoints = mutableListOf<Pair<Double, Double>>()
-    var briefs = 0
+  private val model = WeatherEvidence("open-meteo", WeatherEvidenceType.MODEL, precipitationState = PrecipitationState.DRY)
+  private val brief = WeatherBrief(
+    LocalPrecipitationAssessment(PrecipitationState.DRY, now, evidence = listOf(model), limits = setOf(WeatherEvidenceLimit.MODEL_ONLY)),
+    timeline = listOf(PrecipitationPeriod(WeatherInterval(now, now + 3_600_000L), PrecipitationState.DRY, 0.0, 3.0, listOf(model), PrecipitationPeriodRole.FORECAST)),
+  )
 
-    override suspend fun brief(place: Place, point: GeoPoint, snapshot: WeatherSnapshot): WeatherBrief? {
-      briefs++
-      return briefValue
-    }
-
-    override suspend fun radar(point: GeoPoint): RadarSample? {
-      radarPoints += point
-      return radarSample
-    }
-
-    override fun barometerAvailable(): Boolean = sensor
-
-    override suspend fun nowcast(snapshot: WeatherSnapshot, nowMillis: Long, latitude: Double, longitude: Double): NowcastSnapshot? {
-      nowcastPoints += latitude to longitude
-      return null
-    }
+  @Test fun `radar e barometro arrivano con l'istantanea, e i numeri sono quelli di tutta l'app`() = runTest {
+    val point = GeoPoint(saved.latitude, saved.longitude)
+    val seen = snapshot.copy(rain = RainCorrection(now, point).withRadar(now, reading))
+    val asked = mutableListOf<GeoPoint?>()
+    val timeline = nextHoursFromCache(saved, seen, now) { _, at, _ -> asked += at; brief }!!
+    assertEquals(listOf<GeoPoint?>(point), asked)
+    assertTrue("il radar ha pesato", timeline.steps.first().radar)
+    assertEquals(seen.hoursAt(now).first().values.getValue(FusionVariables.PRECIP_PROBABILITY).value, timeline.steps.first().probabilityPercent, 0.0)
+    assertFalse("senza lettura parlano i modelli", nextHoursFromCache(saved, snapshot, now) { _, _, _ -> brief }!!.steps.first().radar)
   }
 
-  @Test fun `il radar arriva dalla cache, al punto del posto`() = runTest {
-    val cache = FakeCache(radarSample = RadarSample.Ok(reading))
-    val inputs = nextHoursInputs(saved, snapshot, now, cache)
-    assertSame(reading, inputs.radar)
-    assertEquals(listOf(GeoPoint(saved.latitude, saved.longitude)), cache.radarPoints)
-    assertNull(nextHoursInputs(saved, snapshot, now, FakeCache(radarSample = RadarSample.Unavailable("nessuna lettura"))).radar)
-    assertNull(nextHoursInputs(saved, snapshot, now, FakeCache(radarSample = null)).radar)
-  }
-
-  @Test fun `il barometro vale solo per la posizione del telefono con un sensore`() = runTest {
-    val savedWithSensor = FakeCache(sensor = true)
-    val forSaved = nextHoursInputs(saved, snapshot, now, savedWithSensor)
-    assertTrue("un posto salvato non usa il barometro", savedWithSensor.nowcastPoints.isEmpty())
-    assertNull(forSaved.verdict)
-    assertEquals(0.0, forSaved.barometerHistoryHours, 0.0)
-
-    val gpsWithoutSensor = FakeCache(sensor = false)
-    nextHoursInputs(gps, snapshot, now, gpsWithoutSensor)
-    assertTrue("senza sensore niente barometro", gpsWithoutSensor.nowcastPoints.isEmpty())
-
-    val gpsWithSensor = FakeCache(sensor = true)
-    nextHoursInputs(gps, snapshot, now, gpsWithSensor)
-    assertEquals(listOf(gps.latitude to gps.longitude), gpsWithSensor.nowcastPoints)
-  }
-
-  @Test fun `senza il brief in cache la timeline non si mostra, come nella Home`() = runTest {
-    val cache = FakeCache(radarSample = RadarSample.Ok(reading))
-    assertNull(nextHoursFromCache(saved, snapshot, now, cache))
-    assertEquals(1, cache.briefs)
-    // Senza istantanea niente da leggere, nemmeno il radar.
-    val empty = FakeCache()
-    assertNull(nextHoursFromCache(saved, null, now, empty))
-    assertTrue(empty.radarPoints.isEmpty())
+  @Test fun `senza una previsione del brief la timeline non si mostra, come nella Home`() = runTest {
+    assertNull(nextHoursFromCache(saved, snapshot, now) { _, _, _ -> brief.copy(timeline = emptyList()) })
+    var asked = 0
+    assertNull(nextHoursFromCache(saved, null, now) { _, _, _ -> asked++; brief })
+    assertEquals("senza istantanea niente da leggere", 0, asked)
   }
 }
