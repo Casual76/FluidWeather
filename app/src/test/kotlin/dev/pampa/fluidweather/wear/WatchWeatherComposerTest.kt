@@ -133,6 +133,21 @@ class WatchWeatherComposerTest {
     assertEquals(25.0, location.hours.first().rainPercent)
   }
 
+  /** Il «tempo attuale» del fornitore non sente ne' le ore ne' il radar: se il titolo dell'app dice che piove, l'orologio non dice nuvoloso. */
+  @Test fun laCondizioneDiAdessoVaDAccordoColTitolo() {
+    fun kind(pop: Double, mm: Double, hour: WeatherKind, current: WeatherKind): WeatherKind? {
+      val evidence = WeatherEvidence(sourceId = "provider", type = WeatherEvidenceType.MODEL, precipitationState = PrecipitationState.DRY,
+        downloadedAtMillis = now - 60_000, sourceTimestampMillis = now - 120_000)
+      val brief = WeatherBrief(LocalPrecipitationAssessment(PrecipitationState.DRY, now, Place.gps(), GeoPoint(gps.latitude, gps.longitude), evidence = listOf(evidence)),
+        CurrentWeatherSummary(current, 11.0, listOf(evidence)))
+      val wet = hours.map { it.copy(values = it.values + (FusionVariables.PRECIP_PROBABILITY to FusedValue(pop, emptyList())) + (FusionVariables.PRECIPITATION to FusedValue(mm, emptyList())), kind = hour) }
+      return compose(gps.copy(fused = FusedForecast(wet, emptyMap())), brief = brief).location!!.current!!.kind
+    }
+    assertEquals(WeatherKind.HEAVY_RAIN, kind(95.0, 2.0, WeatherKind.HEAVY_RAIN, WeatherKind.CLOUDY))
+    assertEquals(WeatherKind.PARTLY_CLOUDY, kind(5.0, 0.0, WeatherKind.PARTLY_CLOUDY, WeatherKind.RAIN))
+    assertEquals(WeatherKind.CLOUDY, kind(5.0, 0.0, WeatherKind.PARTLY_CLOUDY, WeatherKind.CLOUDY))
+  }
+
   @Test fun adessoComeIlWidgetPercepitaComeDettagli() {
     val evidence = WeatherEvidence(sourceId = "provider", type = WeatherEvidenceType.MODEL,
       downloadedAtMillis = now - 60_000, sourceTimestampMillis = now - 120_000)

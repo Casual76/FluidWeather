@@ -192,6 +192,46 @@ class HomeOneRainAnswerTest {
     assertEquals(DecisionChipSpec.RainNow(seen = false), HomeDecisionChips.evaluate(home, now, rome).first())
   }
 
+  private val spot = GeoPoint(43.77, 11.25)
+  private fun barometer(now: Long, p: Double) = RainCorrection(now, spot).withBarometer(now, NowcastVerdict(
+    listOf("0-1h", "1-3h", "3-6h").map { WindowVerdict(it, p, p, p, emptyList()) }, AlertLevel.QUIETE), 24.0)
+
+  /** Pioviggine al 65% adesso, temporale al 95% e 9 mm dalle 15: il barometro contrario abbassa la prima, non il secondo. */
+  @Test
+  fun `un temporale fra quaranta minuti si dice, qualunque cosa pensi il barometro di adesso`() {
+    val now = at(14, 20)
+    val hours = (0..30).map { h -> when (h) { 14 -> fused(at(h), 65.0, 0.3, WeatherKind.DRIZZLE); in 15..17 -> fused(at(h), 95.0, 9.0, WeatherKind.THUNDERSTORM); else -> fused(at(h)) } }
+    val homes = listOf(0.05, 0.3).map { p -> HomeUiState(loading = false, dataAtMillis = now - 60_000L, snapshotZoneId = rome.id, weatherBrief = dryBrief(now), fusedHours = hours,
+      rain = barometer(now, p)).atTime(now) }
+    for (home in homes) {
+      assertEquals(BriefRainHeadline.POSSIBLE, HomeRainPresentation.headline(home.weatherBrief))
+      assertEquals(DecisionChipSpec.UmbrellaFrom(at(15)), HomeDecisionChips.evaluate(home, now, rome).first())
+    }
+    val (title, summary) = box(homes.first(), now)
+    assertEquals(string(R.string.home_rain_model_possible), title)
+    // Senza un posto nel brief le ore si scrivono nel fuso del telefono.
+    assertTrue("$summary", java.time.Instant.ofEpochMilli(at(15)).atZone(ZoneId.systemDefault()).toLocalTime().toString() in summary!!)
+  }
+
+  @Test
+  fun `la condizione della testata va d'accordo col titolo della pioggia`() {
+    val now = at(14, 20)
+    // Il «tempo attuale» del fornitore non sente ne' le ore ne' il radar: dice parzialmente nuvoloso, col quarto d'ora a zero.
+    fun header(pop: Double, mm: Double, kind: WeatherKind, current: WeatherKind) = HomeUiState(loading = false, dataAtMillis = now - 60_000L, snapshotZoneId = rome.id,
+      weatherBrief = dryBrief(now).let { it.copy(current = it.current!!.copy(kind = current)) },
+      fusedHours = (0..30).map { h -> if (h in 14..17) fused(at(h), pop, mm, kind) else fused(at(h)) }).atTime(now).let { HomeRainPresentation.headline(it.weatherBrief) to it.headerWeather(now) }
+    val (wet, raining) = header(95.0, 2.0, WeatherKind.HEAVY_RAIN, WeatherKind.CLOUDY)
+    assertTrue(wet.isWet)
+    assertEquals("la condizione e' quella dell'ora, la temperatura quella di adesso", HomeHeaderWeather(20.0, WeatherKind.HEAVY_RAIN), raining)
+    assertEquals("anche se l'ora ha solo la percentuale", WeatherKind.RAIN, header(95.0, 2.0, WeatherKind.CLOUDY, WeatherKind.CLOUDY).second.kind)
+    val (dry, clear) = header(5.0, 0.0, WeatherKind.PARTLY_CLOUDY, WeatherKind.DRIZZLE)
+    assertTrue(dry.isDry)
+    assertEquals(WeatherKind.PARTLY_CLOUDY, clear.kind)
+    // Dove vanno d'accordo, o non si sa, resta la sua.
+    assertEquals(WeatherKind.THUNDERSTORM, header(95.0, 2.0, WeatherKind.RAIN, WeatherKind.THUNDERSTORM).second.kind)
+    assertEquals(WeatherKind.CLOUDY, header(45.0, 0.1, WeatherKind.RAIN, WeatherKind.CLOUDY).second.kind)
+  }
+
   @Test
   fun `la frase dice fino a quando piove, non una finestra asciutta che finisce col grafico`() {
     val now = at(14, 20)
