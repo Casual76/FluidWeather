@@ -266,7 +266,7 @@ fun EngineAccuracyScreen(deps: EngineAccuracyDependencies, onBack: () -> Unit) {
           FluidListRow(
             title = stringResource(R.string.engine_bias_how),
             subtitle = stringResource(R.string.engine_bias_how_desc, units.pressure(record.localMslHpa, 1), units.pressure(record.referenceMslHpa, 1), record.sampleCount) + (record.altitudeMeters?.let { stringResource(R.string.engine_altitude_suffix, fmt0(it)) } ?: stringResource(R.string.engine_altitude_unknown)),
-            meta = fmtDayTime(record.calibratedAtMillis),
+            meta = fmtDayTime(record.shownAtMillis),
           )
           FluidListDivider()
           // Da quanti tratti fermi indipendenti viene il numero, e quanto sono d'accordo fra loro.

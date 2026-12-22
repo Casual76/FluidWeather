@@ -614,6 +614,7 @@ class AppGraph internal constructor(
     reference = { observedWipeGen -> calibrationReference(observedWipeGen) },
     scope = applicationScope,
     wipeGuard = wipeGuard,
+    redateReadings = ::redateReadings,
     pastReference = ::calibrationReference,
   )
 
