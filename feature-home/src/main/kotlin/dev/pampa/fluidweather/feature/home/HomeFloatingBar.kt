@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.semantics.contentDescription
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonSizing
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassButton
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassSize
@@ -121,6 +122,7 @@ internal fun HomeFloatingBar(
   val benchmarkLabel = stringResource(R.string.bench_title)
   val reportLabel = stringResource(R.string.report_title)
   val settingsLabel = stringResource(R.string.settings_title)
+  val menuLabel = stringResource(R.string.home_menu)
   val menuActions = {
     buildList {
       val hasAccount = accountMenuAction != null
@@ -216,6 +218,7 @@ internal fun HomeFloatingBar(
       modifier = Modifier
         .then(siblingModifier)
         .size(HomeBarHeight)
+        .semantics { contentDescription = menuLabel }
         .fluidTutorialAnchor("home_menu"),
     )
   }

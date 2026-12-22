@@ -23,7 +23,11 @@ import dev.pampa.fluidweather.nowcast.learning.PlattStatus
 import dev.pampa.fluidweather.nowcast.learning.PlattVariant
 import dev.pampa.fluidweather.nowcast.tide.TideSource
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
 /*
  * La mappa dai modelli alle parole. I modelli (core-model, nowcast) non conoscono le lingue:
@@ -106,6 +110,14 @@ fun AqiBand.labelRes(): Int = when (this) {
   AqiBand.EXTREMELY_POOR -> R.string.aqi_extremely_poor
 }
 
+/** Un inquinante come si scrive: il modello porta «NO2» e «Ozono», chi legge si aspetta NO₂ e O₃, in ogni lingua. */
+fun pollutantName(id: String): String = when (id) {
+  "NO2" -> "NO₂"
+  "SO2" -> "SO₂"
+  "Ozono" -> "O₃"
+  else -> id
+}
+
 @StringRes
 fun NotificationChannelKind.labelRes(): Int = when (this) {
   NotificationChannelKind.NOWCAST_ALERT -> R.string.channel_nowcast_alert
@@ -171,8 +183,52 @@ fun OfficialAlert.whenLine(context: Context, zone: ZoneId, nowMillis: Long): Str
 ).joinToString(" · ").takeIf { it.isNotEmpty() }
 
 /**
+ * Quando vale, detto come si parla: «Fino alle 18:30», «Da domani alle 9», «Fino a tutto giovedì». E' la riga della barra
+ * in Home; gli orari per esteso li dice [whenLine] nel foglio. Chi deve ancora cominciare dice l'inizio, gli altri la fine.
+ */
+fun OfficialAlert.spokenWhen(context: Context, zone: ZoneId, nowMillis: Long): String? {
+  fun day(date: LocalDate): String {
+    val ahead = ChronoUnit.DAYS.between(Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate(), date)
+    // Da una settimana in poi il solo nome del giorno ne indicherebbe due.
+    return if (ahead == 1L) context.getString(R.string.alert_tomorrow) else TimeFormats.spokenDay(date, withDate = ahead > 6)
+  }
+  val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+  onsetMillis?.takeIf { it > nowMillis }?.let { millis ->
+    val start = Instant.ofEpochMilli(millis).atZone(zone)
+    val date = start.toLocalDate()
+    val time = TimeFormats.spokenTime(millis, zone)
+    return when {
+      start.toLocalTime() == LocalTime.MIDNIGHT ->
+        if (date == today.plusDays(1)) context.getString(R.string.alert_from_midnight) else context.getString(R.string.alert_from_day, day(date))
+      date == today -> context.getString(if (isOneOClock(time)) R.string.alert_from_time_one else R.string.alert_from_time, time)
+      else -> context.getString(R.string.alert_from_day_time, day(date), atTime(context, time))
+    }
+  }
+  return expiresMillis?.let { millis ->
+    // «23:59» e «00:00 del giorno dopo» sono la stessa fine della giornata.
+    val end = Instant.ofEpochMilli(millis).atZone(zone)
+    val endOfDay = end.toLocalTime().let { it == LocalTime.MIDNIGHT || it >= LocalTime.of(23, 59) }
+    val date = if (end.toLocalTime() == LocalTime.MIDNIGHT) end.toLocalDate().minusDays(1) else end.toLocalDate()
+    val time = TimeFormats.spokenTime(millis, zone)
+    when {
+      endOfDay ->
+        if (date == today) context.getString(R.string.alert_until_midnight) else context.getString(R.string.alert_until_day_end, day(date))
+      date == today -> context.getString(if (isOneOClock(time)) R.string.alert_until_time_one else R.string.alert_until_time, time)
+      else -> context.getString(R.string.alert_until_day_time, day(date), atTime(context, time))
+    }
+  }
+}
+
+/** «alle 9», «all'1». */
+private fun atTime(context: Context, time: String): String =
+  context.getString(if (isOneOClock(time)) R.string.alert_at_one else R.string.alert_at, time)
+
+internal fun isOneOClock(time: String) = time.startsWith("1") && time.getOrNull(1)?.isDigit() != true
+
+/**
  * «EUMETNET – MeteoAlarm · Emessa: …». I termini di MeteoAlarm (§5, letti il 22/12/2026) chiedono fonte e ora di
- * emissione dovunque si riscriva un'allerta: barra, foglio, notifica, cartolina, orologio.
+ * emissione dove si ridistribuisce un'allerta: foglio, notifica, cartolina, messaggio a un amico, orologio. La barra in
+ * Home dice solo livello, pericolo e quando, e porta al foglio con un tocco (scelta di Alessio, lotto 4).
  */
 fun OfficialAlert.sourceLine(context: Context, zone: ZoneId): String = listOfNotNull(
   source.label,
@@ -338,6 +394,12 @@ fun compassPoint(resources: Resources, degrees: Double): String {
   val names = resources.getString(R.string.compass_points).split(',')
   val index = ((degrees % 360 + 360) % 360 / 22.5 + 0.5).toInt() % 16
   return names.getOrElse(index) { "" }
+}
+
+/** «da nord-est»: la rosa dei venti per chi ascolta, che di «NE» sentirebbe due lettere. */
+fun spokenWindFrom(resources: Resources, degrees: Double): String {
+  val names = resources.getString(R.string.compass_spoken).split(',')
+  return resources.getString(R.string.a11y_from_point, names.getOrElse((((degrees % 360 + 360) % 360) / 45.0 + 0.5).toInt() % 8) { "" })
 }
 
 /** La fascia dell'indice UV secondo la scala OMS: le stesse soglie della pagina dei dettagli. */

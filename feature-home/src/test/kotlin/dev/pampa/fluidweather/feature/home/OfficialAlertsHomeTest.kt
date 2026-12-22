@@ -44,6 +44,7 @@ import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.TimeFormats
+import dev.pampa.fluidweather.strings.spokenWhen
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -123,7 +124,7 @@ class OfficialAlertsHomeTest {
     title.config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
     val shown = layouts.single()
     assertFalse("titolo tagliato a $fontScale", shown.didOverflowHeight || shown.isLineEllipsized(shown.lineCount - 1))
-    compose.onNodeWithText("+1 altra", useUnmergedTree = true).assertExists()
+    compose.onNodeWithText("· +1 altra", substring = true, useUnmergedTree = true).assertExists()
   }
 
   @Test fun ilTitoloSiLeggeIntero() = titleIsWhole(1f)
@@ -160,15 +161,19 @@ class OfficialAlertsHomeTest {
   private fun text(id: Int, vararg args: Any) = compose.activity.getString(id, *args)
   private fun seen(text: String) = compose.onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
-  @Test fun laBarraDiceDaQuandoValeEDaDoveViene() {
+  /** Livello, pericolo e quando: area, fonte, emissione e orari per esteso stanno nel foglio. */
+  @Test fun laBarraDiceSoloPericoloEQuando() {
     var shown by mutableStateOf(future)
     scene { OfficialAlertBanner(listOf(shown), zone) {} }
-    val starts = text(R.string.home_official_alert_from, TimeFormats.dayTime(future.onsetMillis!!, zone))
-    assertTrue(seen(starts))
-    assertTrue(seen("EUMETNET – MeteoAlarm · " + text(R.string.official_alert_sent, TimeFormats.dayTime(future.sentMillis!!, zone))))
+    val starts = shown.spokenWhen(compose.activity, zone, System.currentTimeMillis())!!
+    assertTrue(starts, starts.startsWith("Da"))
+    assertTrue(starts, seen(starts))
+    assertFalse("l'area sta nel foglio", seen("Toscana"))
+    assertFalse("la fonte sta nel foglio", seen("EUMETNET"))
+    assertFalse("l'emissione sta nel foglio", seen(TimeFormats.dayTime(future.sentMillis!!, zone)))
     shown = future.copy(onsetMillis = soon - hour)
     compose.waitForIdle()
-    assertFalse("gia' cominciata", seen(text(R.string.home_official_alert_from, "").trim()))
+    assertTrue("gia' cominciata: dice la fine", seen("Fino a"))
   }
 
   @Test fun ilFoglioPortaFonteEmissioneInizioELAvvisoSuiRitardi() {

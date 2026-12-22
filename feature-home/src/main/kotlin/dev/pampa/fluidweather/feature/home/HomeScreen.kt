@@ -46,7 +46,6 @@ import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
-import dev.antigravity.fluidengine.ui.fluid.FluidGlassBadge
 import dev.antigravity.fluidengine.ui.fluid.FluidIcon
 import dev.antigravity.fluidengine.ui.fluid.FluidNumericText
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
@@ -98,7 +97,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -155,8 +153,6 @@ import dev.pampa.fluidweather.core.ui.AnimatedWeatherIcon
 import dev.pampa.fluidweather.core.ui.BlackSheet
 import dev.pampa.fluidweather.core.ui.BlackSheetNote
 import dev.pampa.fluidweather.core.ui.BlackSheetSectionTitle
-import dev.pampa.fluidweather.core.ui.GlassAction
-import dev.pampa.fluidweather.core.ui.GlassActionRow
 import dev.pampa.fluidweather.core.ui.GlassTile
 import dev.pampa.fluidweather.core.ui.GridReorder
 import dev.pampa.fluidweather.core.ui.HomeWidget
@@ -181,6 +177,7 @@ import dev.pampa.fluidweather.core.ui.rememberLocationAccess
 import dev.pampa.fluidweather.core.ui.toGlassCeiling
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
+import dev.pampa.fluidweather.strings.spokenWhen
 import java.time.ZoneId
 import kotlinx.coroutines.launch
 import dev.pampa.fluidweather.strings.R
@@ -1392,7 +1389,10 @@ internal fun isReadableOfficialBulletinLink(url: String): Boolean {
   return host != "api.weather.gov"
 }
 
-/** Banner delle allerte ufficiali (MeteoAlarm / NWS) in Home: un tocco apre il bollettino completo. */
+/**
+ * L'allerta ufficiale piu' grave, in Home: livello, pericolo e quando. Area, fonte, ora di emissione e avvertenza stanno
+ * nel foglio che si apre toccando.
+ */
 @Composable
 internal fun OfficialAlertBanner(alerts: List<OfficialAlert>, zone: ZoneId, modifier: Modifier = Modifier, onClick: () -> Unit) {
   val ordered = remember(alerts) { sortOfficialAlerts(alerts) }
@@ -1422,25 +1422,16 @@ internal fun OfficialAlertBanner(alerts: List<OfficialAlert>, zone: ZoneId, modi
           maxLines = 4,
           overflow = TextOverflow.Ellipsis,
         )
-        Text(
-          text = listOfNotNull(
-            lead.areaDescription, lead.whenLine(LocalContext.current, zone, System.currentTimeMillis()),
-          ).joinToString(" · "),
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
-          maxLines = 5,
-          overflow = TextOverflow.Ellipsis,
+        val more = ordered.size - 1
+        val details = listOfNotNull(
+          lead.spokenWhen(LocalContext.current, zone, System.currentTimeMillis()),
+          if (more > 0) pluralStringResource(R.plurals.home_official_alert_more, more, more) else null,
         )
-        Text(
-          text = lead.sourceLine(LocalContext.current, zone),
-          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Normal, letterSpacing = TextUnit.Unspecified),
-          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.76f),
-        )
-        if (ordered.size > 1) {
-          Spacer(Modifier.height(6.dp))
-          FluidGlassBadge(
-            text = pluralStringResource(R.plurals.home_official_alert_more, ordered.size - 1, ordered.size - 1),
-            color = accent,
+        if (details.isNotEmpty()) {
+          Text(
+            text = details.joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
           )
         }
       }
@@ -1632,14 +1623,11 @@ internal fun AlwaysLocationCard(onAllow: () -> Unit, onRefuse: () -> Unit) {
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
     )
-    Spacer(Modifier.height(12.dp))
-    FluidGlassContainer(Modifier.fillMaxWidth()) {
-      GlassActionRow(
-        primary = GlassAction(alwaysLocationLabel(), onClick = onAllow),
-        secondary = GlassAction(stringResource(R.string.location_always_refuse), onClick = onRefuse),
-        modifier = Modifier.fillMaxWidth(),
-        grip = FluidPressGrip.YieldsToScroll,
-      )
+    Spacer(Modifier.height(10.dp))
+    // Una cosa da fare e un modo per dire di no: la seconda e' solo una scritta, non un altro tasto uguale.
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+      FluidButton(alwaysLocationLabel(), onAllow, style = FluidButtonStyle.Tinted, grip = FluidPressGrip.YieldsToScroll)
+      FluidButton(stringResource(R.string.location_always_refuse), onRefuse, style = FluidButtonStyle.Plain, grip = FluidPressGrip.YieldsToScroll)
     }
   }
 }
@@ -1647,7 +1635,7 @@ internal fun AlwaysLocationCard(onAllow: () -> Unit, onRefuse: () -> Unit) {
 // ------------------------------------------------------------------------------ trascinamento
 
 /** Il guscio dei gesti attorno a [GridReorder]: pointer nello spazio della griglia. */
-private class GridDragController(
+internal class GridDragController(
   private val gridState: LazyGridState,
   /** Ondata 2c-4a · Gli id delle tessere in griglia: le sole celle che si trascinano. */
   private val tileKeys: () -> Set<String>,

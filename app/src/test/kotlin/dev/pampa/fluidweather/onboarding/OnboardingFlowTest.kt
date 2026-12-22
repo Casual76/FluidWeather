@@ -225,7 +225,7 @@ class OnboardingFlowTest {
     pane(R.string.location_always_title)
     val texts = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true)
       .fetchSemanticsNodes().flatMap { it.config[SemanticsProperties.Text] }.map { it.text }
-    assertTrue("$texts", texts.any { label(R.string.location_always_without_no_place) in it })
+    assertTrue("$texts", texts.any { "after three hours" in it })
     assertTrue("$texts", texts.none { "barometer" in it.lowercase() })
   }
 

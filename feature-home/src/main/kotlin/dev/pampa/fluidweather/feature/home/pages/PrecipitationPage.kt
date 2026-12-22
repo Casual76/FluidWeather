@@ -23,10 +23,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
@@ -40,14 +43,16 @@ import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.reachEndOf
+import dev.pampa.fluidweather.core.ui.SideOrBelow
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.feature.home.*
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.TimeFormats
-import dev.pampa.fluidweather.strings.accessibilitySampleTime
+import dev.pampa.fluidweather.strings.spokenMoment
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.math.ceil
 
 /** Shared present evidence is separate from the browsable model forecast. */
 @Composable
@@ -180,12 +185,10 @@ private fun SampleSum(slots: List<ForecastRainSlot>) {
   val accessible = if (sum.value == null) stringResource(R.string.accessibility_sample_unknown, sum.positions)
     else stringResource(R.string.accessibility_sample_sum, amountText!!, sum.available, sum.positions)
   Column(Modifier.padding(top = 12.dp).clearAndSetSemantics { contentDescription = accessible }) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-      Text(stringResource(R.string.precip_quality_sample_sum), style = MaterialTheme.typography.bodyMedium,
-        modifier = Modifier.weight(1f))
-      Text(amountText ?: "\u2014", style = MaterialTheme.typography.titleMedium)
-    }
+    SideOrBelow(
+      start = { Text(stringResource(R.string.precip_quality_sample_sum), style = MaterialTheme.typography.bodyMedium) },
+      end = { Text(amountText ?: "\u2014", style = MaterialTheme.typography.titleMedium) },
+    )
     if (sum.available != sum.positions) Text(stringResource(R.string.precip_quality_amount_coverage, sum.available, sum.positions),
       style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
   }
@@ -202,8 +205,9 @@ private fun ProbabilityChart(slots: List<ForecastRainSlot>, zone: ZoneId, compac
   }
   val locale = LocalConfiguration.current.locales[0]
   val unknown = stringResource(R.string.home_rain_timeline_unknown)
+  val resources = LocalContext.current.resources
   val labels = slots.map { slot -> stringResource(R.string.accessibility_probability_sample,
-    accessibilitySampleTime(slot.at, zone, locale), slot.probability?.let(::probability) ?: unknown) }
+    spokenMoment(resources, slot.at, zone, locale), slot.probability?.let(::probability) ?: unknown) }
   val colors = MaterialTheme.colorScheme
   Column(Modifier.fillMaxWidth()) {
     if (!compact) Text(stringResource(R.string.precip_quality_scale), style = MaterialTheme.typography.labelSmall,
@@ -247,13 +251,22 @@ private fun ProbabilityChart(slots: List<ForecastRainSlot>, zone: ZoneId, compac
         }
       }
     }
-    if (!compact) Row(Modifier.fillMaxWidth()) {
-      slots.forEachIndexed { index, slot ->
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-          Text(probability(slot.probability), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
-            modifier = Modifier.testTag("precip_bar_value_$index"), color = colors.onSurface, maxLines = 1)
-          Text(TimeFormats.hour(slot.at, zone, locale), style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-            color = colors.onSurfaceVariant, maxLines = 1)
+    if (!compact) BoxWithConstraints(Modifier.fillMaxWidth()) {
+      val valueStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
+      val hourStyle = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+      val measurer = rememberTextMeasurer()
+      // Col testo grande si scrive sotto una barra ogni due o tre, invece di tagliare i numeri: le ore ci sono tutte nella tabella.
+      val widest = slots.maxOf { maxOf(measurer.measure(probability(it.probability), valueStyle).size.width,
+        measurer.measure(TimeFormats.hour(it.at, zone, locale), hourStyle).size.width) } + with(LocalDensity.current) { 6.dp.toPx() }
+      val every = ceil(widest * slots.size / constraints.maxWidth).toInt().coerceAtLeast(1)
+      Row(Modifier.fillMaxWidth()) {
+        slots.forEachIndexed { index, slot ->
+          Column(Modifier.weight(1f).wrapContentWidth(unbounded = true), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (index % every != 0) return@Column
+            Text(probability(slot.probability), style = valueStyle, modifier = Modifier.testTag("precip_bar_value_$index"),
+              color = colors.onSurface, maxLines = 1, softWrap = false)
+            Text(TimeFormats.hour(slot.at, zone, locale), style = hourStyle, color = colors.onSurfaceVariant, maxLines = 1, softWrap = false)
+          }
         }
       }
     } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -277,9 +290,8 @@ private fun HourTable(slots: List<ForecastRainSlot>, zone: ZoneId) {
       if (index > 0) FluidListDivider()
       val p = slot.probability?.let(::probability) ?: unknown
       val amount = slot.amount?.let { precipitationSampleValue(it, units) + " " + units.precipitationSymbol() } ?: unknown
-      val stamp = accessibilitySampleTime(slot.at, zone, locale)
-      val description = stringResource(R.string.accessibility_probability_sample, stamp, p) + "; " +
-        stringResource(R.string.accessibility_amount_sample, stamp, amount)
+      val description = stringResource(R.string.accessibility_probability_sample, spokenMoment(LocalContext.current.resources, slot.at, zone, locale), p) + "; " +
+        stringResource(R.string.accessibility_amount_sample, amount)
       FluidListRow(title = TimeFormats.time(slot.at, zone, locale),
         subtitle = stringResource(R.string.precip_quality_hour_values, p, amount),
         modifier = Modifier.testTag("precip_hour_$index").clearAndSetSemantics { contentDescription = description })
@@ -301,7 +313,7 @@ private fun ForecastSources(state: HomeUiState, zone: ZoneId) {
       providers.joinToString().ifEmpty { stringResource(R.string.home_rain_timeline_unknown) }),
       style = MaterialTheme.typography.bodySmall)
     Text(stringResource(R.string.precip_quality_download,
-      state.dataAtMillis?.let { accessibilitySampleTime(it, zone, locale) }
+      state.dataAtMillis?.let { TimeFormats.dayTime(it, zone, locale) }
         ?: stringResource(R.string.home_rain_timeline_unknown)), style = MaterialTheme.typography.bodySmall)
     Text(stringResource(R.string.precip_quality_interval_limit), style = MaterialTheme.typography.bodySmall)
     state.verdict?.let { verdict ->

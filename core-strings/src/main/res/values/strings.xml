@@ -8,7 +8,7 @@
   <string name="a11y_drag_handle">Handle: press and hold, then drag to reorder</string>
   <string name="a11y_location_pill">Location: %1$s. Tap to change, swipe for the next one.</string>
   <string name="a11y_moon">Moon: %1$s</string>
-  <string name="a11y_wind_from">Wind from %1$s</string>
+  <string name="a11y_from_point">from the %1$s</string>
   <string name="appwidget_label">FluidWeather</string>
   <string name="appwidget_description">Temperature, barometer verdict and the next hours, on the sky of the moment.</string>
   <string name="appwidget_empty">Open FluidWeather once to fill this in</string>
@@ -21,6 +21,8 @@
   <string name="a11y_radar_frame">Radar frame: %1$s</string>
   <string name="a11y_selected">Selected</string>
   <string name="a11y_sun_arc">Sun arc: sunrise %1$s, sunset %2$s</string>
+  <string name="a11y_sun_times">Sunrise %1$s, sunset %2$s</string>
+  <string name="a11y_hour">%1$s</string>
   <string name="a11y_widget_tile">%1$s. Tap to open the full page.</string>
   <string name="about_alerts">Official alerts from national weather services, reported without reinterpretation</string>
   <string name="about_barometer_desc">The phone\'s sensor, with the formulas of Mass &amp; Madaus, Meeus and Montenbruck</string>
@@ -83,7 +85,7 @@
   <string name="aq_col_band">band</string>
   <string name="aq_col_pollutant">pollutant</string>
   <string name="aq_col_subindex">sub-index</string>
-  <string name="aq_dominant_suffix"> · dominant</string>
+  <string name="aq_dominant_suffix">\u00A0· dominant</string>
   <string name="aq_explain">The EAQI (European Environment Agency) is the worst of the sub-indices: each pollutant has its own thresholds, and the one closest to its own limit dominates, not the one with the highest number.</string>
   <string name="aq_forecast">Index forecast</string>
   <string name="aq_grains">%1$s grains/m³</string>
@@ -105,7 +107,7 @@
   <string name="aqi_very_poor">Very poor</string>
   <string name="bench_appears_first">Appears with the first verifications.</string>
   <string name="bench_below_threshold">below that, regional priors apply</string>
-  <string name="bench_best_at"> · best at %1$s</string>
+  <string name="bench_best_at">\u00A0· best at %1$s</string>
   <string name="bench_best_note">The best of each variable in the 0-6 hour band, with its decayed mean error.</string>
   <string name="bench_by_variable">Breakdown by variable</string>
   <string name="bench_collected">Verifications collected</string>
@@ -126,7 +128,7 @@
   <string name="bench_max">max %1$s</string>
   <string name="bench_min">min %1$s</string>
   <string name="bench_override_active">Override active: only %1$s where it reaches.</string>
-  <string name="bench_override_suffix"> · override</string>
+  <string name="bench_override_suffix">\u00A0· override</string>
   <string name="bench_per_variable">%1$s per variable</string>
   <string name="bench_providers_count">%1$s/%2$s providers</string>
   <string name="bench_rain_brier">%1$s ± %2$s</string>
@@ -168,11 +170,9 @@
   <string name="location_always_follow">With “%1$s” alerts follow your location.</string>
   <string name="location_always_on">Location with the app closed too</string>
   <string name="location_always_on_desc">Alerts follow your location.</string>
-  <string name="location_always_offer">With “%1$s” the app reads your location even when it\'s closed, and alerts follow you.</string>
-  <string name="location_always_without">Without it, after three hours with the app closed they switch to your first saved place.</string>
-  <string name="location_always_without_no_place">Without it, after three hours with the app closed they stop arriving.</string>
+  <!-- Vera con e senza località salvate, con e senza barometro: i particolari stanno in Impostazioni › Notifiche. -->
+  <string name="location_always_offer">With “%1$s” the app reads your location even when closed, so alerts follow you. Otherwise they lose you after three hours.</string>
   <string name="location_always_cost">It takes a little more battery: Wi-Fi and mobile network are usually enough, not GPS.</string>
-  <string name="location_always_optional">It\'s optional: you can change your mind in Settings › Notifications.</string>
   <string name="location_always_refuse">No, thanks</string>
   <string name="location_approximate">Approximate location</string>
   <string name="location_approximate_desc">Enough for the weather. Precise location also gives the altitude, which the barometer needs.</string>
@@ -200,7 +200,7 @@
   <string name="channel_nowcast_alert">Barometer alert</string>
   <string name="channel_nowcast_alert_desc">The phone\'s barometer sees rain coming: strong probability in the next hours.</string>
   <string name="channel_official">Official alerts</string>
-  <string name="channel_official_desc">Warnings from national weather services (EUMETNET – MeteoAlarm in Europe, NWS in the United States), reported without reinterpretation.</string>
+  <string name="channel_official_desc">Warnings from national weather services (EUMETNET – MeteoAlarm in Europe, NWS in the United States), reported as issued.</string>
   <string name="channel_precipitation">Precipitation start and end</string>
   <string name="channel_precipitation_desc">When rain is about to start or stop where you are. If your location is missing, it covers your first saved place.</string>
   <string name="channel_stable">Stable</string>
@@ -245,19 +245,19 @@
   <string name="common_wind">Wind</string>
   <string name="common_yesterday">Yesterday</string>
   <string name="compass_points">N,NNE,NE,ENE,E,ESE,SE,SSE,S,SSW,SW,WSW,W,WNW,NW,NNW</string>
+  <string name="compass_spoken">north,north-east,east,south-east,south,south-west,west,north-west</string>
   <string name="crash_banner_text">The trace is in Settings, Diagnostics</string>
   <string name="crash_banner_title">The app closed unexpectedly</string>
   <string name="cycle_no_position">no position: neither GPS nor saved places</string>
-  <string name="cycle_no_weather"> · weather not available</string>
-  <string name="cycle_notifications"> · %1$s notifications</string>
-  <string name="cycle_providers"> · %1$s/%2$s providers</string>
-  <string name="cycle_snapshot"> (snapshot)</string>
-  <string name="cycle_verdict"> · verdict %1$s</string>
+  <string name="cycle_no_weather">\u00A0· weather not available</string>
+  <string name="cycle_notifications">\u00A0· %1$s notifications</string>
+  <string name="cycle_providers">\u00A0· %1$s/%2$s providers</string>
+  <string name="cycle_snapshot">\u0020(snapshot)</string>
+  <string name="cycle_verdict">\u00A0· verdict %1$s</string>
   <string name="cycle_verdict_absent">absent</string>
   <string name="daily_hint">Tap a day to open its hours. The bar is the day\'s range within the period\'s.</string>
-  <string name="daily_mm_suffix"> · %1$s</string>
   <string name="daily_rain">rain %1$s%%</string>
-  <string name="daily_wind_suffix"> · wind %1$s</string>
+  <string name="daily_wind">wind %1$s</string>
   <string name="data_create_failed">Could not create the file in Download.</string>
   <string name="data_delete">Delete</string>
   <string name="data_delete_all">Delete all data</string>
@@ -286,9 +286,9 @@
   <string name="data_privacy_location_old_android">On this version of Android, allowing location also allows it with the app closed, under the same rules.</string>
   <string name="data_readings">Barometer readings</string>
   <string name="data_readings_desc">The raw archive, bursts included</string>
-  <string name="data_saved_download">Saved in Download: %1$s (%2$s readings).</string>
+  <string name="data_saved_download">Saved in Download: %1$s. Readings: %2$s.</string>
   <string name="data_saved_download_rows">Saved in Download: %1$s (%2$s rows).</string>
-  <string name="data_saved_path">Saved in %1$s (%2$s readings).</string>
+  <string name="data_saved_path">Saved in %1$s. Readings: %2$s.</string>
   <string name="data_saved_path_rows">Saved in %1$s (%2$s rows).</string>
   <string name="data_sync_active_never">Signed in · ready for first sync</string>
   <string name="data_sync_active_pending">%1$d changes waiting to sync</string>
@@ -311,13 +311,12 @@
   <string name="data_verifications_desc">The judgements that build the ranking</string>
   <string name="data_write_failed">Could not write the file in Download.</string>
   <string name="details_bias_note">A constant gap between barometer and providers is the sensor bias, which the literature puts at a few hPa and stable over time; the initial calibration estimates it against the nearest station. For the nowcast the trend is what counts, and an offset does not touch it.</string>
-  <string name="details_dew_comfortable">comfortable air.</string>
-  <string name="details_dew_dry">dry, pleasant air.</string>
-  <string name="details_dew_explain"> It is the temperature at which air saturates: it says how much water there really is, better than relative humidity.</string>
-  <string name="details_dew_humid">humid air, a bit sticky.</string>
-  <string name="details_dew_muggy">muggy: the air is saturated and sweat does not evaporate.</string>
+  <string name="details_dew_comfortable">Comfortable air.</string>
+  <string name="details_dew_dry">Dry, pleasant air.</string>
+  <string name="details_dew_explain">\u0020It is the temperature at which air saturates: it says how much water there really is, better than relative humidity.</string>
+  <string name="details_dew_humid">Humid air, a bit sticky.</string>
+  <string name="details_dew_muggy">Muggy: the air is saturated and sweat does not evaporate.</string>
   <string name="details_dew_point">Dew point</string>
-  <string name="details_dew_prefix">Dew point:</string>
   <string name="details_dew_short">Dew point</string>
   <string name="details_feels_note">Feels-like from Steadman\'s formula (the one the Australian service uses): temperature, humidity and wind together.</string>
   <string name="details_gap_hint">the hint of the device bias</string>
@@ -376,7 +375,7 @@
   <string name="diag_level_watch">Something is moving: windows above 35%</string>
   <string name="diag_manual_burst">Manual burst</string>
   <string name="diag_manual_burst_desc">%1$s minutes at %2$s Hz: enough samples to tell a real drop from noise</string>
-  <string name="diag_meters_suffix"> · %1$s m</string>
+  <string name="diag_meters_suffix">\u00A0· %1$s m</string>
   <string name="diag_no">no</string>
   <string name="diag_no_barometer">No barometer</string>
   <string name="diag_no_barometer_desc">This device has no sensor: the local section is not available.</string>
@@ -409,14 +408,14 @@
   <string name="duration_hm">%1$sh %2$sm</string>
   <string name="duration_hours_minutes">%1$s h %2$s min</string>
   <string name="duration_minutes">%1$s min</string>
-  <string name="engine_altitude_suffix"> · altitude %1$s m</string>
-  <string name="engine_altitude_unknown"> · altitude unknown</string>
+  <string name="engine_altitude_suffix">\u00A0· altitude %1$s m</string>
+  <string name="engine_altitude_unknown">\u00A0· altitude unknown</string>
   <string name="engine_battery">Battery exemption</string>
   <string name="engine_battery_desc">In deep Doze the pace drops: the exemption limits that. Tap to request it.</string>
   <string name="engine_bias">Sensor bias</string>
   <string name="engine_bias_desc">Subtracted from every reading; confidence %1$s%%</string>
   <string name="engine_bias_how">How it was estimated</string>
-  <string name="engine_bias_how_desc">Local %1$s vs services %2$s at sea level · %3$s readings</string>
+  <string name="engine_bias_how_desc">Local %1$s vs services %2$s at sea level · readings: %3$s</string>
   <string name="engine_bias_missing">Bias not estimated yet</string>
   <string name="engine_bias_missing_desc">The initial burst compares each still stretch with the services\' sea-level pressure at that place and time.</string>
   <string name="engine_calibrate">Run the calibration</string>
@@ -607,6 +606,8 @@
   <string name="home_age_at">Last data: %1$s</string>
   <string name="home_age_none">No forecast available</string>
   <string name="home_banner_rain">Rain %1$s: %2$s%%</string>
+  <string name="daily_min">Low %1$s</string>
+  <string name="daily_max">High %1$s</string>
   <string name="home_max_min">High %1$s  Low %2$s</string>
   <string name="hourly_col_hour">hour</string>
   <string name="hourly_col_rain">rain</string>
@@ -661,7 +662,7 @@
   <string name="loc_title">Places</string>
   <string name="mae_points">%1$s pt</string>
   <string name="moon_age">Cycle age: %1$s days</string>
-  <string name="moon_calendar_of">Calendar for</string>
+  <string name="moon_calendar_of">Calendar for\u0020</string>
   <string name="moon_distance">Distance %1$s%2$s</string>
   <string name="moon_first_quarter">First quarter</string>
   <string name="moon_full">Full moon</string>
@@ -669,8 +670,8 @@
   <string name="moon_illuminated">%1$s%% illuminated</string>
   <string name="moon_last_quarter">Last quarter</string>
   <string name="moon_method_note">Phases and illumination from the mean synodic month (error of a few hours); distance, rise and set from ephemerides (Montenbruck\'s MiniMoon + Meeus terms), within a few minutes.</string>
-  <string name="moon_near_apogee"> · near apogee</string>
-  <string name="moon_near_perigee"> · near perigee</string>
+  <string name="moon_near_apogee">\u00A0· near apogee</string>
+  <string name="moon_near_perigee">\u00A0· near perigee</string>
   <string name="moon_needs_location">Location needed for moonrise and moonset.</string>
   <string name="moon_new">New moon</string>
   <string name="moon_next_phases">Next phases</string>
@@ -695,8 +696,8 @@
   <string name="notif_nowcast_factors">\nFactors: %1$s.</string>
   <string name="notif_nowcast_text">Rain likely %1$s: %2$s%%</string>
   <string name="notif_nowcast_title">Barometer alert</string>
-  <string name="notif_official_area">Area:</string>
-  <string name="notif_official_source">Source:</string>
+  <string name="notif_official_area">Area:\u0020</string>
+  <string name="notif_official_source">Source:\u0020</string>
   <string name="notif_official_verbatim">\nText reported as issued, without reinterpretation.</string>
   <string name="notif_onset_text">Starts around %1$s where you are.</string>
   <string name="notif_onset_text_elsewhere">Starts around %1$s.</string>
@@ -749,7 +750,7 @@
   <string name="live_rain_clearing">Rain clearing soon</string>
   <string name="live_rain_finished">Rain has passed</string>
   <string name="nowcast_alert_desc">The barometer sees rain coming: strong probability in the next hours.</string>
-  <string name="nowcast_analogs"> · analogues %1$s/%2$s</string>
+  <string name="nowcast_analogs">\u00A0· analogues %1$s/%2$s</string>
   <string name="nowcast_band">band %1$s-%2$s%%</string>
   <string name="nowcast_band_note">The band is the spread of the five models trained on the same bench (bagging): narrow when they agree, wide when the situation is ambiguous.</string>
   <string name="nowcast_clean_points">Clean points on record</string>
@@ -764,12 +765,12 @@
     <item quantity="one">in the last hour</item>
     <item quantity="other">in the last %1$d hours</item>
   </plurals>
-  <string name="nowcast_model_prefix">model</string>
+  <string name="nowcast_model_prefix">model\u0020</string>
   <string name="nowcast_no_factors">Nothing beyond neutral: climatology is speaking.</string>
   <string name="nowcast_prob_title">Precipitation probability, 0-6 hours</string>
   <string name="nowcast_quiet_desc">The barometer sees no change coming: pressure is running its normal course.</string>
   <string name="nowcast_rain_observed">Observed rain</string>
-  <string name="nowcast_recalibrated"> · recalibrated</string>
+  <string name="nowcast_recalibrated">\u00A0· recalibrated</string>
   <string name="nowcast_tide_local">estimated on site</string>
   <string name="nowcast_tide_not_subtracted">not subtracted (position unknown)</string>
   <string name="nowcast_tide_now">Tide push right now</string>
@@ -896,16 +897,16 @@
   <string name="prov_full_fusion_desc">Every value is the weighted mean of those covering the point. \"Use only this\" is chosen from the Benchmark.</string>
   <string name="prov_key_needed">key needed</string>
   <string name="prov_key_ok">key ok</string>
-  <string name="prov_key_saved">Key saved · paste to replace it</string>
+  <string name="prov_key_saved">Key saved</string>
   <string name="prov_keyless">no key needed</string>
   <string name="prov_keys">Personal keys</string>
-  <string name="prov_keys_note">Keys stay on the phone and travel only to the service they belong to. With an OpenWeatherMap key the radar gains the temperature and wind layers.</string>
+  <string name="prov_keys_note">Keys stay on the phone and travel only to the service they belong to. With an OpenWeatherMap key the radar gains the temperature and wind layers. To change one, paste the new one.</string>
   <string name="prov_only">Only %1$s</string>
   <string name="prov_only_desc">Where it reaches; where it does not cover, the cascade takes the wheel back.</string>
   <string name="prov_override">Override</string>
   <string name="prov_paste_key">Paste the key</string>
   <string name="prov_remove_key_confirm">Remove the %1$s key?</string>
-  <string name="prov_title">Providers and keys</string>
+  <string name="prov_title">Providers &amp; keys</string>
   <string name="provider_why_arome">the high-resolution regional model over western Europe</string>
   <string name="provider_why_ecmwf">the world reference for the medium range</string>
   <string name="provider_why_ecmwf_aifs">ECMWF\'s AI synoptic model for global medium-range guidance</string>
@@ -955,11 +956,11 @@
   <string name="radar_timeline_a11y">Radar time</string>
   <string name="radar_play">Play</string>
   <string name="radar_precipitation">Precipitation</string>
-  <string name="radar_stale">Last radar image: %1$s.</string>
+  <string name="radar_stale">Last radar: %1$s.</string>
   <string name="radar_title">Radar</string>
   <string name="radar_trouble_network">Check your connection.</string>
-  <string name="radar_trouble_service">The service isn\'t responding.</string>
-  <string name="radar_unavailable">Radar unavailable.</string>
+  <string name="radar_trouble_service">Try again later.</string>
+  <string name="radar_unavailable">No radar.</string>
   <string name="readiness_blocked">Barometric history stalled: the phone is stopping the app in the background</string>
   <string name="readiness_burst_waiting">Calibration: waiting for a still moment, %1$s of %2$s useful min</string>
   <string name="readiness_burst">Initial burst: %1$s of %2$s</string>
@@ -1480,11 +1481,27 @@
   <string name="notif_official_unverified">Not verifiable at the last check</string>
   <string name="notif_official_unverified_desc">In the place of the last check there\'s no way to know about alerts: one might not arrive. Check the weather service\'s website too.</string>
   <string name="home_barometer_watch">The barometer is watching</string>
+  <string name="home_menu">Menu</string>
   <string name="home_official_alerts_title">Official alerts</string>
   <string name="home_official_alert_instruction">What to do</string>
   <string name="home_official_alert_open_source">Open official bulletin</string>
   <string name="home_official_alert_until">Ends: %1$s</string>
   <string name="home_official_alert_from">Starts: %1$s</string>
+  <!-- Quando vale un'allerta, detto come si parla: «Until 6:30 PM», «From tomorrow at 9 AM», «Through Thursday». -->
+  <string name="alert_at">at %1$s</string>
+  <string name="alert_at_one">at %1$s</string>
+  <string name="alert_at_midnight">at midnight</string>
+  <string name="alert_until_time">Until %1$s</string>
+  <string name="alert_until_time_one">Until %1$s</string>
+  <string name="alert_until_midnight">Until midnight</string>
+  <string name="alert_until_day_time">Until %1$s %2$s</string>
+  <string name="alert_until_day_end">Through %1$s</string>
+  <string name="alert_from_time">From %1$s</string>
+  <string name="alert_from_time_one">From %1$s</string>
+  <string name="alert_from_midnight">From midnight</string>
+  <string name="alert_from_day_time">From %1$s %2$s</string>
+  <string name="alert_from_day">From %1$s</string>
+  <string name="alert_tomorrow">tomorrow</string>
   <string name="official_alert_sent">Issued: %1$s</string>
   <string name="official_alert_delay">Time delays between this app and the www.meteoalarm.org website are possible. For the most up-to-date awareness information as published by the participating National Meteorological and Hydrological Services, please refer to www.meteoalarm.org.</string>
   <string name="home_official_alert_a11y">Official alert: %1$s. Tap for details</string>
@@ -1492,7 +1509,7 @@
   <string name="radar_map_retry">Try again</string>
   <string name="radar_map_a11y">Radar map</string>
   <string name="radar_probe_action">Probe the radar at the map centre</string>
-  <string name="radar_tiles_incomplete">Part of the radar did not load</string>
+  <string name="radar_tiles_incomplete">Radar incomplete</string>
   <!-- Fase 8 · 429: il fotogramma scelto non e' ancora arrivato (etichetta del tempo, TalkBack, livello OpenWeatherMap in attesa). -->
   <string name="radar_frame_loading">%1$s · loading</string>
   <!-- Fase 8 · 429 · revisione 3: la forma breve sta nella larghezza fissa dell'etichetta; la lunga e' per TalkBack. -->
@@ -1736,4 +1753,8 @@
   <string name="lab_diary_day_a11y">%1$s: %2$s</string>
   <string name="lab_diary_card_week">This week: %1$s, %2$d days out of %3$d</string>
   <string name="lab_diary_note">Every day the sources answer the same rain questions where you are (within 25 km of this place). The one closest to what really happened, with the lowest Brier score, wins the day; tiny gaps count as a tie. With fewer than 3 decided days in a week, or 7 in a month, the diary says so instead of ranking.</string>
+  <string name="a11y_wind_from">Wind from %1$s</string>
+  <string name="daily_mm_suffix"> · %1$s</string>
+  <string name="daily_wind_suffix"> · wind %1$s</string>
+  <string name="details_dew_prefix">Dew point:</string>
 </resources>

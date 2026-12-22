@@ -50,8 +50,8 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
   }
   val zone = state.placeZone
   val sampleLabel = stringResource(R.string.accessibility_model_sample,
-    dev.pampa.fluidweather.strings.accessibilitySampleTime(current.timestampMillis, zone,
-      androidx.compose.ui.platform.LocalConfiguration.current.locales[0]))
+    dev.pampa.fluidweather.strings.spokenMoment(androidx.compose.ui.platform.LocalContext.current.resources, current.timestampMillis, zone,
+      androidx.compose.ui.platform.LocalConfiguration.current.locales[0], now))
   PageNote(stringResource(R.string.quality_forecast_valid,
     TimeFormats.dayTime(current.timestampMillis, zone)))
   val next24 = detailForecastWindow(state.fusedHours, now)
