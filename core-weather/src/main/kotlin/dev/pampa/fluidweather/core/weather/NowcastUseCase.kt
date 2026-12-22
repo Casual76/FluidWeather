@@ -21,6 +21,7 @@ import dev.pampa.fluidweather.core.model.NowcastReadiness
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.SamplingCoverage
 import dev.pampa.fluidweather.core.model.nearestHour
+import dev.pampa.fluidweather.nowcast.cleaning.AltitudeSource
 import dev.pampa.fluidweather.nowcast.cleaning.CalibrationMath
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
@@ -198,6 +199,7 @@ class NowcastUseCase(
         referenceAltitudeMeters = refAltitude,
         latitude = cleanLat,
         longitude = cleanLon,
+        grounds = grounds,
         nowMillis = nowMillis,
         epoch = epoch,
       )
@@ -506,16 +508,23 @@ class NowcastUseCase(
     // La riduzione e' una moltiplicazione: la media delle ridotte e' la ridotta della media, a
     // quota e temperatura fisse. Si usano quelle di adesso, le stesse con cui si riduce il
     // livello — cosi' l'anomalia e' una differenza fra grandezze omogenee, non fra due righelli.
-    val here = cleaning?.reductionAltitudeMeters ?: baseline?.referenceAltitudeMeters ?: 0.0
+    val here = cleaning?.takeIf { it.altitudeSource == AltitudeSource.MEASURED }?.reductionAltitudeMeters ?: baseline?.referenceAltitudeMeters
+      ?: cleaning?.reductionAltitudeMeters ?: 0.0
     // Il mese pero' si e' passato quasi tutto a casa. Chi e' stato a un'altra quota, o c'e' adesso, la media la fa solo coi
     // giorni di casa e con la quota di casa: ridotta con quella di lassu' sarebbe il dislivello, cento hPa per ottocento metri.
     val halfHours = pressureRepository.halfHourlyStationarySamplesSince(windowStart)
-    val home = CalibrationMath.median(halfHours.mapNotNull { it.altitudeMeters }) ?: here
-    fun away(altitude: Double) = abs(altitude - home) > BarometerBaselineStore.SNAP_METERS
-    val travelled = away(here) || halfHours.any { it.altitudeMeters?.let(::away) == true }
+    val altitudes = halfHours.mapNotNull { it.altitudeMeters }.sorted()
+    // Una quota vera, non la media fra due: a meta' strada fra casa e montagna non c'e' stato nessuno.
+    val home = altitudes.getOrNull(altitudes.size / 2) ?: here
+    fun isHome(altitude: Double) = abs(altitude - home) <= BarometerBaselineStore.SNAP_METERS
+    val homePlaces = halfHours.filter { it.altitudeMeters?.let(::isHome) == true }.mapNotNull { it.place }.distinct()
+    // Senza quota parla la posizione: un fine settimana in montagna col GPS spento abbasserebbe la normale di casa.
+    fun atHome(sample: PressureSample): Boolean? = sample.altitudeMeters?.let(::isHome) ?: sample.place?.takeIf { homePlaces.isNotEmpty() }
+      ?.let { (latitude, longitude) -> homePlaces.any { GroundPoint.distanceMeters(it.first, it.second, latitude, longitude) <= GroundPoint.SPOT_METERS } }
+    val travelled = !isHome(here) || halfHours.any { atHome(it) == false }
     val altitude = if (travelled) home else here
     val averageStation = if (travelled) {
-      halfHours.filter { it.altitudeMeters?.let(::away) == false }.map { it.pressureHpa }.average()
+      halfHours.filter { atHome(it) == true }.map { it.pressureHpa }.average()
     } else {
       pressureRepository.averageStationPressureSince(windowStart) ?: return baseline?.normalHpa
     }
@@ -524,6 +533,7 @@ class NowcastUseCase(
       altitude,
       temperatureCelsius ?: SeaLevel.STANDARD_TEMPERATURE_CELSIUS,
     )
+    if (!normal.isFinite()) return baseline?.normalHpa
     writeGuarded(epoch) { baselineStore.saveNormal(normal, nowMillis) }
     return normal
   }
@@ -542,6 +552,7 @@ class NowcastUseCase(
     referenceAltitudeMeters: Double?,
     latitude: Double?,
     longitude: Double?,
+    grounds: List<GroundPoint>,
     nowMillis: Long,
     epoch: WeatherWipeEpoch?,
   ): TidalModel? {
@@ -573,6 +584,8 @@ class NowcastUseCase(
         calibration = calibration,
         temperatureCelsius = temperatureCelsius,
         referenceAltitudeMeters = referenceAltitudeMeters,
+        referencePlace = baseline?.referencePlace,
+        grounds = grounds,
         latitude = latitude,
         longitude = longitude,
       )
