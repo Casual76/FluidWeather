@@ -110,6 +110,7 @@ internal fun NextHoursRainTimeline(
       else stringResource(R.string.next_hours_wet_until, time(steps.lastIndex))).let { it to it }
     NextHoursOutlook.UNCERTAIN -> stringResource(R.string.next_hours_uncertain).let { it to it }
     NextHoursOutlook.RAIN_NOW -> stringResource(R.string.next_hours_rain_now).let { it to it }
+    NextHoursOutlook.RAIN_UNTIL -> stringResource(R.string.next_hours_wet_until, clock(window!!.startMillis)).let { it to it }
     NextHoursOutlook.RAIN_LATER -> stringResource(R.string.next_hours_rain_later, time(timeline.firstWetIndex ?: 0)).let { it to it }
     NextHoursOutlook.DRY_WINDOW -> {
       val w = window!!

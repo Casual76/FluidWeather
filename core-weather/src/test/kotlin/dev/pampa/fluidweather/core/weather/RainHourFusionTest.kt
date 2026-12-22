@@ -339,14 +339,14 @@ class RainHourFusionTest {
       h.copy(values = h.values + (FusionVariables.PRECIP_PROBABILITY to FusedValue(55.0, emptyList())))
     }
     val verdict = NowcastVerdict(listOf(WindowVerdict("0-1h", 0.1, 0.1, 0.1, emptyList()), WindowVerdict("1-3h", 0.1, 0.1, 0.1, emptyList())), AlertLevel.QUIETE)
-    val raw = ShortRangeRainFusion.fuse(at(9, 10), hours, null, verdict, 24.0, 5, 120)
+    val raw = ShortRangeRainFusion.fuse(at(9, 10), hours, verdict = verdict, barometerHistoryHours = 24.0, stepMinutes = 5, horizonMinutes = 120)
     assertTrue("la fusione cambia a ogni passo", raw.map { it.probabilityPercent }.distinct().size > 10)
     val correction = RainCorrection(at(9), GeoPoint(43.8, 11.2)).withBarometer(at(9, 10), verdict, 24.0)
     val timeline = NextHoursTimelineModel.build(at(9, 10), hours, at(9), correction)!!
     assertEquals(3, timeline.blocks.size)
     timeline.blocks.forEach { block -> assertEquals(1, block.map { timeline.steps[it].probabilityPercent }.distinct().size) }
     // La stessa ora ha la stessa percentuale nel grafico e nelle ore accanto.
-    val refined = correction.applyTo(hours)
+    val refined = correction.applyTo(hours, at(9, 10))
     val nine = refined.first { it.timestampMillis == at(9) }.values.getValue(FusionVariables.PRECIP_PROBABILITY).value
     assertEquals(timeline.steps.first().probabilityPercent, nine, 0.0)
     assertNotEquals(55.0, nine, 1.0)

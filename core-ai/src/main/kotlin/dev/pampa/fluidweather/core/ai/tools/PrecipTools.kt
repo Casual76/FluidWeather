@@ -173,6 +173,7 @@ internal fun ToolContext.nextHoursSummary(timeline: NextHoursTimeline): String {
       if (timeline.coversFullHorizon) string(R.string.next_hours_all_wet) else string(R.string.next_hours_wet_until, time(steps.lastIndex))
     NextHoursOutlook.UNCERTAIN -> string(R.string.next_hours_uncertain)
     NextHoursOutlook.RAIN_NOW -> string(R.string.next_hours_rain_now)
+    NextHoursOutlook.RAIN_UNTIL -> string(R.string.next_hours_wet_until, timeLabel(timeline.dryWindow!!.startMillis))
     NextHoursOutlook.RAIN_LATER -> string(R.string.next_hours_rain_later, time(timeline.firstWetIndex ?: 0))
     NextHoursOutlook.DRY_WINDOW -> timeline.dryWindow
       ?.let { string(R.string.next_hours_dry_window_a11y, timeLabel(it.startMillis), timeLabel(it.endMillis)) }

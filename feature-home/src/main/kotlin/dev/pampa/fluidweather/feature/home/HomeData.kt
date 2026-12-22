@@ -63,6 +63,7 @@ import dev.pampa.fluidweather.core.weather.NextHoursTimeline
 import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
 import dev.pampa.fluidweather.core.weather.NowcastUseCase
 import dev.pampa.fluidweather.core.weather.RainCorrection
+import dev.pampa.fluidweather.core.weather.RainOutlook
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotRefresher
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotStore
@@ -74,6 +75,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import dev.pampa.fluidweather.core.model.GeoPoint
 import dev.pampa.fluidweather.core.model.OfficialAlert
+import dev.pampa.fluidweather.core.model.OfficialAlertSource
 import dev.pampa.fluidweather.core.model.WeatherBrief
 import dev.pampa.fluidweather.core.data.RoutineWindowStore
 import kotlinx.coroutines.flow.combine
@@ -207,6 +209,8 @@ data class HomeUiState(
   val officialAlerts: List<OfficialAlert> = emptyList(),
   /** L'ultimo controllo non ha potuto dire niente del posto: il silenzio non vuol dire «nessuna allerta». */
   val officialAlertsUnverified: Boolean = false,
+  /** Il servizio del paese; null se non c'e' o se il paese non si sa. */
+  val officialAlertsSource: OfficialAlertSource? = null,
   /** Radar e barometro di qui, dall'istantanea: li applica [atTime]. */
   val rain: RainCorrection? = null,
   /** Ondata 2c-4a · Le ore passate dei giorni scorsi, dello stesso posto (dall'istantanea): ieri contro oggi, benessere. */
@@ -217,6 +221,8 @@ data class HomeUiState(
   val providerCurrent: ProviderCurrent? = null,
   /** Il grafico «prossime 2 ore» del riquadro, gia' passato dalla sua politica ([atTime]); null se non si mostra. */
   val nextHours: NextHoursTimeline? = null,
+  /** La pioggia delle prossime ore, la stessa delle notifiche: la calcola [atTime], la leggono i chip. */
+  val rainOutlook: RainOutlook? = null,
 ) {
   /** Il fuso del posto in scena, uno per tutta la Home: «oggi» e gli orari sono i suoi, non quelli del telefono. */
   val placeZone: ZoneId get() = resolvedZone.zoneId
@@ -230,7 +236,7 @@ data class HomeUiState(
 internal fun HomeUiState.withOfficialAlerts(found: CapResolution, nowMillis: Long): HomeUiState {
   val unverified = found.coverage == AlertCoverage.UNKNOWN
   val alerts = if (unverified && found.active.isEmpty()) officialAlerts else found.active
-  return copy(officialAlerts = alerts.filter { it.isActive(nowMillis) }, officialAlertsUnverified = unverified)
+  return copy(officialAlerts = alerts.filter { it.isActive(nowMillis) }, officialAlertsUnverified = unverified, officialAlertsSource = found.source)
 }
 
 /**
@@ -239,16 +245,18 @@ internal fun HomeUiState.withOfficialAlerts(found: CapResolution, nowMillis: Lon
  */
 fun HomeUiState.atTime(nowMillis: Long): HomeUiState {
   val (min, max) = fusedHours.todayRange(nowMillis, placeZone, providerCurrent)
-  val chart = NextHoursRainPolicy.shown(weatherBrief, nowMillis, NextHoursTimelineModel.build(nowMillis, fusedHours, dataAtMillis, rain))
-  val hours = rain?.takeIf { it.isValidAt(nowMillis) }?.applyTo(fusedHours) ?: fusedHours
+  val timeline = NextHoursTimelineModel.build(nowMillis, fusedHours, dataAtMillis, rain)
+  val hours = rain?.applyTo(fusedHours, nowMillis) ?: fusedHours
   return copy(
     minC = min,
     maxC = max,
     kind = hours.kindAt(nowMillis) ?: kind,
     fusedHours = hours,
     rain = null,
-    nextHours = chart,
-    weatherBrief = NextHoursRainPolicy.agreed(weatherBrief, chart),
+    nextHours = NextHoursRainPolicy.shown(weatherBrief, nowMillis, timeline),
+    rainOutlook = RainOutlook.of(timeline?.let { NextHoursRainPolicy.near(weatherBrief, nowMillis, it) },
+      if (dataAtMillis == null) hours else DataAge.hoursForDecisions(hours, dataAtMillis, nowMillis), nowMillis),
+    weatherBrief = NextHoursRainPolicy.agreed(weatherBrief, nowMillis, timeline),
   )
 }
 
@@ -557,9 +565,9 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
     }
   }
   LaunchedEffect(deps, place, reloads) {
-    var hadStoredData = deps.snapshotStore.changes.value.isNotEmpty()
+    var hadStoredData = deps.snapshotStore.revisions.value.isNotEmpty()
     var observed = deps.dataGeneration()
-    deps.snapshotStore.changes.collect { updates ->
+    deps.snapshotStore.revisions.collect { updates ->
       val readGeneration = deps.dataGeneration()
       // StateFlow may conflate the empty map with a new post-wipe write. The epoch
       // change still invalidates the old holder before reading any replacement.

@@ -27,6 +27,10 @@ data class CapResolution(
   val coverage: AlertCoverage = AlertCoverage.UNKNOWN,
   /** Download o riconvalida del feed, mai l'istante di lettura della cache. */
   val downloadedAtMillis: Long? = null,
+  /** L'area cercata nel feed, uguale finche' il punto ci resta dentro; null se il feed non si e' potuto leggere. */
+  val area: String? = null,
+  /** Il servizio del paese; null se non c'e' o se il paese non si sa. */
+  val source: OfficialAlertSource? = null,
 )
 
 /**
@@ -71,11 +75,13 @@ class OfficialAlertsClient(
       val feed = nwsTimed(latitude, longitude)
       CapLifecycleResolver.resolve(feed.value, clock()).copy(
         coverage = AlertCoverage.COVERED, downloadedAtMillis = feed.downloadedAtMillis,
+        area = MeteoalarmAreas.areaOf(countryCode, areaCandidates), source = OfficialAlertSource.NWS,
       )
     }
     else -> meteoalarmFeed(countryCode, areaCandidates, latitude, longitude)?.let { feed ->
       CapLifecycleResolver.resolve(feed.alerts, clock()).copy(
         coverage = feed.coverage, downloadedAtMillis = feed.downloadedAtMillis,
+        area = MeteoalarmAreas.areaOf(countryCode, areaCandidates), source = OfficialAlertSource.METEOALARM,
       )
     } ?: CapResolution(emptyList(), coverage = AlertCoverage.NOT_COVERED)
   }
@@ -517,8 +523,14 @@ object MeteoalarmFeeds {
     slugFor(countryCode)?.let { MeteoalarmAreas.languageFor(countryCode) }
 
   /** I nomi amministrativi, nella lingua di [areaLanguage], con cui cercare il punto fra le aree del paese. */
-  fun areaCandidates(countryCode: String?, region: String?, province: String?, municipality: String?): List<String> =
-    MeteoalarmAreas.candidates(countryCode, region, province, municipality)
+  fun areaCandidates(
+    countryCode: String?,
+    region: String?,
+    province: String?,
+    municipality: String?,
+    latitude: Double,
+    longitude: Double,
+  ): List<String> = MeteoalarmAreas.candidates(countryCode, region, province, municipality, latitude, longitude)
 }
 
 /** ISO-8601 con offset ("2026-09-02T00:58:00-05:00", "…Z") -> epoch millis; altrimenti null. */

@@ -35,7 +35,10 @@ class AlertTrayTest {
   )
 
   /** Il telefono: la tendina, la sveglia che toglie o fa passare gli avvisi, il registro fra un giro e l'altro. */
-  private inner class Phone(var ledger: NotificationLedger = NotificationLedger()) {
+  private inner class Phone(
+    var ledger: NotificationLedger = NotificationLedger(),
+    val settings: NotificationSettings = NotificationSettings(officialAlerts = true, dailyOrdinaryBudget = 1),
+  ) {
     val tray = linkedMapOf<Int, AppNotification>()
     val rung = mutableListOf<String>()
 
@@ -49,12 +52,12 @@ class AlertTrayTest {
       }
     }
 
-    suspend fun round(hours: Double, feed: List<OfficialAlert> = emptyList(), verdict: NowcastVerdict? = null) {
+    /** [area]: l'area di cui il controllo dice tutto; null = la rete o il geocoder non hanno risposto. */
+    suspend fun round(hours: Double, feed: List<OfficialAlert> = emptyList(), verdict: NowcastVerdict? = null, area: String? = "IT calabria".takeIf { feed.isNotEmpty() }) {
       alarm(hours)
       val decision = AlertPolicy.decide(
         AlertInputs(
-          at(hours), rome, NotificationSettings(officialAlerts = true, dailyOrdinaryBudget = 1), ledger, verdict, emptyList(),
-          feed.filter { it.isActive(at(hours)) },
+          at(hours), rome, settings, ledger, verdict, emptyList(), feed.filter { it.isActive(at(hours)) }, officialArea = area,
         ),
         ItalianTexts,
       )
@@ -141,6 +144,82 @@ class AlertTrayTest {
     assertEquals(yellow, phone.shown(1.0)?.title)
     phone.round(2.0, listOf(alert("o2", "Orange", 0.0, 9.0)))
     assertEquals("rientrata e di nuovo arancione: e' un aggravamento", listOf(orange, orange), phone.rung)
+  }
+
+  @Test fun `chiusa e poi scesa di livello non torna`() = runTest {
+    val phone = Phone()
+    phone.round(0.0, listOf(alert("o", "Orange", 0.0, 9.0)))
+    phone.tray.clear()
+    phone.round(1.0, listOf(alert("g", "Yellow", 0.0, 9.0)))
+    assertEquals(null, phone.shown(1.0))
+    assertEquals(listOf(orange), phone.rung)
+  }
+
+  @Test fun `in fascia silenziosa aspetta solo cio' che suona`() = runTest {
+    val quiet = NotificationSettings(officialAlerts = true, quietHoursEnabled = true, quietStartHour = 13, quietEndHour = 20)
+    val phone = Phone(settings = quiet)
+    phone.round(0.0, listOf(alert("o", "Orange", 0.0, 9.0)))
+    phone.round(2.0, listOf(alert("g", "Yellow", 0.0, 9.0)))
+    assertEquals("la tendina non resta arancione fino al mattino", yellow, phone.shown(2.0)?.title)
+    // Una gialla nuova invece aspetta la fine della fascia.
+    val wind = alert("w", "Yellow", 0.0, 11.0, "Wind")
+    phone.round(3.0, listOf(alert("g", "Yellow", 0.0, 9.0), wind))
+    assertEquals(listOf(orange), phone.rung)
+    phone.round(8.25, listOf(alert("g", "Yellow", 0.0, 9.0), wind))
+    assertEquals(listOf(orange, "YELLOW · WIND"), phone.rung)
+  }
+
+  /** Meteoalarm non mette i `Cancel` nei feed: un'allerta annullata sparisce e basta. */
+  @Test fun `un'allerta che il controllo non trova piu' si ritira, un controllo fallito non ritira niente`() = runTest {
+    val feed = listOf(alert("o", "Orange", 0.0, 3.0), alert("g", "Yellow", 6.0, 11.0))
+    val phone = Phone()
+    phone.round(0.0, feed)
+    phone.round(0.5, area = null)
+    assertEquals("senza rete resta", orange, phone.shown(0.5)?.title)
+    phone.round(0.75, area = "IT lazio")
+    assertEquals("il feed di un altro posto non ne dice niente", orange, phone.shown(0.75)?.title)
+    phone.round(1.0, area = "IT calabria")
+    assertEquals(null, phone.shown(1.0))
+    assertEquals("e non torna la finestra della sera, annullata anche lei", null, phone.shown(7.0))
+    phone.round(8.0, listOf(alert("o2", "Orange", 6.0, 11.0)))
+    assertEquals("riemessa, e' una notizia", listOf(orange, orange), phone.rung)
+  }
+
+  @Test fun `un'arancione nuova suona anche se una gialla teneva viva la famiglia`() = runTest {
+    val longYellow = alert("y", "Yellow", 0.0, 11.0)
+    val phone = Phone()
+    phone.round(0.0, listOf(alert("o1", "Orange", 0.0, 3.0), longYellow))
+    phone.tray.clear()
+    // Uscita dopo la fine della prima, senza un giro in mezzo.
+    phone.round(4.0, listOf(alert("o2", "Orange", 6.0, 9.0), longYellow))
+    assertEquals(listOf(orange, orange), phone.rung)
+    // Riemessa con un altro identificativo, o gia' annunciata insieme alla prima, no.
+    phone.round(4.25, listOf(alert("o3", "Orange", 6.0, 9.0), longYellow))
+    val both = Phone()
+    both.round(0.0, listOf(alert("o1", "Orange", 0.0, 3.0), alert("o2", "Orange", 6.0, 9.0), longYellow))
+    both.round(4.0, listOf(alert("o3", "Orange", 6.0, 9.0), longYellow))
+    // Ne' la stessa, allungata poco prima di finire.
+    val longer = Phone()
+    longer.round(0.0, listOf(alert("o1", "Orange", 0.0, 3.0), longYellow))
+    longer.round(3.1, listOf(alert("o2", "Orange", 0.0, 6.0), longYellow))
+    assertEquals(orange, longer.shown(3.1)?.title)
+    assertEquals(listOf(2, 1, 1), listOf(phone, both, longer).map { it.rung.size })
+  }
+
+  /** Finlandia e Germania, dai feed veri: «Snow-ice» nel titolo, pericoli diversi nel testo. */
+  @Test fun `due pericoli diversi sotto lo stesso titolo sono due avvisi`() = runTest {
+    val finland = Phone()
+    finland.round(0.0, listOf(
+      alert("p", "Yellow", 0.0, 4.0, "Snow-ice", "Pedestrian weather warning"),
+      alert("t", "Yellow", 0.0, 4.0, "Snow-ice", "Traffic weather warning"),
+    ))
+    assertEquals(2, finland.tray.size)
+    val germany = Phone()
+    val snow = alert("n", "Yellow", 0.0, 4.0, "Snow-ice", "light snowfall")
+    germany.round(0.0, listOf(snow))
+    germany.tray.clear()
+    germany.round(3.0, listOf(snow, alert("g", "Yellow", 9.0, 11.5, "Snow-ice", "icy surfaces")))
+    assertEquals("il ghiaccio della sera suona anche se la neve del mattino e' stata chiusa", 2, germany.rung.size)
   }
 
   @Test fun `il barometro ancora in allerta tiene il suo avviso, senza risuonare e senza consumare il tetto`() = runTest {

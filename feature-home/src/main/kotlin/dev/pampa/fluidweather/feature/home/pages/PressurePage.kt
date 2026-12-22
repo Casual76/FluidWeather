@@ -91,8 +91,7 @@ internal fun PressurePage(state: HomeUiState, deps: HomeDependencies) {
     PageNote(stringResource(R.string.pressure_no_series))
     state.latestRawPressureHpa?.let { StatRow(stringResource(R.string.pressure_last_raw), units.pressure(it, 1)) }
   } else {
-    BigStat(units.pressureValue(latest.levelHpa, 1), units.pressureSymbol(), stringResource(state.cleaning.tide.source.pressureCaptionRes()))
-    Spacer(Modifier.height(8.dp))
+    SeaLevelNow(state.cleaning, latest.levelHpa)
     val threeHoursAgo = state.cleaning.filtered
       .minByOrNull { abs(it.timestampMillis - (latest.timestampMillis - 3 * 3_600_000L)) }
       ?.takeIf { abs(it.timestampMillis - (latest.timestampMillis - 3 * 3_600_000L)) <= 45 * 60_000L }
@@ -321,6 +320,18 @@ private fun PressureFluidChart(
   }
   if (regular.hasGaps) {
     PageNote(stringResource(R.string.quality_curve_gaps, (maxGapMillis / 60_000).toInt()))
+  }
+}
+
+/** Il valore di adesso, e quanto fidarsene: ridotto con la quota di un altro posto puo' sbagliare di decine di hPa. */
+@Composable
+internal fun SeaLevelNow(cleaning: CleaningResult, levelHpa: Double) {
+  val units = rememberUnitFormatter()
+  BigStat(units.pressureValue(levelHpa, 1), units.pressureSymbol(), stringResource(cleaning.tide.source.pressureCaptionRes()))
+  Spacer(Modifier.height(8.dp))
+  if (!cleaning.altitudeKnown) {
+    PageNote(stringResource(R.string.pressure_altitude_unknown))
+    Spacer(Modifier.height(8.dp))
   }
 }
 

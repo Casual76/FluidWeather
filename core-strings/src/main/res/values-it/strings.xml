@@ -687,8 +687,9 @@
   <string name="moon_waxing_crescent">Falce crescente</string>
   <string name="moon_waxing_gibbous">Gibbosa crescente</string>
   <string name="notif_channels">Canali</string>
-  <string name="notif_end_text">Smette verso le %1$s.</string>
+  <string name="notif_end_text">Dovrebbe smettere verso le %1$s.</string>
   <string name="notif_end_title">%1$s in esaurimento</string>
+  <string name="notif_ended_text">Dovrebbe aver già smesso.</string>
   <string name="notif_health_desc">Controlla permessi, limiti batteria, canali e Live Update di Android 16</string>
   <string name="notif_health_title">Le notifiche non arrivano?</string>
   <string name="notif_no_cycle">Nessun ciclo in background ancora eseguito.</string>
@@ -699,6 +700,10 @@
   <string name="notif_official_area">Area:\u0020</string>
   <string name="notif_official_source">Fonte:\u0020</string>
   <string name="notif_official_verbatim">\nTesto riportato com\'è stato emesso, senza reinterpretazione.</string>
+  <string name="notif_onset_possible_now">Da un momento all’altro.</string>
+  <string name="notif_onset_possible_text">Verso le %1$s dove sei.</string>
+  <string name="notif_onset_possible_text_elsewhere">Verso le %1$s.</string>
+  <string name="notif_onset_possible_title">%1$s possibile</string>
   <string name="notif_onset_text">Inizia verso le %1$s dove sei.</string>
   <string name="notif_onset_text_elsewhere">Inizia verso le %1$s.</string>
   <string name="notif_onset_title">%1$s in arrivo</string>
@@ -726,6 +731,7 @@
   <string name="notif_action_follow_rain">Segui la pioggia</string>
   <string name="notif_routine_title">%1$s · pioggia in vista</string>
   <string name="notif_routine_rain_text">Pioggia prevista durante %1$s (%2$s)</string>
+  <string name="notif_episode_now_text">Probabile adesso (%1$d%%)</string>
   <string name="notif_episode_eta_text">Prevista verso le %1$s (%2$d%%)</string>
   <string name="notif_episode_eta_end_text">Prevista tra le %1$s e le %2$s (%3$d%%)</string>
   <string name="notif_quiet_hours">Fascia silenziosa</string>
@@ -803,6 +809,7 @@
   <string name="onb_granted">Concesso</string>
   <string name="onb_later">Più tardi</string>
   <string name="onb_location_text">La posizione serve al cielo (che colora lo schermo), ai provider (che coprono il tuo punto), alla riduzione al livello del mare (la quota GPS vale hPa interi) e ai pin del radar. Resta sul telefono: ai servizi arrivano coordinate arrotondate a cento metri.</string>
+  <string name="onb_location_text_no_barometer">La posizione serve al cielo (che colora lo schermo), ai provider (che coprono il tuo punto) e ai pin del radar. Resta sul telefono: ai servizi arrivano coordinate arrotondate a cento metri.</string>
   <string name="onb_use_precise">Usa quella precisa</string>
   <string name="onb_approximate_ok">Va bene così</string>
   <string name="onb_location_approximate_text">Hai scelto la posizione approssimativa: per il meteo basta. Quella precisa dà anche la quota, che rende più giusta la pressione del barometro.</string>
@@ -851,6 +858,7 @@
   <string name="precip_total">Totale sull\'orizzonte</string>
   <string name="precip_windows_note">Le finestre sono il verdetto del barometro del telefono: indipendente dai provider, e per questo interessante quando non è d\'accordo.</string>
   <string name="pressure_altitude_source">dal GPS, media del periodo</string>
+  <string name="pressure_altitude_unknown">Qui la quota non è nota: il valore al livello del mare può sbagliare di molto. La tendenza resta buona.</string>
   <string name="pressure_altitude_used">Quota usata per la riduzione</string>
   <string name="pressure_bias_note">La taratura confronta le letture del sensore con la pressione di riferimento per la tua posizione. Uno scarto costante cambia il livello della pressione, non la tendenza.</string>
   <string name="pressure_change">Cambio di tempo in vista: 1,6 hPa in tre ore è la soglia di Zambretti.</string>

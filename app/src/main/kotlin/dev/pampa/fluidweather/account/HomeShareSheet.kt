@@ -250,11 +250,8 @@ internal fun HomeForecastShareHost(
           },
           precipPct = builtPayload.precipPct,
           alert = alert,
-          alertDetail = alert?.let {
-            val context = LocalContext.current
-            listOfNotNull(it.whenLine(context, st.placeZone, request.requestedAtMillis), it.sourceLine(context, st.placeZone))
-              .joinToString(" · ")
-          },
+          alertZone = st.placeZone,
+          nowMillis = request.requestedAtMillis,
           updatedText = stringResource(R.string.share_card_footer_time, TimeFormats.dayTime(builtPayload.atMillis, zone)),
         )
       }
@@ -361,7 +358,7 @@ internal fun HomeForecastShareHost(
 }
 
 @Composable
-private fun ForecastSharePostcard(
+internal fun ForecastSharePostcard(
   placeName: String,
   tempText: String,
   conditionText: String,
@@ -370,8 +367,8 @@ private fun ForecastSharePostcard(
   rangeText: String?,
   precipPct: Int?,
   alert: OfficialAlert?,
-  /** Quando vale, da dove viene e quando e' stata emessa. */
-  alertDetail: String?,
+  alertZone: ZoneId,
+  nowMillis: Long,
   updatedText: String,
 ) {
   FluidShareImageFrame(signature = "FluidWeather") {
@@ -425,8 +422,10 @@ private fun ForecastSharePostcard(
           style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
           color = WeatherColors.alertLevel(alert.level),
         )
-        if (alertDetail != null) Text(
-          text = alertDetail,
+        // Quando vale, da dove viene e quando e' stata emessa.
+        val context = LocalContext.current
+        Text(
+          text = listOfNotNull(alert.whenLine(context, alertZone, nowMillis), alert.sourceLine(context, alertZone)).joinToString(" · "),
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

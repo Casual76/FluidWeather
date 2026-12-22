@@ -140,7 +140,7 @@ class HomeReadabilityTest {
   } + Scene("pagina-pressure-altrove") { Page { WidgetPageBody(HomeWidget.PRESSURE, state.copy(barometerApplies = false), deps) } } +
     Scene("foglio-allerte") {
       OnSky {
-        OfficialAlertsSheet(visible = true, alerts = state.officialAlerts, zone = HomeScenes.zone, unverified = true, onDetentChange = {}, onDismiss = {})
+        OfficialAlertsSheet(visible = true, state = state.copy(officialAlertsUnverified = true), onDetentChange = {}, onDismiss = {})
       }
     }
 

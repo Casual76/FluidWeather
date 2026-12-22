@@ -28,7 +28,9 @@ firma dell’APK del telefono, compreso il suffisso `.debug` nelle prove.
 - Fa eccezione «Aggiorna» dal polso, che aspetta una risposta. Nello stesso caso il telefono rimanda l’ultimo
   meteo, col suo posto e la sua ora, e aggiunge `positionMissed: true`: il polso scrive «Posizione non trovata».
   La versione del messaggio resta 1. Un polso non aggiornato ignora il campo e mostra lo stesso meteo con
-  «Aggiornato»; un telefono non aggiornato non lo manda, e il polso si comporta come prima.
+  «Aggiornato»; un telefono non aggiornato non lo manda, e il polso si comporta come prima. Verdetto e allerte sono
+  quelli dell’ultimo giro che sapeva dov’era, con le loro ore: un’allerta controllata da poco resta al polso finché
+  vale il suo controllo.
 - La fonte di ogni allerta comprende l’ora di emissione, nella lingua del telefono, come chiedono i termini di
   MeteoAlarm.
 - La previsione scade a `staleAfterMillis`. Un’osservazione usata nella testata può scadere prima,

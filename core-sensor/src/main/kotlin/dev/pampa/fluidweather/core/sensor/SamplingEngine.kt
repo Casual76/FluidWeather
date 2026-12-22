@@ -103,6 +103,9 @@ class SamplingEngine(
       },
       weatherRefresh = {
         if (guard == null || observed == null || guard.generation() == observed) {
+          // Senza barometro la passata finisce qui: dove si e', e se ci si muove, lo si guarda lo stesso, o al ciclo
+          // il telefono non sembrerebbe mai fermo.
+          if (!barometer.isAvailable) optionalContext { locate(observed) }
           notifyPassCompleted(SampleSource.PERIODIC)
         }
       },
@@ -158,9 +161,9 @@ class SamplingEngine(
         val locationDeferred = async {
           optionalContext {
             if (source in USER_SOURCES) {
-              withTimeoutOrNull(10_000L) { locationProvider.snapshot(observedWipeGeneration = observedWipeGen) }
+              locationProvider.snapshot(observedWipeGeneration = observedWipeGen, altitude = true)
             } else {
-              locationProvider.routineFix(stillSince(motionDeferred.await()), observedWipeGeneration = observedWipeGen)
+              locationProvider.routineFix(movement(motionDeferred.await()), observedWipeGen)
             }
           }
         }
@@ -210,11 +213,8 @@ class SamplingEngine(
                 delay(seconds * 1_000L)
                 if (guard != null && observedWipeGen != null && guard.generation() != observedWipeGen) break
                 val motion = async { measureMotion() }
-                val fix = optionalContext {
-                  withTimeoutOrNull(10_000L) {
-                    locationProvider.snapshot(observedWipeGeneration = observedWipeGen)
-                  }
-                } ?: context.location
+                val fix = optionalContext { locationProvider.snapshot(observedWipeGeneration = observedWipeGen, altitude = true) }
+                  ?: context.location
                 if (guard != null && observedWipeGen != null && guard.generation() != observedWipeGen) {
                   motion.cancel()
                   break
@@ -299,10 +299,19 @@ class SamplingEngine(
     }
   }
 
-  /** Da quando il telefono non si muove, se e' fermo anche nella misura appena fatta. */
-  private suspend fun stillSince(motion: MotionFeatures?): Long? =
-    if (motion == null || MotionClassifier.classify(motion).kind != ActivityKind.STILL) null
-    else activityStore.lastMovedMillis() ?: Long.MIN_VALUE
+  /** La posizione e il movimento di una passata senza campioni. */
+  private suspend fun locate(observedWipeGen: Long?) {
+    val motion = measureMotion()
+    judgedActivity(motion, locationProvider.routineFix(movement(motion), observedWipeGen), observedWipeGen)
+  }
+
+  /** Fermo se lo e' anche nella misura appena fatta, da quando non lo si e' visto muovere. */
+  private suspend fun movement(motion: MotionFeatures?): Movement = Movement(
+    stillSinceMillis = if (motion == null || MotionClassifier.classify(motion).kind != ActivityKind.STILL) null
+    else activityStore.lastMovedMillis() ?: Long.MIN_VALUE,
+    inTransitMillis = activityStore.lastInTransitMillis(),
+    unknown = motion == null || motion.silent,
+  )
 
   /** Giudica la misura con la velocita' del fix, la scrive sotto wipeGuard, e rilegge l'attivita' fresca. */
   private suspend fun judgedActivity(

@@ -93,8 +93,8 @@ internal class RefreshController(
             delivery.state == FluidWearDeliveryState.Refused -> RefreshState.Failed
           weather != null && (previous == null || weather.generatedAtMillis > previous) ->
             when {
-              weather.location?.weatherAvailable != true -> RefreshState.Idle
               weather.positionMissed -> RefreshState.NoPosition
+              weather.location?.weatherAvailable != true -> RefreshState.Idle
               else -> RefreshState.Updated
             }
           else -> null

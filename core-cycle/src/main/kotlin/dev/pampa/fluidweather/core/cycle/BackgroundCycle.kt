@@ -14,6 +14,7 @@ import dev.pampa.fluidweather.core.data.PressureRepository
 import dev.pampa.fluidweather.core.data.RoomVerificationStore
 import dev.pampa.fluidweather.core.data.SamplingSettingsStore
 import dev.pampa.fluidweather.core.data.SavedLocationsRepository
+import dev.pampa.fluidweather.core.model.CalibrationRecord
 import dev.pampa.fluidweather.core.model.AppNotification
 import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.DataFreshness
@@ -32,8 +33,9 @@ import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.rainLevel
 import dev.pampa.fluidweather.core.model.todayRange
 import dev.pampa.fluidweather.core.sensor.LocationProvider
+import dev.pampa.fluidweather.core.sensor.Movement
 import dev.pampa.fluidweather.core.sensor.PhoneGeocoder
-import dev.pampa.fluidweather.core.sensor.SamplingEngine
+import dev.pampa.fluidweather.core.sensor.movement
 import dev.pampa.fluidweather.core.weather.AlertCoverage
 import dev.pampa.fluidweather.core.weather.CapResolution
 import dev.pampa.fluidweather.core.weather.MeteoalarmFeeds
@@ -53,6 +55,7 @@ import dev.pampa.fluidweather.core.weather.radar.RadarReading
 import dev.pampa.fluidweather.core.weather.withWeatherWipeEpoch
 import dev.pampa.fluidweather.nowcast.cleaning.CalibrationMath
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline
+import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import java.time.Instant
@@ -137,7 +140,7 @@ class PlaceContextResolver(
     val area = if (language == null || language == phone.language) shown else ask(Locale(language, shown.countryCode))
     val result = PlaceContext(
       countryCode = shown.countryCode,
-      areaCandidates = MeteoalarmFeeds.areaCandidates(shown.countryCode, area?.adminArea, area?.subAdminArea, area?.locality),
+      areaCandidates = MeteoalarmFeeds.areaCandidates(shown.countryCode, area?.adminArea, area?.subAdminArea, area?.locality, latitude, longitude),
       locality = shown.locality ?: shown.subAdminArea ?: shown.adminArea,
     )
     // Senza i nomi d'area si riprova al prossimo giro.
@@ -396,7 +399,8 @@ class BackgroundCycle(
     // 4) La politica decide, il registro ricorda, la consegna sceglie il mezzo.
     // Stessa soglia della riga in testata: l'app e il centro notifiche devono essere d'accordo su
     // cosa vuol dire "fresco", e un numero solo e' l'unico modo perche' lo restino.
-    val ledger = ledgerStore.current().forPlace(key)
+    // Col GPS la chiave porta dove si e': in un'altra citta' non si racconta la fine della pioggia di quella di prima.
+    val ledger = ledgerStore.current().forPlace(summaryPlaceKey(key, latitude, longitude), now, ::sameRainPlace)
     // Gli orari scritti sono quelli del posto di cui si parla; fascia silenziosa e giorno restano del telefono.
     val placeZone = WeatherZones.resolve(point.zoneId, snapshot?.zoneId, zone()).zoneId
     val locationName = point.placeName ?: context?.locality
@@ -499,6 +503,7 @@ class BackgroundCycle(
         shortRangeSteps = shortRangeSteps,
         routineAssessments = routineAssessments,
         cancelledOfficialLineages = capResolution.cancelledLineages,
+        officialArea = capResolution.area,
         placeName = point.placeName,
         placeZone = placeZone,
       ),
@@ -687,10 +692,11 @@ class BackgroundCycle(
    * riferimento che non descriveva piu' niente, un ventesimo di residuo per volta, per giorni.
    *
    * Meglio non limare che limare storto: una taratura non aggiornata resta valida, una taratura
-   * spostata verso un riferimento sbagliato no, e nessuno se ne accorge.
+   * spostata verso un riferimento sbagliato no, e nessuno se ne accorge. Vale anche per la quota: cento metri
+   * non saputi sono dodici hPa, e il bias li inseguirebbe.
    */
   private suspend fun refineCalibration(
-    cleaning: dev.pampa.fluidweather.nowcast.cleaning.CleaningResult?,
+    cleaning: CleaningResult?,
     snapshot: WeatherSnapshot?,
     now: Long,
     epoch: WeatherWipeEpoch?,
@@ -702,11 +708,10 @@ class BackgroundCycle(
     } catch (_: Exception) {
       null
     } ?: return
-    val local = cleaning?.cleaned?.lastOrNull()?.takeIf { abs(it.timestampMillis - now) <= 30 * 60_000L } ?: return
     val fresh = snapshot?.takeIf { it.ageMillis(now) <= REFINE_MAX_SNAPSHOT_AGE_MILLIS } ?: return
     val hour = fresh.fused.hourAround(now) ?: return
     val reference = hour.values[FusionVariables.PRESSURE_MSL]?.value ?: return
-    val refined = CalibrationMath.refine(record, local.seaLevelPressureHpa, reference, now)
+    val refined = refinedCalibration(record, cleaning, reference, now) ?: return
     try {
       if (epoch != null) epoch.write { calibrationStore.save(refined) } else calibrationStore.save(refined)
     } catch (cancelled: CancellationException) {
@@ -786,30 +791,21 @@ class BackgroundCycle(
    */
   private suspend fun resolvePoint(now: Long, epoch: WeatherWipeEpoch?, gpsOnly: Boolean, asked: Boolean): ResolvedPoint? {
     val permitted = locationProvider.hasPermission()
+    val movement = try {
+      latestActivityStore.movement(now)
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      Movement(unknown = true)
+    }
     val current = when {
       !permitted -> null
       asked -> locationProvider.snapshot(timeoutMillis = LOCATION_TIMEOUT_MILLIS, observedWipeGeneration = epoch?.observed)
-      else -> {
-        val stillSince = try {
-          latestActivityStore.stillSinceMillis(now, SamplingEngine.ACTIVITY_FRESHNESS_MILLIS)
-        } catch (cancelled: CancellationException) {
-          throw cancelled
-        } catch (_: Exception) {
-          null
-        }
-        locationProvider.routineFix(stillSince, LOCATION_TIMEOUT_MILLIS, observedWipeGeneration = epoch?.observed)
-      }
+      else -> locationProvider.routineFix(movement, epoch?.observed)
     }
     epoch?.checkCurrent()
     val lastFix = try {
       lastFixStore.current()
-    } catch (cancelled: CancellationException) {
-      throw cancelled
-    } catch (_: Exception) {
-      null
-    }
-    val lastInTransit = try {
-      latestActivityStore.lastInTransitMillis()
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: Exception) {
@@ -821,7 +817,7 @@ class BackgroundCycle(
       locationPermitted = permitted,
       currentFix = current?.let { FixSample(it.latitude, it.longitude, it.fixedAtMillis ?: now) },
       lastFix = lastFix?.let { FixSample(it.latitude, it.longitude, it.fixedAtMillis) },
-      lastInTransitMillis = lastInTransit,
+      lastInTransitMillis = movement.inTransitMillis,
       firstSavedPlace = if (gpsOnly) null else savedLocations.places.first().firstOrNull { !it.isGps },
     )
   }
@@ -896,6 +892,10 @@ class BackgroundCycle(
       return haversineKm(a.first, a.second, b.first, b.second) <= SUMMARY_SAME_PLACE_KM
     }
 
+    /** Come sopra per la memoria della pioggia; i registri scritti prima delle coordinate dicono solo «gps». */
+    internal fun sameRainPlace(previous: String, current: String): Boolean =
+      previous == WeatherSnapshot.GPS_KEY && current.startsWith(SUMMARY_GPS_PREFIX) || sameSummaryPlace(previous, current)
+
     private fun summaryGpsPoint(key: String): Pair<Double, Double>? {
       if (!key.startsWith(SUMMARY_GPS_PREFIX)) return null
       val parts = key.removePrefix(SUMMARY_GPS_PREFIX).split(',')
@@ -903,6 +903,13 @@ class BackgroundCycle(
       val lat = parts[0].toDoubleOrNull()?.takeIf { it.isFinite() && it in -90.0..90.0 } ?: return null
       val lon = parts[1].toDoubleOrNull()?.takeIf { it.isFinite() && it in -180.0..180.0 } ?: return null
       return lat to lon
+    }
+
+    /** La taratura limata su [referenceHpa]; null se la lettura e' vecchia o ridotta al mare con la quota di un altro posto. */
+    internal fun refinedCalibration(record: CalibrationRecord, cleaning: CleaningResult?, referenceHpa: Double, nowMillis: Long): CalibrationRecord? {
+      val local = cleaning?.takeIf { it.altitudeKnown }?.cleaned?.lastOrNull()
+        ?.takeIf { abs(it.timestampMillis - nowMillis) <= 30 * 60_000L } ?: return null
+      return CalibrationMath.refine(record, local.seaLevelPressureHpa, referenceHpa, nowMillis, local.reductionAltitudeMeters)
     }
 
     private const val RADAR_LOOK_HORIZON_MILLIS: Long = 3 * 3_600_000L

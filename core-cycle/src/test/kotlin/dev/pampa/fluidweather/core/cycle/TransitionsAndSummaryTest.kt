@@ -23,6 +23,7 @@ import dev.pampa.fluidweather.core.weather.ForecastFusion
 import dev.pampa.fluidweather.core.weather.ProviderFetch
 import dev.pampa.fluidweather.core.weather.ProviderRegistry
 import dev.pampa.fluidweather.core.weather.ProviderScoreboard
+import dev.pampa.fluidweather.core.weather.RainOutlook
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
@@ -35,6 +36,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TransitionsAndSummaryTest {
+
+  private fun nextChange(hours: List<FusedHour>, now: Long) = PrecipitationTransitions.next(RainOutlook.of(null, hours, now))
 
   private val zone: ZoneId = ZoneId.of("Europe/Rome")
 
@@ -77,7 +80,7 @@ class TransitionsAndSummaryTest {
       hourlyPrecipitation = PrecipitationAccumulation(h, anchor))
     for (source in listOf(bundle(ProviderRegistry.OPEN_METEO, 3, AccumulationAnchor.PRECEDING), bundle(ProviderRegistry.MET_NORWAY, 2, AccumulationAnchor.FOLLOWING))) {
       fun next(minutes: Int) = noon + minutes * 60_000L
-      suspend fun transition(minutes: Int) = PrecipitationTransitions.next(
+      suspend fun transition(minutes: Int) = nextChange(
         ForecastFusion(ProviderScoreboard(NoVerifications)).fuse(
           listOf(ProviderFetch(ProviderRegistry.all.first { it.id == source.providerId }, source, null)), 43.8, 11.2, next(minutes),
         ).hours, next(minutes))
@@ -92,8 +95,8 @@ class TransitionsAndSummaryTest {
   fun `una pioggia solo possibile non e' un inizio e non e' una fine`() {
     val dryThenMaybe = listOf(hour(noon, 0, 5.0), hour(noon, 1, 45.0))
     val rainThenMaybe = listOf(hour(noon, 0, 90.0), hour(noon, 1, 45.0))
-    assertNull(PrecipitationTransitions.next(dryThenMaybe, noon + 10 * 60_000L))
-    assertNull(PrecipitationTransitions.next(rainThenMaybe, noon + 10 * 60_000L))
+    assertNull(nextChange(dryThenMaybe, noon + 10 * 60_000L))
+    assertNull(nextChange(rainThenMaybe, noon + 10 * 60_000L))
   }
 
   private object NoVerifications : VerificationStore {
@@ -108,7 +111,7 @@ class TransitionsAndSummaryTest {
   @Test
   fun `l'inizio si vede dall'ora in corso, anche a meta' ora`() {
     val hours = listOf(hour(noon, 0, 5.0), hour(noon, 1, 75.0, kind = WeatherKind.RAIN), hour(noon, 2, 80.0))
-    val transition = PrecipitationTransitions.next(hours, noon + 40 * 60_000L)!!
+    val transition = nextChange(hours, noon + 40 * 60_000L)!!
     assertEquals(TransitionKind.ONSET, transition.kind)
     assertEquals(noon + 3_600_000L, transition.atMillis)
     assertEquals(WeatherKind.RAIN, transition.weatherKind)
@@ -117,14 +120,14 @@ class TransitionsAndSummaryTest {
   @Test
   fun `oltre l'anticipo non c'e' transizione, e senza ora corrente nemmeno`() {
     val late = listOf(hour(noon, 0, 5.0), hour(noon, 1, 5.0), hour(noon, 2, 90.0))
-    assertNull(PrecipitationTransitions.next(late, noon))
-    assertNull(PrecipitationTransitions.next(listOf(hour(noon, 5, 90.0)), noon))
+    assertNull(nextChange(late, noon))
+    assertNull(nextChange(listOf(hour(noon, 5, 90.0)), noon))
   }
 
   @Test
   fun `la fine e' la prima ora asciutta dopo quella bagnata`() {
     val hours = listOf(hour(noon, 0, 90.0, kind = WeatherKind.HEAVY_RAIN), hour(noon, 1, 10.0, kind = WeatherKind.CLOUDY))
-    val transition = PrecipitationTransitions.next(hours, noon + 10 * 60_000L)!!
+    val transition = nextChange(hours, noon + 10 * 60_000L)!!
     assertEquals(TransitionKind.END, transition.kind)
     assertEquals(noon + 3_600_000L, transition.atMillis)
     assertEquals(WeatherKind.HEAVY_RAIN, transition.weatherKind)
@@ -213,14 +216,14 @@ class TransitionsAndSummaryTest {
       hour(noon, 0, probability = 90.0, amount = 1.5, kind = WeatherKind.RAIN),
       hour(noon, 1, temperature = 17.0, kind = WeatherKind.CLOUDY),
     )
-    assertNull(PrecipitationTransitions.next(wetThenMissing, noon + 10 * 60_000L))
+    assertNull(nextChange(wetThenMissing, noon + 10 * 60_000L))
 
     // Ora corrente senza dati precipitazione + ora prossima bagnata -> NESSUN falso avviso di inizio!
     val missingThenWet = listOf(
       hour(noon, 0, temperature = 17.0),
       hour(noon, 1, probability = 85.0, amount = 1.0, kind = WeatherKind.RAIN),
     )
-    assertNull(PrecipitationTransitions.next(missingThenWet, noon + 10 * 60_000L))
+    assertNull(nextChange(missingThenWet, noon + 10 * 60_000L))
   }
 
   @Test

@@ -15,7 +15,8 @@ import kotlinx.coroutines.launch
  * l'app e' GPL-3.0. Il `LocationManager` di Android ha gli stessi mattoni, uno per uno:
  *
  *  - **a basso consumo** — `fused` (dove il telefono ne ha uno, da Android 12), `network` (celle e
- *    Wi-Fi): un fix in pochi secondi, senza quota; e' l'equivalente di `BALANCED_POWER_ACCURACY`;
+ *    Wi-Fi): un fix in pochi secondi, spesso senza quota (la documentazione di `NETWORK_PROVIDER` non la
+ *    promette); e' l'equivalente di `BALANCED_POWER_ACCURACY`;
  *  - **`gps`**: la quota e la precisione, ma a freddo ci mette mezzo minuto e consuma. Si chiede
  *    dopo, solo se il basso consumo non ha risposto, e solo con il permesso preciso.
  */
@@ -28,6 +29,9 @@ internal object LocationPlan {
 
   /** Quanto del tempo del fix nuovo si da' al basso consumo prima di accendere il GPS. */
   const val LOW_POWER_SHARE: Double = 0.6
+
+  /** Lo stesso per un giro da solo, che al GPS da' il tempo di partire a freddo ([LocationProvider.routineFix]). */
+  const val ROUTINE_NETWORK_SHARE: Double = 0.3
 
   /** Un gruppo di provider che si interrogano insieme, col suo pezzo del tempo (0..1). */
   data class Stage(val providers: List<String>, val share: Double)
@@ -57,12 +61,16 @@ internal object LocationPlan {
     val network = listOf(NETWORK).filter { it in enabled }
     val costly = if (gps) listOf(FUSED, GPS).filter { it in enabled && (it != GPS || fineGranted) } else emptyList()
     return when {
-      network.isNotEmpty() && costly.isNotEmpty() -> listOf(Stage(network, LOW_POWER_SHARE), Stage(costly, 1.0 - LOW_POWER_SHARE))
+      network.isNotEmpty() && costly.isNotEmpty() -> listOf(Stage(network, ROUTINE_NETWORK_SHARE), Stage(costly, 1.0 - ROUTINE_NETWORK_SHARE))
       network.isNotEmpty() -> listOf(Stage(network, 1.0))
       costly.isNotEmpty() -> listOf(Stage(costly, 1.0))
       else -> emptyList()
     }
   }
+
+  /** Per la quota: solo il GPS, che la da' sempre. `fused` risponderebbe prima, e spesso senza. */
+  fun altitudeStages(enabled: Set<String>, fineGranted: Boolean): List<Stage> =
+    if (fineGranted && GPS in enabled) listOf(Stage(listOf(GPS), 1.0)) else emptyList()
 
   /**
    * I provider da cui leggere l'ultima posizione nota: tutti quelli che il telefono ha, meno quelli

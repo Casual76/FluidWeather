@@ -169,7 +169,8 @@ fun HomeRainOverview(
       }
       if (forecastLeads) Text(stringResource(R.string.glance_rain_now_unknown),
         style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-      HomeRainPresentation.transition(brief, now)?.let { transition ->
+      // Col grafico lo dice gia' la sua frase, dallo stesso radar: «possibile arrivo» sopra «probabile dalle» farebbe due livelli.
+      HomeRainPresentation.transition(brief, now)?.takeIf { shownNextHours == null }?.let { transition ->
         Text(stringResource(if (transition.arrival) R.string.home_rain_arrival else R.string.home_rain_end,
           TimeFormats.time(transition.startMillis, zone.zoneId, locale), TimeFormats.time(transition.endMillis, zone.zoneId, locale)),
           style = MaterialTheme.typography.titleSmall, color = colors.onSurface,

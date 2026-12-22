@@ -62,7 +62,7 @@ resta visibile dopo l’avviso e TalkBack ne legge lo stato «In coda». La list
 L’azione sulla riga spiega «Aggiornamento già in corso». La ricevuta «Registrato» lascia la richiesta
 in attesa di un’istantanea con ora di generazione più recente. Una risposta senza meteo conclude
 l’attesa e lascia il solo avviso in pagina. Se la risposta porta `positionMissed` il meteo è quello di prima, con la sua
-ora, e l’avviso dice «Posizione non trovata». Il rifiuto o la scadenza dopo 60 secondi producono
+ora, e l’avviso dice «Posizione non trovata», anche se intanto quel meteo è scaduto. Il rifiuto o la scadenza dopo 60 secondi producono
 «Non riuscito». Dopo una riapertura un evento ancora valido conserva la scadenza originaria.
 
 ## Complicazioni sul quadrante

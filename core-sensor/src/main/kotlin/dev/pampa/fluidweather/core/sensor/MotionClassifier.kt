@@ -22,7 +22,10 @@ data class MotionFeatures(
   val accelStdDev: Double?,
   /** La velocita' che si conosce (vedi [LocationSnapshot.speedMetersPerSecond]); null se non si sa. */
   val speedMetersPerSecond: Double?,
-)
+) {
+  /** I sensori non hanno mandato niente: non e' «fermo», ma nemmeno «mosso». */
+  val silent: Boolean get() = steps == 0 && accelStdDev == null
+}
 
 data class MotionClass(val kind: ActivityKind, val confidence: Int)
 

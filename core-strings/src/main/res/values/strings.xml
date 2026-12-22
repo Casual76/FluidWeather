@@ -687,8 +687,9 @@
   <string name="moon_waxing_crescent">Waxing crescent</string>
   <string name="moon_waxing_gibbous">Waxing gibbous</string>
   <string name="notif_channels">Channels</string>
-  <string name="notif_end_text">Stops around %1$s.</string>
+  <string name="notif_end_text">Should stop around %1$s.</string>
   <string name="notif_end_title">%1$s easing off</string>
+  <string name="notif_ended_text">Should have stopped by now.</string>
   <string name="notif_health_desc">Check permissions, battery limits, channels and Android 16 Live Updates</string>
   <string name="notif_health_title">Notifications not arriving?</string>
   <string name="notif_no_cycle">No background cycle run yet.</string>
@@ -699,6 +700,10 @@
   <string name="notif_official_area">Area:\u0020</string>
   <string name="notif_official_source">Source:\u0020</string>
   <string name="notif_official_verbatim">\nText reported as issued, without reinterpretation.</string>
+  <string name="notif_onset_possible_now">Any time now.</string>
+  <string name="notif_onset_possible_text">Around %1$s where you are.</string>
+  <string name="notif_onset_possible_text_elsewhere">Around %1$s.</string>
+  <string name="notif_onset_possible_title">%1$s possible</string>
   <string name="notif_onset_text">Starts around %1$s where you are.</string>
   <string name="notif_onset_text_elsewhere">Starts around %1$s.</string>
   <string name="notif_onset_title">%1$s on the way</string>
@@ -726,6 +731,7 @@
   <string name="notif_action_follow_rain">Follow rain</string>
   <string name="notif_routine_title">%1$s · rain on the way</string>
   <string name="notif_routine_rain_text">Rain expected during %1$s (%2$s)</string>
+  <string name="notif_episode_now_text">Likely now (%1$d%%)</string>
   <string name="notif_episode_eta_text">Expected around %1$s (%2$d%%)</string>
   <string name="notif_episode_eta_end_text">Expected %1$s–%2$s (%3$d%%)</string>
   <string name="notif_quiet_hours">Quiet hours</string>
@@ -803,6 +809,7 @@
   <string name="onb_granted">Granted</string>
   <string name="onb_later">Later</string>
   <string name="onb_location_text">Location serves the sky (which colors the screen), the providers (which cover your point), the sea-level reduction (GPS altitude is worth whole hPa) and the radar pins. It stays on the phone: services receive coordinates rounded to a hundred metres.</string>
+  <string name="onb_location_text_no_barometer">Location serves the sky (which colors the screen), the providers (which cover your point) and the radar pins. It stays on the phone: services receive coordinates rounded to a hundred metres.</string>
   <string name="onb_use_precise">Use precise</string>
   <string name="onb_approximate_ok">This is fine</string>
   <string name="onb_location_approximate_text">You chose approximate location: that is enough for the weather. Precise location also gives the altitude, which makes the barometer more accurate.</string>
@@ -851,6 +858,7 @@
   <string name="precip_total">Total over the horizon</string>
   <string name="precip_windows_note">The windows are the phone barometer\'s verdict: independent of the providers, and interesting precisely when it disagrees.</string>
   <string name="pressure_altitude_source">from GPS, period average</string>
+  <string name="pressure_altitude_unknown">The altitude here is unknown: the sea-level value may be far off. The trend still holds.</string>
   <string name="pressure_altitude_used">Altitude used for the reduction</string>
   <string name="pressure_bias_note">Calibration compares sensor readings with reference pressure for your location. A constant offset changes the pressure level, not its trend.</string>
   <string name="pressure_change">Weather change ahead: 1.6 hPa in three hours is Zambretti\'s threshold.</string>
