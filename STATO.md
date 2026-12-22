@@ -73,6 +73,8 @@ Ordine ottimizzato per procedere senza attese mentre `[Fluid engine v4]` prepara
 - [x] **D-18 (2026-12-21, Alessio):** l'app chiede la posizione in background («Consenti sempre»), con una richiesta a parte, facoltativa e spiegata. Senza permesso il barometro in background resta muto e l'app lo dice; un avviso su un altro posto porta il nome di quel posto, mai «dove sei».
 - [x] **D-19 (2026-12-21, Alessio):** via a tutti e cinque i lotti dell'[elenco unico](docs/reviews/2026-12-21-elenco-unico.md): prima 1 e 2, poi 3, 4 e 5 senza un nuovo via. Autore e revisore diversi, nessun rilascio.
 - [x] **D-20 (2026-12-22, Alessio):** l'avviso «Pioggia in arrivo» **suona anche se il barometro non è d'accordo** coi servizi meteo; a zittirlo può essere solo il radar. Sullo schermo resta la percentuale corretta dal barometro. Misura del revisore: col barometro che zittisce si evitavano 24 avvisi falsi e se ne perdevano 58 giusti.
+- [x] **D-21 (2026-12-22, Alessio, guardando le immagini):** cielo della Home **più profondo dietro le scritte, con le nuvole più chiare altrove**: «coperto» e «neve» non devono sembrare un temporale. Scartati il velo nero, il filtro di colore e il cielo di prima.
+- [x] **D-22 (2026-12-22, Alessio):** sole e luna passano **accanto ai numeri e restano sempre visibili**, anche a mezzogiorno, pure se la posizione è un po' meno fedele.
 
 ---
 

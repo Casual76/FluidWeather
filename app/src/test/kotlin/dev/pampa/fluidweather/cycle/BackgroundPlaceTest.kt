@@ -832,7 +832,7 @@ class BackgroundPlaceTest {
     cycle.run(CycleTrigger.SAMPLING_PASS)
     assertFalse(ledger.current().officialAlertsUnverified)
     assertTrue(shown().isEmpty())
-    assertTrue("e la sveglia con lei", officialAlarm().isEmpty())
+    assertTrue("e la sveglia con lei", endsIn().isEmpty())
   }
 
   /** Chi ha chiuso l'arancione non se la ritrova gialla: ne' dal giro, ne' dalla sveglia di fine finestra. */
