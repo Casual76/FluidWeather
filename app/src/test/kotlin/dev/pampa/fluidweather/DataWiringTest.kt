@@ -3,6 +3,7 @@ package dev.pampa.fluidweather
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.os.Looper
@@ -17,6 +18,10 @@ import dev.antigravity.fluidengine.foundation.FluidConditions
 import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.net.EngineHttp
 import dev.antigravity.fluidengine.net.EngineHttpResponse
+import dev.pampa.fluidweather.core.ai.data.ResolvedPlace
+import dev.pampa.fluidweather.core.ai.tools.ActionSink
+import dev.pampa.fluidweather.core.ai.tools.RadarAroundTool
+import dev.pampa.fluidweather.core.ai.tools.ToolContext
 import dev.pampa.fluidweather.core.cycle.CycleRuntime
 import dev.pampa.fluidweather.core.cycle.DailySummaryWorker
 import dev.pampa.fluidweather.core.model.ActivityKind
@@ -30,6 +35,7 @@ import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.NotificationSettings
 import dev.pampa.fluidweather.core.model.NowcastVerdictRecord
+import dev.pampa.fluidweather.core.model.ObservedCondition
 import dev.pampa.fluidweather.core.model.PendingCalibrationBurst
 import dev.pampa.fluidweather.core.model.PendingPrediction
 import dev.pampa.fluidweather.core.model.Place
@@ -37,11 +43,15 @@ import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.RainBoardIds
 import dev.pampa.fluidweather.core.model.RainEventPending
 import dev.pampa.fluidweather.core.model.SampleSource
+import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.weather.ProviderRegistry
+import dev.pampa.fluidweather.core.weather.RainViewerPalette
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.weather.radar.RadarSample
 import dev.pampa.fluidweather.nowcast.verdict.ModelVersions
+import dev.pampa.fluidweather.strings.UnitFormatter
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.time.Duration
@@ -49,12 +59,14 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -67,6 +79,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSensor
 import org.robolectric.shadows.ShadowSystemClock
 
@@ -273,26 +286,65 @@ class DataWiringTest {
     assertFalse(sample.reason, "20 minuti" in sample.reason)
   }
 
-  /** P3-10 · Col telefono avanti di un giorno il giro porta la data di domani: si giudicherebbe con la pioggia di un altro giorno. */
-  @Test fun colTelefonoAvantiIlGiroNonSiIscriveAllaClassificaDellaPioggia() = runBlocking {
+  /**
+   * Il telefono sbaglia di qualche minuto da sempre, o di un giorno: il giro si iscrive lo stesso, con l'ora dei servizi. Con la
+   * sua si giudicherebbe con la pioggia di un altro momento.
+   */
+  @Test fun colTelefonoSbagliatoIlGiroSiIscriveConLOraDeiServizi() = runBlocking {
     val service = object : Service(now) {
       override suspend fun get(url: String, headers: Map<String, String>, ifNoneMatch: String?, ifModifiedSince: String?): EngineHttpResponse {
         val answer = super.get(url, headers, ifNoneMatch, ifModifiedSince)
         return EngineHttpResponse(200, answer.headers, answer.body!!.replace("\"temperature_2m\"", "\"precipitation_probability\""), null, null, false)
       }
     }
-    var phone = now + day
+    var phone = now
     graph = AppGraph(ApplicationProvider.getApplicationContext(), null, service) { phone }
-    graph.rainEventStore.clear()
-    suspend fun round() { graph.snapshotRefresher.refresh(WeatherSnapshot.GPS_KEY, 43.8, 11.2, registerPredictions = true) }
-    round()
-    assertEquals(0, graph.rainEventStore.pendingCount())
-    phone = now
-    round()
-    assertTrue(graph.rainEventStore.pendingCount() > 0)
+    for (minutes in listOf(0, 4, 11, 20, -11, 60, 24 * 60)) {
+      graph.rainEventStore.clear()
+      phone = now + minutes * 60_000L
+      graph.snapshotRefresher.refresh(WeatherSnapshot.GPS_KEY, 43.8, 11.2, registerPredictions = true)
+      val rows = graph.rainEventStore.pendingIssuedBefore(Long.MAX_VALUE)
+      assertTrue("$minutes", rows.isNotEmpty())
+      assertTrue("$minutes: ${rows.first().roundId - now}", rows.all { abs(it.roundId - now) <= 60_000L })
+    }
+  }
+
+  /** Piove ovunque, e il telefono sbaglia l'ora: chi annuncia la pioggia e Aria il radar lo vedono lo stesso. */
+  @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun colTelefonoSbagliatoIlRadarEntraLoStessoNellaPioggia() = runBlocking {
+    fun png(argb: Int) = ByteArrayOutputStream().also { out ->
+      Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888).apply { eraseColor(argb) }.compress(Bitmap.CompressFormat.PNG, 100, out)
+    }.toByteArray()
+    val rain = RainViewerPalette.universalBlue.last { it.dbz <= 40 }.argb.toInt()
+    for (minutes in listOf(0, 12, 30, -12, -30, 24 * 60)) {
+      val service = object : Service(now - minutes * 60_000L) {
+        override suspend fun download(url: String, target: File, expectedBytes: Long, headers: Map<String, String>, onProgress: (Float, Long, Long) -> Unit): File =
+          target.apply { writeBytes(png(if ("/coverage/" in url) 0 else rain)) }
+      }
+      graph = AppGraph(ApplicationProvider.getApplicationContext(), null, service)
+      graph.wipeAllData()
+      val reading = (graph.weatherBriefService.radarSample(43.8, 11.2) as RadarSample.Ok).reading
+      assertTrue("$minutes: ${(System.currentTimeMillis() - reading.frameTimeMillis) / 60_000}", reading.isUsableAt(System.currentTimeMillis()))
+      assertTrue(reading.rainingNow)
+      val place = ResolvedPlace("Prato", null, 43.8, 11.2, "ai-1", null, isSelected = false, isSaved = false, isGps = false)
+      val units = UnitFormatter(ApplicationProvider.getApplicationContext<Application>().resources, UnitPreferences.METRIC, Locale.ITALIAN)
+      val context = ToolContext({ graph.aiAssistant.dataSources }, { units }, { ApplicationProvider.getApplicationContext<Application>().resources },
+        Locale.ITALIAN, ZoneId.of("Europe/Rome"), System.currentTimeMillis(), place, false, ActionSink.Disabled)
+      val said = RadarAroundTool(graph.aiAssistant.resolver).run(JsonObject(emptyMap()), context).text
+      assertTrue("$minutes: $said", "sul punto" in said)
+      graph.applicationScope.cancel()
+    }
   }
 
   // --- Quello che il grafo deve attaccare ---
+
+  /** La segnalazione prende l'ora dei servizi anche nell'app vera. */
+  @Test fun laSegnalazioneColTelefonoAvantiPortaLOraDeiServizi() = runBlocking {
+    graph = AppGraph(ApplicationProvider.getApplicationContext())
+    graph.observationRepository.clear()
+    graph.provenClock.heard(now - day)
+    assertEquals(now - day, graph.observationRepository.record(ObservedCondition.RAIN, now, null, null, null).timestampMillis)
+  }
 
   private fun withBarometer(clock: () -> Long = System::currentTimeMillis): AppGraph {
     val app = ApplicationProvider.getApplicationContext<Application>()

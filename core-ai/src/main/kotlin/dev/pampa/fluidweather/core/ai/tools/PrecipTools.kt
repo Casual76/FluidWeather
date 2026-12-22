@@ -211,7 +211,7 @@ class RadarAroundTool internal constructor(
 ) : WeatherTool() {
   constructor(resolver: PlaceResolver, clock: () -> Long = System::currentTimeMillis) : this(
     { query, selected -> resolver.resolve(query, selected) },
-    { latitude, longitude, ctx -> ctx.sources.radarSampler.sample(latitude, longitude) },
+    { latitude, longitude, ctx -> ctx.sources.radarSampler.samplePhoneTime(latitude, longitude) },
     clock,
     { place, ctx -> dev.pampa.fluidweather.core.ai.grounding.sharedWeatherFacts(place, resolver, ctx) },
     { args, selected -> resolver.resolveFromArgs(args, selected) },

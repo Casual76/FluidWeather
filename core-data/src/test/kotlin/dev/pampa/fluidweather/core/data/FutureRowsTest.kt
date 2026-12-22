@@ -222,4 +222,17 @@ class FutureRowsTest {
     time = now + day
     assertEquals(listOf(now), history.since(0L).map { it.timestampMillis })
   }
+
+  @Test fun `una segnalazione fatta col telefono avanti o indietro porta l'ora dei servizi`() = runBlocking {
+    for (ahead in listOf(day, -day, 20 * minute, 0L)) {
+      var off = ahead
+      val reports = ObservationRepository(db.observationDao(), clock = { now + off }, phoneAhead = { off })
+      reports.clear()
+      val written = reports.record(ObservedCondition.RAIN, now + off, null, null, null)
+      assertEquals(now, written.timestampMillis)
+      assertEquals("si vede subito", listOf(now), reports.recent(5).first().map { it.timestampMillis })
+      off = 0L
+      assertEquals("e resta li'", listOf(now), reports.since(now - minute).map { it.timestampMillis })
+    }
+  }
 }
