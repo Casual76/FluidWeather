@@ -123,6 +123,8 @@ data class NotificationLedger(
   val rainEpisodeEtaMillis: Long? = null,
   /** Di quale posto e' la memoria della pioggia qui sopra; non cambia nei giri senza posto. */
   val rainPlaceKey: String? = null,
+  /** L'ultimo giro che ha guardato la pioggia di quel posto. */
+  val rainSeenAtMillis: Long? = null,
   /** La stessa memoria per gli altri posti: tornandoci la si ritrova. */
   val rainElsewhere: Map<String, RainMemory> = emptyMap(),
   /** Chiavi delle occorrenze routine gia' notificate (`routineId@startMillis`). */
@@ -137,21 +139,23 @@ data class NotificationLedger(
 ) {
   /**
    * La memoria della pioggia vale nel suo posto: quella annunciata a Roma non deve zittire quella di qui, e
-   * tornando qui la stessa pioggia non deve suonare di nuovo.
+   * tornando qui la stessa pioggia non deve suonare di nuovo. Una pioggia ancora aperta che nessuno guarda da
+   * [RAIN_OPEN_MILLIS] e' finita chissa' quando: tenerla aperta zittirebbe la prossima.
    */
-  fun forPlace(placeKey: String): NotificationLedger {
+  fun forPlace(placeKey: String, nowMillis: Long): NotificationLedger {
     // Un registro scritto prima di [rainPlaceKey] conosce solo il posto dell'ultimo giro.
     val known = rainPlaceKey ?: lastCyclePlaceKey?.takeIf { it != NO_PLACE } ?: placeKey
-    if (known == placeKey) return copy(rainPlaceKey = placeKey)
-    val rain = rainElsewhere[placeKey] ?: RainMemory()
     val left = RainMemory(
       precipitationOnsetMillis, precipitationEndMillis, rainEpisodeActive, rainEpisodeClearSinceMillis, rainEpisodeEtaMillis,
-      rainOpenAtMillis,
+      rainOpenAtMillis, seenAtMillis = rainSeenAtMillis ?: lastCycleAtMillis,
     )
+    val rain = (if (known == placeKey) left else rainElsewhere[placeKey] ?: RainMemory()).stillOpenAt(nowMillis)
     return copy(
       rainPlaceKey = placeKey,
-      rainElsewhere = (rainElsewhere - placeKey - known + (known to left)).entries.toList().takeLast(MAX_RAIN_PLACES)
-        .associate { it.key to it.value },
+      rainSeenAtMillis = nowMillis,
+      rainElsewhere = if (known == placeKey) rainElsewhere else {
+        (rainElsewhere - placeKey - known + (known to left)).entries.toList().takeLast(MAX_RAIN_PLACES).associate { it.key to it.value }
+      },
       precipitationOnsetMillis = rain.onsetMillis,
       precipitationEndMillis = rain.endMillis,
       rainOpenAtMillis = rain.openAtMillis,
@@ -166,6 +170,7 @@ data class NotificationLedger(
     const val MAX_OFFICIAL_IDS = 60
     const val MAX_ROUTINE_KEYS = 40
     const val MAX_RAIN_PLACES = 4
+    const val RAIN_OPEN_MILLIS = 3 * 3_600_000L
     /** Un ciclo senza posizione ne' localita' salvate. */
     const val NO_PLACE = "none"
   }
@@ -179,7 +184,16 @@ data class RainMemory(
   val episodeClearSinceMillis: Long? = null,
   val episodeEtaMillis: Long? = null,
   val openAtMillis: Long? = null,
-)
+  /** L'ultimo giro in quel posto. */
+  val seenAtMillis: Long? = null,
+) {
+  /** Inizio e fine sono ore precise e valgono sempre; una pioggia in corso vale solo se la si e' vista da poco. */
+  internal fun stillOpenAt(nowMillis: Long): RainMemory {
+    val seen = maxOf(seenAtMillis ?: return this, episodeEtaMillis ?: Long.MIN_VALUE)
+    if (nowMillis - seen <= NotificationLedger.RAIN_OPEN_MILLIS) return this
+    return copy(episodeActive = false, episodeClearSinceMillis = null, episodeEtaMillis = null, openAtMillis = null)
+  }
+}
 
 /**
  * La gravita' mostrata in tendina per una famiglia di allerte e fin quando ricordarla (UTC).
@@ -196,6 +210,8 @@ data class OfficialLineageMark(
   val rankUntilMillis: Long? = null,
   /** L'impronta di cio' che c'e' in tendina: se cambia (scadenza, inizio, testo) la si aggiorna in silenzio. */
   val shown: Int? = null,
+  /** L'area dell'ultimo controllo che l'ha trovata: se li' un controllo riuscito non la trova piu', e' ritirata. */
+  val area: String? = null,
 )
 
 /** Un'azione interattiva della notifica (mappata su `FluidNotifyAction` da `SystemNotifier`). */
@@ -356,15 +372,23 @@ data class OfficialAlert(
    * avviso come `Update` con un identificativo nuovo ("Yellow Wind Warning" -> "Orange Wind Warning"):
    * l'id cambia, la famiglia no. Lo stesso pericolo per un altro giorno e' invece un avviso a se'.
    *
-   * Il pericolo e' [hazard]: il testo dell'evento cambia con la gravita' (Spagna, Francia, Grecia: "Moderate
-   * wind warning" -> "Severe wind warning") e un aggravamento sembrerebbe un avviso nuovo.
+   * Il pericolo e' [hazard] piu' cio' che il testo dell'evento aggiunge, senza le parole della gravita': quelle cambiano
+   * con un aggravamento (Spagna, Francia, Grecia: "Moderate wind warning" -> "Severe wind warning"), il resto dice che
+   * e' un altro pericolo. «Snow-ice» ne contiene parecchi: neve e strade ghiacciate, pedoni e traffico (Finlandia).
    */
   fun lineageKey(): String {
     // NWS porta `references` veri e, nella stessa contea, piu' avvisi distinti dello stesso tipo (due
     // fiumi, due Flood Warning): la famiglia e' la catena dei riferimenti, non area + pericolo. Il parser
     // mette i riferimenti dal piu' vecchio, quindi la chiave e' la radice della catena.
     if (source != OfficialAlertSource.METEOALARM) return chainKey(references.firstOrNull() ?: id)
-    return areaKey(hazard?.name?.lowercase() ?: eventWords())
+    return areaKey(hazard?.let { listOfNotNull(it.name.lowercase(), dangerWords(it)).joinToString(" ") } ?: eventWords())
+  }
+
+  /** Cio' che [event] dice in piu' di [hazard] e del livello; null se niente. Dopo «with» ci sono gli effetti, non il pericolo. */
+  private fun dangerWords(hazard: OfficialAlertHazard): String? {
+    val known = hazard.title.lowercase().split('-').flatMap { listOf(it, it + "s") } + LEVEL_WORDS
+    return event.lowercase().substringBefore(" with ").split(NOT_LETTERS).filter { it.isNotEmpty() && it !in known }
+      .joinToString(" ").ifEmpty { null }
   }
 
   private fun areaKey(hazard: String): String {
@@ -401,6 +425,14 @@ data class OfficialAlert(
     val METEOALARM_TITLE = Regex("^(Green|Yellow|Orange|Red) (\\S+) Warning\\b", RegexOption.IGNORE_CASE)
     val LINEAGE_SEPARATORS = Regex("[\\s\\-–—:,]+")
     val LINEAGE_UNSAFE = Regex("[\\p{Cc}\\p{Cf}|]+")
+    val NOT_LETTERS = Regex("[^\\p{L}]+")
+
+    /** Le parole che nei feed veri (36 paesi, 21/12/2026) dicono quanto e' forte, non che cosa e'. */
+    val LEVEL_WORDS = setOf(
+      "green", "yellow", "orange", "red", "minor", "moderate", "severe", "extreme", "extremely", "major", "significant",
+      "light", "strong", "heavy", "dangerous", "violent", "level", "gale", "storm", "hurricane", "force",
+      "warning", "warnings", "event", "related", "impact", "for", "of", "the", "and",
+    )
     /** I livelli scritti nell'evento (colori Meteoalarm in inglese e italiano): cambiano con l'escalation. */
     val LINEAGE_LEVEL_WORDS = setOf(
       "green", "yellow", "orange", "red", "amber",

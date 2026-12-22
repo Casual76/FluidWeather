@@ -277,24 +277,26 @@ class NotificationLedgerStore(private val context: Context) {
   /** Il codec del registro sulle preferenze: separato dallo store per provarlo senza `Context`. */
   internal companion object Codec {
     internal fun Preferences.toLedger(): NotificationLedger {
-      // Una riga per famiglia: `chiave<TAB>gravita'<TAB>scadenza[<TAB>id ereditato[<TAB>fine del livello<TAB>impronta]]`,
+      // Una riga per famiglia: `chiave<TAB>gravita'<TAB>scadenza[<TAB>id ereditato[<TAB>fine del livello<TAB>impronta<TAB>area]]`,
       // con `-` per cio' che manca. Le righe rovinate si saltano.
       val lineages = this[Keys.OfficialLineages]
         ?.split('\n')
         ?.mapNotNull { line ->
           val parts = line.split('\t')
-          if (parts.size !in setOf(3, 4, 6) || parts[0].isBlank()) return@mapNotNull null
+          if (parts.size !in setOf(3, 4, 6, 7) || parts[0].isBlank()) return@mapNotNull null
           val rank = parts[1].toIntOrNull() ?: return@mapNotNull null
           val until = parts[2].toLongOrNull() ?: return@mapNotNull null
           val inherited = parts.getOrNull(3)?.takeIf { it != "-" }?.let { it.toIntOrNull() ?: return@mapNotNull null }
-          parts[0] to OfficialLineageMark(rank, until, inherited, parts.getOrNull(4)?.toLongOrNull(), parts.getOrNull(5)?.toIntOrNull())
+          parts[0] to OfficialLineageMark(
+            rank, until, inherited, parts.getOrNull(4)?.toLongOrNull(), parts.getOrNull(5)?.toIntOrNull(), parts.getOrNull(6)?.takeIf { it != "-" },
+          )
         }?.toMap() ?: emptyMap()
       val rain = this[Keys.RainElsewhere]?.split('\n')?.mapNotNull { line ->
         val parts = line.split('\t')
-        if (parts.size != 7 || parts[0].isBlank()) return@mapNotNull null
+        if (parts.size != 8 || parts[0].isBlank()) return@mapNotNull null
         parts[0] to RainMemory(
           parts[1].toLongOrNull(), parts[2].toLongOrNull(), parts[3] == "true", parts[4].toLongOrNull(), parts[5].toLongOrNull(),
-          parts[6].toLongOrNull(),
+          parts[6].toLongOrNull(), parts[7].toLongOrNull(),
         )
       }?.toMap() ?: emptyMap()
       return NotificationLedger(
@@ -319,6 +321,7 @@ class NotificationLedgerStore(private val context: Context) {
         rainEpisodeClearSinceMillis = this[Keys.RainEpisodeClearSince],
         rainEpisodeEtaMillis = this[Keys.RainEpisodeEta],
         rainPlaceKey = this[Keys.RainPlaceKey],
+        rainSeenAtMillis = this[Keys.RainSeenAt],
         rainElsewhere = rain,
         routineNotifiedKeys = this[Keys.RoutineKeys]?.split('\n')?.filter { it.isNotBlank() } ?: emptyList(),
         snoozedUntilMillis = this[Keys.SnoozedUntil],
@@ -346,7 +349,7 @@ class NotificationLedgerStore(private val context: Context) {
         .sortedByDescending { it.value.untilMillis }
         .take(NotificationLedger.MAX_OFFICIAL_IDS)
         .joinToString("\n") { (key, mark) ->
-          listOf(key, mark.rank, mark.untilMillis, mark.notificationId ?: "-", mark.rankUntilMillis ?: "-", mark.shown ?: "-")
+          listOf(key, mark.rank, mark.untilMillis, mark.notificationId ?: "-", mark.rankUntilMillis ?: "-", mark.shown ?: "-", mark.area ?: "-")
             .joinToString("\t")
         }
       this[Keys.OfficialUnverified] = ledger.officialAlertsUnverified
@@ -361,10 +364,11 @@ class NotificationLedgerStore(private val context: Context) {
       set(Keys.RainEpisodeClearSince, ledger.rainEpisodeClearSinceMillis)
       set(Keys.RainEpisodeEta, ledger.rainEpisodeEtaMillis)
       set(Keys.RainPlaceKey, ledger.rainPlaceKey)
+      set(Keys.RainSeenAt, ledger.rainSeenAtMillis)
       this[Keys.RainElsewhere] = ledger.rainElsewhere.entries.joinToString("\n") { (key, rain) ->
         listOf(
           key, rain.onsetMillis ?: "-", rain.endMillis ?: "-", rain.episodeActive, rain.episodeClearSinceMillis ?: "-",
-          rain.episodeEtaMillis ?: "-", rain.openAtMillis ?: "-",
+          rain.episodeEtaMillis ?: "-", rain.openAtMillis ?: "-", rain.seenAtMillis ?: "-",
         ).joinToString("\t")
       }
       this[Keys.RoutineKeys] = ledger.routineNotifiedKeys
@@ -399,6 +403,7 @@ class NotificationLedgerStore(private val context: Context) {
     val RainEpisodeClearSince = longPreferencesKey("ledger_rain_episode_clear_since")
     val RainEpisodeEta = longPreferencesKey("ledger_rain_episode_eta")
     val RainPlaceKey = stringPreferencesKey("ledger_rain_place")
+    val RainSeenAt = longPreferencesKey("ledger_rain_seen_at")
     val RainElsewhere = stringPreferencesKey("ledger_rain_elsewhere")
     val RoutineKeys = stringPreferencesKey("ledger_routine_keys")
     val SnoozedUntil = longPreferencesKey("ledger_snoozed_until")

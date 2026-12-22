@@ -384,6 +384,15 @@ internal fun rememberHomeSharedForecastsUi(
               color = MaterialTheme.colorScheme.onSurface,
             )
           }
+          payload.alertSource?.let { source ->
+            Text(
+              text = listOfNotNull(
+                source, payload.alertSentMillis?.let { stringResource(R.string.official_alert_sent, TimeFormats.dayTime(it, zone)) },
+              ).joinToString(" · "),
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
           Text(
             text = stringResource(R.string.share_card_footer_time, TimeFormats.dayTime(payload.atMillis, zone)),
             style = MaterialTheme.typography.labelSmall,

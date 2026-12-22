@@ -802,6 +802,7 @@
   <string name="onb_granted">Granted</string>
   <string name="onb_later">Later</string>
   <string name="onb_location_text">Location serves the sky (which colors the screen), the providers (which cover your point), the sea-level reduction (GPS altitude is worth whole hPa) and the radar pins. It stays on the phone: services receive coordinates rounded to a hundred metres.</string>
+  <string name="onb_location_text_no_barometer">Location serves the sky (which colors the screen), the providers (which cover your point) and the radar pins. It stays on the phone: services receive coordinates rounded to a hundred metres.</string>
   <string name="onb_use_precise">Use precise</string>
   <string name="onb_approximate_ok">This is fine</string>
   <string name="onb_location_approximate_text">You chose approximate location: that is enough for the weather. Precise location also gives the altitude, which makes the barometer more accurate.</string>
@@ -850,6 +851,7 @@
   <string name="precip_total">Total over the horizon</string>
   <string name="precip_windows_note">The windows are the phone barometer\'s verdict: independent of the providers, and interesting precisely when it disagrees.</string>
   <string name="pressure_altitude_source">from GPS, period average</string>
+  <string name="pressure_altitude_unknown">The altitude here is unknown: the sea-level value may be far off. The trend still holds.</string>
   <string name="pressure_altitude_used">Altitude used for the reduction</string>
   <string name="pressure_bias_note">Calibration compares sensor readings with reference pressure for your location. A constant offset changes the pressure level, not its trend.</string>
   <string name="pressure_change">Weather change ahead: 1.6 hPa in three hours is Zambretti\'s threshold.</string>

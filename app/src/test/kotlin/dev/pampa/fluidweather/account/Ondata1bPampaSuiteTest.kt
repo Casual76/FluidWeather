@@ -105,6 +105,14 @@ class Ondata1bPampaSuiteTest {
     assertEquals("Orange Wind Warning issued for Italy - Toscana", summary(alert("Yellow", later), alert("Orange", later)))
     assertEquals("Yellow Wind Warning issued for Italy - Toscana", summary(alert("Red", fixedNowMillis - 1), alert("Yellow", later)))
     assertEquals("Sereno", summary(alert("Red", fixedNowMillis - 1)))
+    // «Invia a un amico» e' una ridistribuzione: il testo viaggia con la sua fonte e l'ora di emissione.
+    fun sent(vararg alerts: OfficialAlert) = SharedWeatherPayload.decode(
+      SharedWeatherPayload.fromHomeState(HomeUiState(officialAlerts = alerts.toList()), Place.gps(), "Firenze", "Sereno", fixedNowMillis).encode(), fixedNowMillis,
+    )!!
+    val shared = sent(alert("Orange", later).copy(sentMillis = fixedNowMillis - 60_000L))
+    assertEquals("EUMETNET – MeteoAlarm", shared.alertSource)
+    assertEquals(fixedNowMillis - 60_000L, shared.alertSentMillis)
+    assertNull(sent().alertSource)
   }
 
   @Test

@@ -61,7 +61,9 @@ class WatchWeatherComposerTest {
   }
 
   @Test fun inViaggioContaLaDecisioneDelCicloCompresaLaTolleranza() {
-    assertFalse(compose(lastFix = fix.copy(fixedAtMillis = now - 60_000), transit = now).locationAvailable)
+    // Dieci minuti valgono anche in auto, di piu' no.
+    assertTrue(compose(lastFix = fix.copy(fixedAtMillis = now - 60_000), transit = now).locationAvailable)
+    assertFalse(compose(lastFix = fix.copy(fixedAtMillis = now - 11 * 60_000), transit = now).locationAvailable)
     assertTrue(compose(lastFix = fix.copy(fixedAtMillis = now + 1_000), transit = now).locationAvailable)
     assertFalse(compose(lastFix = fix.copy(fixedAtMillis = now + hour)).locationAvailable)
   }

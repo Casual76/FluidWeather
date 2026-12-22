@@ -37,6 +37,8 @@ data class LocationSnapshot(
   val speedMetersPerSecond: Double? = null,
   /** Accuratezza verticale dichiarata dal fix GPS (metri, 1 sigma, API 26+); null se assente. */
   val verticalAccuracyMeters: Double? = null,
+  /** Accuratezza orizzontale dichiarata (metri); null se assente. */
+  val accuracyMeters: Double? = null,
 ) {
 
   /**
@@ -81,6 +83,11 @@ class LocationProvider(
   private val lastFixStore: LastFixStore? = null,
   private val clock: () -> Long = System::currentTimeMillis,
   private val wipeGuard: DataWipeGuard? = null,
+  /**
+   * La quota gia' misurata attorno a un punto, se la si conosce: latitudine, longitudine, raggio in metri. Null dove non
+   * c'e' il barometro: la quota serve solo a lui, e un giro da solo non accende il GPS per cercarla.
+   */
+  private val altitudeNear: (suspend (Double, Double, Double) -> Double?)? = null,
   /** Una domanda a un provider di Android; le prove mettono la loro, per contarle. */
   private val request: (suspend (provider: String) -> LocationSnapshot?)? = null,
 ) {
@@ -98,52 +105,65 @@ class LocationProvider(
   private fun hasCoarse(): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
+  /** [altitude]: chi tara il barometro ha bisogno anche della quota, e la aspetta. */
   suspend fun snapshot(
     timeoutMillis: Long = 10_000,
     observedWipeGeneration: Long? = null,
+    altitude: Boolean = false,
   ): LocationSnapshot? = read(observedWipeGeneration) { observed ->
-    LocationFallback.firstFix(
+    val fix = LocationFallback.firstFix(
       current = { freshFix(LocationFallback.currentBudgetMillis(timeoutMillis), LocationPlan::freshStages, observed) },
       lastKnown = { lastKnownFix() },
       totalTimeoutMillis = timeoutMillis,
     )?.let { withTravelSpeed(it) }
+    if (fix == null || !altitude || fix.altitudeMeters != null || !fix.isFreshAt(clock())) fix
+    else measuredAltitude(fix, timeoutMillis, observed) ?: fix.copy(altitudeMeters = knownAltitude(fix))
   }
 
   /**
    * La posizione per un giro che parte da solo: chiede solo se [LocationBudget] dice che serve, altrimenti rida' l'ultima
-   * con la sua eta'. [stillSinceMillis] e' da quando non si vede il telefono muoversi; null se si muove o non si sa.
+   * con la sua eta'.
+   *
+   * La quota serve al barometro: dieci metri sono 1,2 hPa. Se il fix non la porta si usa quella gia' misurata li', e in
+   * un posto nuovo la si chiede al GPS, dentro lo stesso tetto; in viaggio no, quei campioni si scartano comunque.
    */
-  suspend fun routineFix(
-    stillSinceMillis: Long?,
-    timeoutMillis: Long = 10_000,
-    observedWipeGeneration: Long? = null,
-  ): LocationSnapshot? = read(observedWipeGeneration) { observed ->
+  suspend fun routineFix(movement: Movement, observedWipeGeneration: Long? = null): LocationSnapshot? = read(observedWipeGeneration) { observed ->
     val now = clock()
     val stored = stored { current() }
     // Quella che il sistema ha gia' in memoria, magari chiesta da un'altra app, non costa niente.
-    val known = LastKnown.newest(
+    val newest = LastKnown.newest(
       listOfNotNull(
         latest?.takeIf { it.first == observed }?.second,
         lastKnownFix(),
         stored?.let { LocationSnapshot(it.latitude, it.longitude, altitudeMeters = null, fixedAtMillis = it.fixedAtMillis) },
       ).filter { now - (it.fixedAtMillis ?: now) >= -LocationSnapshot.CLOCK_SKEW_MILLIS },
     )
-    val asks = stored { asks() }
-    val answer = LocationBudget.decide(now, known?.fixedAtMillis, stillSinceMillis, asks?.atMillis, asks?.gpsAtMillis)
+    // Chiesta da un'altra app: e' nuova anche per noi, e la velocita' si conta dall'ultima nostra.
+    val known = if (newest != null && (newest.fixedAtMillis ?: 0L) > (stored?.fixedAtMillis ?: Long.MAX_VALUE)) withTravelSpeed(newest) else newest
+    val past = past()
+    val answer = LocationBudget.decide(now, known?.fixedAtMillis, movement, past)
     val fresh = if (answer == LocationBudget.Answer.REUSE) null else {
       val gps = answer == LocationBudget.Answer.ASK_WITH_GPS
-      withTimeoutOrNull(timeoutMillis) {
-        freshFix(timeoutMillis, { enabled, fine -> LocationPlan.routineStages(enabled, fine, gps) }, observed)
+      val timeout = if (gps) GPS_TIMEOUT_MILLIS else NETWORK_TIMEOUT_MILLIS
+      withTimeoutOrNull(timeout) {
+        freshFix(timeout, { enabled, fine -> LocationPlan.routineStages(enabled, fine, gps) }, observed, routine = true)
       }
     }
-    if (fresh != null) return@read withTravelSpeed(fresh)
+    if (fresh != null) {
+      val fix = withTravelSpeed(fresh)
+      if (altitudeNear == null || fix.altitudeMeters != null || (fix.speedMetersPerSecond ?: 0.0) >= MotionClassifier.TRANSIT_SPEED) return@read fix
+      knownAltitude(fix)?.let { return@read fix.copy(altitudeMeters = it) }
+      val due = LocationBudget.gpsDue(clock(), fix.fixedAtMillis, movement, past())
+      return@read (if (due) measuredAltitude(fix, GPS_TIMEOUT_MILLIS, observed, routine = true) else null) ?: fix
+    }
     val fixedAt = known?.fixedAtMillis
     when {
       known == null || fixedAt == null || now - fixedAt < JUST_NOW_MILLIS -> known
-      stillSinceMillis != null && stillSinceMillis <= fixedAt -> {
+      movement.stillSinceMillis != null && movement.stillSinceMillis <= fixedAt -> {
         // Ancora qui: la prossima velocita' media si conta da adesso, non da quando il fix fu preso.
         guarded(observed) { stored { stillAt(now) } }
-        known.copy(speedMetersPerSecond = null)
+        // L'archivio dei fix non tiene la quota: a processo nuovo si ritrova dai campioni.
+        known.copy(speedMetersPerSecond = null, altitudeMeters = known.altitudeMeters ?: knownAltitude(known))
       }
       // Ci si e' mossi: la quota di allora oggi sarebbe falsa, e la velocita' vale finche' il fix e' di adesso.
       else -> known.copy(
@@ -156,7 +176,37 @@ class LocationProvider(
   private companion object {
     /** Il fix preso all'inizio di questo stesso giro: vale tutto, quota e velocita' comprese. */
     const val JUST_NOW_MILLIS = 60_000L
+
+    const val NETWORK_TIMEOUT_MILLIS = 10_000L
+
+    /** Un GPS spento da ore ci mette mezzo minuto: accenderlo per meno sarebbe batteria sprecata. */
+    const val GPS_TIMEOUT_MILLIS = 30_000L
+
+    /** Attorno a un fix preciso la quota misurata prima vale entro trecento metri; con le sole celle entro il loro errore. */
+    const val ALTITUDE_RADIUS_METERS = 300.0
+    const val MAX_ALTITUDE_RADIUS_METERS = 2_000.0
   }
+
+  private suspend fun past(): LocationBudget.Past = stored { asks() }
+    ?.let { LocationBudget.Past(it.atMillis, it.gpsAtMillis, it.sameSpotSinceMillis) } ?: LocationBudget.Past()
+
+  private suspend fun knownAltitude(fix: LocationSnapshot): Double? = try {
+    altitudeNear?.invoke(fix.latitude, fix.longitude, (fix.accuracyMeters ?: 0.0).coerceIn(ALTITUDE_RADIUS_METERS, MAX_ALTITUDE_RADIUS_METERS))
+  } catch (cancelled: CancellationException) {
+    throw cancelled
+  } catch (_: Exception) {
+    null
+  }
+
+  /** [fix] con la quota presa adesso dal GPS; null se il GPS non risponde. La velocita' resta quella di [fix]. */
+  private suspend fun measuredAltitude(
+    fix: LocationSnapshot,
+    timeoutMillis: Long,
+    observed: Long?,
+    routine: Boolean = false,
+  ): LocationSnapshot? = withTimeoutOrNull(timeoutMillis) { freshFix(timeoutMillis, LocationPlan::altitudeStages, observed, routine) }
+    ?.takeIf { it.altitudeMeters != null }
+    ?.let { it.copy(speedMetersPerSecond = it.speedMetersPerSecond ?: fix.speedMetersPerSecond) }
 
   private suspend fun <T> stored(read: suspend LastFixStore.() -> T): T? = try {
     lastFixStore?.read()
@@ -229,13 +279,15 @@ class LocationProvider(
     budgetMillis: Long,
     stages: (enabled: Set<String>, fineGranted: Boolean) -> List<LocationPlan.Stage>,
     observed: Long?,
+    /** Un giro da solo: solo i suoi GPS contano nel tetto del giorno. */
+    routine: Boolean = false,
   ): LocationSnapshot? {
     val manager = manager ?: return null
     val enabled = runCatching { manager.getProviders(true).toSet() }.getOrDefault(emptySet())
     for (stage in stages(enabled, hasFine())) {
       val share = (budgetMillis * stage.share).toLong().coerceAtLeast(1L)
       // Senza il provider di rete anche `fused` accende il GPS (vedi [LocationPlan.routineStages]).
-      guarded(observed) { stored { asked(clock(), gps = LocationPlan.NETWORK !in stage.providers) } }
+      guarded(observed) { stored { asked(clock(), gps = routine && LocationPlan.NETWORK !in stage.providers) } }
       val fix = withTimeoutOrNull(share) {
         LocationRace.first(stage.providers.map { provider -> suspend { if (request != null) request(provider) else requestCurrent(manager, provider) } })
       }
@@ -302,6 +354,7 @@ class LocationProvider(
     } else {
       null
     },
+    accuracyMeters = if (hasAccuracy()) accuracy.toDouble() else null,
   )
 }
 

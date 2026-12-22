@@ -8,8 +8,11 @@ import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.pampa.fluidweather.core.model.LastFix
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -49,6 +52,7 @@ class LastFixStore(private val context: Context) {
     context.lastFixDataStore.edit { preferences ->
       val stored = preferences[FixedAt]
       if (stored != null && stored > fix.fixedAtMillis) return@edit
+      if (!sameSpot(preferences[Latitude], preferences[Longitude], fix)) preferences[SpotSince] = fix.fixedAtMillis
       preferences[Latitude] = fix.latitude
       preferences[Longitude] = fix.longitude
       preferences[FixedAt] = fix.fixedAtMillis
@@ -58,13 +62,13 @@ class LastFixStore(private val context: Context) {
 
   /** Le domande gia' fatte ad Android: chi gira da solo non ne fa un'altra troppo presto, nemmeno a processo nuovo. */
   suspend fun asks(): LocationAsks = context.lastFixDataStore.data.first().let {
-    LocationAsks(it[AskedAt], it[GpsAt], it[StillAt])
+    LocationAsks(it[AskedAt], it[GpsAt].orEmpty().split(',').mapNotNull(String::toLongOrNull), it[StillAt], it[SpotSince])
   }
 
   suspend fun asked(atMillis: Long, gps: Boolean) {
     context.lastFixDataStore.edit { preferences ->
       preferences[AskedAt] = atMillis
-      if (gps) preferences[GpsAt] = atMillis
+      if (gps) preferences[GpsAt] = (preferences[GpsAt].orEmpty().split(',').filter(String::isNotEmpty) + "$atMillis").takeLast(MAX_GPS_ASKS).joinToString(",")
     }
   }
 
@@ -77,15 +81,36 @@ class LastFixStore(private val context: Context) {
     context.lastFixDataStore.edit { it.clear() }
   }
 
+  private fun sameSpot(latitude: Double?, longitude: Double?, fix: LastFix): Boolean {
+    if (latitude == null || longitude == null) return false
+    val north = (fix.latitude - latitude) * METERS_PER_DEGREE
+    val east = (fix.longitude - longitude) * METERS_PER_DEGREE * cos(Math.toRadians(latitude))
+    return hypot(north, east) <= SAME_SPOT_METERS
+  }
+
   private companion object {
+    /** Quanto ballano le posizioni di Wi-Fi e celle a telefono fermo. */
+    const val SAME_SPOT_METERS = 500.0
+    const val METERS_PER_DEGREE = 111_195.0
+    /** Piu' di quante se ne possano fare in un giorno. */
+    const val MAX_GPS_ASKS = 32
     val Latitude = doublePreferencesKey("last_fix_latitude")
     val Longitude = doublePreferencesKey("last_fix_longitude")
     val FixedAt = longPreferencesKey("last_fix_at")
     val AskedAt = longPreferencesKey("last_fix_asked_at")
-    val GpsAt = longPreferencesKey("last_fix_gps_at")
+    val GpsAt = stringPreferencesKey("last_fix_gps_asks")
     val StillAt = longPreferencesKey("last_fix_still_at")
+    val SpotSince = longPreferencesKey("last_fix_spot_since")
   }
 }
 
-/** Quando si e' chiesta la posizione l'ultima volta, quando col GPS, e quando si e' visto il telefono fermo li'. */
-data class LocationAsks(val atMillis: Long?, val gpsAtMillis: Long?, val stillAtMillis: Long?)
+/**
+ * Quando si e' chiesta la posizione l'ultima volta, quando col GPS (dalla piu' vecchia), quando si e' visto il telefono
+ * fermo li', e da quando le posizioni dicono quello stesso punto.
+ */
+data class LocationAsks(
+  val atMillis: Long?,
+  val gpsAtMillis: List<Long>,
+  val stillAtMillis: Long?,
+  val sameSpotSinceMillis: Long?,
+)

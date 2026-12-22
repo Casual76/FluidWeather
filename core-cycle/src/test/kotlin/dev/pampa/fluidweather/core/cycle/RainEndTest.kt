@@ -119,16 +119,18 @@ class RainEndTest {
     fun ends(ledger: NotificationLedger, now: Long) =
       AlertPolicy.decide(AlertInputs(now, rome, quietless, ledger, null, day("L.........."), emptyList()), ItalianTexts).planned.size
     val raining = NotificationLedger(rainOpenAtMillis = noon, lastCycleAtMillis = noon, lastCyclePlaceKey = "gps", rainPlaceKey = "gps")
-    val away = raining.forPlace("place-7")
+    val away = raining.forPlace("place-7", noon)
     assertEquals(null, away.rainOpenAtMillis)
-    val back = away.copy(lastCycleAtMillis = noon + 5 * hour, lastCyclePlaceKey = "place-7").forPlace("gps")
-    assertEquals(noon, back.rainOpenAtMillis)
+    fun back(at: Long) = away.copy(lastCycleAtMillis = at, lastCyclePlaceKey = "place-7").forPlace("gps", at)
+    assertEquals(noon, back(noon + 2 * hour).rainOpenAtMillis)
     // L'ultimo giro e' di un quarto d'ora fa, ma era altrove.
-    assertEquals(0, ends(back, noon + 5 * hour + 15 * minute))
+    assertEquals(0, ends(back(noon + 2 * hour), noon + 2 * hour + 15 * minute))
     // Chi non si e' mosso la legge.
     assertEquals(1, ends(raining.copy(lastCycleAtMillis = noon + 5 * hour), noon + 5 * hour + 15 * minute))
     // Un giro «di domani» e' di quando il telefono era avanti: da allora puo' essere passato di tutto.
     assertEquals(0, ends(raining.copy(lastCycleAtMillis = noon + 29 * hour), noon + 5 * hour + 15 * minute))
+    // Dopo ore che nessuno guarda, quella pioggia e' finita chissa' quando: non resta aperta per il giro dopo ancora.
+    assertEquals(null, back(noon + 5 * hour).rainOpenAtMillis)
   }
 
   @Test

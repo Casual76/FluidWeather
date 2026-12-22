@@ -449,7 +449,7 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, revie
           body = when (locationStep) {
             LocationStep.PRECISE -> stringResource(R.string.onb_location_approximate_text)
             LocationStep.ALWAYS -> alwaysLocationOffer()
-            else -> stringResource(R.string.onb_location_text)
+            else -> stringResource(if (deps.barometerAvailable) R.string.onb_location_text else R.string.onb_location_text_no_barometer)
           },
         ) {
           PermissionGranted(locationStep == LocationStep.DONE)

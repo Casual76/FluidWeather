@@ -33,7 +33,9 @@ class PointResolverTest {
     val last = dev.pampa.fluidweather.core.model.LastFix(43.8, 11.2, now + PointResolver.CLOCK_SKEW_MILLIS)
     assertNull(resolveStoredGps(now, false, last, null))
     assertEquals(PointSource.LAST_FIX, resolveStoredGps(now, true, last, now)?.source)
-    assertNull(resolveStoredGps(now, true, last.copy(fixedAtMillis = now - minute), now))
+    // La stessa regola del ciclo: in viaggio una posizione vale dieci minuti, e il widget non salta altrove.
+    assertEquals(PointSource.LAST_FIX, resolveStoredGps(now, true, last.copy(fixedAtMillis = now - minute), now)?.source)
+    assertNull(resolveStoredGps(now, true, last.copy(fixedAtMillis = now - 11 * minute), now))
     assertNull(resolveStoredGps(now, true, last.copy(fixedAtMillis = last.fixedAtMillis + 1), null))
   }
 

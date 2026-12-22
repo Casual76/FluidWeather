@@ -175,11 +175,22 @@ object CalibrationMath {
    * mare) e il riferimento dei provider: il residuo e' l'errore che resta, e il bias lo insegue
    * piano (media mobile esponenziale); la fiducia sale di un passo a confronto, fino a un tetto.
    * E' "la fiducia che cresce con le verifiche" promessa dal piano.
+   *
+   * [altitudeMeters] e' la quota con cui si e' ridotta la lettura. Una taratura fatta senza quota l'ha messa nel bias:
+   * la prima volta che la quota si conosce il residuo si prende tutto, o le due si sommerebbero per giorni.
    */
-  fun refine(record: CalibrationRecord, localMslHpa: Double, referenceMslHpa: Double, nowMillis: Long): CalibrationRecord {
+  fun refine(
+    record: CalibrationRecord,
+    localMslHpa: Double,
+    referenceMslHpa: Double,
+    nowMillis: Long,
+    altitudeMeters: Double? = null,
+  ): CalibrationRecord {
     val residual = localMslHpa - referenceMslHpa
+    val rate = if (record.altitudeMeters == null && altitudeMeters != null) 1.0 else REFINE_RATE
     return record.copy(
-      biasHpa = record.biasHpa + REFINE_RATE * residual,
+      biasHpa = record.biasHpa + rate * residual,
+      altitudeMeters = record.altitudeMeters ?: altitudeMeters,
       confidence = (record.confidence + CONFIDENCE_STEP).coerceAtMost(MAX_CONFIDENCE),
       calibratedAtMillis = nowMillis,
       localMslHpa = localMslHpa,

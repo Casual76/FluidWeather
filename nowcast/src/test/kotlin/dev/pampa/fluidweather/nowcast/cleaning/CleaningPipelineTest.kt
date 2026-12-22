@@ -7,6 +7,7 @@ import dev.pampa.fluidweather.core.model.PressureTrend
 import dev.pampa.fluidweather.core.model.SampleSource
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,7 +30,10 @@ class CleaningPipelineTest {
     confidence: Int? = 90,
     altitude: Double? = null,
     source: SampleSource = SampleSource.PERIODIC,
+    latitude: Double? = null,
   ) = PressureSample(
+    latitude = latitude,
+    longitude = latitude?.let { 11.2 },
     timestampMillis = start + secondsFromStart * 1_000L,
     pressureHpa = hPa,
     source = source,
@@ -63,6 +67,55 @@ class CleaningPipelineTest {
       .filter { it.timestampMillis >= start + 60 * 60_000L }
       .filter { it.timestampMillis <= start + 100 * 60_000L }
     assertTrue(abs(PressureTrend.hPaPerHour(rawAroundElevator)!!) > 1.0)
+  }
+
+  /** Da casa (60 m) alla montagna (900 m): senza la quota di lassu' il «livello del mare» sbaglia di novanta hPa. */
+  @Test
+  fun `arrivati altrove senza quota il valore al mare non e' affidabile, con la quota si`() {
+    val home = (0..12).map { i -> sample(i * 900L, 1013.0 / factor(60.0) + zigzag(i), altitude = 60.0, latitude = 43.8) }
+    fun upThere(altitude: Double?) = (0..12).map { i ->
+      sample(6 * 3_600L + i * 900L, 1013.0 / factor(900.0) + zigzag(i), altitude = altitude.takeIf { i == 0 }, latitude = 44.2)
+    }
+    // Senza la marea, che qui non c'e' e sposterebbe la serie di mezzo hPa.
+    fun clean(samples: List<PressureSample>) = CleaningPipeline(tideEstimator = null).process(samples, referenceAltitudeMeters = 60.0)
+
+    assertTrue(clean(home).altitudeKnown)
+    val blind = clean(home + upThere(null))
+    assertFalse(blind.altitudeKnown)
+    assertTrue("${blind.latest!!.levelHpa}", blind.latest!!.levelHpa < 940.0)
+    // La tendenza e le differenze con le ore prima invece reggono: ci si annuncia la pioggia.
+    fun assertQuiet(result: CleaningResult) {
+      assertTrue("${result.filtered.map { it.trendHpaPerHour }}", result.filtered.all { abs(it.trendHpaPerHour) < 0.5 })
+      assertTrue("${result.filtered.map { it.levelHpa }}", result.filtered.maxOf { it.levelHpa } - result.filtered.minOf { it.levelHpa } < 0.5)
+    }
+    assertQuiet(blind)
+    // Ottanta metri piu' su dopo un'ora di macchina: nove hPa, piano abbastanza da sembrare un temporale.
+    val hill = clean(home + (0..8).map { i -> sample(4 * 3_600L + i * 900L, 1013.0 / factor(60.0) - 9.0 + zigzag(i), latitude = 44.2) })
+    assertFalse(hill.altitudeKnown)
+    assertQuiet(hill)
+    // La quota arriva due ore dopo: il valore si aggiusta, la tendenza non se ne accorge.
+    val late = clean(home + upThere(null) + (13..20).map { i ->
+      sample(6 * 3_600L + i * 900L, 1013.0 / factor(900.0) + zigzag(i), altitude = 900.0, latitude = 44.2)
+    })
+    assertTrue(late.altitudeKnown)
+    assertEquals(1013.0, late.latest!!.levelHpa, 0.5)
+    assertQuiet(late)
+    // Con la quota misurata di qua e di la' il tempo che cambia durante il viaggio si vede.
+    val storm = clean(home + (0..8).map { i ->
+      sample(6 * 3_600L + i * 900L, 1007.0 / factor(900.0) + zigzag(i), altitude = 900.0, latitude = 44.2)
+    })
+    assertEquals(-6.0, storm.latest!!.levelHpa - storm.filtered.first().levelHpa, 0.5)
+    // Basta una misura all'arrivo.
+    val measured = clean(home + upThere(900.0))
+    assertTrue(measured.altitudeKnown)
+    assertEquals(1013.0, measured.latest!!.levelHpa, 0.5)
+    // Al piano di sopra, dopo un gradino che nessuno spiega; e senza nessuna quota in archivio.
+    val upstairs = home + (13..20).map { i -> sample(i * 900L, 1013.0 / factor(60.0) - 6.0 + zigzag(i), latitude = 43.8) }
+    assertFalse(clean(upstairs).altitudeKnown)
+    assertQuiet(clean(upstairs))
+    assertFalse(clean(home.map { it.copy(altitudeMeters = null) }).altitudeKnown)
+    // Una lettura senza quota nello stesso posto non la fa dimenticare.
+    assertTrue(clean(home + sample(13 * 900L, 1013.0 / factor(60.0), latitude = 43.801)).altitudeKnown)
   }
 
   @Test
