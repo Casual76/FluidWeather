@@ -99,6 +99,7 @@ import dev.pampa.fluidweather.core.sensor.SamplingScheduler
 import dev.pampa.fluidweather.core.ui.AnimatedWeatherIcon
 import dev.pampa.fluidweather.core.ui.GlassAction
 import dev.pampa.fluidweather.core.ui.GlassActionRow
+import dev.pampa.fluidweather.core.ui.SkyText
 import dev.pampa.fluidweather.core.ui.glassActionRowHeight
 import dev.pampa.fluidweather.core.ui.shrinksOutOfSight
 import dev.pampa.fluidweather.core.ui.GlassTile
@@ -210,6 +211,8 @@ fun OnboardingScreen(
         quality = remember(glassTier) { glassTier.toSceneQuality() },
         liveSky = true,
         zone = ZoneId.systemDefault(),
+        // Qui si scrive in bianco da cima a fondo.
+        text = remember { SkyText() },
         modifier = Modifier
           .fillMaxSize()
           .glassBackdropSource(skyBackdrop),
@@ -439,7 +442,7 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, revie
             },
           ) {
             visibleRestoreMessage?.let { msg ->
-              Text(msg, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
+              Text(msg, style = MaterialTheme.typography.bodySmall, color = Color.White)
             }
           }
         }
@@ -532,7 +535,7 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, revie
       val pageLabelTemplate = stringResource(R.string.onb_page_label)
       FluidPagerDots(
         state = pagerState,
-        color = Color.White.copy(alpha = 0.35f),
+        color = Color.White.copy(alpha = 0.6f),
         activeColor = Color.White.copy(alpha = 0.95f),
         maxVisible = pages.size,
         pageLabel = { page, count -> String.format(pageLabelTemplate, page, count) },
@@ -706,11 +709,11 @@ internal fun OnboardingStage(
 @Composable
 private fun Page(eyebrow: String, title: String, body: String, extra: (@Composable () -> Unit)? = null) {
   val shadow = Shadow(color = Color.Black.copy(alpha = 0.35f), blurRadius = 12f)
-  Text(eyebrow.uppercase(), style = MaterialTheme.typography.labelMedium.copy(shadow = shadow), color = Color.White.copy(alpha = 0.75f))
+  Text(eyebrow.uppercase(), style = MaterialTheme.typography.labelMedium.copy(shadow = shadow), color = Color.White)
   Spacer(Modifier.height(8.dp))
   Text(title, style = MaterialTheme.typography.headlineLarge.copy(shadow = shadow), color = Color.White, fontWeight = FontWeight.SemiBold)
   Spacer(Modifier.height(14.dp))
-  Text(body, style = MaterialTheme.typography.bodyLarge.copy(shadow = shadow), color = Color.White.copy(alpha = 0.9f))
+  Text(body, style = MaterialTheme.typography.bodyLarge.copy(shadow = shadow), color = Color.White)
   if (extra != null) {
     Spacer(Modifier.height(28.dp))
     extra()
@@ -766,8 +769,8 @@ private fun ChoiceRow(title: String, subtitle: String, selected: Boolean, enable
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(Modifier.weight(1f)) {
-        Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White.copy(alpha = if (enabled) 1f else 0.5f))
-        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = if (enabled) 0.78f else 0.4f))
+        Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White.copy(alpha = if (enabled) 1f else 0.72f))
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = if (enabled) 0.78f else 0.65f))
       }
       if (selected) {
         Spacer(Modifier.width(8.dp))

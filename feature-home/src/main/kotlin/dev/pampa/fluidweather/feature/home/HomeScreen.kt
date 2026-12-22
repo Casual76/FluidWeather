@@ -1,5 +1,9 @@
 package dev.pampa.fluidweather.feature.home
 
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.text.rememberTextMeasurer
 import kotlinx.coroutines.delay
 import dev.pampa.fluidweather.strings.dataAgeLabel
 import androidx.compose.ui.text.style.TextAlign
@@ -583,6 +587,7 @@ private fun HomeShell(
       covered = covered,
       gridState = gridState,
       skyHour = skyHour,
+      text = collapse.text,
       modifier = Modifier
         .fillMaxSize()
         .glassBackdropSource(canvasBackdrop, frozen = frozen),
@@ -1186,12 +1191,15 @@ internal fun HomeWeatherHero(
   val window = LocalWindowInfo.current.containerSize
   val landscape = window.width > window.height
   val isNight = state.phase == DayPhase.NIGHT
-  Column(
-    horizontalAlignment = Alignment.CenterHorizontally,
+  val bottomPadding = with(LocalDensity.current) { HeroBottom.toPx() }
+  Box(
+    contentAlignment = Alignment.TopCenter,
     modifier = Modifier
       .fillMaxWidth()
+      // Dalla cima dello schermo, barra di stato compresa: fin li' il cielo si fa piu' profondo.
+      .onSizeChanged { collapse.text.bottomPx = it.height - bottomPadding }
       .statusBarsPadding()
-      .padding(top = if (landscape) 14.dp else 32.dp, bottom = 18.dp)
+      .padding(top = if (landscape) 14.dp else 32.dp, bottom = HeroBottom)
       // La testata misura da sola il proprio viaggio: e' la sua altezza.
       .onSizeChanged { collapse.travelPx = it.height.toFloat() }
       .graphicsLayer {
@@ -1204,108 +1212,122 @@ internal fun HomeWeatherHero(
         alpha = (1f - progress * 1.25f).coerceIn(0f, 1f)
       },
   ) {
-    val units = rememberUnitFormatter()
-    Text(
-      text = state.locationName ?: if (state.hasLocation) stringResource(R.string.place_my_location) else stringResource(R.string.place_unknown),
-      style = MaterialTheme.typography.headlineSmall.copy(
-        fontWeight = FontWeight.Medium,
-        shadow = shadow,
-      ),
-      color = Color.White,
-      textAlign = TextAlign.Center,
-    )
-    val heroDisplay = MaterialTheme.typography.displayLarge
-    // In `FluidType` displayLarge vale 34sp (non 57sp M3): i fattori 2.59 / 3.18 preservano
-    // esattamente 88sp in orizzontale e 108sp in verticale scalando con `textScale`, con
-    // `lineHeight` proporzionale così le cifre non debordano mai dal proprio box.
-    val heroSize = heroDisplay.fontSize * (if (landscape) 2.59f else 3.18f)
-    val heroStyle = heroDisplay.copy(
-      fontSize = heroSize,
-      lineHeight = heroSize * 1.05f,
-      fontWeight = FontWeight.ExtraLight,
-      fontFamily = MaterialTheme.typography.bodyLarge.fontFamily,
-      shadow = shadow,
-    )
-    if (headerWeather.temperatureC != null) {
-      FluidNumericText(
-        text = units.degrees(headerWeather.temperatureC),
-        value = headerWeather.temperatureC,
-        style = heroStyle,
-        color = Color.White,
-      )
-    } else {
+    // Larga quanto la scritta piu' larga: e' la colonna in cui il cielo tiene a bada la luce del sole (TextOnSky).
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      modifier = Modifier.onGloballyPositioned {
+        val at = it.positionInRoot().x
+        collapse.text.leftPx = at
+        collapse.text.rightPx = at + it.size.width
+      },
+    ) {
+      val units = rememberUnitFormatter()
       Text(
-        text = "—",
-        style = heroStyle,
-        color = Color.White,
-      )
-    }
-    val conditionLabel = headerWeather.kind?.labelRes()?.let { stringResource(it) } ?: if (state.loading) "…" else ""
-    if (headerWeather.kind != null || conditionLabel.isNotEmpty()) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        modifier = Modifier.padding(top = 2.dp),
-      ) {
-        if (headerWeather.kind != null) {
-          AnimatedWeatherIcon(
-            kind = headerWeather.kind,
-            size = if (landscape) 28.dp else 34.dp,
-            night = isNight,
-          )
-        }
-        if (conditionLabel.isNotEmpty()) {
-          Text(
-            text = conditionLabel,
-            style = MaterialTheme.typography.titleMedium.copy(
-              fontWeight = FontWeight.Medium,
-              shadow = shadow,
-            ),
-            color = Color.White.copy(alpha = 0.95f),
-            textAlign = TextAlign.Center,
-          )
-        }
-      }
-    }
-    if (state.maxC != null && state.minC != null) {
-      Text(
-        text = stringResource(R.string.home_max_min, units.degrees(state.maxC), units.degrees(state.minC)),
-        style = MaterialTheme.typography.titleSmall.copy(
+        text = state.locationName ?: if (state.hasLocation) stringResource(R.string.place_my_location) else stringResource(R.string.place_unknown),
+        style = MaterialTheme.typography.headlineSmall.copy(
           fontWeight = FontWeight.Medium,
           shadow = shadow,
         ),
-        color = Color.White.copy(alpha = 0.90f),
-        modifier = Modifier.padding(top = 4.dp),
+        color = Color.White,
+        textAlign = TextAlign.Center,
       )
-    }
-    // L'eta' dei dati, una riga sola e solo qui: le tessere non si marcano (decisione dell'utente).
-    // `dataAtMillis` e' fisso ma "adesso" no, quindi senza un orologio la riga si congelerebbe su
-    // "aggiornato 2 h fa" per sempre. Il battito e' della testata: esce di composizione con lei.
-    val heroLifecycle = LocalLifecycleOwner.current.lifecycle
-    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(heroLifecycle) {
-      heroLifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-        while (true) {
-          nowMillis = System.currentTimeMillis()
-          delay(60_000L)
+      val heroDisplay = MaterialTheme.typography.displayLarge
+      // In `FluidType` displayLarge vale 34sp (non 57sp M3): i fattori 2.59 / 3.18 preservano
+      // esattamente 88sp in orizzontale e 108sp in verticale scalando con `textScale`, con
+      // `lineHeight` proporzionale così le cifre non debordano mai dal proprio box.
+      val heroSize = heroDisplay.fontSize * (if (landscape) 2.59f else 3.18f)
+      val heroStyle = heroDisplay.copy(
+        fontSize = heroSize,
+        lineHeight = heroSize * 1.05f,
+        fontWeight = FontWeight.ExtraLight,
+        fontFamily = MaterialTheme.typography.bodyLarge.fontFamily,
+        shadow = shadow,
+      )
+      if (headerWeather.temperatureC != null) {
+        FluidNumericText(
+          text = units.degrees(headerWeather.temperatureC),
+          value = headerWeather.temperatureC,
+          style = heroStyle,
+          color = Color.White,
+        )
+      } else {
+        Text(
+          text = "—",
+          style = heroStyle,
+          color = Color.White,
+        )
+      }
+      val conditionLabel = headerWeather.kind?.labelRes()?.let { stringResource(it) } ?: if (state.loading) "…" else ""
+      if (headerWeather.kind != null || conditionLabel.isNotEmpty()) {
+        // Una condizione lunga col testo grande va sotto la sua icona, non spezzata accanto.
+        FlowRow(
+          itemVerticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+          modifier = Modifier.padding(top = 2.dp),
+        ) {
+          if (headerWeather.kind != null) {
+            AnimatedWeatherIcon(
+              kind = headerWeather.kind,
+              size = if (landscape) 28.dp else 34.dp,
+              night = isNight,
+            )
+          }
+          if (conditionLabel.isNotEmpty()) {
+            Text(
+              text = conditionLabel,
+              style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Medium,
+                shadow = shadow,
+              ),
+              color = Color.White,
+              textAlign = TextAlign.Center,
+            )
+          }
         }
       }
-    }
-    val age = dataAgeLabel(LocalContext.current.resources, state.dataAtMillis, nowMillis, state.loading)
-    if (age != null) {
-      Text(
-        text = age,
-        style = MaterialTheme.typography.labelMedium,
-        color = Color.White.copy(alpha = 0.85f),
-        modifier = Modifier
-          .padding(top = 8.dp)
-          .background(Color.Black.copy(alpha = 0.22f), FluidCapsuleShape)
-          .border(0.75.dp, Color.White.copy(alpha = 0.16f), FluidCapsuleShape)
-          .padding(horizontal = 12.dp, vertical = 4.dp),
-      )
+      if (state.maxC != null && state.minC != null) {
+        Text(
+          text = stringResource(R.string.home_max_min, units.degrees(state.maxC), units.degrees(state.minC)),
+          style = MaterialTheme.typography.titleSmall.copy(
+            fontWeight = FontWeight.Medium,
+            shadow = shadow,
+          ),
+          color = Color.White,
+          modifier = Modifier.padding(top = 4.dp),
+        )
+      }
+      // L'eta' dei dati, una riga sola e solo qui: le tessere non si marcano (decisione dell'utente).
+      // `dataAtMillis` e' fisso ma "adesso" no, quindi senza un orologio la riga si congelerebbe su
+      // "aggiornato 2 h fa" per sempre. Il battito e' della testata: esce di composizione con lei.
+      val heroLifecycle = LocalLifecycleOwner.current.lifecycle
+      var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+      LaunchedEffect(heroLifecycle) {
+        heroLifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+          while (true) {
+            nowMillis = System.currentTimeMillis()
+            delay(60_000L)
+          }
+        }
+      }
+      val age = dataAgeLabel(LocalContext.current.resources, state.dataAtMillis, nowMillis, state.loading)
+      if (age != null) {
+        Text(
+          text = age,
+          style = MaterialTheme.typography.labelMedium,
+          color = Color.White,
+          modifier = Modifier
+            .padding(top = 8.dp)
+            .background(Color.Black.copy(alpha = 0.22f), FluidCapsuleShape)
+            .border(0.75.dp, Color.White.copy(alpha = 0.16f), FluidCapsuleShape)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        )
+      }
     }
   }
 }
+
+/** Lo spazio sotto l'ultima riga della testata. */
+private val HeroBottom = 18.dp
 
 /**
  * La pillola compatta che prende il posto della testata quando questa se n'e' andata. Vetro

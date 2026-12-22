@@ -29,9 +29,10 @@ import org.intellij.lang.annotations.Language
  * nuovo cambia la velocita' senza far saltare il cielo; il rumore si legge in `q - shift`, quindi uno shift che cresce
  * porta le nuvole a destra, come la pioggia e i cumuli del Canvas.
  *
- * **Il testo della testata.** Sotto il testo bianco in testa nessun canale di una nuvola supera la sua faccia al sole
- * smorzata dal velo ([LiveSkyTint.headerVeil]): la luminanza WCAG non puo' superare quella delle nuvole del Canvas, e
- * `LiveSkyContrastTest` rifa' il composito per provarlo.
+ * **Il testo bianco scritto sul cielo.** Fin dove arriva ([TEXT_END]) nuvole, foschia e gocce si moltiplicano per
+ * [TEXT_SHADE] ([TextOnSky]), e `LiveSkyContrastTest` rifa' il composito per provare che bastano. Dove nessuno dichiara il
+ * suo testo resta la regola di prima: in testa nessun canale di una nuvola supera la sua faccia al sole smorzata dal velo
+ * ([LiveSkyTint.headerVeil]), cosi' la luminanza non puo' superare quella delle nuvole del Canvas.
  */
 internal object LiveSkyShader {
 
@@ -50,6 +51,8 @@ internal object LiveSkyShader {
   const val HAZE = "uHaze"
   const val HAZE_AMOUNT = "uHazeAmount"
   const val HEADER_VEIL = "uHeaderVeil"
+  const val TEXT_SHADE = "uTextShade"
+  const val TEXT_END = "uTextEnd"
   const val LIGHT = "uLight"
   const val BACKLIGHT = "uBacklight"
   const val LIGHT_POWER = "uLightPower"
@@ -67,7 +70,8 @@ internal object LiveSkyShader {
    * costruirebbe un `Color` e un array a ogni chiamata.
    *
    * @param sceneSeconds il tempo di scena (si riporta al periodo qui); @param cloudShift la strada delle nuvole, da
-   *   [LiveSkyClock.cloudShift]; @param seed il seme del giorno, gia' piccolo; [width] e [height] la tela in px.
+   *   [LiveSkyClock.cloudShift]; @param seed il seme del giorno, gia' piccolo; [width] e [height] la tela in px;
+   *   @param textEnd fin dove arriva il testo bianco scritto sul cielo ([SkyText]), in altezze di tela: 0 se non ce n'e'.
    */
   fun write(
     shader: RuntimeShader,
@@ -79,6 +83,7 @@ internal object LiveSkyShader {
     seed: Float,
     width: Float,
     height: Float,
+    textEnd: Float = 0f,
   ) {
     val a = from
     val b = to
@@ -97,6 +102,8 @@ internal object LiveSkyShader {
     shader.setColor(HAZE, a.haze.red, b.haze.red, a.haze.green, b.haze.green, a.haze.blue, b.haze.blue, k)
     shader.setFloatUniform(HAZE_AMOUNT, mix(a.hazeAmount, b.hazeAmount, k))
     shader.setFloatUniform(HEADER_VEIL, mix(a.headerVeil, b.headerVeil, k))
+    shader.setColor(TEXT_SHADE, a.textShade.red, b.textShade.red, a.textShade.green, b.textShade.green, a.textShade.blue, b.textShade.blue, k)
+    shader.setFloatUniform(TEXT_END, textEnd)
     // La luce sta dove il Canvas disegna l'astro, anche in orizzontale.
     val lightY = CelestialPainter.screenY(mix(a.lightY, b.lightY, k), width, height)
     shader.setFloatUniform(LIGHT, mix(a.lightX, b.lightX, k) * width, lightY * height)
@@ -140,6 +147,9 @@ uniform float3 uCloudShadow; // la pancia in ombra
 uniform float3 uHaze;        // la foschia
 uniform float  uHazeAmount;  // 0..1
 uniform float  uHeaderVeil;  // 0..1: quanto si smorzano le nuvole chiare sotto il testo in testa
+
+uniform float3 uTextShade;   // per cosa si moltiplicano nuvole, foschia e gocce sotto il testo bianco
+uniform float  uTextEnd;     // fin dove arriva quel testo, in altezze di tela (0 = non ce n'e')
 
 uniform float2 uLight;       // dov'e' la luce, in px (anche fuori dalla tela: il sole sotto l'orizzonte)
 uniform float  uBacklight;   // +1 la luce sta oltre le nuvole (controluce), -1 alle spalle di chi guarda
@@ -267,6 +277,9 @@ half4 main(float2 fc) {
   // Il rumore si legge in q + drift: con drift = -shift un dettaglio del rumore va verso destra quando lo shift cresce.
   float2 drift = float2(-uCloudShift * aspect, 0.0);
   float4 color = float4(0.0);
+  // Quanto questo punto sta sotto il testo bianco: 1 fino in fondo alle scritte, poi sfuma (TextOnSky.RELEASE).
+  float text = uTextEnd > 0.0 ? 1.0 - smoothstep(uTextEnd, uTextEnd + 0.34, q.y) : 0.0;
+  float3 shade = mix(float3(1.0), uTextShade, text);
 
   // 1) Le nuvole, solo nella fascia alta e solo se ce ne sono.
   if (uCover > 0.001 && q.y < 0.64) {
@@ -278,7 +291,8 @@ half4 main(float2 fc) {
     if (d > 0.002) {
       // La luce: si guarda la forma un passo verso l'astro. Dove verso la luce c'e' meno nuvola, la faccia e' illuminata.
       float2 toLight = uLight / uSize.y - q;
-      float2 dir = toLight / max(length(toLight), 0.0001);
+      // Addosso all'astro il passo si accorcia fino a zero: se no la direzione si ribalta di colpo e li' nasce una punta d'ombra.
+      float2 dir = toLight / max(length(toLight), 0.08);
       float2 pl = cloudSpace(q + drift + dir * 0.03) + seed;
       // Col budget ridotto verso la luce si guarda solo l'ottava grande e si riusano le medie di questo punto.
       float toward = noise(pl) * 0.5714;
@@ -303,9 +317,9 @@ half4 main(float2 fc) {
       // Sotto la testata (il testo bianco) nessun canale supera la faccia al sole smorzata dal velo: la luminanza non
       // puo' superare quella delle nuvole del Canvas. Sotto il testo il limite sfuma e la luce torna libera.
       float header = 1.0 - smoothstep(0.18, 0.40, q.y);
-      float3 cap = uCloudLit * (1.0 - uHeaderVeil * header);
-      float band = 1.0 - smoothstep(0.36, 0.48, q.y);
-      cloud = mix(cloud, min(cloud, cap), band);
+      float3 cap = uCloudLit * (1.0 - uHeaderVeil * header * (1.0 - text));
+      float band = max(1.0 - smoothstep(0.36, 0.48, q.y), text);
+      cloud = mix(cloud, min(cloud, cap), band) * shade;
       float alpha = d * 0.95;
       color = float4(cloud * alpha, alpha);
     }
@@ -315,7 +329,7 @@ half4 main(float2 fc) {
   if (uHazeAmount > 0.001) {
     float bands = 0.75 + 0.5 * noise(float2((q.x + drift.x) * 1.3, q.y * 6.0 + uSeed));
     float haze = clamp(uHazeAmount * (0.35 + 0.65 * smoothstep(0.15, 1.0, q.y)) * bands, 0.0, 1.0);
-    color = color * (1.0 - haze) + float4(uHaze * haze, haze);
+    color = color * (1.0 - haze) + float4(uHaze * shade * haze, haze);
   }
 
   // 3) La pioggia e la neve: piani in parallasse, il lontano per primo. Le raffiche fanno respirare la pendenza.
@@ -335,7 +349,7 @@ half4 main(float2 fc) {
       if (uSnow > 0.001) {
         flake = snowLayer(fc, near, uSnowSlant * breath, layer);
       }
-      color = color * (1.0 - drop) + float4(uDrop * drop, drop);
+      color = color * (1.0 - drop) + float4(uDrop * shade * drop, drop);
       color = color * (1.0 - flake) + float4(flake, flake, flake, flake);
     }
   }

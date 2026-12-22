@@ -280,6 +280,7 @@ object LiveSkyLighting {
  *
  * @property hazeAmount da 0 a 1, il velo: nebbia, pioggia o neve forte (l'aria umida sta gia' nel gradiente).
  * @property headerVeil da 0 a 1, quanto si smorzano le nuvole chiare sotto la testata (il testo bianco).
+ * @property textShade per cosa si moltiplicano nuvole, foschia e gocce dove c'e' testo bianco dichiarato ([TextOnSky.shade]).
  */
 @Immutable
 data class LiveSkyTint(
@@ -289,6 +290,7 @@ data class LiveSkyTint(
   val drop: Color,
   val hazeAmount: Float,
   val headerVeil: Float,
+  val textShade: Color,
 )
 
 object LiveSkyTinting {
@@ -327,6 +329,7 @@ object LiveSkyTinting {
       drop = lerp(DropBase, sky.hazeColor, 0.3f),
       hazeAmount = hazeAmount,
       headerVeil = headerVeil * MAX_HEADER_VEIL,
+      textShade = TextOnSky.shade(sky),
     )
   }
 
@@ -382,6 +385,7 @@ data class LiveSkyUniforms(
   val drop: Color,
   val hazeAmount: Float,
   val headerVeil: Float,
+  val textShade: Color,
   val detail: Float,
   val layers: Float,
 ) {
@@ -444,6 +448,7 @@ data class LiveSkyUniforms(
         drop = tint.drop,
         hazeAmount = unit(tint.hazeAmount),
         headerVeil = unit(tint.headerVeil),
+        textShade = tint.textShade,
         detail = if (full) 5f else 3f,
         layers = if (full) 3f else 2f,
       )
@@ -473,6 +478,7 @@ data class LiveSkyUniforms(
         drop = mix(a.drop, b.drop, t),
         hazeAmount = mix(a.hazeAmount, b.hazeAmount, t),
         headerVeil = mix(a.headerVeil, b.headerVeil, t),
+        textShade = mix(a.textShade, b.textShade, t),
         detail = mix(a.detail, b.detail, t),
         layers = mix(a.layers, b.layers, t),
       )

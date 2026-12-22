@@ -2,7 +2,6 @@ package dev.pampa.fluidweather.core.ui
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -16,6 +15,7 @@ import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.lerp
@@ -341,9 +341,9 @@ class SunLight(body: CelestialBody, sky: SkyPalette.Sky) {
   val warmth: Float = (1.0 - (body.altitudeDegrees / 25.0).coerceIn(0.0, 1.0)).toFloat()
   internal val glow: Color = lerp(SkyPalette.SunGlowHigh, SkyPalette.SunGlowLow, warmth)
   internal val transmission: Float = sky.atmosphere?.let { 1f - it.cloudCoverage * it.cloudDepth } ?: 1f
-  internal val visibility: Float = ((1f - sky.gloom * 0.85f) * transmission).coerceIn(0.025f, 1f)
+  internal val visibility: Float = ((1f - sky.gloom * 0.85f) * transmission).coerceIn(0.025f, 1f) * body.strength
   internal val discRadius: Float = lerp(0.046f, 0.07f, warmth)
-  internal val bloomRadius: Float = lerp(0.95f, 1.3f, warmth)
+  internal val bloomRadius: Float = reach(lerp(0.95f, 1.3f, warmth), body.clear, body.paper)
   internal val horizon: Float = if (warmth > 0.15f) 0.4f * warmth * visibility else 0f
   private val x = body.x
   private val y = body.y
@@ -357,6 +357,18 @@ class SunLight(body: CelestialBody, sky: SkyPalette.Sky) {
     val low = hypot((atX - x) / HORIZON_WIDTH, (atY - HORIZON_Y) / HORIZON_HEIGHT)
     val band = horizon * (1f - ((low - HORIZON_CORE) / (1f - HORIZON_CORE)).coerceIn(0f, 1f))
     return screen(screen(paper, strengthAt(far) * visibility), band)
+  }
+
+  /** Il raggio [wide] della luce larga, stretto finche' a [clear] dal sole il cielo dietro il testo, [paper], lo regge ancora ([TextOnSky]). */
+  private fun reach(wide: Float, clear: Float, paper: Color): Float {
+    if (clear >= wide) return wide
+    var fits = 0f
+    var tooWide = 1f
+    repeat(8) {
+      val t = (fits + tooWide) / 2f
+      if (screen(paper, strengthAt(clear / lerp(clear, wide, t)) * visibility).luminance() <= TextOnSky.MAX_LUMINANCE) fits = t else tooWide = t
+    }
+    return lerp(clear, wide, fits)
   }
 
   private fun strengthAt(far: Float): Float {
@@ -421,6 +433,7 @@ internal object CelestialPainter {
   private const val LANDSCAPE_BOTTOM = 0.30f
 
   fun draw(scope: DrawScope, body: CelestialBody, sky: SkyPalette.Sky, moon: ImageBitmap? = null) {
+    if (body.strength <= 0f) return
     when (body.kind) {
       CelestialBody.Kind.SUN -> scope.drawSun(body, sky)
       CelestialBody.Kind.MOON -> scope.drawMoon(body, sky, moon)
@@ -469,7 +482,7 @@ internal object CelestialPainter {
 
     // 3) La corona: la luce che il disco proietta subito intorno a se'. Fermate fitte, che
     // decrescono senza gomiti: un gomito nel gradiente si vede come un anello.
-    val coronaRadius = discRadius * SunLight.CORONA
+    val coronaRadius = minOf(discRadius * SunLight.CORONA, minSide * body.clear)
     val coronaStrength = visibility * (1f + 0.25f * warmth) * (1f - diffusion * 0.85f)
     drawCircle(
       brush = Brush.radialGradient(
@@ -507,7 +520,7 @@ internal object CelestialPainter {
       )
     } else {
       // Sotto una coltre: solo la macchia diffusa piu' chiara, dove il sole sta dietro.
-      softDisc(center, discRadius * (3f + diffusion * 4f), core, (0.32f * visibility + 0.08f) * transmission, blendMode = BlendMode.Screen)
+      softDisc(center, minOf(discRadius * (3f + diffusion * 4f), minSide * body.clear), core, (0.32f * visibility + 0.08f) * transmission, blendMode = BlendMode.Screen)
     }
   }
 
@@ -516,7 +529,7 @@ internal object CelestialPainter {
     val center = Offset(body.x * size.width, skyY(body.y) * size.height)
     val radius = minSide * 0.046f
     val transmission = sky.atmosphere?.let { 1f - it.cloudCoverage * it.cloudDepth } ?: 1f
-    val visibility = ((1f - sky.gloom * 0.85f) * transmission).coerceIn(0f, 1f)
+    val visibility = ((1f - sky.gloom * 0.85f) * transmission).coerceIn(0f, 1f) * body.strength
     val lit = body.illuminated.coerceIn(0f, 1f)
 
     // L'alone: tenue, freddo. Piu' ampio dietro un velo di nuvole sottili, che e' l'unico caso

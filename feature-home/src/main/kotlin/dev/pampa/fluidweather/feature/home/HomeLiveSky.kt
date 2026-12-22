@@ -10,6 +10,7 @@ import dev.pampa.fluidweather.core.ui.LiveSkyTimeline
 import dev.pampa.fluidweather.core.ui.SceneBudget
 import dev.pampa.fluidweather.core.ui.SkyAtmosphere
 import dev.pampa.fluidweather.core.ui.SkyState
+import dev.pampa.fluidweather.core.ui.SkyText
 import dev.pampa.fluidweather.core.ui.WeatherScene
 import dev.pampa.fluidweather.feature.home.pages.celestialZone
 
@@ -41,6 +42,8 @@ internal fun HomeSkyScene(
   gridState: LazyGridState,
   /** L'ora sotto il dito sul grafico orario, null = adesso. */
   skyHour: State<Long?>,
+  /** Dove la testata scrive in bianco sul cielo. */
+  text: SkyText,
   modifier: Modifier = Modifier,
 ) {
   // Il cielo vivo resta animato dietro le tessere di vetro anche scorrendo la Home; si ferma solo
@@ -67,6 +70,7 @@ internal fun HomeSkyScene(
     wind = wind,
     preview = preview.takeIf { !covered },
     zone = zone,
+    text = text,
     modifier = modifier,
   )
 }
