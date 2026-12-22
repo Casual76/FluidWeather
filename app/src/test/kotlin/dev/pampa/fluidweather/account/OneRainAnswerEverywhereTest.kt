@@ -6,7 +6,7 @@ import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.location.LocationManager
 import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import dev.pampa.fluidweather.FluidWeatherApp
 import dev.pampa.fluidweather.core.ai.tools.ActionSink
 import dev.pampa.fluidweather.core.ai.tools.DailyForecastTool
@@ -42,6 +42,11 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -67,6 +72,7 @@ import org.robolectric.shadows.ShadowSensor
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "it-rIT")
 class OneRainAnswerEverywhereTest {
+  /** La versione 2 riprende gli effetti sul thread principale, come l'app: con la prima due scritture dello stato si pestavano. */
   @get:Rule val compose = createComposeRule()
 
   private val app get() = RuntimeEnvironment.getApplication() as FluidWeatherApp
@@ -107,6 +113,7 @@ class OneRainAnswerEverywhereTest {
     shadowOf(app.getSystemService(Context.SENSOR_SERVICE) as SensorManager).addSensor(ShadowSensor.newInstance(Sensor.TYPE_PRESSURE))
     assertTrue(graph.recoverStorageOnStartup())
     graph.onboardingStore.setDone(true)
+    graph.notificationLedgerStore.update { NotificationLedger() }
     graph.notificationSettingsStore.replace(NotificationSettings(officialAlerts = false, dailySummary = true, dailyOrdinaryBudget = 0))
     // Un giorno e mezzo di pressione alta che sale piano: il barometro non vede pioggia.
     val now = System.currentTimeMillis()
@@ -130,6 +137,14 @@ class OneRainAnswerEverywhereTest {
     return seen.get()
   }
 
+  /** Con la Home aperta non si ferma il thread principale: aspetta il risultato lasciandola girare, come farebbe l'app. */
+  @OptIn(DelicateCoroutinesApi::class, ExperimentalCoroutinesApi::class)
+  private fun <T> alongside(block: suspend () -> T): T {
+    val result = GlobalScope.async(Dispatchers.IO) { block() }
+    compose.waitUntil(30_000) { result.isCompleted }
+    return result.getCompleted()
+  }
+
   @Test
   fun `la stessa ora ha la stessa percentuale su Home, grafico, widget, orologio, Aria, notifiche e cartolina`() {
     // L'app vera legge l'orologio vero: se sta per scattare un'ora nuova si aspetta che cominci.
@@ -145,7 +160,7 @@ class OneRainAnswerEverywhereTest {
     runBlocking { graph.routineWindowStore.replaceAll(listOf(window)) }
     val outcome = runBlocking { graph.backgroundCycle.run(CycleTrigger.DAILY_SUMMARY) }
     val loaded = home { it.verdict != null && it.rain != null }
-    val widgetBrief = runBlocking { app.cachedWeatherBriefs.cachedBrief(Place.gps(), point, app.snapshotStore.read(WeatherSnapshot.GPS_KEY)) }
+    val widgetBrief = alongside { app.cachedWeatherBriefs.cachedBrief(Place.gps(), point, app.snapshotStore.read(WeatherSnapshot.GPS_KEY)) }
     // Da qui in poi tutti guardano allo stesso istante.
     val now = System.currentTimeMillis()
     val current = now - Math.floorMod(now, hour)
@@ -157,7 +172,7 @@ class OneRainAnswerEverywhereTest {
     assertTrue("$pops", shown(1) < 75.0)
     assertTrue("$pops", shown(0) != 45.0)
     assertEquals(4.0, shown(8), 0.0)
-    assertEquals(state.pops(), graph.weatherSnapshotStore.let { runBlocking { it.read(WeatherSnapshot.GPS_KEY) } }!!.hoursAt(now)
+    assertEquals(state.pops(), graph.weatherSnapshotStore.let { alongside { it.read(WeatherSnapshot.GPS_KEY) } }!!.hoursAt(now)
       .associate { it.timestampMillis to it.values.getValue(FusionVariables.PRECIP_PROBABILITY).value })
 
     // Il grafico della Home.
@@ -175,7 +190,7 @@ class OneRainAnswerEverywhereTest {
     assertEquals(listOf(summary), outcome.delivered)
 
     // Widget, dallo stesso archivio che legge il sistema: percentuale e titolo.
-    val stored = runBlocking { app.snapshotStore.read(WeatherSnapshot.GPS_KEY) }
+    val stored = alongside { app.snapshotStore.read(WeatherSnapshot.GPS_KEY) }
     val widget = AppWidgetModelBuilder.of(stored, "Firenze", null, now, AppWidgetTier.MEDIUM, rome, widgetBrief)
     assertEquals(state.fusedHours.overlapping(now).take(RAIN_OUTLOOK_HOURS).maxOf { pops.getValue(it.timestampMillis) }.roundToInt(), widget.rainProbabilityPercent)
     assertEquals(WeatherBriefPresentation.headline(state.weatherBrief), widget.headline)
@@ -184,7 +199,7 @@ class OneRainAnswerEverywhereTest {
     val sender = FakeWatchTransport()
     val generation = graph.wipeGuard.generation()
     val phone = WatchPhone(app, graph, sender, captureToken = { StorageGuardToken(null, generation, 0, 0) }, validToken = { true })
-    runBlocking { phone.detect(); phone.update(outcome.gps, force = true) }
+    alongside { phone.detect(); phone.update(outcome.gps, force = true) }
     val watch = (WatchWeatherCodec.decode(sender.sent.last().encodeToByteArray()) as WatchWeatherCodec.Ok).value.location!!
     assertEquals(current, watch.hours.first().timestampMillis)
     watch.hours.forEach { assertEquals("orologio, ${it.timestampMillis}", pops.getValue(it.timestampMillis), it.rainPercent!!, 0.51) }
@@ -213,7 +228,7 @@ class OneRainAnswerEverywhereTest {
     val started = System.currentTimeMillis()
     runBlocking { graph.weatherSnapshotStore.write(snapshot(started)) }
     val state = home { it.verdict != null && it.rain != null }.let { it.atTime(System.currentTimeMillis()) }
-    val stored = runBlocking { app.snapshotStore.read(WeatherSnapshot.GPS_KEY) }!!.hoursAt(System.currentTimeMillis())
+    val stored = alongside { app.snapshotStore.read(WeatherSnapshot.GPS_KEY) }!!.hoursAt(System.currentTimeMillis())
     assertEquals(state.fusedHours, stored)
     assertTrue(stored != models(started))
   }
@@ -238,7 +253,7 @@ class OneRainAnswerEverywhereTest {
   private fun dayOf(millis: Long) = java.time.Instant.ofEpochMilli(millis).atZone(rome).toLocalDate()
   private fun time(millis: Long) = java.time.Instant.ofEpochMilli(millis).atZone(rome).toLocalTime()
 
-  private fun aria(now: Long, ask: suspend (dev.pampa.fluidweather.core.ai.data.PlaceResolver, ToolContext) -> String) = runBlocking {
+  private fun aria(now: Long, ask: suspend (dev.pampa.fluidweather.core.ai.data.PlaceResolver, ToolContext) -> String) = alongside {
     val assistant = graph.aiAssistant
     ask(assistant.resolver, ToolContext({ assistant.dataSources }, { units }, { app.resources }, Locale.ITALIAN, rome, now, null, false, ActionSink.Disabled))
   }
