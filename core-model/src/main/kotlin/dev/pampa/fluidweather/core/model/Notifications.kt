@@ -121,6 +121,8 @@ data class NotificationLedger(
   val rainEpisodeEtaMillis: Long? = null,
   /** Di quale posto e' la memoria della pioggia qui sopra; non cambia nei giri senza posto. */
   val rainPlaceKey: String? = null,
+  /** L'ultimo giro che ha guardato la pioggia di quel posto. */
+  val rainSeenAtMillis: Long? = null,
   /** La stessa memoria per gli altri posti: tornandoci la si ritrova. */
   val rainElsewhere: Map<String, RainMemory> = emptyMap(),
   /** Chiavi delle occorrenze routine gia' notificate (`routineId@startMillis`). */
@@ -135,21 +137,23 @@ data class NotificationLedger(
 ) {
   /**
    * La memoria della pioggia vale nel suo posto: quella annunciata a Roma non deve zittire quella di qui, e
-   * tornando qui la stessa pioggia non deve suonare di nuovo.
+   * tornando qui la stessa pioggia non deve suonare di nuovo. Una pioggia ancora aperta che nessuno guarda da
+   * [RAIN_OPEN_MILLIS] e' finita chissa' quando: tenerla aperta zittirebbe la prossima.
    */
-  fun forPlace(placeKey: String): NotificationLedger {
+  fun forPlace(placeKey: String, nowMillis: Long): NotificationLedger {
     // Un registro scritto prima di [rainPlaceKey] conosce solo il posto dell'ultimo giro.
     val known = rainPlaceKey ?: lastCyclePlaceKey?.takeIf { it != NO_PLACE } ?: placeKey
-    if (known == placeKey) return copy(rainPlaceKey = placeKey)
-    val rain = rainElsewhere[placeKey] ?: RainMemory()
     val left = RainMemory(
       precipitationOnsetMillis, precipitationEndMillis, rainEpisodeActive, rainEpisodeClearSinceMillis, rainEpisodeEtaMillis,
-      rainOpenAtMillis,
+      rainOpenAtMillis, seenAtMillis = rainSeenAtMillis ?: lastCycleAtMillis,
     )
+    val rain = (if (known == placeKey) left else rainElsewhere[placeKey] ?: RainMemory()).stillOpenAt(nowMillis)
     return copy(
       rainPlaceKey = placeKey,
-      rainElsewhere = (rainElsewhere - placeKey - known + (known to left)).entries.toList().takeLast(MAX_RAIN_PLACES)
-        .associate { it.key to it.value },
+      rainSeenAtMillis = nowMillis,
+      rainElsewhere = if (known == placeKey) rainElsewhere else {
+        (rainElsewhere - placeKey - known + (known to left)).entries.toList().takeLast(MAX_RAIN_PLACES).associate { it.key to it.value }
+      },
       precipitationOnsetMillis = rain.onsetMillis,
       precipitationEndMillis = rain.endMillis,
       rainOpenAtMillis = rain.openAtMillis,
@@ -164,6 +168,7 @@ data class NotificationLedger(
     const val MAX_OFFICIAL_IDS = 60
     const val MAX_ROUTINE_KEYS = 40
     const val MAX_RAIN_PLACES = 4
+    const val RAIN_OPEN_MILLIS = 3 * 3_600_000L
     /** Un ciclo senza posizione ne' localita' salvate. */
     const val NO_PLACE = "none"
   }
@@ -177,7 +182,16 @@ data class RainMemory(
   val episodeClearSinceMillis: Long? = null,
   val episodeEtaMillis: Long? = null,
   val openAtMillis: Long? = null,
-)
+  /** L'ultimo giro in quel posto. */
+  val seenAtMillis: Long? = null,
+) {
+  /** Inizio e fine sono ore precise e valgono sempre; una pioggia in corso vale solo se la si e' vista da poco. */
+  internal fun stillOpenAt(nowMillis: Long): RainMemory {
+    val seen = maxOf(seenAtMillis ?: return this, episodeEtaMillis ?: Long.MIN_VALUE)
+    if (nowMillis - seen <= NotificationLedger.RAIN_OPEN_MILLIS) return this
+    return copy(episodeActive = false, episodeClearSinceMillis = null, episodeEtaMillis = null, openAtMillis = null)
+  }
+}
 
 /**
  * La gravita' mostrata in tendina per una famiglia di allerte e fin quando ricordarla (UTC).

@@ -389,7 +389,7 @@ class BackgroundCycle(
     // 4) La politica decide, il registro ricorda, la consegna sceglie il mezzo.
     // Stessa soglia della riga in testata: l'app e il centro notifiche devono essere d'accordo su
     // cosa vuol dire "fresco", e un numero solo e' l'unico modo perche' lo restino.
-    val ledger = ledgerStore.current().forPlace(key)
+    val ledger = ledgerStore.current().forPlace(key, now)
     // Gli orari scritti sono quelli del posto di cui si parla; fascia silenziosa e giorno restano del telefono.
     val placeZone = WeatherZones.resolve(point.zoneId, snapshot?.zoneId, zone()).zoneId
     val locationName = point.placeName ?: context?.locality
