@@ -102,10 +102,12 @@ class WatchPhoneTest {
     graph.applicationScope.cancel()
   }
 
-  private suspend fun download() {
-    val hour = FusedHour(clock, mapOf(FusionVariables.TEMPERATURE to FusedValue(15.0, emptyList())), WeatherKind.CLOUDY)
+  private suspend fun download(length: Int = 1) {
+    val hours = (0 until length).map {
+      FusedHour(clock + it * 3_600_000L, mapOf(FusionVariables.TEMPERATURE to FusedValue(15.0, emptyList())), WeatherKind.CLOUDY)
+    }
     graph.weatherSnapshotStore.write(WeatherSnapshot(WeatherSnapshot.GPS_KEY, point.latitude, point.longitude,
-      clock, emptyList(), FusedForecast(listOf(hour), emptyMap()), null))
+      clock, emptyList(), FusedForecast(hours, emptyMap()), null))
   }
 
   private suspend fun awaitFirstDelivery(phone: WatchPhone) {
@@ -295,6 +297,27 @@ class WatchPhoneTest {
     phone.update()
     assertEquals(sent, sender.sent.size)
     assertTrue(decoded().location!!.weatherAvailable)
+  }
+
+  /** Chi tocca «Aggiorna» aspetta una risposta anche quando la posizione non si trova: lo stesso meteo, e il perché. */
+  @Test fun aggiornaSenzaPosizioneRispondeConLUltimoMeteoELoDice() = runBlocking {
+    val phone = phone()
+    phone.detect()
+    download(length = 24)
+    phone.update(cycle())
+    val before = decoded()
+    val sent = sender.sent.size
+    clock += 4 * 3_600_000L
+    phone.update(GpsCycle(graph.wipeGuard.generation()), force = true)
+    assertEquals(sent + 1, sender.sent.size)
+    assertTrue(decoded().positionMissed)
+    assertTrue(decoded().generatedAtMillis > before.generatedAtMillis)
+    assertEquals("l'ora del meteo resta la sua", before.fetchedAtMillis, decoded().fetchedAtMillis)
+    assertTrue(decoded().location!!.weatherAvailable)
+    // Il giro dopo, con la posizione, torna tutto normale.
+    download()
+    phone.update(cycle())
+    assertFalse(decoded().positionMissed)
   }
 
   @Test fun ilPermessoToltoSvuotaSubitoIlPolso() = runBlocking {

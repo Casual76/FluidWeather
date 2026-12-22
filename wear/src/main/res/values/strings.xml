@@ -43,6 +43,7 @@
   <string name="refresh">Refresh</string>
   <string name="queued">Queued</string>
   <string name="updated">Updated</string>
+  <string name="no_position">Location not found</string>
   <string name="failed">Refresh failed</string>
   <string name="kind_unknown">Unknown conditions</string>
   <string name="kind_clear">Clear</string>

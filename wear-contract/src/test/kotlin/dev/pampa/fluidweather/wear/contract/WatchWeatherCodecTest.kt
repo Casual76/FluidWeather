@@ -39,6 +39,15 @@ class WatchWeatherCodecTest {
     assertEquals(time + 10_800_000, read(bytes(weather)).staleAfterMillis)
   }
 
+  /** Un campo in più nella stessa versione: chi non lo conosce legge lo stesso meteo, chi non lo riceve vale «no». */
+  @Test fun laPosizioneMancataNonRompeLeVersioniMiste() {
+    val missed = weather.copy(positionMissed = true)
+    assertEquals(missed, read(bytes(missed)))
+    val old = bytes(missed).decodeToString().replace(""","positionMissed":true""", "")
+    assertEquals(bytes(weather).decodeToString(), old)
+    assertFalse(read(bytes(weather)).positionMissed)
+  }
+
   @Test fun ignoraCampiNuoviAncheAnnidati() {
     val json = bytes(weather).decodeToString().replace("{", """{"extra":[1,true],""")
     assertEquals(weather, read(json.encodeToByteArray()))

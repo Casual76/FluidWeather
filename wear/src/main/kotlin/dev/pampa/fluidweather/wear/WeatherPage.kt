@@ -64,6 +64,7 @@ internal fun weatherPage(
     RefreshState.Idle -> null
     RefreshState.Queued -> R.string.queued
     RefreshState.Updated -> R.string.updated
+    RefreshState.NoPosition -> R.string.no_position
     RefreshState.Failed -> R.string.failed
   }
   val text = WeatherText(local, data, at)

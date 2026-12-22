@@ -33,6 +33,19 @@ class RefreshTest {
     assertEquals(RefreshState.Updated, refresh.state.value)
   }
 
+  @Test fun aMissedPositionIsAnAnswerAndSaysSo() = runTest {
+    val sync = FluidWearSync(FluidWearRole.Watch, FluidWearMemoryStore(), clock = { now + currentTime })
+    val data = MutableStateFlow(weather)
+    val refresh = RefreshController(this, sync, data, flush = {})
+    refresh.request()
+    runCurrent()
+    data.value = weather.copy(generatedAtMillis = now + 1, positionMissed = true)
+    runCurrent()
+    assertEquals(RefreshState.NoPosition, refresh.state.value)
+    advanceTimeBy(3_001)
+    assertEquals(RefreshState.Idle, refresh.state.value)
+  }
+
   @Test fun responseWithoutWeatherEndsTheWaitSilently() = runTest {
     for (location in listOf(null, place.copy(current = null))) {
       val sync = FluidWearSync(FluidWearRole.Watch, FluidWearMemoryStore(), clock = { now + currentTime })

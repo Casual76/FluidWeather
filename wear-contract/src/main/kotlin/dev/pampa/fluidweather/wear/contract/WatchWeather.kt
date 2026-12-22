@@ -17,6 +17,11 @@ data class WatchWeather(
   val location: WatchLocation?,
   /** Scadenza assoluta scelta dal telefono, indipendente dall’ora di invio. */
   val staleAfterMillis: Long?,
+  /**
+   * La risposta a un «Aggiorna» per cui il telefono non ha trovato la posizione: il meteo è quello di prima. Un polso
+   * che non conosce il campo lo ignora e mostra lo stesso meteo, con la sua ora.
+   */
+  val positionMissed: Boolean = false,
 ) {
   init {
     require(if (fetchedAtMillis == null) staleAfterMillis == null && location?.weatherAvailable != true

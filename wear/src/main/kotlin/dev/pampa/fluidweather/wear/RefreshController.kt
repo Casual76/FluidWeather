@@ -14,7 +14,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
-internal enum class RefreshState { Idle, Queued, Updated, Failed }
+internal enum class RefreshState { Idle, Queued, Updated, NoPosition, Failed }
 
 /** L'outbox conferma la registrazione. Solo una nuova istantanea conferma l'aggiornamento. */
 internal class RefreshController(
@@ -92,7 +92,11 @@ internal class RefreshController(
             delivery.state == FluidWearDeliveryState.Expired ||
             delivery.state == FluidWearDeliveryState.Refused -> RefreshState.Failed
           weather != null && (previous == null || weather.generatedAtMillis > previous) ->
-            if (weather.location?.weatherAvailable == true) RefreshState.Updated else RefreshState.Idle
+            when {
+              weather.location?.weatherAvailable != true -> RefreshState.Idle
+              weather.positionMissed -> RefreshState.NoPosition
+              else -> RefreshState.Updated
+            }
           else -> null
         }
       }.filterNotNull().first()
