@@ -128,6 +128,22 @@ class HomeDecisionChipsTest {
     assertTrue(HomeDecisionChips.evaluate(stale, noon, zone).isEmpty())
   }
 
+  /** Raffica massima e UV medio valgono da un'ora all'altra: alle 14:40 contano quelli delle 14, non delle 15. */
+  @Test
+  fun `raffiche e sole forte sono quelli dell'ora in corso`() {
+    val late = noon + 40 * 60_000L
+    fun chips(now: FusedHour, next: FusedHour) =
+      HomeDecisionChips.evaluate(HomeUiState(dataAtMillis = noon, fusedHours = listOf(now, next, fusedHour(2))), late, zone)
+    assertEquals(
+      listOf(DecisionChipSpec.WindGusts(75.0), DecisionChipSpec.HighUv(noon, noon + hour)),
+      chips(fusedHour(0, gustKmh = 75.0, uv = 7.0), fusedHour(1, gustKmh = 10.0)),
+    )
+    assertEquals(
+      listOf(DecisionChipSpec.HighUv(noon + hour, noon + 2 * hour)),
+      chips(fusedHour(0, gustKmh = 10.0), fusedHour(1, gustKmh = 75.0, uv = 7.0)),
+    )
+  }
+
   @Test
   fun `buildRegularChartSeries spezza sui buchi reali e non inventa buchi su serie regolari`() {
     val samples = listOf(

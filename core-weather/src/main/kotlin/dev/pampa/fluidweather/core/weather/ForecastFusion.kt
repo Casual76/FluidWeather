@@ -59,9 +59,10 @@ class ForecastFusion(private val scoreboard: ProviderScoreboard) {
       }
     }
 
+    // Una riga sola per ogni ora, l'intera se c'e': accanto alle altre un fornitore con le ore a mezz'ora (Meteosource in
+    // India) farebbe contare due volte la pioggia.
     val timeline = bundles.flatMap { bundle -> bundle.hourly.map { it.timestampMillis } }
       .filter { it >= fusedHoursStart(nowMillis) }
-      .distinct()
       .sorted()
       .distinctBy { Math.floorDiv(it, HOUR_MILLIS) }
 
@@ -149,10 +150,16 @@ class ForecastFusion(private val scoreboard: ProviderScoreboard) {
    * Legge la variabile [variable] per l'ora che comincia a [timestampMillis]. Pioggia e probabilita' vengono dalla riga
    * che copre quell'ora ([ForecastBundle.rainRowAt]), i millimetri gia' riportati a un'ora: cosi' una fonte che etichetta
    * per inizio e una per fine intervallo, o un passo di 3 ore (OpenWeatherMap), dicono la stessa cosa sulla stessa ora.
+   * Raffica massima e UV medio di Open-Meteo sono anch'essi dell'ora prima dell'etichetta («preceding hour» nella sua
+   * documentazione); gli altri fornitori non lo dicono e restano all'istante.
    */
   private fun valueFor(bundle: ForecastBundle, timestampMillis: Long, variable: String): Double? = when (variable) {
     FusionVariables.PRECIPITATION -> bundle.rainMmFrom(timestampMillis)
     FusionVariables.PRECIP_PROBABILITY -> bundle.rainRowAt(timestampMillis)?.precipitationProbabilityPercent
+    FusionVariables.WIND_GUST, FusionVariables.UV_INDEX -> {
+      val precedingHour = bundle.providerId.startsWith(ProviderRegistry.OPEN_METEO)
+      (if (precedingHour) bundle.rainRowAt(timestampMillis) else bundle.at(timestampMillis))?.let { FusionVariables.of(it, variable) }
+    }
     FusionVariables.WET_BULB -> bundle.at(timestampMillis)?.let { point ->
       point.wetBulbTemperatureC?.takeIf { it.isFinite() } ?: point.temperatureC?.let { t ->
         point.relativeHumidityPercent?.let { rh -> WetBulbTemperature.celsius(t, rh) }

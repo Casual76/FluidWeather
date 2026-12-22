@@ -15,6 +15,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidGaugeStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidGaugeThreshold
 import dev.pampa.fluidweather.core.model.ApparentTemperature
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.nearestHour
 import dev.pampa.fluidweather.core.ui.PageCharts
 import dev.pampa.fluidweather.core.ui.WeatherColors
@@ -58,11 +59,14 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
   fun curve(variable: String) = curvePoints(next24, variable)
   fun timestamps(variable: String) = curveSamples(next24, variable).map { it.first }
   fun value(variable: String): Double? = current.values[variable]?.value?.takeIf { it.isFinite() }
+  // Raffica massima e UV medio sono dell'ora intera: vale quella in corso, non l'istante piu' vicino.
+  val ongoing = state.fusedHours.hourContaining(now)
+  fun hourValue(variable: String): Double? = ongoing?.values?.get(variable)?.value?.takeIf { it.isFinite() }
 
   // ------------------------------------------------------------------------------- vento
   PageSection(stringResource(R.string.common_wind))
   val wind = value(FusionVariables.WIND_SPEED)
-  val gust = value(FusionVariables.WIND_GUST)
+  val gust = hourValue(FusionVariables.WIND_GUST)
   val direction = current.windDirectionDeg
   Row(verticalAlignment = Alignment.CenterVertically) {
     if (direction != null) {
@@ -127,7 +131,7 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
 
   // ------------------------------------------------------------------------------- UV
   PageSection(stringResource(R.string.details_uv))
-  val uv = value(FusionVariables.UV_INDEX)?.takeIf { it >= 0.0 }
+  val uv = hourValue(FusionVariables.UV_INDEX)?.takeIf { it >= 0.0 }
   if (uv != null) {
     val uvStatus = uvLabel(uv)
     FluidGauge(

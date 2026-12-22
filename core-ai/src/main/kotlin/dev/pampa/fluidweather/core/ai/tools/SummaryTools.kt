@@ -96,9 +96,9 @@ class ComparePlacesTool(private val resolver: WeatherPlaceResolver) : WeatherToo
   }
 }
 
-/** L'ora piu' vicina a un istante con la pioggia e la condizione dell'ora che lo contiene: alle 14:40 piove dalle 14 alle 15. */
+/** L'ora piu' vicina a un istante con pioggia, condizione, raffiche e UV dell'ora che lo contiene: alle 14:40 piove dalle 14 alle 15. */
 internal fun FusedHour.withRainOf(rainHour: FusedHour?): FusedHour {
-  val rain = setOf(FusionVariables.PRECIPITATION, FusionVariables.PRECIP_PROBABILITY)
+  val rain = setOf(FusionVariables.PRECIPITATION, FusionVariables.PRECIP_PROBABILITY, FusionVariables.WIND_GUST, FusionVariables.UV_INDEX)
   return copy(values = values - rain + rainHour?.values.orEmpty().filterKeys { it in rain }, kind = rainHour?.kind)
 }
 

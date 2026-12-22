@@ -61,6 +61,7 @@ import dev.pampa.fluidweather.core.model.MoonPhase
 import dev.pampa.fluidweather.core.model.ReadinessStage
 import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.nearestHour
 import dev.pampa.fluidweather.core.model.overlapping
 import dev.pampa.fluidweather.core.ui.AnimatedTwilightIcon
@@ -748,7 +749,7 @@ private fun DetailsTile(state: HomeUiState) {
 
   val wind = value(FusionVariables.WIND_SPEED)
   val humidity = value(FusionVariables.HUMIDITY)
-  val uv = value(FusionVariables.UV_INDEX)
+  val uv = state.fusedHours.hourContaining(now)?.values?.get(FusionVariables.UV_INDEX)?.value
   val apparent = state.detailsApparentC(now)
 
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
