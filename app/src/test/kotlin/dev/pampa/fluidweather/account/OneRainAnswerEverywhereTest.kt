@@ -22,6 +22,7 @@ import dev.pampa.fluidweather.core.weather.radar.RadarReading
 import dev.pampa.fluidweather.core.weather.radar.RadarSample
 import dev.pampa.fluidweather.core.weather.radar.RadarTrend
 import dev.pampa.fluidweather.feature.appwidget.AppWidgetModelBuilder
+import dev.pampa.fluidweather.feature.appwidget.AppWidgetRefreshBus
 import dev.pampa.fluidweather.feature.appwidget.AppWidgetTier
 import dev.pampa.fluidweather.feature.home.DecisionChipSpec
 import dev.pampa.fluidweather.feature.home.HomeDecisionChips
@@ -144,9 +145,11 @@ class OneRainAnswerEverywhereTest {
 
   private fun HomeUiState.pops() = fusedHours.associate { it.timestampMillis to it.values.getValue(FusionVariables.PRECIP_PROBABILITY).value }
 
+  /** Lo stato della Home aperta, com'e' adesso. */
+  private val seen = AtomicReference<HomeUiState>()
+
   /** La Home vera: stato caricato da `rememberHomeState` con le dipendenze dell'app. */
   private fun home(ready: (HomeUiState) -> Boolean): HomeUiState {
-    val seen = AtomicReference<HomeUiState>()
     val deps = homeDependencies(graph)
     compose.setContent {
       val state = rememberHomeState(deps, Place.gps()).state.value
@@ -204,6 +207,9 @@ class OneRainAnswerEverywhereTest {
     val todayMax = state.fusedHours.overlapping(now).filter { dayOf(it.timestampMillis) == dayOf(now) }.maxOf { pops.getValue(it.timestampMillis) }
     if (todayMax >= RainLevels.POSSIBLE_PERCENT) assertTrue("${summary.text} senza $todayMax", "${todayMax.roundToInt()}%" in summary.text)
 
+    // La memoria della pioggia sa in che citta' e'.
+    assertEquals("gps@43.77,11.25", runBlocking { graph.notificationLedgerStore.current() }.rainPlaceKey)
+
     // Il barometro da solo non zittisce l'inizio dei modelli, ma l'avviso dice il livello che si legge sullo schermo. E la
     // finestra personale, che per l'app non e' da pioggia, tace.
     val onset = outcome.delivered.single { it != summary }
@@ -257,6 +263,28 @@ class OneRainAnswerEverywhereTest {
   }
 
   @Test
+  fun `una lettura uguale si allunga anche nella Home aperta, e i widget non si ridisegnano`() {
+    runBlocking { graph.weatherSnapshotStore.write(snapshot(System.currentTimeMillis())) }
+    home { it.verdict != null && it.rain != null }
+    fun redraws() = AppWidgetRefreshBus.revision.value
+    fun correct(probability: Double) = alongside {
+      graph.weatherSnapshotStore.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withBarometer(System.currentTimeMillis(), NowcastVerdict(
+        listOf("0-1h", "1-3h", "3-6h").map { w -> WindowVerdict(w, probability, probability, probability, emptyList()) }, AlertLevel.QUIETE), 24.0) }
+    }!!.rain!!
+    fun pause() { val until = System.currentTimeMillis() + 1_500L; compose.waitUntil(10_000) { System.currentTimeMillis() > until } }
+    // Una lettura diversa ridisegna: il collegamento coi widget c'e'.
+    val still = redraws()
+    correct(0.95)
+    compose.waitUntil(30_000) { redraws() > still }
+    pause()
+    val drawn = redraws()
+    val again = correct(0.95)
+    compose.waitUntil(30_000) { seen.get().rain?.confirmedBy?.atMillis == again.confirmedBy!!.atMillis }
+    pause()
+    assertEquals(drawn, redraws())
+  }
+
+  @Test
   fun `il radar letto dal ciclo entra nelle ore di tutti`() {
     radarSeesRain()
     val started = System.currentTimeMillis()
@@ -281,7 +309,8 @@ class OneRainAnswerEverywhereTest {
     radarSeesRain()
     val started = System.currentTimeMillis()
     runBlocking { graph.weatherSnapshotStore.write(snapshot(started)) }
-    val loaded = home { it.verdict != null && it.rain?.radar != null }
+    // Il brief arriva due volte, subito e poi col radar: si aspetta il secondo.
+    val loaded = home { state -> state.verdict != null && state.rain?.radar != null && state.weatherBrief!!.precipitation.evidence.any { it.type == WeatherEvidenceType.RADAR_ESTIMATE } }
     val now = System.currentTimeMillis()
     val stored = alongside { app.snapshotStore.read(WeatherSnapshot.GPS_KEY) }!!
     assertEquals(40, stored.rain!!.radar!!.atPointDbz)
