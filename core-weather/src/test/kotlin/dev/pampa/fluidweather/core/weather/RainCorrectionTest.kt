@@ -14,7 +14,11 @@ import java.nio.file.Files
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
@@ -163,6 +167,23 @@ class RainCorrectionTest {
     assertNull(later.radar)
     assertNotNull(later.withRadar(now + 31 * 60_000L, radar(now + 31 * 60_000L, 0)).verdict)
     assertNull("un verdetto scaduto non torna col radar", both.withRadar(now + 50 * 60_000L, radar(now + 50 * 60_000L, 0)).verdict)
+  }
+
+  @Test
+  fun `chi legge mentre arriva la correzione non la cancella`() = runTest {
+    val directory = Files.createTempDirectory("istantanee").toFile()
+    val now = at(14, 5)
+    WeatherSnapshotStore(directory).write(snapshot(now))
+    withContext(Dispatchers.IO) {
+      repeat(40) { round ->
+        // Un processo appena nato: la prima lettura passa dal disco, e intanto il ciclo scrive.
+        val store = WeatherSnapshotStore(directory)
+        val reads = List(4) { launch { store.read(WeatherSnapshot.GPS_KEY) } }
+        launch { store.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withBarometer(now + round * 20 * 60_000L, verdict(0.1), 24.0) } }.join()
+        reads.joinAll()
+        assertEquals("giro $round", now + round * 20 * 60_000L, store.read(WeatherSnapshot.GPS_KEY)!!.rain?.atMillis)
+      }
+    }
   }
 
   @Test

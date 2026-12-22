@@ -567,8 +567,8 @@ class WeatherSnapshotStore(
       suspend fun publish(): WeatherSnapshot? = lock.withLock {
         currentCoroutineContext().ensureActive()
         if (epoch != clearEpoch.get() || !diskReadable) return@withLock null
-        if (decoded != null) memory[placeKey] = decoded
-        decoded
+        // Mentre si leggeva puo' essere arrivato un giro o una correzione della pioggia: vale quello, non la lettura di prima.
+        memory[placeKey] ?: decoded?.also { memory[placeKey] = it }
       }
       if (generation == null) publish() else generation.guard.writeIfUnchanged(generation.observed) { publish() }
     }
