@@ -98,12 +98,27 @@ class RainHourToolsTest {
     val none = JsonObject(emptyMap())
     for ((tool, args) in listOf(
       NowTool(resolver) { _, _ -> SharedWeatherFactsOutcome("", invalidated = false) } to none, HourlyForecastTool(resolver) to none,
-      DailyForecastTool(resolver) to none, DayDetailTool(resolver) to buildJsonObject { put("data", "oggi") },
+      DayDetailTool(resolver) to buildJsonObject { put("data", "oggi") },
       AgendaWeatherTool(resolver) to event, ComparePlacesTool(resolver) to names,
     )) {
       val text = tool.run(args, ctx(now)).text
       assertTrue("${tool.name}: $text", text.contains(shown))
       assertFalse("${tool.name}: $text", text.contains("90%"))
+    }
+  }
+
+  /** Il giorno e' quello della tessera e dell'orologio: il barometro non lo abbassa, ma se i sensori vedono di piu' lo si dice. */
+  @Test
+  fun `la percentuale del giorno e' quella di tutta l'app`() = runTest {
+    val now = midnight + 14 * hour + 5 * 60_000L
+    fun sensed(p: Double, hours: List<FusedHour>) = snapshot.copy(fused = FusedForecast(hours, emptyMap()), rain = RainCorrection(now, GeoPoint(43.77, 11.25))
+      .withBarometer(now, NowcastVerdict(listOf("0-1h", "1-3h", "3-6h").map { WindowVerdict(it, p, p, p, emptyList()) }, AlertLevel.QUIETE), 24.0))
+    val dry = snapshot.fused.hours.map { it.copy(values = it.values + (FusionVariables.PRECIP_PROBABILITY to FusedValue(5.0, emptyList())), kind = WeatherKind.CLEAR) }
+    for (s in listOf(sensed(0.05, snapshot.fused.hours), sensed(0.9, dry))) {
+      val day = DailyAggregate.of(s.hoursAt(now), rome, 43.77, 11.25, LocalDate.of(2026, 7, 10), 1).single().precipitationProbabilityMaxPercent!!
+      assertTrue("$day", day > 40.0)
+      val text = DailyForecastTool(resolver(s)).run(JsonObject(emptyMap()), ctx(now)).text
+      assertTrue("$day: $text", text.lines().any { "(oggi)" in it && "pioggia fino a ${day.roundToInt()}%" in it })
     }
   }
 }
