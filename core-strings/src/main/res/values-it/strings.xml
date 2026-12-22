@@ -156,15 +156,23 @@
   <string name="bg_access_title">Il barometro in background</string>
   <!-- Posizione ad app chiusa: primo avvio, Home, Notifiche, Diagnostica, Precisione. -->
   <string name="location_off">Posizione non consentita</string>
-  <string name="location_off_desc">Senza, gli avvisi valgono per la tua prima località salvata e il barometro non ne dà.</string>
+  <string name="location_off_desc">Senza, gli avvisi valgono per la tua prima località salvata.</string>
+  <string name="location_off_desc_no_place">Senza posizione e senza località salvate non arriva nessun avviso.</string>
   <string name="location_open_settings">Apri le impostazioni</string>
   <string name="location_always_title">Avvisi anche ad app chiusa</string>
   <string name="location_always_option">Consenti sempre</string>
   <string name="location_always_off">Posizione solo ad app aperta</string>
-  <string name="location_always_off_desc">Dopo qualche ora ad app chiusa gli avvisi passano alla tua prima località salvata e il barometro tace. Con «%1$s» restano dove sei.</string>
+  <string name="location_always_off_desc">Dopo tre ore ad app chiusa gli avvisi passano alla tua prima località salvata.</string>
+  <string name="location_always_off_desc_no_place">Dopo tre ore ad app chiusa non arrivano più avvisi.</string>
+  <string name="location_barometer_stops">Quelli del barometro si fermano.</string>
+  <string name="location_always_follow">Con «%1$s» gli avvisi seguono la tua posizione.</string>
   <string name="location_always_on">Posizione anche ad app chiusa</string>
-  <string name="location_always_on_desc">Gli avvisi restano dove sei.</string>
-  <string name="location_always_offer">Con «%1$s» gli avvisi restano dove sei anche se non apri l\'app. Senza, dopo qualche ora passano alla tua prima località salvata. Puoi cambiare idea da Impostazioni › Notifiche.</string>
+  <string name="location_always_on_desc">Gli avvisi seguono la tua posizione.</string>
+  <string name="location_always_offer">Con «%1$s» l\'app legge la posizione anche quando è chiusa, e gli avvisi ti seguono.</string>
+  <string name="location_always_without">Senza, dopo tre ore ad app chiusa passano alla tua prima località salvata.</string>
+  <string name="location_always_without_no_place">Senza, dopo tre ore ad app chiusa non arrivano più.</string>
+  <string name="location_always_cost">Serve un po\' di batteria in più: di solito bastano Wi-Fi e rete mobile, non il GPS.</string>
+  <string name="location_always_optional">È facoltativo: puoi cambiare idea da Impostazioni › Notifiche.</string>
   <string name="location_always_refuse">No, grazie</string>
   <string name="location_approximate">Posizione approssimativa</string>
   <string name="location_approximate_desc">Per il meteo basta. Quella precisa dà anche la quota, che serve al barometro.</string>
@@ -269,7 +277,9 @@
   <string name="data_observations_desc">Le segnalazioni fatte a mano</string>
   <string name="data_on_phone">Cosa c\'è sul telefono</string>
   <string name="data_watch_note">Se hai Fluid Weather sull’orologio, il telefono gli invia il meteo della posizione attuale con il nome della località, senza coordinate. I dati passano da Google Play services e, quando l’orologio è lontano dal telefono, possono passare dai server di Google. «Cancella tutti i dati» li rimuove anche dall’orologio.</string>
-  <string name="data_privacy_note">Tutto vive di serie su questo telefono, in un database SQLite e in file di preferenze, senza telemetria né analitica. Ai servizi meteo arrivano solo coordinate arrotondate a cento metri e il nostro User-Agent; le chiavi personali dei provider restano cifrate nel vault locale e viaggiano solo verso il proprio servizio. La posizione si legge anche ad app chiusa solo se scegli «Consenti sempre», con le stesse regole. Con Account Pampa tramite Pampa Store, aspetto, luoghi comuni (su consenso) e backup cifrati end-to-end di località e preferenze restano protetti dalle chiavi del tuo account.</string>
+  <string name="data_privacy_note">Tutto vive di serie su questo telefono, in un database SQLite e in file di preferenze, senza telemetria né analitica. Ai servizi meteo arrivano solo coordinate arrotondate a cento metri e il nostro User-Agent; le chiavi personali dei provider restano cifrate nel vault locale e viaggiano solo verso il proprio servizio. %1$s Con Account Pampa tramite Pampa Store, aspetto, luoghi comuni (su consenso) e backup cifrati end-to-end di località e preferenze restano protetti dalle chiavi del tuo account.</string>
+  <string name="data_privacy_location">La posizione si legge anche ad app chiusa solo se scegli «Consenti sempre», con le stesse regole.</string>
+  <string name="data_privacy_location_old_android">Su questa versione di Android chi consente la posizione la consente anche ad app chiusa, con le stesse regole.</string>
   <string name="data_readings">Letture del barometro</string>
   <string name="data_readings_desc">L\'archivio grezzo, raffiche comprese</string>
   <string name="data_saved_download">Salvato in Download: %1$s (%2$s letture).</string>
@@ -788,7 +798,6 @@
   <string name="onb_use_precise">Usa quella precisa</string>
   <string name="onb_approximate_ok">Va bene così</string>
   <string name="onb_location_approximate_text">Hai scelto la posizione approssimativa: per il meteo basta. Quella precisa dà anche la quota, che rende più giusta la pressione del barometro.</string>
-  <string name="onb_location_always_text">Con «%1$s» gli avvisi restano dove sei anche se non apri l\'app. È facoltativo: senza, dopo qualche ora passano alla tua prima località salvata e il barometro tace. Puoi cambiare idea da Impostazioni › Notifiche.</string>
   <string name="onb_location_title">Dove sei, per davvero</string>
   <string name="onb_notifications_text">L\'avviso del barometro, la pioggia in arrivo, le allerte ufficiali e il riepilogo del mattino sono quattro canali separati, ognuno col suo interruttore. Con l\'app aperta arrivano come banner, mai in tendina.</string>
   <string name="onb_notifications_title">Quando il barometro ha qualcosa da dire</string>

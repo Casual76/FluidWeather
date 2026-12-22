@@ -156,15 +156,23 @@
   <string name="bg_access_title">The barometer in the background</string>
   <!-- Posizione ad app chiusa: primo avvio, Home, Notifiche, Diagnostica, Precisione. -->
   <string name="location_off">Location not allowed</string>
-  <string name="location_off_desc">Without it, alerts are for your first saved place and the barometer sends none.</string>
+  <string name="location_off_desc">Without it, alerts are for your first saved place.</string>
+  <string name="location_off_desc_no_place">With no location and no saved places, no alerts arrive.</string>
   <string name="location_open_settings">Open settings</string>
   <string name="location_always_title">Alerts with the app closed too</string>
   <string name="location_always_option">Allow all the time</string>
   <string name="location_always_off">Location only while the app is open</string>
-  <string name="location_always_off_desc">After a few hours with the app closed, alerts switch to your first saved place and the barometer goes quiet. With “%1$s” they stay where you are.</string>
+  <string name="location_always_off_desc">After three hours with the app closed, alerts switch to your first saved place.</string>
+  <string name="location_always_off_desc_no_place">After three hours with the app closed, alerts stop arriving.</string>
+  <string name="location_barometer_stops">Barometer alerts stop.</string>
+  <string name="location_always_follow">With “%1$s” alerts follow your location.</string>
   <string name="location_always_on">Location with the app closed too</string>
-  <string name="location_always_on_desc">Alerts stay where you are.</string>
-  <string name="location_always_offer">With “%1$s” alerts stay where you are even if you don\'t open the app. Without it, after a few hours they switch to your first saved place. You can change your mind in Settings › Notifications.</string>
+  <string name="location_always_on_desc">Alerts follow your location.</string>
+  <string name="location_always_offer">With “%1$s” the app reads your location even when it\'s closed, and alerts follow you.</string>
+  <string name="location_always_without">Without it, after three hours with the app closed they switch to your first saved place.</string>
+  <string name="location_always_without_no_place">Without it, after three hours with the app closed they stop arriving.</string>
+  <string name="location_always_cost">It takes a little more battery: Wi-Fi and mobile network are usually enough, not GPS.</string>
+  <string name="location_always_optional">It\'s optional: you can change your mind in Settings › Notifications.</string>
   <string name="location_always_refuse">No, thanks</string>
   <string name="location_approximate">Approximate location</string>
   <string name="location_approximate_desc">Enough for the weather. Precise location also gives the altitude, which the barometer needs.</string>
@@ -269,7 +277,9 @@
   <string name="data_observations_desc">The reports made by hand</string>
   <string name="data_on_phone">What is on the phone</string>
   <string name="data_watch_note">If you have Fluid Weather on your watch, your phone sends it the weather for your current location and the place name, without coordinates. The data goes through Google Play services and may travel through Google servers when your watch is away from your phone. “Delete all data” also removes it from your watch.</string>
-  <string name="data_privacy_note">Everything lives on this phone by default, in a SQLite database and preference files, with no telemetry or analytics. Weather services receive only coordinates rounded to a hundred metres and our User-Agent; personal provider keys stay encrypted in the local vault and travel only to their own service. Your location is read with the app closed only if you choose “Allow all the time”, under the same rules. If you use Pampa Account via Pampa Store, appearance, shared places (on consent), and end-to-end encrypted backups of your places and settings stay under your account keys.</string>
+  <string name="data_privacy_note">Everything lives on this phone by default, in a SQLite database and preference files, with no telemetry or analytics. Weather services receive only coordinates rounded to a hundred metres and our User-Agent; personal provider keys stay encrypted in the local vault and travel only to their own service. %1$s If you use Pampa Account via Pampa Store, appearance, shared places (on consent), and end-to-end encrypted backups of your places and settings stay under your account keys.</string>
+  <string name="data_privacy_location">Your location is read with the app closed only if you choose “Allow all the time”, under the same rules.</string>
+  <string name="data_privacy_location_old_android">On this version of Android, allowing location also allows it with the app closed, under the same rules.</string>
   <string name="data_readings">Barometer readings</string>
   <string name="data_readings_desc">The raw archive, bursts included</string>
   <string name="data_saved_download">Saved in Download: %1$s (%2$s readings).</string>
@@ -788,7 +798,6 @@
   <string name="onb_use_precise">Use precise</string>
   <string name="onb_approximate_ok">This is fine</string>
   <string name="onb_location_approximate_text">You chose approximate location: that is enough for the weather. Precise location also gives the altitude, which makes the barometer more accurate.</string>
-  <string name="onb_location_always_text">With “%1$s” alerts stay where you are even if you don\'t open the app. It\'s optional: without it, after a few hours they switch to your first saved place and the barometer goes quiet. You can change your mind in Settings › Notifications.</string>
   <string name="onb_location_title">Where you really are</string>
   <string name="onb_notifications_text">The barometer alert, incoming rain, official alerts and the morning summary are four separate channels, each with its own switch. With the app open they arrive as banners, never in the shade.</string>
   <string name="onb_notifications_title">When the barometer has something to say</string>

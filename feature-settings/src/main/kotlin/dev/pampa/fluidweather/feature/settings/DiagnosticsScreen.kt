@@ -54,6 +54,7 @@ import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.sensor.ManualBurstController
 import dev.pampa.fluidweather.core.sensor.SamplingHealth
 import dev.pampa.fluidweather.core.sensor.SamplingScheduler
+import dev.pampa.fluidweather.core.ui.LocalLocationFacts
 import dev.pampa.fluidweather.core.ui.LocationRemedy
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
@@ -620,7 +621,8 @@ private fun LocationDiagnostics(deps: DiagnosticsDependencies) {
     } else {
       FluidListRow(title = stringResource(R.string.location_always_on), subtitle = stringResource(R.string.location_always_on_desc))
     }
-    if (location.access.granted && !location.access.precise) {
+    // Quella precisa serve alla quota, cioe' al barometro.
+    if (location.access.granted && !location.access.precise && LocalLocationFacts.current.barometer) {
       FluidListDivider()
       LocationRemedyRow(
         LocationRemedy(

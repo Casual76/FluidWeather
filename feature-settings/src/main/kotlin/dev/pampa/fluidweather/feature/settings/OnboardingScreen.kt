@@ -111,6 +111,7 @@ import dev.pampa.fluidweather.core.ui.WeatherAccent
 import dev.pampa.fluidweather.core.ui.WeatherScene
 import dev.pampa.fluidweather.core.ui.BackgroundAccessIntents
 import dev.pampa.fluidweather.core.ui.alwaysLocationLabel
+import dev.pampa.fluidweather.core.ui.alwaysLocationOffer
 import dev.pampa.fluidweather.core.ui.rememberAlwaysLocationProposal
 import dev.pampa.fluidweather.core.ui.rememberBackgroundAccess
 import dev.pampa.fluidweather.core.ui.rememberLocationAccess
@@ -239,7 +240,8 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
   val location = rememberLocationAccess()
   val locationStep = when {
     !location.access.granted -> LocationStep.ASK
-    !location.access.precise && !approximateIsFine -> LocationStep.PRECISE
+    // La posizione precisa serve alla quota, cioe' al barometro.
+    !location.access.precise && !approximateIsFine && deps.barometerAvailable -> LocationStep.PRECISE
     !location.access.always -> LocationStep.ALWAYS
     else -> LocationStep.DONE
   }
@@ -436,7 +438,7 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
           title = titleOf(pages[index]),
           body = when (locationStep) {
             LocationStep.PRECISE -> stringResource(R.string.onb_location_approximate_text)
-            LocationStep.ALWAYS -> stringResource(R.string.onb_location_always_text, alwaysLocationLabel())
+            LocationStep.ALWAYS -> alwaysLocationOffer()
             else -> stringResource(R.string.onb_location_text)
           },
         ) {

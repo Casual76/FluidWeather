@@ -132,7 +132,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.platform.LocalLocale
 import dev.pampa.fluidweather.core.model.UnitPreferences
+import dev.pampa.fluidweather.core.ui.LocalLocationFacts
 import dev.pampa.fluidweather.core.ui.LocalUnits
+import dev.pampa.fluidweather.core.ui.LocationFacts
 import dev.pampa.fluidweather.feature.settings.UnitsDependencies
 import dev.pampa.fluidweather.feature.settings.UnitsScreen
 import dev.pampa.fluidweather.Release
@@ -186,8 +188,10 @@ fun FluidWeatherNavHost(
   val units by graph.unitsStore.preferences.collectAsState(
     initial = UnitPreferences.forCountry(LocalLocale.current.platformLocale.country),
   )
+  val places by graph.savedLocationsRepository.places.collectAsState(initial = emptyList())
   CompositionLocalProvider(
     LocalUnits provides units,
+    LocalLocationFacts provides LocationFacts(savedPlace = places.any { !it.isGps }, barometer = graph.barometer.isAvailable),
     LocalFluidFirstUseMemory provides graph.firstUseStore,
   ) {
     FluidWeatherRoutes(graph, navController, startAtOnboarding, request, onRequestConsumed)

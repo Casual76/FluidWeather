@@ -169,6 +169,7 @@ import dev.pampa.fluidweather.core.ui.TutorialSlot
 import dev.pampa.fluidweather.core.ui.WeatherAccent
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.alwaysLocationLabel
+import dev.pampa.fluidweather.core.ui.alwaysLocationOffer
 import dev.pampa.fluidweather.core.ui.deviceGlassTier
 import dev.pampa.fluidweather.core.ui.isPowerSaveActive
 import dev.pampa.fluidweather.core.ui.rememberAlwaysLocationProposal
@@ -1595,7 +1596,6 @@ internal fun BarometerAlertRow(verdict: NowcastVerdict, onClick: () -> Unit) {
 
 @Composable
 internal fun AlwaysLocationCard(onAllow: () -> Unit, onRefuse: () -> Unit) {
-  val option = alwaysLocationLabel()
   GlassTile(modifier = Modifier.testTag("home_always_location")) {
     Text(
       text = stringResource(R.string.location_always_title),
@@ -1604,14 +1604,14 @@ internal fun AlwaysLocationCard(onAllow: () -> Unit, onRefuse: () -> Unit) {
     )
     Spacer(Modifier.height(4.dp))
     Text(
-      text = stringResource(R.string.location_always_offer, option),
+      text = alwaysLocationOffer(),
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
     )
     Spacer(Modifier.height(12.dp))
     FluidGlassContainer(Modifier.fillMaxWidth()) {
       GlassActionRow(
-        primary = GlassAction(option, onClick = onAllow),
+        primary = GlassAction(alwaysLocationLabel(), onClick = onAllow),
         secondary = GlassAction(stringResource(R.string.location_always_refuse), onClick = onRefuse),
         modifier = Modifier.fillMaxWidth(),
         grip = FluidPressGrip.YieldsToScroll,
