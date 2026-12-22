@@ -299,6 +299,8 @@ class LocationCostTest {
     val baseline = BarometerBaselineStore(app)
     baseline.observeAltitude(60.0)
     baseline.saveNormal(1_013.0, now)
+    // Le preferenze sopravvivono da una classe all'altra: la taratura di un'altra prova sposterebbe la pressione di casa.
+    CalibrationStore(app).clear()
     val nowcast = NowcastUseCase(
       repository, CleaningPipeline(), CalibrationStore(app), LearningRepository(db.learningDao()), LearningStore(app),
       NowcastHistoryStore(db.nowcastHistoryDao()), baseline,
