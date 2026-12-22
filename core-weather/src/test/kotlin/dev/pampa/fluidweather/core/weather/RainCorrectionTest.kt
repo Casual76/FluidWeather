@@ -229,6 +229,16 @@ class RainCorrectionTest {
   }
 
   @Test
+  fun `cio' che si e' letto col telefono avanti di un giorno non vale quando torna l'ora giusta`() {
+    val now = at(14, 5)
+    val ahead = now + 24 * hour
+    val both = RainCorrection(ahead, point).withBarometer(ahead, verdict(0.9), 24.0).withRadar(ahead, radar(ahead, 40))
+    assertNull(both.aliveAt(now))
+    assertNull(both.withRadar(now, radar(now, 0)).verdict)
+    assertNull(both.withBarometer(now, verdict(0.1), 24.0).radar)
+  }
+
+  @Test
   fun `chi legge mentre arriva la correzione non la cancella`() = runTest {
     val directory = Files.createTempDirectory("istantanee").toFile()
     val now = at(14, 5)

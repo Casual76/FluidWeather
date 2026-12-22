@@ -279,6 +279,8 @@ class RainEndTest {
     assertEquals(noon, back.rainOpenAtMillis)
     // L'ultimo giro e' di un quarto d'ora fa, ma era altrove.
     assertEquals(0, ends(back, noon + 5 * hour + 15 * minute))
+    // Ne' vale uno sguardo «di domani», di quando il telefono era avanti.
+    assertEquals(0, ends(raining.copy(rainLookedAtMillis = noon + 29 * hour), noon + 5 * hour + 15 * minute))
     // Chi non si e' mosso la legge.
     assertEquals(1, ends(raining.copy(rainLookedAtMillis = noon + 5 * hour), noon + 5 * hour + 15 * minute))
   }

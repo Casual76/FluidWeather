@@ -40,7 +40,7 @@ object PrecipitationTransitions {
     }
     if (rainOpen && outlook.now == RainLevel.DRY) {
       // Al giro prima pioveva ancora e adesso e' asciutto: ha smesso prima del previsto. Dopo un buco nei giri no, chissa' quando.
-      val following = lookedAtMillis != null && now - lookedAtMillis <= LEAD_MILLIS
+      val following = lookedAtMillis != null && now - lookedAtMillis in 0..LEAD_MILLIS
       if (following) return PrecipitationTransition(TransitionKind.END, now, null)
     }
     if (outlook.now == RainLevel.UNKNOWN) return null

@@ -46,15 +46,20 @@ data class RainCorrection(
 
   private val last: RainCorrection get() = confirmedBy ?: this
 
-  private fun radarAlive(nowMillis: Long) = radar != null && nowMillis <= radar.frameTimeMillis + RadarSafety.MAX_FRAME_AGE_MILLIS
+  // Vale dalla prima lettura alla scadenza dell'ultima. Una lettura «di domani» e' di quando il telefono era avanti: chissa'
+  // quanto e' vecchia davvero. Chi ha preso l'ora un attimo prima della lettura invece la vede lo stesso.
+  private fun radarAlive(nowMillis: Long): Boolean {
+    val until = (last.radar ?: return false).frameTimeMillis + RadarSafety.MAX_FRAME_AGE_MILLIS
+    return radar != null && nowMillis in radar.frameTimeMillis - CLOCK_SLACK_MILLIS..until
+  }
 
-  private fun verdictAlive(nowMillis: Long) = verdict != null && nowMillis < verdictAtMillis + VERDICT_VALID_MILLIS
+  private fun verdictAlive(nowMillis: Long): Boolean = verdict != null && last.verdict != null &&
+    nowMillis in verdictAtMillis - CLOCK_SLACK_MILLIS until last.verdictAtMillis + VERDICT_VALID_MILLIS
 
   /** Le sole fonti che valgono ancora a [nowMillis]; null se non ce n'e'. */
   fun aliveAt(nowMillis: Long): RainCorrection? {
-    // Chi ha preso l'ora un attimo prima della lettura la vede lo stesso.
     if (nowMillis < atMillis - CLOCK_SLACK_MILLIS) return null
-    return copy(radar = radar.takeIf { last.radarAlive(nowMillis) }, verdict = verdict.takeIf { last.verdictAlive(nowMillis) },
+    return copy(radar = radar.takeIf { radarAlive(nowMillis) }, verdict = verdict.takeIf { verdictAlive(nowMillis) },
       past = emptyList(), confirmedBy = null).takeIf { it.radar != null || it.verdict != null }
   }
 
