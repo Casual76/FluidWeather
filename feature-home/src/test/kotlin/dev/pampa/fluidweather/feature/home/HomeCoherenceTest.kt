@@ -14,7 +14,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -36,10 +35,7 @@ import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidCanvasBackdrop
 import dev.antigravity.fluidengine.ui.fluid.LocalGlassBackdrop
 import dev.antigravity.fluidengine.ui.fluid.glassBackdropSource
-import dev.antigravity.fluidengine.ui.fluid.glassMaterialSource
-import dev.antigravity.fluidengine.ui.fluid.rememberCombinedGlassBackdrop
 import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
-import dev.antigravity.fluidengine.ui.fluidphysics.rememberFluidMorphMenuState
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.model.AqiBand
 import dev.pampa.fluidweather.core.ui.HomeWidget
@@ -56,7 +52,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** La stessa cosa con lo stesso aspetto: etichette e barra sopra un cielo chiaro, quadrante e numero, giorno della Luna. */
+/** La stessa cosa con lo stesso aspetto: etichette sopra il bianco, fascia dell'aria, quadrante e numero, giorno della Luna. La barra e il cielo vero in [GlassOnSkyTest]. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "it-rIT-w360dp-h740dp-xhdpi", instrumentedPackages = ["dev.pampa.fluidweather"])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -116,38 +112,6 @@ class HomeCoherenceTest {
       val name = text(band.labelRes())
       compose.onNodeWithText("Aria: ${name.lowercase()} (${state.airQuality!!.europeanAqi})").assertExists()
       compose.onNodeWithText(name).assertExists()
-    }
-  }
-
-  @Test fun `la barra ha un lato solo, scuro, anche sopra il bianco`() {
-    var under by mutableStateOf(Color.White)
-    show {
-      val sky = rememberGlassBackdrop()
-      val shade = rememberGlassBackdrop()
-      Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().glassMaterialSource(shade).background(BarShade))
-        Box(Modifier.fillMaxSize().glassBackdropSource(sky).background(under))
-        HomeFloatingBar(
-          locationName = "Bologna", isGps = true, backdrop = rememberCombinedGlassBackdrop(sky, shade), menuState = rememberFluidMorphMenuState(),
-          locationExpanded = false, onLocationBounds = {}, onLocationTap = {}, onLocationSwipe = {}, onOpenRadar = {}, onOpenReport = {},
-          onOpenBenchmark = {}, onOpenSettings = {}, assistant = null, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
-        )
-      }
-    }
-    for (color in listOf(Color.White, Color(0xFFB4BEC8), Color(0xFF0B1020))) {
-      under = color
-      compose.mainClock.advanceTimeBy(2_000)
-      compose.waitForIdle()
-      val image = compose.activity.pixels()
-      for (id in listOf(R.string.radar_title, R.string.home_menu)) {
-        val box = compose.onNode(SemanticsMatcher("$id") { node ->
-          node.config.getOrElseNullable(SemanticsProperties.ContentDescription) { null }?.contains(text(id)) == true
-        }).fetchSemanticsNode().boundsInRoot
-        // Il simbolo e' la cosa piu' chiara del tasto: se il vetro girasse sarebbe la piu' scura.
-        val light = box.deflate(8f).let { b -> (b.top.toInt()..b.bottom.toInt() step 2).flatMap { y -> (b.left.toInt()..b.right.toInt() step 2).map { x -> Color(image.getPixel(x, y)).luminance() } } }.sorted()
-        val glass = light[light.size / 2]
-        assertTrue("${text(id)} su $color: vetro $glass, simbolo ${light.last()}", light.last() > 0.6f && (light.last() + 0.05f) / (glass + 0.05f) >= 3f)
-      }
     }
   }
 

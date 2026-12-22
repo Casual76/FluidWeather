@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -103,6 +105,18 @@ import kotlinx.coroutines.delay
 private val SubTileShape = ContinuousCornerShape(FluidRadius.Control)
 
 /**
+ * Il fondo dei riquadri dentro una tessera: piu' scuro del vetro, cosi' le scritte piccole restano sopra 4,5:1 anche col cielo
+ * chiaro dietro. Fuori dai riquadri le scritte secondarie sono bianche come le altre: le distingue la taglia.
+ */
+private val SubTileFill = Color.Black.copy(alpha = 0.14f)
+
+/** Quanto e' bianca una scritta secondaria dentro un riquadro. */
+private const val SubTileInk = 0.85f
+
+/** Le percentuali di pioggia scritte piccole: l'azzurro della pioggia, schiarito finche' si legge sul vetro col cielo chiaro. */
+private val ChanceInk = lerp(WeatherColors.RainLight, Color.White, 0.4f)
+
+/**
  * Il contenuto delle tessere della Home: strumenti meteo personalizzati con icone animate
  * multi-livello ([AnimatedWeatherIcon]), indicatori semantici e tipografia tabulare.
  */
@@ -146,7 +160,7 @@ private fun NowcastTile(state: HomeUiState) {
         else -> stringResource(R.string.tile_history_needed, readiness.requiredHours.toInt())
       },
       style = MaterialTheme.typography.labelSmall,
-      color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+      color = MaterialTheme.colorScheme.onSurface,
     )
     return
   }
@@ -187,13 +201,13 @@ private fun NowcastTile(state: HomeUiState) {
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
           .clip(SubTileShape)
-          .background(Color.White.copy(alpha = 0.07f))
+          .background(SubTileFill)
           .padding(horizontal = 8.dp, vertical = 9.dp),
       ) {
         Text(
           text = window.window,
           style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+          color = MaterialTheme.colorScheme.onSurface.copy(alpha = SubTileInk),
           modifier = Modifier.width(IntrinsicSize.Max),
         )
         Spacer(Modifier.height(2.dp))
@@ -226,7 +240,7 @@ private fun NowcastTile(state: HomeUiState) {
         Text(
           text = "${(window.probabilityLow * 100).toInt()}–${(window.probabilityHigh * 100).toInt()}%",
           style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+          color = MaterialTheme.colorScheme.onSurface.copy(alpha = SubTileInk),
           modifier = Modifier.width(IntrinsicSize.Max),
         )
       }
@@ -238,7 +252,7 @@ private fun NowcastTile(state: HomeUiState) {
     Text(
       text = stringResource(R.string.tile_top_factor, stringResource(featureLabelRes(topFactor.name))),
       style = MaterialTheme.typography.labelSmall,
-      color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+      color = MaterialTheme.colorScheme.onSurface,
     )
   }
 }
@@ -310,15 +324,10 @@ private fun HourlyTile(state: HomeUiState) {
   val hourColumnWidth = HourColumnWidth * density.fontScale.coerceIn(1f, 2f)
 
   Box(Modifier.horizontalScroll(rememberScrollState())) {
-    // Evidenziazione morbida sulla prima colonna ("adesso")
-    Box(
-      Modifier
-        .width(hourColumnWidth)
-        .matchParentSize()
-        .padding(horizontal = 3.dp)
-        .clip(SubTileShape)
-        .background(Color.White.copy(alpha = 0.09f)),
-    )
+    // Tutta la striscia su un fondo solo, e la prima colonna ("adesso") un gradino piu' giu'.
+    Box(Modifier.matchParentSize().clip(SubTileShape).background(SubTileFill)) {
+      Box(Modifier.width(hourColumnWidth).fillMaxHeight().padding(horizontal = 3.dp).clip(SubTileShape).background(SubTileFill))
+    }
     Column {
       // Riga 1: l'ora e l'icona animata (alba e tramonto mostrano l'icona dedicata del crepuscolo).
       Row(Modifier.padding(top = 4.dp)) {
@@ -330,7 +339,7 @@ private fun HourlyTile(state: HomeUiState) {
                 fontWeight = if (index == 0) FontWeight.SemiBold else FontWeight.Normal,
                 fontFeatureSettings = "tnum",
               ),
-              color = onSurface.copy(alpha = if (index == 0) 0.95f else 0.65f),
+              color = if (index == 0) onSurface else onSurface.copy(alpha = SubTileInk),
               maxLines = 1,
               softWrap = false,
             )
@@ -405,7 +414,7 @@ private fun HourlyTile(state: HomeUiState) {
                 fontWeight = FontWeight.Medium,
                 fontFeatureSettings = "tnum",
               ),
-              color = WeatherColors.RainLight,
+              color = ChanceInk,
               maxLines = 1,
               softWrap = false,
             )
@@ -491,9 +500,9 @@ private fun PressureTile(state: HomeUiState) {
 private fun PressureReading(seaLevelHpa: Double, what: String, note: String) {
   PressureGauge(seaLevelHpa, Modifier.fillMaxWidth())
   Spacer(Modifier.height(6.dp))
-  Text(what, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f))
+  Text(what, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
   Spacer(Modifier.height(4.dp))
-  Text(note, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f))
+  Text(note, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium), color = MaterialTheme.colorScheme.onSurface)
 }
 
 // ------------------------------------------------------------------- qualita' aria (compatto)
@@ -507,7 +516,6 @@ private fun AirQualityTile(state: HomeUiState) {
     EmptyTileBody(stringResource(R.string.tile_air_unavailable))
     return
   }
-  val bandColor = aqiColor(air.band)
   Spacer(Modifier.height(4.dp))
   BesideOrUnder(gap = 12.dp, leading = {
     FluidGauge(
@@ -532,12 +540,13 @@ private fun AirQualityTile(state: HomeUiState) {
       Text(
         text = stringResource(air.band.labelRes()),
         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-        color = bandColor,
+        // Il colore della fascia sta nell'anello: scritto cosi' piccolo sul vetro non arriva a 3:1.
+        color = MaterialTheme.colorScheme.onSurface,
       )
       Text(
         text = "EAQI ${air.europeanAqi}",
         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+        color = MaterialTheme.colorScheme.onSurface,
       )
     }
   }
@@ -547,10 +556,10 @@ private fun AirQualityTile(state: HomeUiState) {
     Text(
       text = stringResource(R.string.tile_air_dominant, pollutantName(dominant)),
       style = MaterialTheme.typography.labelMedium,
-      color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+      color = MaterialTheme.colorScheme.onSurface,
       modifier = Modifier
         .clip(FluidCapsuleShape)
-        .background(Color.White.copy(alpha = 0.08f))
+        .background(SubTileFill)
         .padding(horizontal = 10.dp, vertical = 4.dp),
     )
   }
@@ -601,7 +610,7 @@ private fun SunTile(state: HomeUiState) {
     if (compactFooter) {
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Column {
-          Text(stringResource(R.string.sun_rise), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+          Text(stringResource(R.string.sun_rise), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
           Text(
             TimeFormats.time(times.sunriseMillis!!, zone),
             style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
@@ -611,7 +620,7 @@ private fun SunTile(state: HomeUiState) {
           )
         }
         Column(horizontalAlignment = Alignment.End) {
-          Text(stringResource(R.string.sun_set), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+          Text(stringResource(R.string.sun_set), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
           Text(
             TimeFormats.time(times.sunsetMillis!!, zone),
             style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
@@ -630,7 +639,7 @@ private fun SunTile(state: HomeUiState) {
           text = stringResource(R.string.sun_length) + " " +
             stringResource(R.string.duration_hm, length / 3_600_000L, (length / 60_000L) % 60) + deltaText,
           style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+          color = MaterialTheme.colorScheme.onSurface,
         )
       }
     } else {
@@ -640,16 +649,16 @@ private fun SunTile(state: HomeUiState) {
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         Column {
-          Text(stringResource(R.string.sun_rise), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+          Text(stringResource(R.string.sun_rise), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
           Text(TimeFormats.time(times.sunriseMillis!!, zone), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
         }
         Column {
-          Text(stringResource(R.string.sun_set), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+          Text(stringResource(R.string.sun_set), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
           Text(TimeFormats.time(times.sunsetMillis!!, zone), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
         }
         if (length != null) {
           Column {
-            Text(stringResource(R.string.sun_length), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            Text(stringResource(R.string.sun_length), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
             Text(
               text = stringResource(R.string.duration_hm, length / 3_600_000L, (length / 60_000L) % 60),
               style = MaterialTheme.typography.titleSmall,
@@ -713,12 +722,12 @@ private fun MoonTile(state: HomeUiState) {
       Text(
         text = stringResource(R.string.moon_illuminated, (illumination * 100).toInt()),
         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+        color = MaterialTheme.colorScheme.onSurface,
       )
       Text(
         text = stringResource(R.string.moon_full_in, TimeFormats.shortDate(nextFull, zone)),
         style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.60f),
+        color = MaterialTheme.colorScheme.onSurface,
       )
     }
   }
@@ -839,7 +848,7 @@ private fun DetailStat(label: String, value: String?, leading: @Composable () ->
         Text(
           text = label.uppercase(),
           style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
-          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+          color = MaterialTheme.colorScheme.onSurface.copy(alpha = SubTileInk),
         )
       }
     },
@@ -855,7 +864,7 @@ private fun DetailStat(label: String, value: String?, leading: @Composable () ->
     besideFrom = 200.dp,
     modifier = Modifier
       .clip(SubTileShape)
-      .background(Color.White.copy(alpha = 0.06f))
+      .background(SubTileFill)
       .padding(horizontal = 8.dp, vertical = 8.dp)
       .semantics(mergeDescendants = true) {},
   )
@@ -869,7 +878,7 @@ private fun EmptyTileBody(message: String) {
   Text(
     text = message,
     style = MaterialTheme.typography.bodySmall,
-    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+    color = MaterialTheme.colorScheme.onSurface,
   )
 }
 
