@@ -83,7 +83,8 @@ interface NotificationTexts {
   fun episodeEtaText(startTime: String, probabilityPercent: Int): String = "Verso le $startTime ($probabilityPercent%)"
   fun episodeEtaEndText(startTime: String, endTime: String, probabilityPercent: Int): String =
     "Tra le $startTime e le $endTime ($probabilityPercent%)"
-  fun episodeNowText(probabilityPercent: Int): String = "Probabile adesso ($probabilityPercent%)"
+  /** Senza percentuale se i millimetri dicono piu' di lei. */
+  fun episodeNowText(probabilityPercent: Int?): String = "Probabile adesso" + (probabilityPercent?.let { " ($it%)" } ?: ".")
   fun liveRainTitle(): String = "Sto seguendo la pioggia"
   fun liveRainApproaching(etaMinutes: Int): String = "Pioggia in arrivo tra $etaMinutes min"
   fun liveRainApproachingSoon(): String = "Pioggia in arrivo"
@@ -235,7 +236,8 @@ class ResourceNotificationTexts(
     s(R.string.notif_episode_eta_text, startTime, probabilityPercent)
   override fun episodeEtaEndText(startTime: String, endTime: String, probabilityPercent: Int) =
     s(R.string.notif_episode_eta_end_text, startTime, endTime, probabilityPercent)
-  override fun episodeNowText(probabilityPercent: Int) = s(R.string.notif_episode_now_text, probabilityPercent)
+  override fun episodeNowText(probabilityPercent: Int?) =
+    probabilityPercent?.let { s(R.string.notif_episode_now_text, it) } ?: s(R.string.notif_episode_now_plain)
   override fun liveRainTitle() = s(R.string.live_rain_title)
   override fun liveRainApproaching(etaMinutes: Int) = s(R.string.live_rain_approaching, etaMinutes)
   override fun liveRainApproachingSoon() = s(R.string.live_rain_approaching_soon)

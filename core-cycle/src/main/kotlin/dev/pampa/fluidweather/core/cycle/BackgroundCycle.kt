@@ -422,8 +422,10 @@ class BackgroundCycle(
     val rainingNow = nowcast?.observation?.rainingNow == true
     // Il radar costa tile e batteria a ogni giro (in sorveglianza, ogni minuto): si legge solo se
     // puo' cambiare qualcosa — un episodio aperto, «Segui la pioggia» avviato, pioggia in atto o
-    // possibile nelle prossime ore secondo le ore fuse.
-    val radarWorthReading = rainFollowController?.isFollowing() == true ||
+    // possibile nelle prossime ore secondo le ore fuse — o se l'ultima lettura vede piovere: finche' non se ne fa un'altra
+    // widget, orologio e Aria continuerebbero a dirlo anche a rovescio finito.
+    val rainSeenBefore = snapshot?.rain?.radarSeesRain(now) == true
+    val radarWorthReading = rainFollowController?.isFollowing() == true || rainSeenBefore ||
       (settings.precipitation && (ledger.rainEpisodeActive || rainingNow || rainPossibleSoon(modelHours, now)))
     val radarReading = if (radarWorthReading && radarReadingProvider != null) {
       try {
@@ -507,6 +509,7 @@ class BackgroundCycle(
         officialAlerts = alerts,
         rainingNow = rainingNow,
         shortRangeSteps = shortRangeSteps,
+        rainSeenBefore = rainSeenBefore,
         routineAssessments = routineAssessments,
         cancelledOfficialLineages = capResolution.cancelledLineages,
         officialArea = capResolution.area,

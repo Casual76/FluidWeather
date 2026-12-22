@@ -8,6 +8,8 @@ import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.NotificationSettings
 import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.OfficialAlertSource
+import dev.pampa.fluidweather.core.model.OnsetNotice
+import dev.pampa.fluidweather.core.model.OnsetWord
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.Factor
@@ -171,7 +173,7 @@ class AlertPolicyTest {
   @Test
   fun `la neve ha il suo nome e la fine ha il suo avviso`() {
     val snowing = listOf(hour(0, 90.0, 1.2, WeatherKind.SNOW), hour(1, 10.0, 0.0, WeatherKind.CLOUDY))
-    val end = decide(inputs(hours = snowing)).notifications.single()
+    val end = decide(inputs(hours = snowing, ledger = NotificationLedger(rainOnset = OnsetNotice(OnsetWord.LIKELY, now - 3_600_000L, shown = null)))).notifications.single()
     assertEquals("Neve in esaurimento", end.title)
     assertTrue(end.text.contains("13:00"))
   }

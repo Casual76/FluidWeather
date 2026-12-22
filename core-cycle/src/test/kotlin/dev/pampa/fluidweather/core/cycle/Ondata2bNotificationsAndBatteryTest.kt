@@ -16,6 +16,8 @@ import dev.pampa.fluidweather.core.model.NotificationSettings
 import dev.pampa.fluidweather.core.model.NotificationUrgency
 import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.OfficialAlertSource
+import dev.pampa.fluidweather.core.model.OnsetNotice
+import dev.pampa.fluidweather.core.model.OnsetWord
 import dev.pampa.fluidweather.core.model.OfficialLineageMark
 import dev.pampa.fluidweather.core.model.PrecipitationState
 import dev.pampa.fluidweather.core.model.RainLevel
@@ -485,6 +487,7 @@ class Ondata2bNotificationsAndBatteryTest {
       rainEpisodeActive = true,
       rainEpisodeEtaMillis = noon - 3_600_000L,
       rainEpisodeClearSinceMillis = noon - 25 * 60_000L,
+      rainOnset = OnsetNotice(OnsetWord.LIKELY, noon - 3_600_000L, shown = null),
     )
     // L'ora corrente del modello e' ancora umida e la prossima asciutta: c'e' una transizione END.
     val hours = listOf(fusedHour(0, 80.0, 1.0, WeatherKind.RAIN), fusedHour(1, 5.0, 0.0, WeatherKind.CLEAR))
@@ -519,7 +522,7 @@ class Ondata2bNotificationsAndBatteryTest {
     val settings = NotificationSettings(precipitation = true, nowcastAlert = false, officialAlerts = false, dailyOrdinaryBudget = 2)
     val ending = AlertPolicy.decide(
       AlertInputs(
-        noon, zone, settings, NotificationLedger(ordinarySentEpochDay = today, ordinarySentCount = 1), null,
+        noon, zone, settings, NotificationLedger(ordinarySentEpochDay = today, ordinarySentCount = 1, rainOnset = OnsetNotice(OnsetWord.LIKELY, noon - 3_600_000L, shown = null)), null,
         listOf(fusedHour(0, 80.0, 1.0, WeatherKind.RAIN), fusedHour(1, 5.0)), emptyList(),
       ),
       texts,

@@ -18,6 +18,7 @@ import dev.antigravity.fluidengine.foundation.live.FluidLiveUpdateSink
 import dev.antigravity.fluidengine.net.EngineHttp
 import dev.pampa.fluidweather.core.cycle.AppVisibility
 import dev.pampa.fluidweather.core.cycle.BackgroundCycle
+import dev.pampa.fluidweather.core.cycle.CycleOutcome
 import dev.pampa.fluidweather.core.cycle.CycleTrigger
 import dev.pampa.fluidweather.core.cycle.InAppAlertBus
 import dev.pampa.fluidweather.core.cycle.NotificationExpiryReceiver
@@ -65,16 +66,21 @@ import dev.pampa.fluidweather.core.model.NowcastIssueRecord
 import dev.pampa.fluidweather.core.model.NowcastOutcomeRecord
 import dev.pampa.fluidweather.core.model.NowcastVerdictRecord
 import dev.pampa.fluidweather.core.model.PendingCalibrationBurst
+import dev.pampa.fluidweather.core.model.OnsetNotice
+import dev.pampa.fluidweather.core.model.OnsetWord
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.PlattMapRecord
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.RainBoardIds
 import dev.pampa.fluidweather.core.model.RainEventPending
 import dev.pampa.fluidweather.core.model.RainEventVerification
+import dev.pampa.fluidweather.core.model.RainLevel
 import dev.pampa.fluidweather.core.model.SampleSource
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.VerificationSemantics
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.model.hourContaining
+import dev.pampa.fluidweather.core.model.rainLevel
 import dev.pampa.fluidweather.core.sensor.CalibrationController
 import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.sensor.MaximaAlarm
@@ -320,8 +326,8 @@ class BackgroundPlaceTest {
   }
 
   private val dry = Triple(5.0, 0.0, WeatherKind.CLOUDY)
-  private fun clearRadar() = RadarReading(frameTimeMillis = now - 5 * 60_000L, frameAgeMin = 5, boxKm = 30, atPointDbz = 0, nearest = null, searchedKm = 30.0,
-    areaRainingPct = 0, maxDbz = 0, trend = RadarTrend.STEADY, trendDbzPer10Min = 0.0, motion = null, eta = null, nowcastAtPoint = emptyList(), coverage = 1.0,
+  private fun clearRadar(dbz: Int = 0) = RadarReading(frameTimeMillis = now - 5 * 60_000L, frameAgeMin = 5, boxKm = 30, atPointDbz = dbz, nearest = null, searchedKm = 30.0,
+    areaRainingPct = if (dbz > 0) 60 else 0, maxDbz = dbz, trend = RadarTrend.STEADY, trendDbzPer10Min = 0.0, motion = null, eta = null, nowcastAtPoint = emptyList(), coverage = 1.0,
     confidence = 0.9, notes = emptyList(), geographicCoverage = GeographicCoverage.SUPPORTED, complete = true)
 
   /** Pioggia leggera al 70% dalle 13: il radar che non vede niente la smentisce, e l'avviso tace. */
@@ -370,6 +376,7 @@ class BackgroundPlaceTest {
     now += 5 * 60_000L
     lastFix.record(LastFix(43.80, 11.20, now))
     follow.start(RainFollowSnapshot(RainFollowStage.RAINING, null, 0.5f))
+    ledger.update { it.copy(rainOnset = OnsetNotice(OnsetWord.LIKELY, now - 2 * hour, shown = null)) }
     assertEquals(listOf("Dovrebbe smettere verso le 13:00."), followed.run(CycleTrigger.MANUAL).delivered.map { it.text })
     fun tray() = shown().let { notifications.activeNotifications.filter { "fw-" in it.tag.orEmpty() }.map { it.notification.extras.getCharSequence("android.text").toString() } }
     assertEquals(listOf("Dovrebbe smettere verso le 13:00."), tray())
@@ -384,7 +391,7 @@ class BackgroundPlaceTest {
     assertTrue(followed.run(CycleTrigger.MANUAL).delivered.isEmpty())
     assertTrue("${shown()}", shown().isEmpty())
     assertTrue(follow.isFollowing())
-    assertEquals("Sta piovendo", sink.published.last().text)
+    assertEquals("nessuno la vede: e' prevista", "Pioggia prevista adesso", sink.published.last().text)
     assertTrue(sink.finished.isEmpty())
 
     // Asciutto davvero, e per piu' di venti minuti: adesso si chiude.
@@ -392,6 +399,66 @@ class BackgroundPlaceTest {
     repeat(3) { now += 15 * 60_000L; followed.run(CycleTrigger.MANUAL) }
     assertFalse(follow.isFollowing())
     assertEquals(1, sink.finished.size)
+  }
+
+  /**
+   * Un rovescio che i modelli non davano, visto dalla Home aperta alle 14:05 e finito alle 14:15: il ciclo rilegge il radar, e
+   * widget, orologio e Aria smettono di dirlo al primo giro. Nessuno annuncia in arrivo una pioggia che sta finendo.
+   */
+  @Test fun finitoIlRovescioIlRadarSiRileggeENessunoDicePiuChePiove() = runBlocking {
+    allow(true)
+    lastFix.record(LastFix(43.80, 11.20, now))
+    forecast = { dry }
+    var reads = 0
+    val store = WeatherSnapshotStore(File(directory, "snapshots"))
+    fun raining() = now < 1_781_517_600_000L + 15 * 60_000L
+    fun watching() = cycleOver(radar = { _, _ -> reads++; clearRadar(if (raining()) 40 else 0) })
+    watching().run(CycleTrigger.SAMPLING_PASS)
+    assertEquals("coi modelli asciutti il radar non si guarda", 0, reads)
+    now += 5 * 60_000L
+    store.correctRain(WeatherSnapshot.GPS_KEY, GeoPoint(43.80, 11.20)) { it.withRadar(now, clearRadar(40)) }
+    suspend fun level(outcome: CycleOutcome) = outcome.snapshot!!.hoursAt(now).hourContaining(now)!!.rainLevel
+
+    now += 5 * 60_000L
+    lastFix.record(LastFix(43.80, 11.20, now))
+    val watched = watching()
+    val still = watched.run(CycleTrigger.SAMPLING_PASS)
+    assertEquals(1 to RainLevel.LIKELY, reads to level(still))
+    now += 10 * 60_000L
+    val over = watched.run(CycleTrigger.SAMPLING_PASS)
+    assertEquals(2 to RainLevel.DRY, reads to level(over))
+    assertTrue("${still.delivered + over.delivered}", (still.delivered + over.delivered).isEmpty())
+    // Visto che non piove piu', il radar torna a riposo.
+    repeat(3) { now += 15 * 60_000L; watched.run(CycleTrigger.SAMPLING_PASS) }
+    assertEquals(2, reads)
+  }
+
+  /** La schiarita fra due ore e mezza e la pioggia che sfuma: «Segui la pioggia» le sa, e dice «piove» solo se qualcuno la vede. */
+  @Test fun seguiLaPioggiaSaDellaSchiaritaLontanaEDellaPioggiaCheSfuma() = runBlocking {
+    allow(true)
+    val sink = FakeLiveSink()
+    val follow = RainFollowController({ sink }, ResourceNotificationTexts(app) { UnitFormatter(app.resources, UnitPreferences.forCountry("IT")) }, { 10_000L }, { now })
+    var dbz: Int? = null
+    val followed = cycleOver(radar = { _, _ -> dbz?.let { clearRadar(it) } }, follow = follow)
+    val noon = now
+    // Certa fino alle 15; dopo, asciutto o un'ora al 45%.
+    var tail = dry
+    forecast = { if (it in noon until noon + 3 * hour) Triple(90.0, 2.0, WeatherKind.RAIN) else if (it == noon + 3 * hour) tail else dry }
+    suspend fun told(minutes: Int): String {
+      now = noon + minutes * 60_000L
+      lastFix.record(LastFix(43.80, 11.20, now))
+      followed.run(CycleTrigger.MANUAL)
+      return sink.published.last().text.toString()
+    }
+    follow.start(RainFollowSnapshot(RainFollowStage.EXPECTED, null, 0.35f))
+    assertEquals("Pioggia prevista adesso · schiarita tra circa 150 min", told(30))
+    dbz = 35
+    assertEquals("Piove · schiarita tra circa 145 min", told(35))
+    dbz = null
+    tail = Triple(45.0, 0.1, WeatherKind.CLOUDY)
+    told(170)
+    assertEquals("Pioggia in esaurimento", told(185))
+    assertTrue(follow.isFollowing())
   }
 
   @Test fun aggiornaDalPolsoSenzaPosizioneNonFaTacereLaPioggiaDiQui() = runBlocking {

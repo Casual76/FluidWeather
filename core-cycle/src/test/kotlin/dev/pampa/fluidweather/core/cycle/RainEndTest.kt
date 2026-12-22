@@ -60,7 +60,7 @@ class RainEndTest {
   /** I giri del ciclo ogni [every] minuti; [hours] puo' cambiare da un giro all'altro. [place] null = un giro senza posizione. */
   private fun rounds(from: Long, to: Long, every: Int, settings: NotificationSettings = quietless, tray: Tray = Tray(),
     start: NotificationLedger = NotificationLedger(), place: (Long) -> String? = { "gps" }, rain: (Long) -> RainCorrection? = { null },
-    hours: (Long) -> List<FusedHour>): List<Said> {
+    raining: (Long) -> Boolean = { false }, seenBefore: (Long) -> Boolean = { false }, hours: (Long) -> List<FusedHour>): List<Said> {
     var ledger = start
     val said = mutableListOf<Said>()
     var now = from
@@ -72,7 +72,7 @@ class RainEndTest {
         val shown = sensed?.applyTo(models, now) ?: models
         val steps = NextHoursTimelineModel.fuse(now, models, sensed, horizonMinutes = 180)
         val decision = AlertPolicy.decide(texts = ItalianTexts, inputs = AlertInputs(now, rome, settings, ledger.forPlace(here, now, BackgroundCycle::sameRainPlace), null,
-          shown, emptyList(), shortRangeSteps = steps))
+          shown, emptyList(), rainingNow = raining(now), shortRangeSteps = steps, rainSeenBefore = seenBefore(now)))
         ledger = decision.baseLedger
         decision.planned.forEach { plan ->
           ledger = plan.applyToLedger(ledger)
@@ -147,8 +147,10 @@ class RainEndTest {
   fun `se la pioggia riprende non si ripete ne' l'inizio ne' la fine`() {
     // Una pausa solo possibile: la stessa pioggia, un inizio e una fine.
     walk("..LLPLLP.....").let { assertEquals(listOf(2.0), it.onsets()); assertEquals(listOf(8.0), it.ends()) }
-    // Un'ora asciutta in mezzo: la fine detta per le 15 vale anche per lo strascico delle 17.
-    walk("..L.L......").let { assertEquals(listOf(2.0), it.onsets()); assertEquals(listOf(3.0), it.ends()) }
+    // Un'ora asciutta in mezzo: la fine detta per le 15 vale anche per lo strascico delle 17, se e' leggero.
+    walk("..L.l......").let { assertEquals(listOf(2.0), it.onsets()); assertEquals(listOf(3.0), it.ends()) }
+    // Una pioggia forte invece, a chi ha letto «dovrebbe smettere», si dice: una volta, con la sua fine.
+    walk("..l.TT......").let { assertEquals(listOf(2.0, 4.0), it.onsets()); assertEquals(listOf(3.0, 6.0), it.ends()) }
     // Un temporale di sera e' un'altra pioggia, con la sua fine.
     walk("..L......LP.....").let { assertEquals(listOf(2.0, 9.0), it.onsets()); assertEquals(listOf(3.0, 11.0), it.ends()) }
     walk("..LL...L......").let { assertEquals(listOf(2.0, 7.0), it.onsets()); assertEquals(listOf(4.0, 8.0), it.ends()) }
@@ -236,10 +238,11 @@ class RainEndTest {
     rounds(noon + 140 * minute, noon + 140 * minute, 15, tray = first, rain = barometer(0.05)) { day("..mTTT.....") }
     assertEquals(1, first.sounds.size)
     assertTrue("${first.sounds}", "Temporale in arrivo · Inizia verso le 15:00" in first.sounds.single())
-    // Annunciata probabile, scesa a possibile e poi forte: di quella forte non si era detto niente.
+    // Annunciata probabile, scesa in tendina a possibile e poi forte: chi l'ha sentita «in arrivo» non la risente.
     val again = Tray()
     rounds(noon + 7 * minute, noon + 4 * hour, 15, tray = again, rain = barometer(0.05)) { if (it < noon + 110 * minute) day("..llll.....") else day("..llLL.....") }
-    assertEquals(listOf("Pioviggine in arrivo", "Pioggia in arrivo"), again.sounds.map { it.drop(6).substringBefore(" ·") })
+    assertEquals(listOf("Pioviggine in arrivo"), again.sounds.map { it.drop(6).substringBefore(" ·") })
+    assertEquals(emptyList<String>(), again.clashes)
     // Mezzo millimetro invece non e' forte: la tendina dice da quando, ma non suona, nemmeno se e' passato da un pezzo il primo avviso.
     for (day in listOf("..mu......", "..mmmu......")) for (p in listOf(0.0, 0.05)) {
       val faint = Tray()
@@ -256,11 +259,146 @@ class RainEndTest {
     val night = Tray()
     rounds(noon + 35 * minute, noon + 9 * hour, 15, quietless.copy(quietHoursEnabled = true, quietStartHour = 13, quietEndHour = 20), tray = night, rain = barometer(0.05)) { day("..mTTTTTTTTT....") }
     assertEquals("${night.sounds}", 1, night.sounds.size)
-    // Finiti gli avvisi del giorno non suona, ma in tendina c'e' scritto.
-    val spent = Tray()
-    rounds(noon + 35 * minute, noon + 125 * minute, 15, quietless.copy(dailyOrdinaryBudget = 1), tray = spent, rain = barometer(0.05)) { day("..mTTT.....") }
-    assertEquals("${spent.sounds}", 1, spent.sounds.size)
-    assertTrue("${spent.seen}", "Temporale in arrivo" in spent.at(noon + 120 * minute)!!)
+    // Nemmeno se il quarto d'ora la vede gia': «in arrivo» sotto la pioggia no.
+    val wet = Tray()
+    rounds(noon + 35 * minute, noon + 4 * hour, 15, tray = wet, rain = barometer(0.05), raining = { it >= noon + 60 * minute }) { day("..mTTT.....") }
+    assertTrue("${wet.sounds}", "possibile" in wet.sounds.first() && wet.sounds.none { "in arrivo" in it })
+  }
+
+  // ------------------------------------------------------------------------ il tetto del giorno
+
+  /** Gia' usati i due avvisi di oggi, dal barometro o da chiunque. */
+  private val spent = NotificationLedger(ordinarySentEpochDay = Instant.ofEpochMilli(noon).atZone(rome).toLocalDate().toEpochDay(), ordinarySentCount = 2)
+  private val two = quietless.copy(dailyOrdinaryBudget = 2)
+
+  private fun capped(levels: String, settings: NotificationSettings = two, start: NotificationLedger = spent, every: Int = 15, rain: (Long) -> RainCorrection? = { null }) =
+    Tray().also { rounds(noon + 7 * minute, noon + (levels.length - 1) * hour, every, settings, tray = it, start = start, rain = rain) { day(levels) } }.sounds
+
+  @Test
+  fun `a tetto pieno la pioggia forte suona, quella debole tace`() {
+    for (every in listOf(5, 15, 30)) {
+      // Una volta sola, per quanto la si rilegga, e con la sua fine.
+      assertEquals("ogni $every", listOf("Pioggia in arrivo", "Pioggia in esaurimento"), capped("....LLL.....", every = every).map { it.drop(6).substringBefore(" ·") })
+      for (weak in listOf("....l.......", "....u.......", "....P.......")) assertEquals("$weak ogni $every", emptyList<String>(), capped(weak, every = every))
+      // Comincia debole, e tace; poi si fa forte: si dice da quando.
+      val growing = capped("....lllTT....", every = every)
+      assertEquals("ogni $every: $growing", 2, growing.size)
+      assertTrue("ogni $every: $growing", "Temporale in arrivo" in growing.first() && "19:00" in growing.first())
+      // Se la debole deve ancora cominciare e la forte la segue da vicino, l'ora e' quella dello schermo: la prima.
+      val both = Tray()
+      rounds(noon + 125 * minute, noon + 9 * hour, every, two, tray = both, start = spent) { day("....uTT.....") }
+      assertEquals("ogni $every: ${both.sounds}", 1, both.sounds.count { "in arrivo" in it })
+      assertTrue("ogni $every: ${both.sounds}", "16:00" in both.sounds.first())
+      assertEquals("ogni $every", emptyList<String>(), both.clashes)
+    }
+    // Sentita solo come «possibile» prima di finire gli avvisi: forte, e' una notizia.
+    assertEquals(1, capped("..mTTT.....", start = spent.copy(ordinarySentCount = 1), rain = barometer(0.05)).count { "Temporale in arrivo" in it })
+    // Con un avviso ancora da spendere la debole suona, e la forte che viene dopo un'altra mezza giornata pure.
+    assertEquals(2, capped("..l.....LL....", start = spent.copy(ordinarySentCount = 1)).count { "in arrivo" in it })
+    // Detta quella delle 13, ore possibili, alle 19 un'altra debole che il tetto tace: si fa forte alle 21, e nessuno lo sapeva.
+    for (every in listOf(5, 15, 30)) {
+      val second = capped(".lPPPPPulLL...", start = spent.copy(ordinarySentCount = 1), every = every).filter { "in arrivo" in it }
+      assertEquals("ogni $every: $second", 2, second.size)
+      assertTrue("ogni $every: $second", "Pioggia in arrivo" in second.last() && "21:00" in second.last())
+    }
+    // Vista forte solo per tre quarti d'ora, mentre in tendina l'avviso delle 13 era gia' passato in silenzio a lei: si dice.
+    val brief = Tray().also { rounds(noon + 7 * minute, noon + 8 * hour, 15, two, tray = it, start = spent.copy(ordinarySentCount = 1)) { now ->
+      day(if (now in noon + 180 * minute..noon + 225 * minute) ".lPPPL..." else ".lPPPu...") } }
+    assertEquals("${brief.sounds}", listOf("13:00", "17:00"), brief.sounds.filter { "in arrivo" in it }.map { it.substringAfter("erso le ").take(5) })
+    // Lo stesso se in tendina non c'era piu' niente.
+    val expired = spent.copy(rainOnset = OnsetNotice(OnsetWord.LIKELY, noon - hour, shown = null), precipitationOnsetMillis = noon - hour, rainOpenAtMillis = noon - hour,
+      rainSeenAtMillis = noon, rainPlaceKey = "gps", rainEpisodeActive = true)
+    assertEquals(listOf("Pioggia in arrivo", "Pioggia in esaurimento"), capped("PPPPPulLL...", start = expired).map { it.drop(6).substringBefore(" ·") })
+  }
+
+  @Test
+  fun `la fascia silenziosa e posticipa valgono anche per la pioggia forte`() {
+    assertEquals(emptyList<String>(), capped("..LL........", two.copy(quietHoursEnabled = true, quietStartHour = 11, quietEndHour = 22)))
+    assertEquals(emptyList<String>(), capped("..LL........", start = spent.copy(snoozedUntilMillis = noon + 5 * hour)))
+    // Finito «Posticipa» a pioggia non ancora arrivata, si dice.
+    val late = capped("....LL......", start = spent.copy(snoozedUntilMillis = noon + 3 * hour))
+    assertTrue("$late", late.first().startsWith("15:0") && "Pioggia in arrivo" in late.first())
+  }
+
+  @Test
+  fun `il tetto non ferma la pioggia forte, il resto si'`() {
+    // Il barometro e le finestre personali non passano: solo la pioggia che lo schermo chiama probabile, da un millimetro.
+    assertEquals(1.0, RainLevels.STRONG_MM, 0.0)
+    fun planned(vararg mm: Double) = mm.map { amount ->
+      AlertPolicy.decide(AlertInputs(noon, rome, two.copy(nowcastAlert = true), spent.copy(rainPlaceKey = "gps"), NowcastVerdict(
+        listOf("0-1h", "1-3h", "3-6h").map { WindowVerdict(it, 0.95, 0.95, 0.95, emptyList()) }, AlertLevel.ALLERTA),
+        day("") + fused(noon, 5.0, 0.0) + fused(noon + hour, 90.0, amount, WeatherKind.RAIN), emptyList()), ItalianTexts).planned.size
+    }
+    assertEquals(listOf(0, 0, 1, 1), planned(0.3, 0.9, 1.0, 5.0))
+  }
+
+  // ------------------------------------------------------------------------ chi non ha letto un inizio
+
+  @Test
+  fun `la fine si dice solo a chi ha letto l'inizio`() {
+    // La pioggia c'era gia', o l'inizio si e' perso nella fascia silenziosa o nel tetto: nessuna fine.
+    val quiet = quietless.copy(quietHoursEnabled = true, quietStartHour = 11, quietEndHour = 15)
+    assertEquals(emptyList<String>(), Tray().also { rounds(noon + 7 * minute, noon + 9 * hour, 15, quiet, tray = it) { day("..llll......") } }.sounds)
+    assertEquals(emptyList<String>(), capped("..llll......"))
+    assertEquals(emptyList<Said>(), rounds(noon + 127 * minute, noon + 9 * hour, 15, seenBefore = { it < noon + 4 * hour }) { day("..llll......") })
+    // Annunciata quella delle 19, alle 18:20 passano due gocce e alle 18:52 non piu': «dovrebbe aver gia' smesso» sembrerebbe di quella.
+    val between = Tray()
+    rounds(noon + 7 * minute, noon + 10 * hour, 15, tray = between, raining = { it in noon + 380 * minute..noon + 400 * minute }) { day(".l.....LL...") }
+    assertEquals("${between.sounds}", listOf("12:07 Pioviggine in arrivo", "13:07 Pioviggine in esaurimento", "17:07 Pioggia in arrivo", "19:52 Pioggia in esaurimento"),
+      between.sounds.map { it.substringBefore(" ·") })
+    // Quella delle 13 e' finita da ore: le due gocce delle 18:20 non le ha annunciate nessuno.
+    val drops = Tray()
+    rounds(noon + 7 * minute, noon + 10 * hour, 15, tray = drops, raining = { it in noon + 380 * minute..noon + 400 * minute }) { day(".l.........") }
+    assertEquals(listOf("12:07 Pioviggine in arrivo", "13:07 Pioviggine in esaurimento"), drops.sounds.map { it.substringBefore(" ·") })
+    // La pioggia dopo ha la sua coppia.
+    assertEquals(listOf(9.0) to listOf(10.0), rounds(noon + 7 * minute, noon + 13 * hour, 15, quiet) { day("..llll...l....") }.let { it.onsets() to it.ends() })
+  }
+
+  @Test
+  fun `se il radar la vedeva gia', che piova adesso non e' un arrivo`() {
+    // Il rovescio l'ha visto la Home aperta dieci minuti fa: al giro dopo il radar lo vede ancora, i modelli no.
+    val shower = radar(40)
+    fun said(seen: Boolean) = Tray().also { rounds(noon + 135 * minute, noon + 135 * minute, 15, tray = it, rain = shower, seenBefore = { seen }) { day("...........") } }.sounds
+    assertEquals(emptyList<String>(), said(seen = true))
+    assertEquals(1, said(seen = false).size)
+    // Quella che deve ancora arrivare invece si dice.
+    assertEquals(1, Tray().also { rounds(noon + 135 * minute, noon + 195 * minute, 15, tray = it, seenBefore = { now -> now < noon + 150 * minute }) { day("....TT.....") } }.sounds.size)
+  }
+
+  @Test
+  fun `un temporale non tace perche' la mattina si era gia' annunciata una pioggia`() {
+    // Rovescio alle 13, ore possibili, alle 20 una pioviggine che il barometro abbassa, dalle 21 il temporale.
+    for (every in listOf(5, 15, 30, 60)) for (start in 0 until every step 5) {
+      val tray = Tray()
+      rounds(noon + start * minute, noon + 12 * hour, every, tray = tray, rain = barometer(0.05)) { day(".LPPPPPPmTTT..") }
+      assertEquals("ogni $every da :$start: ${tray.sounds}", 1, tray.sounds.count { "Temporale in arrivo" in it })
+    }
+  }
+
+  @Test
+  fun `gia' detta in arrivo per le 15 non risuona se diventa forte`() {
+    // Alle 14 una pioviggine che il barometro fa «possibile», alle 15 la pioggia annunciata: passa da 0,9 a 1,1 mm.
+    fun hours(now: Long) = day("..m") + (3..4).map { fused(noon + it * hour, 85.0, if (now < noon + 140 * minute) 0.9 else 1.1, WeatherKind.RAIN) } + (5..9).map { fused(noon + it * hour, 5.0, 0.0) }
+    val tray = Tray()
+    rounds(noon + 65 * minute, noon + 3 * hour, 15, tray = tray, rain = barometer(0.05), hours = ::hours)
+    assertEquals("${tray.sounds}", 1, tray.sounds.size)
+    assertTrue("${tray.sounds}", "in arrivo" in tray.sounds.single())
+  }
+
+  @Test
+  fun `sotto il sessanta per cento la percentuale non si scrive`() {
+    val seen = mutableListOf<String>()
+    for (p in listOf(null, 0.03, 0.4)) for (levels in listOf("..TTT......", "....TTT....", "..uuu......")) {
+      val tray = Tray()
+      // I millimetri bastano a dirla probabile; la percentuale dei modelli, o quella corretta, e' un'altra cosa.
+      rounds(noon + 7 * minute, noon + 8 * hour, 15, tray = tray, rain = { p?.let { v -> barometer(v)(it) } }) { day(levels).map { h -> if ((h.values[FusionVariables.PRECIPITATION]?.value ?: 0.0) > 0) h.copy(values = h.values + (FusionVariables.PRECIP_PROBABILITY to FusedValue(35.0, emptyList()))) else h } }
+      seen += tray.seen.values.filterNotNull()
+    }
+    assertTrue("$seen", seen.any { it.endsWith("in arrivo · Probabile adesso.") } && seen.any { "in arrivo · Inizia verso le" in it })
+    assertEquals(emptyList<String>(), seen.filter { "%" in it })
+    // Dal 60% in su resta.
+    val sure = Tray().also { rounds(noon + 7 * minute, noon + 5 * hour, 15, tray = it) { day("..LL.......") } }
+    assertTrue("${sure.sounds}", "(90%)" in sure.sounds.first())
   }
 
   @Test
@@ -399,7 +537,7 @@ class RainEndTest {
 
   @Test
   fun `posticipa rimanda la fine, non la cancella`() {
-    val raining = NotificationLedger(rainOpenAtMillis = noon + 2 * hour, rainSeenAtMillis = noon + 2 * hour, rainPlaceKey = "gps")
+    val raining = NotificationLedger(rainOpenAtMillis = noon + 2 * hour, rainSeenAtMillis = noon + 2 * hour, rainPlaceKey = "gps", rainOnset = OnsetNotice(OnsetWord.LIKELY, noon + 2 * hour, shown = null))
     val tray = Tray()
     val said = rounds(noon + 125 * minute, noon + 6 * hour, 15, tray = tray, start = raining.copy(snoozedUntilMillis = noon + 165 * minute)) { now -> if (now < noon + 140 * minute) day("..LLLLLL...") else day("...........") }
     assertEquals(listOf(noon + 170 * minute), said.filter { it.kind == TransitionKind.END }.map { it.at })
@@ -423,7 +561,7 @@ class RainEndTest {
   fun `tornando in un posto non si racconta la fine della pioggia di quando si e' partiti`() {
     fun ends(ledger: NotificationLedger, now: Long) =
       AlertPolicy.decide(AlertInputs(now, rome, quietless, ledger, null, day("L.........."), emptyList()), ItalianTexts).planned.size
-    val raining = NotificationLedger(rainOpenAtMillis = noon, rainSeenAtMillis = noon, rainPlaceKey = "gps")
+    val raining = NotificationLedger(rainOpenAtMillis = noon, rainSeenAtMillis = noon, rainPlaceKey = "gps", rainOnset = OnsetNotice(OnsetWord.LIKELY, noon, shown = null))
     val away = raining.forPlace("place-7", noon)
     assertEquals(null, away.rainOpenAtMillis)
     fun back(at: Long) = away.copy(rainSeenAtMillis = at).forPlace("gps", at)
@@ -440,7 +578,7 @@ class RainEndTest {
 
   @Test
   fun `chi vede piovere non legge che ha smesso, e nella fascia silenziosa si aspetta`() {
-    val raining = AlertInputs(noon, rome, quietless, NotificationLedger(rainOpenAtMillis = noon - 15 * minute, rainSeenAtMillis = noon - 15 * minute),
+    val raining = AlertInputs(noon, rome, quietless, NotificationLedger(rainOpenAtMillis = noon - 15 * minute, rainSeenAtMillis = noon - 15 * minute, rainOnset = OnsetNotice(OnsetWord.LIKELY, noon - hour, shown = null)),
       null, day("....."), emptyList(), rainingNow = true)
     assertTrue(AlertPolicy.decide(raining, ItalianTexts).planned.isEmpty())
     assertEquals(noon, AlertPolicy.decide(raining, ItalianTexts).baseLedger.rainOpenAtMillis)
