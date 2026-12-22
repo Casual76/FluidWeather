@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.account
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -319,7 +320,6 @@ internal fun rememberHomeSharedForecastsUi(
       )
     },
     overlaySheets = {
-      val units = rememberUnitFormatter()
       val zone = remember { ZoneId.systemDefault() }
 
       FluidGlassSheet(
@@ -339,65 +339,7 @@ internal fun rememberHomeSharedForecastsUi(
             from = item.from,
             onAction = { action -> handleAttribution(item, action) },
           )
-          Text(
-            text = payload.place,
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-          Row(verticalAlignment = Alignment.Bottom) {
-            payload.tempC?.let { temp ->
-              Text(
-                text = units.degrees(temp),
-                style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Light),
-                color = MaterialTheme.colorScheme.onSurface,
-              )
-              Spacer(Modifier.width(12.dp))
-            }
-            Column {
-              payload.kind?.labelRes()?.let { kindRes ->
-                Text(
-                  text = stringResource(kindRes),
-                  style = MaterialTheme.typography.titleMedium,
-                  color = MaterialTheme.colorScheme.onSurface,
-                )
-              }
-              if (payload.minC != null && payload.maxC != null) {
-                Text(
-                  text = stringResource(R.string.share_card_range, units.degrees(payload.minC), units.degrees(payload.maxC)),
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-              payload.precipPct?.let { pct ->
-                Text(
-                  text = stringResource(R.string.share_card_rain_chance, pct),
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-            }
-          }
-          payload.summary?.let { summary ->
-            Text(
-              text = summary,
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-          }
-          payload.alertSource?.let { source ->
-            Text(
-              text = listOfNotNull(
-                source, payload.alertSentMillis?.let { stringResource(R.string.official_alert_sent, TimeFormats.dayTime(it, zone)) },
-              ).joinToString(" · "),
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          Text(
-            text = stringResource(R.string.share_card_footer_time, TimeFormats.dayTime(payload.atMillis, zone)),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
+          SharedForecastBody(payload, zone)
           if (item.replies.isNotEmpty()) {
             FluidSectionHeader(stringResource(R.string.shared_forecast_replies_title))
             FluidListGroup {
@@ -507,5 +449,70 @@ internal fun rememberHomeSharedForecastsUi(
         onDismissRequest = { replyTarget = null },
       )
     },
+  )
+}
+
+/** La previsione ricevuta, con la fonte dell'allerta e l'ora in cui e' stata emessa: i termini di MeteoAlarm le chiedono. */
+@Composable
+internal fun ColumnScope.SharedForecastBody(payload: SharedWeatherPayload, zone: ZoneId) {
+  val units = rememberUnitFormatter()
+  Text(
+    text = payload.place,
+    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+    color = MaterialTheme.colorScheme.onSurface,
+  )
+  Row(verticalAlignment = Alignment.Bottom) {
+    payload.tempC?.let { temp ->
+      Text(
+        text = units.degrees(temp),
+        style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Light),
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+      Spacer(Modifier.width(12.dp))
+    }
+    Column {
+      payload.kind?.labelRes()?.let { kindRes ->
+        Text(
+          text = stringResource(kindRes),
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+      }
+      if (payload.minC != null && payload.maxC != null) {
+        Text(
+          text = stringResource(R.string.share_card_range, units.degrees(payload.minC), units.degrees(payload.maxC)),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      payload.precipPct?.let { pct ->
+        Text(
+          text = stringResource(R.string.share_card_rain_chance, pct),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+  }
+  payload.summary?.let { summary ->
+    Text(
+      text = summary,
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurface,
+    )
+  }
+  payload.alertSource?.let { source ->
+    Text(
+      text = listOfNotNull(
+        source, payload.alertSentMillis?.let { stringResource(R.string.official_alert_sent, TimeFormats.dayTime(it, zone)) },
+      ).joinToString(" · "),
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+  }
+  Text(
+    text = stringResource(R.string.share_card_footer_time, TimeFormats.dayTime(payload.atMillis, zone)),
+    style = MaterialTheme.typography.labelSmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
   )
 }

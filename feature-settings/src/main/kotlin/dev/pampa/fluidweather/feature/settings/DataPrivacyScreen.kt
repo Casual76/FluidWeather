@@ -89,7 +89,7 @@ class DataPrivacyDependencies(
 )
 
 /** «Consenti sempre» esiste da Android 10: prima la posizione concessa vale gia' ad app chiusa. */
-internal fun locationWhenClosed(sdk: Int): Int =
+internal fun locationWhenClosed(sdk: Int = Build.VERSION.SDK_INT): Int =
   if (sdk >= Build.VERSION_CODES.Q) R.string.data_privacy_location else R.string.data_privacy_location_old_android
 
 /**
@@ -225,7 +225,7 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
         }
       }
       item {
-        FluidSectionFootnote(text = stringResource(R.string.data_privacy_note, stringResource(locationWhenClosed(Build.VERSION.SDK_INT))))
+        FluidSectionFootnote(text = stringResource(R.string.data_privacy_note, stringResource(locationWhenClosed())))
       }
       item {
         FluidSectionFootnote(text = stringResource(R.string.data_new_phone_note))

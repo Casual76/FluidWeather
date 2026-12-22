@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.navigation
 
 import android.app.Activity
 import android.content.ComponentName
+import android.content.Context
 import android.content.res.Configuration
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -215,6 +216,21 @@ internal fun reportDependencies(graph: AppGraph) = ReportDependencies(
   observations = graph.observationRepository,
   locationProvider = graph.locationProvider,
   saveScope = graph.applicationScope,
+)
+
+/** La galleria mostra i widget veri: stessi dati, e la stessa regola per dire «qui» ([AppGraph.widgetIsHere]). */
+internal fun widgetShowcaseDependencies(graph: AppGraph, context: Context) = WidgetShowcaseDependencies(
+  engineSettings = graph.engineSettingsStore.settings,
+  appearanceStore = graph.appearanceSettingsStore,
+  weatherAccent = graph.weatherAccent,
+  snapshotStore = graph.weatherSnapshotStore,
+  savedLocations = graph.savedLocationsRepository,
+  nowcastHistory = graph.nowcastHistoryStore,
+  cachedWeatherBriefs = graph.weatherBriefService,
+  gpsIsCurrent = { graph.widgetIsHere() },
+  mainActivity = ComponentName(context, MainActivity::class.java),
+  // Ondata 2c-3 · La famiglia Widget 4.0 legge radar e barometro in cache dallo stesso runtime del widget.
+  familyRuntime = context.applicationContext as? AppWidgetRuntime,
 )
 
 @Composable
@@ -662,21 +678,7 @@ private fun FluidWeatherRoutes(
     }
     composable(Routes.WidgetShowcase) {
       val context = LocalContext.current
-      val deps = remember(graph, context) {
-        WidgetShowcaseDependencies(
-          engineSettings = graph.engineSettingsStore.settings,
-          appearanceStore = graph.appearanceSettingsStore,
-          weatherAccent = graph.weatherAccent,
-          snapshotStore = graph.weatherSnapshotStore,
-          savedLocations = graph.savedLocationsRepository,
-          nowcastHistory = graph.nowcastHistoryStore,
-          cachedWeatherBriefs = graph.weatherBriefService,
-          gpsIsCurrent = { graph.widgetIsHere() },
-          mainActivity = ComponentName(context, MainActivity::class.java),
-          // Ondata 2c-3 · La famiglia Widget 4.0 legge radar e barometro in cache dallo stesso runtime del widget.
-          familyRuntime = context.applicationContext as? AppWidgetRuntime,
-        )
-      }
+      val deps = remember(graph, context) { widgetShowcaseDependencies(graph, context) }
       WidgetShowcaseScreen(deps = deps, onBack = { navController.popBackStack() })
     }
     composable(Routes.Units) {
