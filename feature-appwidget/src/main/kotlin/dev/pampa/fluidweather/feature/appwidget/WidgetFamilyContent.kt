@@ -71,6 +71,8 @@ internal data class FamilyInk(
   val gauge: EngineWidgetPalette,
   /** Il colore del valore sul quadrante: contrasto grafico >= 3:1 sul fondo (l'accento puro non lo garantisce). */
   val gaugeTone: ColorProvider,
+  /** Il tondo scuro dietro le icone a colori, sulle superfici chiare. */
+  val iconBadge: ColorProvider?,
   val background: GlanceModifier,
 )
 
@@ -118,6 +120,7 @@ internal fun familyInk(surface: WeatherWidgetSurface): FamilyInk = when (surface
     band = SkyBand,
     gauge = SkyGaugePalette,
     gaugeTone = SkyWhite,
+    iconBadge = null,
     background = GlanceModifier.background(ImageProvider(surface.bitmap), contentScale = ContentScale.Crop),
   )
   is WeatherWidgetSurface.AppTheme -> FamilyInk(
@@ -128,6 +131,7 @@ internal fun familyInk(surface: WeatherWidgetSurface): FamilyInk = when (surface
     band = surface.rangeTrack,
     gauge = surface.palette,
     gaugeTone = surface.rangeFill,
+    iconBadge = surface.iconBadge,
     background = GlanceModifier.background(surface.palette.background),
   )
 }
@@ -166,23 +170,24 @@ internal object RainWidgetLayout {
   /**
    * Il piano: si parte da tutto e, finche' le barre non hanno almeno [MIN_TRACK_DP], si rinuncia nell'ordine alla nota del
    * fuso, alla seconda riga della frase, alla testa (l'eta' scende allora in una riga sua) e agli orari sotto le barre.
-   * La frase e le barre restano sempre; l'eta' dei dati vecchi pure.
+   * La frase e le barre restano sempre; l'eta' dei dati vecchi pure. [axisFits]: se gli orari non stanno in larghezza, il
+   * loro posto e' della frase.
    */
-  fun plan(widthDp: Float, heightDp: Float, fontScale: Float, stale: Boolean, note: Boolean = false): RainPlan {
+  fun plan(widthDp: Float, heightDp: Float, fontScale: Float, stale: Boolean, note: Boolean = false, axisFits: Boolean = true): RainPlan {
     val wide = widthDp >= RainBarSpan.WIDE_MIN_WIDTH_DP
     val padding = if (wide) 20f else 16f
     val summarySp = if (wide) 14f else 12f
     var header = wide
     var lines = if (wide || stale) 1 else 2
     var withNote = note
-    var axis = true
+    var axis = axisFits
     fun ageRow() = stale && !header
     fun rows(): Float = padding +
       (if (header) lineDp(11f, fontScale) + 2f else 0f) +
       lineDp(summarySp, fontScale) * lines +
-      (if (ageRow()) lineDp(10f, fontScale) else 0f) +
-      (if (withNote) lineDp(10f, fontScale) else 0f) +
-      (if (axis) lineDp(10f, fontScale) + 2f else 0f)
+      (if (ageRow()) lineDp(WIDGET_LEAST_SP, fontScale) else 0f) +
+      (if (withNote) lineDp(WIDGET_LEAST_SP, fontScale) else 0f) +
+      (if (axis) lineDp(WIDGET_LEAST_SP, fontScale) + 2f else 0f)
     fun tight() = rows() + MIN_TRACK_DP > heightDp
     if (tight()) withNote = false
     if (tight()) lines = 1
@@ -235,16 +240,18 @@ internal fun WidgetLine.shortLabelRes(): Int? = if (headline != null || times.is
   else -> null
 }
 
-/**
- * Vero se [chars] caratteri di [sp] stanno in [lines] righe larghe [widthDp], a occhio e per eccesso (0,55 em per
- * carattere, il 90% della riga: l'a capo spreca spazio). Quando non stanno si sceglie la forma con l'orario a parte.
- */
-internal fun fitsLines(chars: Int, sp: Float, fontScale: Float, widthDp: Float, lines: Int): Boolean =
-  chars * sp * 0.55f * fontScale.coerceAtLeast(1f) <= widthDp * lines * 0.9f
+/** La parola che resta quando non ci sta nient'altro, e se senza l'ora non direbbe quando. */
+private fun WidgetLine.word(resources: Resources): Pair<String, Boolean>? = when (shortLabelRes()) {
+  R.string.widget_short_rain_from -> resources.getString(R.string.kind_rain) to true
+  R.string.widget_short_rain_until -> resources.getString(R.string.kind_rain) to false
+  R.string.widget_short_dry_until, R.string.widget_short_dry_window -> resources.getString(R.string.widget_short_dry_window) to false
+  else -> null
+}
 
 /**
- * R2-5 · Una frase che puo' contenere orari, senza mai perdere l'orario nei puntini. Se la frase intera sta, si scrive
- * com'e'; se no l'etichetta corta (tagliabile) e l'orario a parte: sotto l'etichetta con due righe, accanto con una.
+ * R2-5 · Una frase che puo' contenere orari, mai coi puntini: intera se ci sta, se no l'etichetta corta e l'orario (accanto, o
+ * sotto con due righe), se no la parola sola e l'orario, o [brief]. Un orario non resta mai senza dire di che cosa: se non ci
+ * sta nemmeno la parola, davanti c'e' la goccia. Le larghezze sono quelle vere ([WidgetRuler]).
  */
 @Composable
 private fun TimedText(
@@ -257,28 +264,47 @@ private fun TimedText(
   weight: FontWeight,
   lines: Int,
   widthDp: Float,
+  brief: List<String> = emptyList(),
 ) {
+  val ruler = WidgetRuler(resources)
   val full = line.text(resources, zone, locale)
-  val short = line.shortLabelRes()
-  val fontScale = resources.configuration.fontScale
-  if (short == null || fitsLines(full.length, size, fontScale, widthDp, lines)) {
-    FamilyText(full, color, size, weight, maxLines = lines)
+  ruler.lines(full, size, weight, widthDp)?.takeIf { it <= lines }?.let {
+    FamilyText(full, color, size, weight, maxLines = it)
     return
   }
-  val label = resources.getString(short)
+  val label = line.shortLabelRes()?.let(resources::getString)
   val times = line.times.joinToString("–") { TimeFormats.time(it, zone, locale) }
-  if (lines >= 2) {
-    Column(GlanceModifier.fillMaxWidth()) {
-      FamilyText(label, color, size, weight)
+  val word = line.word(resources)
+  fun fits(text: String, textWeight: FontWeight = weight) = ruler.width(text, size, textWeight) <= widthDp
+  when {
+    label != null && ruler.width(label, size, weight) + ruler.width(" $times", size, FontWeight.Bold) <= widthDp ->
+      Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
+        FamilyText(label, color, size, weight)
+        FamilyText(" $times", color, size, FontWeight.Bold)
+      }
+    label != null && lines >= 2 && fits(label) && fits(times, FontWeight.Bold) -> Stacked(label, times, color, size, weight)
+    word != null && word.second && fits("${word.first} $times", FontWeight.Bold) -> FamilyText("${word.first} $times", color, size, FontWeight.Bold)
+    word != null && word.second && lines >= 2 && fits(word.first) && fits(times, FontWeight.Bold) -> Stacked(word.first, times, color, size, weight)
+    brief.any { fits(it, FontWeight.Bold) } -> FamilyText(brief.first { fits(it, FontWeight.Bold) }, color, size, FontWeight.Bold)
+    word != null && word.second -> Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+      if (ruler.width(times, size, FontWeight.Bold) + 19f <= widthDp) {
+        Image(ImageProvider(WidgetR.drawable.ic_drop_filled), contentDescription = null, colorFilter = ColorFilter.tint(color), modifier = GlanceModifier.size(16.dp))
+        Spacer(GlanceModifier.width(3.dp))
+      }
       FamilyText(times, color, size, FontWeight.Bold)
     }
-  } else {
-    Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
-      FamilyText(label, color, size, weight, GlanceModifier.defaultWeight())
-      FamilyText(" $times", color, size, FontWeight.Bold)
-    }
+    word != null -> FamilyText(word.first, color, size, FontWeight.Bold)
+    // Una frase senza orari piu' lunga del posto: tante righe quante ne ha.
+    else -> FamilyText(full, color, size, weight, maxLines = lines)
   }
 }
+
+@Composable
+private fun Stacked(label: String, times: String, color: ColorProvider, size: Float, weight: FontWeight) =
+  Column(GlanceModifier.fillMaxWidth()) {
+    FamilyText(label, color, size, weight)
+    FamilyText(times, color, size, FontWeight.Bold)
+  }
 
 @Composable
 private fun FamilyRoot(
@@ -340,22 +366,28 @@ internal fun RainNextHourContent(bundle: WidgetFamilyBundle, layoutSize: DpSize 
     zoneNote?.let(::add)
     if (model.dataAtMillis != null) add(resources.getString(R.string.widget_age_a11y, age))
   }.joinToString(". ")
+  // La larghezza utile delle frasi: la cella meno i margini.
+  val textWidth = layoutSize.width.value - 2 * (if (wide) 12f else 8f)
+  val ruler = WidgetRuler(resources)
+  val axis = if (model.available) rainAxis(model, span, zone, locale, textWidth, ruler) else emptyList()
   val plan = RainWidgetLayout.plan(
     widthDp = layoutSize.width.value,
     heightDp = layoutSize.height.value,
     fontScale = fontScale,
     stale = model.stale,
     note = zoneNote != null && layoutSize.height.value >= 150f,
+    axisFits = axis.isNotEmpty(),
   )
-  // La larghezza utile delle frasi: la cella meno i margini.
-  val textWidth = layoutSize.width.value - 2 * (if (wide) 12f else 8f)
   FamilyRoot(ink, bundle, familyTapTarget(FamilyWidget.RAIN), description, if (wide) 12f else 8f, if (wide) 10f else 8f) {
     Column(GlanceModifier.fillMaxSize()) {
       if (plan.header) {
         Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
-          FamilyText(bundle.models.placeName ?: title, ink.secondary, 11f, FontWeight.Medium, GlanceModifier.defaultWeight())
-          if (model.dataAtMillis != null) {
-            FamilyText(age, if (model.stale) ink.ink else ink.secondary, 10f, if (model.stale) FontWeight.Medium else FontWeight.Normal)
+          val heading = bundle.models.placeName ?: title
+          FamilyText(heading, ink.secondary, 11f, FontWeight.Medium, GlanceModifier.defaultWeight())
+          // L'eta' dei dati freschi non toglie lettere al nome del posto.
+          if (model.dataAtMillis != null && (model.stale || ruler.width(heading, 11f, FontWeight.Medium) + 6f + ruler.width(age, WIDGET_LEAST_SP) <= textWidth)) {
+            Spacer(GlanceModifier.width(6.dp))
+            FamilyText(age, if (model.stale) ink.ink else ink.secondary, WIDGET_LEAST_SP, if (model.stale) FontWeight.Medium else FontWeight.Normal)
           }
         }
         Spacer(GlanceModifier.height(2.dp))
@@ -365,25 +397,25 @@ internal fun RainNextHourContent(bundle: WidgetFamilyBundle, layoutSize: DpSize 
         if (headlineText != null) {
           FamilyText(headlineText, ink.ink, if (wide) 14f else 12f, FontWeight.Bold, maxLines = if (large) 1 else plan.summaryLines)
           if (!large) {
-            TimedText(model.line, resources, zone, locale, ink.secondary, 10f, FontWeight.Normal,
+            TimedText(model.line, resources, zone, locale, ink.secondary, WIDGET_LEAST_SP, FontWeight.Normal,
               if (layoutSize.height.value >= 150f) 2 else 1, textWidth)
           }
         } else {
           TimedText(model.line, resources, zone, locale, ink.ink, if (wide) 14f else 12f, FontWeight.Bold,
             if (large) 1 else plan.summaryLines, textWidth)
         }
-        if (!plan.header && model.dataAtMillis != null && (model.stale || !large)) FamilyText(age, ink.secondary, 10f)
-        if (plan.note && zoneNote != null) FamilyText(zoneNote, ink.secondary, 10f)
+        if (!plan.header && model.dataAtMillis != null && (model.stale || !large)) FamilyText(age, ink.secondary, WIDGET_LEAST_SP)
+        if (plan.note && zoneNote != null) FamilyText(zoneNote, ink.secondary, WIDGET_LEAST_SP)
         return@Column
       }
       TimedText(model.line, resources, zone, locale, ink.ink, if (wide) 14f else 12f, FontWeight.Bold, plan.summaryLines, textWidth)
-      if (plan.ageRow) FamilyText(age, ink.ink, 10f, FontWeight.Medium)
-      if (plan.note && zoneNote != null) FamilyText(zoneNote, ink.secondary, 10f)
+      if (plan.ageRow) FamilyText(age, ink.ink, WIDGET_LEAST_SP, FontWeight.Medium)
+      if (plan.note && zoneNote != null) FamilyText(zoneNote, ink.secondary, WIDGET_LEAST_SP)
       Spacer(GlanceModifier.defaultWeight())
       RainBars(model, ink, plan.trackDp)
       if (plan.axis) {
         Spacer(GlanceModifier.height(2.dp))
-        RainAxis(model, span, ink, zone, locale, narrow = !wide)
+        RainAxis(axis, ink)
       }
     }
   }
@@ -438,23 +470,29 @@ private fun RainBars(model: RainWidgetModel, ink: FamilyInk, trackDp: Float) {
   }
 }
 
-/** Tre orari veri: l'inizio, la meta' e la fine dell'orizzonte delle barre. Con RTL la riga si specchia con le barre. */
-@Composable
-private fun RainAxis(model: RainWidgetModel, span: RainBarSpan, ink: FamilyInk, zone: ZoneId, locale: Locale, narrow: Boolean) {
+/** Gli orari veri sotto le barre: inizio, meta' e fine, o quanti ne stanno senza toccarsi. */
+private fun rainAxis(model: RainWidgetModel, span: RainBarSpan, zone: ZoneId, locale: Locale, widthDp: Float, ruler: WidgetRuler): List<String> {
   val first = model.bars.first().timestampMillis
   val end = first + span.horizonMinutes * 60_000L
-  val middle = first + (end - first) / 2
+  val all = listOf(first, first + (end - first) / 2, end).map { TimeFormats.time(it, zone, locale) }
+  return listOf(all, listOf(all.first(), all.last())).firstOrNull { times ->
+    times.sumOf { ruler.width(it, WIDGET_LEAST_SP).toDouble() } + AXIS_GAP * (times.size - 1) <= widthDp
+  }.orEmpty()
+}
+
+/** Con RTL si specchiano con le barre. */
+@Composable
+private fun RainAxis(times: List<String>, ink: FamilyInk) {
   Row(GlanceModifier.fillMaxWidth()) {
-    FamilyText(TimeFormats.time(first, zone, locale), ink.secondary, 10f)
-    Spacer(GlanceModifier.defaultWeight())
-    // R2-5 · Nella cella stretta tre orari non stanno col carattere grande, e l'ultimo finirebbe nei puntini: due.
-    if (!narrow) {
-      FamilyText(TimeFormats.time(middle, zone, locale), ink.secondary, 10f)
-      Spacer(GlanceModifier.defaultWeight())
+    times.forEachIndexed { index, time ->
+      if (index > 0) Spacer(GlanceModifier.defaultWeight())
+      FamilyText(time, ink.secondary, WIDGET_LEAST_SP)
     }
-    FamilyText(TimeFormats.time(end, zone, locale), ink.secondary, 10f)
   }
 }
+
+/** Fra due orari dell'asse, in dp. */
+private const val AXIS_GAP = 10f
 
 // ------------------------------------------------------------------------------------------- barometro
 
@@ -506,26 +544,43 @@ internal fun BarometerContent(bundle: WidgetFamilyBundle, layoutSize: DpSize = L
     sourceText?.let(::add)
     if (model.observedAtMillis != null) add(resources.getString(R.string.widget_age_a11y, age))
   }.joinToString(". ")
-  FamilyRoot(ink, bundle, familyTapTarget(FamilyWidget.BAROMETER), description, if (wide) 12f else 8f, 8f) {
+  // Nella cella stretta sei: «1016 hPa» al 200% ci sta per un pelo.
+  val padding = if (wide) 12f else 6f
+  FamilyRoot(ink, bundle, familyTapTarget(FamilyWidget.BAROMETER), description, padding, 8f) {
     if (model.isEmpty) {
       Column(GlanceModifier.fillMaxSize()) {
         if (!large) FamilyText(title, ink.secondary, 11f, FontWeight.Medium)
-        FamilyText(resources.getString(R.string.widget_baro_empty), ink.ink, 13f, FontWeight.Bold, maxLines = if (large) 1 else 2)
-        FamilyText(resources.getString(WidgetR.string.widget_reference_empty), ink.secondary, 10f)
+        FamilyText(resources.getString(R.string.widget_baro_empty), ink.ink, if (large) WIDGET_LEAST_SP else 13f, FontWeight.Bold, maxLines = if (wide && large) 1 else 2)
+        FamilyText(resources.getString(WidgetR.string.widget_reference_empty), ink.secondary, WIDGET_LEAST_SP)
       }
       return@FamilyRoot
     }
     val gaugeLayout = resolveEngineWidgetLayout(layoutSize, fontScale = fontScale)
     val symbol = units.pressureSymbol()
-    if (!wide && large) {
+    val ruler = WidgetRuler(resources)
+    // Col testo grande il numero dentro l'arco lo coprirebbe: si scrive fuori.
+    val numberInside = fontScale <= NUMBER_INSIDE_MAX_FONT_SCALE
+    if (!wide && !numberInside) {
       // La cella stretta col carattere grande: il numero e una riga (l'eta' se i dati sono vecchi, se no la tendenza).
+      val room = layoutSize.width.value - padding * 2
+      val sizes = generateSequence(18f) { (it - 1f).takeIf { next -> next >= WIDGET_LEAST_SP } }
+      val (number, numberSize) = listOf("$valueText $symbol", valueText).firstNotNullOfOrNull { text ->
+        sizes.firstOrNull { ruler.width(text, it, FontWeight.Bold) <= room }?.let { text to it }
+      } ?: (valueText to WIDGET_LEAST_SP)
+      val arrow = directionArrow(model.direction)
+      // L'unita' sta col numero o, se non ci sta, sotto.
+      val trend = listOfNotNull(
+        shortDelta,
+        model.delta3hHpa?.let { if (number == valueText) "$symbol $arrow" else "$arrow ${units.pressureDeltaValue(it)}" },
+        directionText,
+      )
       Column(
         GlanceModifier.fillMaxSize(),
         verticalAlignment = Alignment.Vertical.CenterVertically,
         horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
       ) {
-        FamilyText(valueText, ink.ink, 18f, FontWeight.Bold)
-        FamilyText(if (model.stale) age else shortDelta, ink.ink, 11f, FontWeight.Medium)
+        FamilyText(number, ink.ink, numberSize, FontWeight.Bold)
+        FamilyText(if (model.stale) age else ruler.firstThatFits(trend, WIDGET_LEAST_SP, FontWeight.Medium, room), ink.ink, WIDGET_LEAST_SP, FontWeight.Medium)
       }
     } else if (!wide) {
       // La cella stretta: il quadrante pieno e, sotto, la tendenza (e l'eta' solo quando i dati sono vecchi).
@@ -546,43 +601,51 @@ internal fun BarometerContent(bundle: WidgetFamilyBundle, layoutSize: DpSize = L
         )
         // Nella cella stretta la tendenza in breve («↓ −1,8 hPa»): la frase intera la dice TalkBack.
         FamilyText(shortDelta, ink.ink, 11f, FontWeight.Medium)
-        if (model.stale) FamilyText(age, ink.ink, 10f)
+        if (model.stale) FamilyText(age, ink.ink, WIDGET_LEAST_SP)
       }
     } else {
-      val gaugeSize = (layoutSize.height.value - 16f).coerceIn(48f, 110f)
+      val height = layoutSize.height.value - 16f
+      val gaugeSize = if (numberInside) height.coerceIn(48f, 110f) else 64f
       Row(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.Vertical.CenterVertically) {
         EngineWidgetGauge(
           value = model.pressureHpa!!.toFloat(),
           range = BarometerWidgetModel.GaugeRange,
           palette = ink.gauge,
           layout = gaugeLayout,
-          valueText = valueText,
+          valueText = if (numberInside) valueText else "",
           style = FluidGaugeStyle.Arc,
-          // Col carattere grande l'unita' sotto il numero non ci sta nell'arco: la dice la riga accanto.
-          label = symbol.takeIf { !large },
+          label = symbol.takeIf { numberInside },
           tone = ink.gaugeTone,
           size = gaugeSize.dp,
         )
         Spacer(GlanceModifier.width(10.dp))
-        // Il nome lo dicono il launcher e TalkBack: le righe vanno alla pressione.
+        // Il nome lo dicono il launcher e TalkBack: le righe vanno alla pressione. In ordine d'importanza, finche' ce ne stanno.
+        val room = layoutSize.width.value - 24f - gaugeSize - 10f
+        class Line(val text: String, val size: Float, val weight: FontWeight, val color: ColorProvider)
+        val wanted = listOfNotNull(
+          Line(ruler.firstThatFits(listOf("$valueText $symbol", valueText), 15f, FontWeight.Bold, room), 15f, FontWeight.Bold, ink.ink).takeIf { !numberInside },
+          Line(directionText ?: title, 15f, FontWeight.Bold, ink.ink).takeIf { numberInside },
+          Line(age, WIDGET_LEAST_SP, FontWeight.Medium, ink.ink).takeIf { model.stale },
+          Line(ruler.firstThatFits(listOf(deltaText, shortDelta), 12f, FontWeight.Normal, room), 12f, FontWeight.Normal, ink.ink),
+          tendencyText?.let { Line(it, WIDGET_LEAST_SP, FontWeight.Medium, ink.ink) },
+          sourceText?.let { Line(it, WIDGET_LEAST_SP, FontWeight.Normal, ink.secondary) },
+          Line(age, WIDGET_LEAST_SP, FontWeight.Normal, ink.secondary).takeIf { !model.stale && model.observedAtMillis != null },
+        )
+        var spare = height
+        val lines = wanted.filter { line ->
+          val rows = ruler.lines(line.text, line.size, line.weight, room)
+          (rows == 1 && ruler.height(line.size) <= spare).also { if (it) spare -= ruler.height(line.size) }
+        }
         Column(GlanceModifier.defaultWeight()) {
-          FamilyText(directionText ?: title, ink.ink, 15f, FontWeight.Bold)
-          if (large) {
-            FamilyText(if (model.stale) age else shortDelta, ink.ink, 12f)
-          } else {
-            FamilyText(deltaText, ink.ink, 12f)
-            tendencyText?.let { FamilyText(it, ink.ink, 11f, FontWeight.Medium) }
-            FamilyText(
-              listOfNotNull(sourceText, age.takeIf { model.observedAtMillis != null }).joinToString(" · "),
-              if (model.stale) ink.ink else ink.secondary,
-              10f,
-            )
-          }
+          lines.forEach { FamilyText(it.text, it.color, it.size, it.weight) }
         }
       }
     }
   }
 }
+
+/** Fin qui il numero sta dentro l'arco del quadrante. */
+private const val NUMBER_INSIDE_MAX_FONT_SCALE = 1.2f
 
 // ------------------------------------------------------------------------------------- adesso (1×1)
 
@@ -617,21 +680,35 @@ internal fun CompactNowContent(bundle: WidgetFamilyBundle, layoutSize: DpSize = 
   val width = layoutSize.width.value
   val height = layoutSize.height.value
   val textColor = if (model.stale) ink.secondary else ink.ink
-  val verticalPadding = if (large) 1f else 4f
-  FamilyRoot(ink, bundle, familyTapTarget(FamilyWidget.NOW), description, if (width < 48f) 2f else 6f, verticalPadding) {
+  val ruler = WidgetRuler(resources)
+  val padding = if (width < 48f) 0f else 6f
+  /** La temperatura piu' grande che ci sta, mai piu' piccola di com'e' col testo normale. */
+  fun degreesSp(base: Float, room: Float): Float = generateSequence(base) { (it - 0.5f).takeIf { next -> next >= WIDGET_LEAST_SP } }
+    .firstOrNull { ruler.width(temperature, it, FontWeight.Bold) <= room && ruler.height(it) <= height - 2f } ?: WIDGET_LEAST_SP
+  FamilyRoot(ink, bundle, familyTapTarget(FamilyWidget.NOW), description, padding, if (large) 1f else 4f) {
     when {
-      width >= 100f -> Row(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.Vertical.CenterVertically) {
-        Image(ImageProvider(model.iconRes), contentDescription = null, modifier = GlanceModifier.size(if (large) 16.dp else 22.dp))
-        Spacer(GlanceModifier.width(6.dp))
-        FamilyText(temperature, textColor, if (large) 12f else 18f, FontWeight.Bold)
-        Spacer(GlanceModifier.width(6.dp))
-        FamilyText(
-          if (model.stale) age else condition ?: "",
-          ink.secondary,
-          if (large) 10f else 11f,
-          if (model.stale) FontWeight.Medium else FontWeight.Normal,
-          GlanceModifier.defaultWeight(),
-        )
+      width >= 100f -> {
+        val icon = if (large) 16f else 22f
+        val room = width - padding * 2
+        // Coi dati vecchi l'eta' vale piu' dell'icona; il cielo a parole solo se ci sta tutto (l'icona lo dice gia').
+        val extra = if (model.stale) age else condition
+        val least = ruler.asAtNormalScale(18f).coerceAtLeast(WIDGET_LEAST_SP)
+        fun fitsWith(iconWidth: Float) = extra != null &&
+          iconWidth + ruler.width(temperature, least, FontWeight.Bold) + 6f + ruler.width(extra, WIDGET_LEAST_SP, FontWeight.Medium) <= room
+        val showIcon = !model.stale || fitsWith(icon + 6f)
+        val showExtra = fitsWith(if (showIcon) icon + 6f else 0f)
+        val beside = (if (showIcon) icon + 6f else 0f) + (if (showExtra) 6f + ruler.width(extra!!, WIDGET_LEAST_SP, FontWeight.Medium) else 0f)
+        Row(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.Vertical.CenterVertically) {
+          if (showIcon) {
+            WeatherIcon(model.iconRes, icon.toInt(), ink.iconBadge, preserveOuterSize = true)
+            Spacer(GlanceModifier.width(6.dp))
+          }
+          FamilyText(temperature, textColor, degreesSp(18f, room - beside), FontWeight.Bold)
+          if (showExtra) {
+            Spacer(GlanceModifier.width(6.dp))
+            FamilyText(extra!!, ink.secondary, WIDGET_LEAST_SP, if (model.stale) FontWeight.Medium else FontWeight.Normal, GlanceModifier.defaultWeight())
+          }
+        }
       }
       height >= 60f -> Column(
         GlanceModifier.fillMaxSize(),
@@ -639,9 +716,12 @@ internal fun CompactNowContent(bundle: WidgetFamilyBundle, layoutSize: DpSize = 
         horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
       ) {
         // Col carattere grande due righe non stanno: la temperatura sola (piu' chiara se vecchia), l'eta' la dice TalkBack.
-        if (!model.stale && !large) Image(ImageProvider(model.iconRes), contentDescription = null, modifier = GlanceModifier.size(18.dp))
-        FamilyText(temperature, textColor, 16f, FontWeight.Bold)
-        if (model.stale && !large) FamilyText(age, ink.ink, 9f, FontWeight.Medium)
+        if (!model.stale && !large) WeatherIcon(model.iconRes, 18, ink.iconBadge, preserveOuterSize = true)
+        val degrees = degreesSp(16f, width - padding * 2)
+        FamilyText(temperature, textColor, degrees, FontWeight.Bold)
+        if (model.stale && ruler.height(degrees) + ruler.height(WIDGET_LEAST_SP) <= height - 8f && ruler.width(age, WIDGET_LEAST_SP, FontWeight.Medium) <= width - padding * 2) {
+          FamilyText(age, ink.ink, WIDGET_LEAST_SP, FontWeight.Medium)
+        }
       }
       // La cella piu' piccola (40 dp): la temperatura sola, che e' la risposta; l'icona non ci starebbe accanto.
       else -> Row(
@@ -649,7 +729,9 @@ internal fun CompactNowContent(bundle: WidgetFamilyBundle, layoutSize: DpSize = 
         verticalAlignment = Alignment.Vertical.CenterVertically,
         horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
       ) {
-        FamilyText(temperature, textColor, if (large) 11f else 13f, FontWeight.Bold)
+        // «−12°» col testo doppio e' piu' largo della cella: resta il numero, senza il segno dei gradi.
+        val degrees = temperature.takeIf { ruler.width(it, WIDGET_LEAST_SP, FontWeight.Bold) <= width - 2f } ?: temperature.removeSuffix("°")
+        FamilyText(degrees, textColor, degreesSp(13f, width - 4f), FontWeight.Bold)
       }
     }
   }
@@ -686,7 +768,7 @@ internal fun CompactRainContent(bundle: WidgetFamilyBundle, layoutSize: DpSize =
   val iconTint = if (model.answer == RainAnswer.YES) ink.wetBar else ink.secondary
   val width = layoutSize.width.value
   val height = layoutSize.height.value
-  // Nella striscia di 40 dp coi dati vecchi due righe stanno solo strette: 11 e 9 sp, e un solo dp di margine.
+  // Nella striscia di 40 dp coi dati vecchi due righe stanno solo strette: 11 sp, e un solo dp di margine.
   val tightStale = width >= 100f && height < 64f && model.stale && !large
   FamilyRoot(
     ink, bundle, familyTapTarget(FamilyWidget.RAIN_ANSWER), description,
@@ -720,27 +802,28 @@ internal fun CompactRainContent(bundle: WidgetFamilyBundle, layoutSize: DpSize =
       Column(GlanceModifier.defaultWeight()) {
         // La larghezza utile: la cella meno i margini, la goccia e lo spazio.
         val textWidth = width - 16f - (if (large) 18f else 22f) - 8f
-        when {
-          large -> {
-            TimedText(model.line, resources, zone, locale, ink.ink, 11f, FontWeight.Bold, 1, textWidth)
-            if (height >= 64f && model.stale) FamilyText(age, ink.ink, 9f, FontWeight.Medium)
-          }
-          height >= 64f -> {
-            TimedText(model.line, resources, zone, locale, ink.ink, 13f, FontWeight.Bold, 1, textWidth)
-            // La seconda riga: la nota del fuso quando gli orari sono del telefono, se no la frase della Home.
-            val detailLine = model.detail?.takeIf { detail != line }
-            when {
-              zoneNote != null -> FamilyText(zoneNote, ink.secondary, 10f)
-              detailLine != null -> TimedText(detailLine, resources, zone, locale, ink.secondary, 10f, FontWeight.Normal, 1, textWidth)
-            }
-            if (model.stale) FamilyText(age, ink.ink, 10f, FontWeight.Medium)
-          }
-          else -> {
-            // Una riga sola di cella (40 dp): con l'eta' le due righe si stringono per starci anche a 1,3×.
-            TimedText(model.line, resources, zone, locale, ink.ink, if (model.stale) 11f else 13f, FontWeight.Bold, 1, textWidth)
-            if (model.stale) FamilyText(age, ink.secondary, 9f)
-          }
+        val ruler = WidgetRuler(resources)
+        var spare = height - 4f
+        /** Una riga sotto la risposta, solo se c'e' posto e ci sta tutta. */
+        fun fits(text: String, weight: FontWeight = FontWeight.Normal) =
+          ruler.width(text, WIDGET_LEAST_SP, weight) <= textWidth && ruler.height(WIDGET_LEAST_SP) <= spare
+        val size = if (large || (model.stale && height < 64f)) WIDGET_LEAST_SP else 13f
+        // La goccia dice gia' «pioggia»: se la frase non ci sta restano «Sì 16:15», o l'ora sola.
+        val brief = listOfNotNull(
+          shortAnswer(resources, model, zone, locale),
+          model.atMillis?.takeIf { model.answer == RainAnswer.YES }?.let { TimeFormats.time(it, zone, locale) },
+          shortAnswer(resources, model.copy(atMillis = null), zone, locale),
+        )
+        val rows = if (ruler.height(size, 2) + (if (model.stale) ruler.height(WIDGET_LEAST_SP) else 0f) <= spare) 2 else 1
+        TimedText(model.line, resources, zone, locale, ink.ink, size, FontWeight.Bold, rows, textWidth, brief)
+        spare -= ruler.height(size, rows)
+        if (model.stale && fits(age, FontWeight.Medium)) {
+          FamilyText(age, ink.ink, WIDGET_LEAST_SP, FontWeight.Medium)
+          spare -= ruler.height(WIDGET_LEAST_SP)
         }
+        // Poi la nota del fuso quando gli orari sono del telefono, se no la frase della Home.
+        val more = zoneNote ?: detail?.takeIf { it != line }
+        if (more != null && fits(more)) FamilyText(more, ink.secondary, WIDGET_LEAST_SP)
       }
     }
   }

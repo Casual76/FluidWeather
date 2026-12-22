@@ -14,7 +14,15 @@ The reference establishes place, large temperature, compact condition and high/l
 | 250 x 200 | 14 dp padding. Same hero, then four equal hour columns: local time, 20 dp weather vector, temperature 13 sp. Tiny age footer. |
 | 250 x 340 and taller | Same hero and hour strip, then at most three future local dates, with vector and high/low in 30 dp rows. Footer stays at the bottom. No scroll container. |
 
-Glance Responsive deliberately selects supported compositions instead of adding content during resize. The model remains three-tiered; the expanded layout reuses the large model and the very same sky bitmap. Intermediate cells use the largest responsive layout that fits. Narrow tall cells remain compact. No unbounded text or list can push forecasts off the widget. Long place and condition text are single-line and may truncate; all locale/font-scale fit remains subject to launcher QA.
+Since 22/12/2026 what a size shows is decided by measuring the real texts (`WidgetRuler`, `planWeather`), not by a table:
+
+- No text below 11 sp, and nothing cut: a text that does not fit whole is not written. Only a place name may end with dots, and only when it already has the whole row (one line, then a smaller size, then two lines).
+- The current temperature never gets smaller than it is with the normal font scale. With large text, secondary content leaves in this order: a little air between the parts, the age of fresh data, the condition (the icon says it), high/low, day rows, the hour strip. The age of old data and the time of a forecast always stay; in the 110 x 110 cell at 200% they take the place of the name.
+- A time never stays alone: «Pioggia probabile dalle 16:15», then «Pioggia dalle 16:15», then «Pioggia 16:15», then the drop and the time.
+- Day names have the width of the longest one, so «mar» and «mer» stay different.
+- `WidgetReadabilityTest` renders every size at 100%, 130% and 200%, fresh and old, in Italian and English, and fails naming the text that does not fit.
+
+Glance Responsive deliberately selects supported compositions instead of adding content during resize. The model remains three-tiered; the expanded layout reuses the large model and the very same sky bitmap. Intermediate cells use the largest responsive layout that fits. Narrow tall cells remain compact. No unbounded text or list can push forecasts off the widget. All locale/font-scale fit remains subject to launcher QA.
 
 ## Data and interaction
 

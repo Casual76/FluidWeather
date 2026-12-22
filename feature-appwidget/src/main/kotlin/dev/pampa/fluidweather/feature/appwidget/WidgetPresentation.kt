@@ -15,6 +15,13 @@ internal data class WidgetDensity(
   val dayCount: Int,
   val showFooter: Boolean,
 ) {
+  fun verticalPadding(heightDp: Float): Int = when {
+    compact -> padding
+    heightDp < 200 -> 4
+    heightDp >= 330 -> 8
+    else -> padding
+  }
+
   companion object {
     fun of(widthDp: Float, heightDp: Float): WidgetDensity = when {
       widthDp < 180 -> WidgetDensity(true, 8, 0, 0, false)
