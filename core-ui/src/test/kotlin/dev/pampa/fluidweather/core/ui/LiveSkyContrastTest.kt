@@ -22,8 +22,8 @@ import org.junit.Test
  * prende il punto **peggiore**: la nuvola piu' chiara che il disegno puo' fare, a ogni opacita' fra il bordo e il cuore, con
  * la foschia al massimo delle sue bande.
  *
- * La regola: almeno 4,5:1 per ogni scritta, con ogni tempo e a ogni ora, anche sulla nuvola che passa. Le gocce e i fiocchi
- * non entrano nel campo: sono punti che passano. I pixel veri li guarda `HeaderOnSkyTest`, in feature-home.
+ * La regola: almeno 4,5:1 per ogni scritta, con ogni tempo e a ogni ora, anche sulla nuvola e sulla goccia che passano. I
+ * fiocchi non entrano nel campo: sono punti bianchi. I pixel veri li guarda `HeaderOnSkyTest`, in feature-home.
  */
 class LiveSkyContrastTest {
 
@@ -63,6 +63,9 @@ class LiveSkyContrastTest {
           val body = CelestialBody(CelestialBody.Kind.SUN, at, height, 1f, true, altitude)
           val sun = TextOnSky.clear(body, text, phone, deep)
           val uniforms = LiveSkyUniforms.of(sky, state, body, 180.0, LiveSkyWind.Calm, SceneQuality.FULL)
+          for (drop in listOf(uniforms.textDrop, WeatherTints(deep, text, phone.height, storm = 0f).drop(text.leftPx, text.bottomPx))) {
+            assertTrue("$name, goccia $drop", ratioWithWhite(rgb(drop)) >= 4.5)
+          }
           for (step in 0..10) {
             val y = end * step / 10f
             val under = listOf(rgb(skyColorAt(deep, y)), rgb(lit(skyColorAt(deep, y), sun, deep)))

@@ -307,8 +307,10 @@ data class LiveSkyTint(
 
 object LiveSkyTinting {
 
-  /** Il colore delle gocce nel Canvas, prima della foschia. */
   private val DropBase = Color(0xFFDCE7F3)
+
+  /** Il colore delle gocce, qui e nel Canvas. */
+  internal fun drop(sky: SkyPalette.Sky): Color = lerp(DropBase, sky.hazeColor, 0.3f)
 
   /** La nebbia: un velo forte, a bande. */
   private const val FOG_HAZE = 0.5f
@@ -338,7 +340,7 @@ object LiveSkyTinting {
     val hazeAmount = maxOf(fog, veil, precipitation.whiteness * SNOW_HAZE, precipitation.storm * RAIN_HAZE).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
     val lit = luminance(sky.cloudColor)
     val headerVeil = ((lit - BRIGHT_CLOUD) / (1f - BRIGHT_CLOUD)).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
-    val drop = lerp(DropBase, sky.hazeColor, 0.3f)
+    val drop = drop(sky)
     return LiveSkyTint(
       cloudLit = sky.cloudColor,
       cloudShadow = sky.cloudShadow,

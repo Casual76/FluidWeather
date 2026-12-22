@@ -103,7 +103,7 @@ class SkyScenePainter(
     // Change the cloud coordinate space without hard-clipping its soft edges.
     with(scope) { inset(0f, 0f, 0f, size.height * 0.48f) { clouds.draw(this, time, sky, body, tints) } }
     fog?.draw(scope, time, tints)
-    precipitation.draw(scope, time, sky, tints)
+    precipitation.draw(scope, time, tints)
   }
 
   private companion object {
@@ -898,12 +898,17 @@ internal class WeatherTints(private val sky: SkyPalette.Sky, private val text: S
     List(STEPS + 1) { step -> (step / STEPS.toFloat()).let { Cloud(lerp(sky.cloudColor, lit, it), lerp(sky.cloudShadow, shadow, it)) } }
   }
   private val hazeBehind = if (text == null) sky.hazeColor else TextOnSky.shaded(sky, sky.hazeColor)
+  private val drop = LiveSkyTinting.drop(sky)
+  private val dropBehind = if (text == null) drop else TextOnSky.shaded(sky, drop)
 
   fun cloud(x: Float, y: Float): Cloud =
     if (text == null) clouds[0] else clouds[(TextOnSky.behind(x, y, text, height) * STEPS).roundToInt()]
 
   fun haze(x: Float, y: Float): Color =
     if (text == null) sky.hazeColor else lerp(sky.hazeColor, hazeBehind, TextOnSky.behind(x, y, text, height))
+
+  fun drop(x: Float, y: Float): Color =
+    if (text == null) drop else lerp(drop, dropBehind, TextOnSky.behind(x, y, text, height))
 
   /** Un velo di foschia su tutta la tela, coprente quanto dice [alpha] a ogni altezza (0..1). */
   fun veil(alpha: (Float) -> Float): Brush = sheet(alpha) { x, y -> haze(x, y) }
@@ -1265,7 +1270,7 @@ internal class PrecipitationField(private val kind: WeatherKind?, quality: Scene
     else -> 0f
   }
 
-  fun draw(scope: DrawScope, t: Float, sky: SkyPalette.Sky, tints: WeatherTints) {
+  fun draw(scope: DrawScope, t: Float, tints: WeatherTints) {
     if (layers.isEmpty() || mode == Mode.NONE) return
     cache.sync(scope.size)
     val width = scope.size.width
@@ -1286,7 +1291,6 @@ internal class PrecipitationField(private val kind: WeatherKind?, quality: Scene
       Mode.RAIN -> {
         // Le raffiche: la pendenza respira, non e' un binario.
         val slant = -slantRatio * (atmosphere?.windSpeedFactor ?: 1f) * (1f + 0.15f * sin(t * 0.45f))
-        val tint = lerp(Color(0xFFDCE7F3), sky.hazeColor, 0.3f)
         for (layer in layers) {
           val near = layer.depth
           val length = height * lerp(0.022f, 0.05f, near)
@@ -1302,6 +1306,7 @@ internal class PrecipitationField(private val kind: WeatherKind?, quality: Scene
             val drop = length * layer.sizes[i]
             val head = Offset(x - slant * drop, y + drop)
             val middle = Offset(x - slant * drop * 0.5f, y + drop * 0.5f)
+            val tint = tints.drop(x, y)
             // La coda sfuma e la testa e' piena: e' la scia di una goccia che cade, non un
             // trattino. Due segmenti invece di un gradiente per goccia, che sarebbe uno shader
             // nuovo a ogni goccia a ogni fotogramma.
