@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.nowcast.cleaning
 
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -16,10 +17,12 @@ data class Measurement(
    */
   val levelStep: Boolean = false,
   /**
-   * Il righello di [valueHpa]. Quando cambia, il filtro impara lo scarto di quello nuovo: chi fa la differenza con tre o
-   * dodici ore fa legge il tempo e non le scale. Ottocento metri di salita sarebbero un crollo di novanta hPa.
+   * Il righello di [valueHpa] ([SEA_RULER]). Quando cambia, il filtro impara lo scarto di quello nuovo: chi fa la differenza
+   * con tre o dodici ore fa legge il tempo e non le scale. Ottocento metri di salita sarebbero un crollo di novanta hPa.
    */
-  val datum: Datum = Datum.SEA,
+  val ruler: Int = SEA_RULER,
+  /** Lo stesso valore secondo la previsione: di quanto cambia il tempo mentre ci si sposta. Null se non c'e'. */
+  val expectedHpa: Double? = null,
   /** Orologio monotono del sensore per proteggere il passo `dt` da salti NTP/manuali dell'orologio. */
   val monotonicNanos: Long? = null,
   /** Contatore di boot (`Settings.Global.BOOT_COUNT`): distingue stesso boot da riavvio. */
@@ -80,7 +83,8 @@ class PressureKalmanFilter(
 
   private val processNoise = accelerationSigmaHpaPerHour2 * accelerationSigmaHpaPerHour2
 
-  fun filter(measurements: List<Measurement>): List<FilteredPoint> {
+  /** [sea]: il righello a cui riportare tutta la serie. */
+  fun filter(measurements: List<Measurement>, sea: Int = SEA_RULER): List<FilteredPoint> {
     if (measurements.isEmpty()) return emptyList()
     val ordered = measurements.sortedBy { it.timestampMillis }
 
@@ -97,7 +101,9 @@ class PressureKalmanFilter(
     var consecutiveGated = 0
 
     // Di quanto ogni righello sta sopra il primo.
-    val offsets = hashMapOf(ordered.first().datum.id to 0.0)
+    val offsets = hashMapOf(ordered.first().ruler to 0.0)
+    var lastExpected = ordered.first().expectedHpa
+    var lastSlope: Double? = null
     val output = ArrayList<FilteredPoint>(ordered.size)
     output += FilteredPoint(lastMillis, level, trend, sqrt(p00), sqrt(p11))
 
@@ -116,6 +122,10 @@ class PressureKalmanFilter(
       lastMonoNanos = measurement.monotonicNanos
       lastBootCount = measurement.bootCount
 
+      val before = level
+      val slope = measurement.expectedHpa?.let { now -> lastExpected?.let { (now - it) / dt } }
+      lastExpected = measurement.expectedHpa
+
       // Predizione: x' = F x, P' = F P F^T + Q, con F = [[1, dt], [0, 1]] e
       // Q = q * [[dt^3/3, dt^2/2], [dt^2/2, dt]] (accelerazione bianca continua).
       level += trend * dt
@@ -130,20 +140,21 @@ class PressureKalmanFilter(
       p11 = np11
 
       val r = measurement.varianceFloor()
-      val arrival = offsets[measurement.datum.id] == null
-      if (arrival) {
-        // Cio' che il dislivello puo' sbagliare e' quota, il resto e' tempo. Se non se ne sa niente, tutto e' quota: e una
-        // misura che dice solo lo scarto non insegna ne' il livello ne' la tendenza, che restano quelli previsti.
-        val slack = if (measurement.datum == Datum.SEA) ordered.first().datum.slackHpa else measurement.datum.slackHpa
-        val prior = offsets[measurement.datum.from] ?: 0.0
-        offsets[measurement.datum.id] = prior + (measurement.valueHpa - prior - level).coerceIn(-slack, slack)
-        if (slack.isInfinite()) {
-          consecutiveGated = 0
-          output += FilteredPoint(lastMillis, level, trend, sqrt(p00), sqrt(p11))
-          continue
-        }
+      if (offsets[measurement.ruler] == null) {
+        // La prima misura in un posto a quota ignota dice solo lo scarto. Quanto tempo sia passato in viaggio lo dice la
+        // previsione; cio' che il barometro vedeva di diverso alla partenza vale ancora, sempre meno.
+        val surprise = if (slope == null) trend else lastSlope?.let { trend - it } ?: 0.0
+        val keep = exp(-dt / TREND_MEMORY_HOURS)
+        level = before + (slope ?: 0.0) * dt + surprise * TREND_MEMORY_HOURS * (1 - keep)
+        trend = (slope ?: 0.0) + surprise * keep
+        offsets[measurement.ruler] = measurement.valueHpa - level
+        lastSlope = slope
+        consecutiveGated = 0
+        output += FilteredPoint(lastMillis, level, trend, sqrt(p00), sqrt(p11))
+        continue
       }
-      val innovation = measurement.valueHpa - offsets.getValue(measurement.datum.id) - level
+      lastSlope = slope
+      val innovation = measurement.valueHpa - offsets.getValue(measurement.ruler) - level
       var announced = measurement.levelStep
 
       if (!announced) {
@@ -179,9 +190,8 @@ class PressureKalmanFilter(
 
       output += FilteredPoint(lastMillis, level, trend, sqrt(p00), sqrt(p11))
     }
-    // Se il primo posto era ignoto e poi si e' misurata una quota, il livello del mare e' quello.
-    val sea = offsets[Datum.SEA.id] ?: 0.0
-    return if (sea == 0.0) output else output.map { it.copy(levelHpa = it.levelHpa + sea) }
+    val shift = offsets[sea] ?: 0.0
+    return if (shift == 0.0) output else output.map { it.copy(levelHpa = it.levelHpa + shift) }
   }
 
   private fun Measurement.varianceFloor(): Double {
@@ -191,5 +201,8 @@ class PressureKalmanFilter(
 
   private companion object {
     const val INITIAL_TREND_SIGMA = 2.0
+
+    /** Quanto dura, senza misure, una tendenza che la previsione non vede. */
+    const val TREND_MEMORY_HOURS = 1.0
   }
 }
