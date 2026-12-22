@@ -664,6 +664,7 @@
   <string name="mae_points">%1$s pt</string>
   <string name="moon_age">Età del ciclo: %1$s giorni</string>
   <string name="moon_calendar_of">Calendario di\u0020</string>
+  <string name="moon_day">Giorno</string>
   <string name="moon_distance">Distanza %1$s%2$s</string>
   <string name="moon_first_quarter">Primo quarto</string>
   <string name="moon_full">Luna piena</string>
