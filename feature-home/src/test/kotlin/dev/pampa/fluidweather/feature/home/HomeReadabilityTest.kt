@@ -1,0 +1,200 @@
+package dev.pampa.fluidweather.feature.home
+
+import android.os.SystemClock
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.foundation.ThemeMode
+import dev.antigravity.fluidengine.ui.fluid.FluidEdgeOverscrollState
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidCanvasBackdrop
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidGlassModalHostState
+import dev.antigravity.fluidengine.ui.fluid.LocalGlassBackdrop
+import dev.antigravity.fluidengine.ui.fluid.glassBackdropSource
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassModalHostState
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassQuality
+import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
+import dev.antigravity.fluidengine.ui.fluidphysics.rememberFluidMorphMenuState
+import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.pampa.fluidweather.core.model.UnitPreferences
+import dev.pampa.fluidweather.core.ui.BlackSheetColor
+import dev.pampa.fluidweather.core.ui.HomeWidget
+import dev.pampa.fluidweather.core.ui.LocalUnits
+import dev.pampa.fluidweather.feature.home.pages.hourlyPage
+import dev.pampa.fluidweather.feature.home.pages.rememberHourlyModel
+import dev.pampa.fluidweather.strings.TimeFormats
+import dev.pampa.fluidweather.testing.badlySpoken
+import dev.pampa.fluidweather.testing.shoot
+import dev.pampa.fluidweather.testing.unreadableTexts
+import java.util.Locale
+import java.util.TimeZone
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+private const val IT = "it-rIT-w360dp-h5000dp-xhdpi"
+private const val EN = "en-rUS-w360dp-h5000dp-xhdpi"
+
+/**
+ * La Home e le sue pagine si leggono intere su un telefono largo 360 dp, col testo normale e col doppio, in italiano e in
+ * inglese, coi dati piu' lunghi che possono capitare. Con `FLUIDWEATHER_SHOTS` salva anche le immagini.
+ */
+@RunWith(RobolectricTestRunner::class)
+// L'app legge l'orologio vero: con le sue classi strumentate legge quello di Robolectric, fermo.
+@Config(sdk = [35], qualifiers = IT, instrumentedPackages = ["dev.pampa.fluidweather"])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class HomeReadabilityTest {
+  @get:Rule(order = 0) val stopped = object : ExternalResource() {
+    private val locale = Locale.getDefault()
+    private val zone = TimeZone.getDefault()
+    override fun before() {
+      TimeZone.setDefault(TimeZone.getTimeZone(HomeScenes.zone))
+      SystemClock.setCurrentTimeMillis(HomeScenes.now)
+      TimeFormats.invalidate()
+    }
+    override fun after() {
+      TimeZone.setDefault(zone)
+      Locale.setDefault(locale)
+      TimeFormats.invalidate()
+    }
+  }
+  @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
+
+  @Test fun `in italiano`() = everythingReads(Locale.ITALY)
+  @Test @Config(fontScale = 1.3f) fun `in italiano, testo grande`() = everythingReads(Locale.ITALY)
+  @Test @Config(fontScale = 2f) fun `in italiano, testo doppio`() = everythingReads(Locale.ITALY)
+  @Test @Config(qualifiers = EN) fun `in inglese`() = everythingReads(Locale.US)
+  @Test @Config(qualifiers = EN, fontScale = 2f) fun `in inglese, testo doppio`() = everythingReads(Locale.US)
+
+  private class Scene(val name: String, val content: @Composable () -> Unit)
+
+  private val state = HomeScenes.state
+  /** Le pagine toccano le dipendenze solo dopo un tocco: qui non serve costruirle. */
+  private val deps = Class.forName("sun.misc.Unsafe").run {
+    val unsafe = getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+    getMethod("allocateInstance", Class::class.java).invoke(unsafe, HomeDependencies::class.java) as HomeDependencies
+  }
+
+  private val scenes = listOf(
+    Scene("home") { OnSky { Grid(state) } },
+    Scene("home-altrove") { OnSky { Grid(state.copy(barometerApplies = false, verdict = null, officialAlerts = state.officialAlerts.take(1))) } },
+    Scene("home-avvisi") {
+      OnSky {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          OfficialAlertBanner(listOf(HomeScenes.alert("Yellow", "Wind", 19.0, 27.0)), HomeScenes.zone) {}
+          OfficialAlertBanner(listOf(HomeScenes.alert("Orange", "Rain-flood", -1.0, 4.2), HomeScenes.alert("Yellow", "Wind", 1.0, 9.0)), HomeScenes.zone) {}
+          OfficialAlertBanner(listOf(HomeScenes.alert("Red", "high-temperature", 60.0, 90.0)), HomeScenes.zone) {}
+          OfficialAlertsUnverifiedRow("meteoalarm.org")
+          AlwaysLocationCard({}, {})
+        }
+      }
+    },
+    Scene("home-barra") {
+      OnSky {
+        val backdrop = rememberGlassBackdrop()
+        HomeFloatingBar(
+          locationName = "Bologna", isGps = true, backdrop = backdrop, menuState = rememberFluidMorphMenuState(), locationExpanded = false,
+          onLocationBounds = {}, onLocationTap = {}, onLocationSwipe = {}, onOpenRadar = {}, onOpenReport = {}, onOpenBenchmark = {},
+          onOpenSettings = {}, assistant = null,
+        )
+      }
+    },
+    Scene("pagina-orario") {
+      val model = rememberHourlyModel(state)
+      LazyColumn(Modifier.fillMaxSize().background(BlackSheetColor).padding(horizontal = 20.dp)) { hourlyPage(model) }
+    },
+  ) + HomeWidget.entries.filter { it != HomeWidget.HOURLY }.map { widget ->
+    Scene("pagina-${widget.id}") { Page { WidgetPageBody(widget, state, deps) } }
+  } + Scene("pagina-pressure-altrove") { Page { WidgetPageBody(HomeWidget.PRESSURE, state.copy(barometerApplies = false), deps) } } +
+    Scene("foglio-allerte") {
+      OnSky {
+        OfficialAlertsSheet(visible = true, alerts = state.officialAlerts, zone = HomeScenes.zone, unverified = true, onDetentChange = {}, onDismiss = {})
+      }
+    }
+
+  @Composable
+  private fun Page(content: @Composable () -> Unit) =
+    Column(Modifier.fillMaxSize().background(BlackSheetColor).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) { content() }
+
+  @Composable
+  private fun OnSky(content: @Composable () -> Unit) {
+    val sky = rememberGlassBackdrop()
+    val host = rememberFluidGlassModalHostState()
+    Box(Modifier.fillMaxSize()) {
+      Box(Modifier.fillMaxSize().glassBackdropSource(sky).background(Brush.verticalGradient(listOf(Color(0xFF1D5CBF), Color(0xFF6DA3E3)))))
+      CompositionLocalProvider(
+        LocalContentColor provides MaterialTheme.colorScheme.onSurface,
+        LocalFluidCanvasBackdrop provides sky, LocalGlassBackdrop provides sky, LocalFluidGlassModalHostState provides host,
+      ) {
+        content()
+        FluidGlassModalHost(state = host, backdrop = sky)
+      }
+    }
+  }
+
+  @Composable
+  private fun Grid(state: HomeUiState) {
+    val grid = rememberLazyGridState()
+    HomeGrid(
+      state = state, headerWeather = state.headerWeather(HomeScenes.now), onOpenRoutines = {}, onOpenSummary = {}, onOpenOfficialAlerts = {},
+      sharedWithYou = null, gridState = grid, quality = rememberFluidGlassQuality(), collapse = remember { HeaderCollapseState() },
+      flingBehavior = ScrollableDefaults.flingBehavior(), order = HomeWidget.entries.map { it.id },
+      overscroll = remember { FluidEdgeOverscrollState(reducedMotion = true) { false } },
+      drag = remember { GridDragController(grid) { emptySet() } }, onMove = { _, _ -> }, onDrop = {}, onOpenWidget = {},
+    )
+  }
+
+  private fun everythingReads(locale: Locale) {
+    Locale.setDefault(locale)
+    val scale = compose.activity.resources.configuration.fontScale
+    var shown by mutableStateOf<Scene?>(null)
+    compose.setContent {
+      FluidTheme(settings = EngineSettings(themeMode = ThemeMode.DARK, reducedMotion = true), systemBars = false) {
+        CompositionLocalProvider(
+          LocalUnits provides UnitPreferences.forCountry(locale.country),
+          // Da Android 14 il testo doppio cresce meno sui titoli: qui cresce tutto, come sui telefoni di prima.
+          LocalDensity provides Density(LocalDensity.current.density, LocalConfiguration.current.fontScale),
+        ) { shown?.let { key(it.name) { it.content() } } }
+      }
+    }
+    val problems = scenes.flatMap { scene ->
+      shown = scene
+      compose.waitForIdle()
+      compose.activity.shoot("${scene.name}-${locale.language}-${(scale * 100).toInt()}")
+      (compose.unreadableTexts() + compose.badlySpoken()).map { "${scene.name}: $it" }
+    }
+    assertEquals("Scritte che non si leggono intere", "", problems.joinToString("\n"))
+  }
+}

@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,12 +26,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidHairline
 import dev.antigravity.fluidengine.ui.fluid.FluidIcon
@@ -117,34 +119,10 @@ internal fun DailyPage(state: HomeUiState) {
         )
         .padding(vertical = 10.dp),
     ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Text(
-          if (date == today) stringResource(R.string.common_today) else dayFormatter.format(date).replaceFirstChar { it.titlecase(locale) },
-          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-          color = White,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.widthIn(min = 58.dp),
-        )
-        WeatherKindIcon(kind, size = 24.dp)
-        Text(
-          kind?.labelRes()?.let { stringResource(it) } ?: "",
-          style = MaterialTheme.typography.bodySmall,
-          color = Dim,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f),
-        )
-        Text(
-          dayDegrees(units, dayMin),
-          style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-          color = Faint,
-          maxLines = 1,
-          modifier = Modifier.widthIn(min = 28.dp),
-        )
+      val dayLabel = if (date == today) stringResource(R.string.common_today) else dayFormatter.format(date).replaceFirstChar { it.titlecase(locale) }
+      val low = stringResource(R.string.accessibility_minimum, dayDegrees(units, dayMin))
+      val high = stringResource(R.string.accessibility_maximum, dayDegrees(units, dayMax))
+      val range: @Composable (Modifier) -> Unit = { modifier ->
         DayRangeBar(
           periodMin = periodMin,
           periodMax = periodMax,
@@ -153,20 +131,44 @@ internal fun DailyPage(state: HomeUiState) {
           nowValue = if (date == today) state.temperatureC else null,
           trackColor = White.copy(alpha = 0.16f),
           colors = listOf(PageBlue, PageAmber),
-          modifier = Modifier
-            .width(84.dp)
-            .height(6.dp),
+          modifier = modifier.height(6.dp),
         )
+      }
+      // Col testo grande minima e massima si dicono col loro nome e la barra va sotto, a tutta riga.
+      val roomy = LocalDensity.current.fontScale <= DailyOneLineMaxFontScale
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-          dayDegrees(units, dayMax),
-          style = MaterialTheme.typography.labelMedium.copy(
-            fontWeight = FontWeight.SemiBold,
-            fontFeatureSettings = "tnum",
-          ),
+          dayLabel,
+          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
           color = White,
           maxLines = 1,
-          modifier = Modifier.widthIn(min = 28.dp),
+          modifier = Modifier.widthIn(min = 58.dp),
         )
+        WeatherKindIcon(kind, size = 24.dp)
+        if (roomy) {
+          Text(
+            dayDegrees(units, dayMin),
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            color = Dim,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.widthIn(min = 30.dp).semantics { contentDescription = low },
+          )
+          range(Modifier.weight(1f))
+          Text(
+            dayDegrees(units, dayMax),
+            style = MaterialTheme.typography.labelMedium.copy(
+              fontWeight = FontWeight.SemiBold,
+              fontFeatureSettings = "tnum",
+            ),
+            color = White,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.widthIn(min = 30.dp).semantics { contentDescription = high },
+          )
+        } else {
+          Spacer(Modifier.weight(1f))
+        }
         FluidIcon(
           imageVector = if (isExpanded) FluidIcons.ExpandLess else FluidIcons.ExpandMore,
           contentDescription = null,
@@ -174,11 +176,22 @@ internal fun DailyPage(state: HomeUiState) {
           size = 16.dp,
         )
       }
-      val summaryMeta = buildString {
-        if (popMax != null) append(stringResource(R.string.daily_rain, popMax.roundToInt()))
-        if (mm >= 0.1) append(stringResource(R.string.daily_mm_suffix, units.precipitation(mm)))
-        if (windMax != null) append(stringResource(R.string.daily_wind_suffix, units.wind(windMax)))
+      if (!roomy) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 2.dp)) {
+          Text(stringResource(R.string.daily_min, dayDegrees(units, dayMin)), style = MaterialTheme.typography.labelMedium, color = Dim,
+            modifier = Modifier.semantics { contentDescription = low })
+          Text(stringResource(R.string.daily_max, dayDegrees(units, dayMax)), style = MaterialTheme.typography.labelMedium, color = White,
+            modifier = Modifier.semantics { contentDescription = high })
+        }
+        range(Modifier.fillMaxWidth().padding(top = 4.dp))
       }
+      // La condizione sta qui, intera: nella riga sopra le restavano trenta dp.
+      val summaryMeta = listOfNotNull(
+        kind?.labelRes()?.let { stringResource(it) },
+        popMax?.let { stringResource(R.string.daily_rain, it.roundToInt()) },
+        if (mm >= 0.1) units.precipitation(mm) else null,
+        windMax?.let { stringResource(R.string.daily_wind, units.wind(it)) },
+      ).joinToString(" · ")
       val sunrise = day.sunriseMillis
       val sunset = day.sunsetMillis
       FlowRow(
@@ -188,15 +201,20 @@ internal fun DailyPage(state: HomeUiState) {
         modifier = Modifier.padding(top = 4.dp),
       ) {
         if (summaryMeta.isNotEmpty()) {
-          Text(summaryMeta, style = MaterialTheme.typography.labelSmall, color = Faint)
+          Text(summaryMeta.replace("/", "/\u2060"), style = MaterialTheme.typography.labelSmall, color = Dim)
         }
         if (sunrise != null && sunset != null) {
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          val sunTimes = stringResource(R.string.a11y_sun_times, TimeFormats.time(sunrise, zone), TimeFormats.time(sunset, zone))
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.clearAndSetSemantics { contentDescription = sunTimes },
+          ) {
             FluidIcon(FluidIcons.WbSunny, contentDescription = null, tint = WeatherColors.Sun, size = 12.dp)
             Text(
               "${TimeFormats.time(sunrise, zone)}–${TimeFormats.time(sunset, zone)}",
               style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-              color = Faint,
+              color = Dim,
             )
           }
         }
@@ -208,8 +226,8 @@ internal fun DailyPage(state: HomeUiState) {
       ) {
         Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
           hours.forEach { hour ->
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
+              itemVerticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(8.dp),
               modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
             ) {
@@ -259,3 +277,6 @@ internal fun DailyPage(state: HomeUiState) {
     if (index < days.lastIndex) FluidHairline()
   }
 }
+
+/** Fin qui giorno, icona, minima, barra e massima stanno su una riga sola a 360 dp. */
+private const val DailyOneLineMaxFontScale = 1.3f

@@ -11,8 +11,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Spacer
@@ -20,18 +22,28 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
+import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
+import dev.antigravity.fluidengine.ui.fluid.FluidChartRangeHighlight
+import dev.antigravity.fluidengine.ui.fluid.FluidChartSeries
 import dev.antigravity.fluidengine.ui.fluid.FluidChip
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabs
 import dev.antigravity.fluidengine.ui.fluid.FluidIcon
+import dev.antigravity.fluidengine.ui.fluid.FluidLineChart
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.icons.ExpandLess
 import dev.antigravity.fluidengine.ui.fluid.icons.ExpandMore
@@ -49,7 +61,9 @@ import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.ui.BlackSheetNote
 import dev.pampa.fluidweather.core.ui.BlackSheetSectionTitle
 import dev.pampa.fluidweather.core.ui.Charts
+import dev.pampa.fluidweather.core.ui.SideOrBelow
 import dev.pampa.fluidweather.core.ui.WeatherColors
+import dev.pampa.fluidweather.core.ui.WordGrid
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
@@ -60,6 +74,7 @@ import dev.pampa.fluidweather.strings.formatNumber
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import kotlin.math.roundToInt
 
 /*
  * Il corredo delle pagine complete (fase 11b): formattazioni, righe di statistica, la curva con
@@ -126,11 +141,10 @@ internal fun PageDisclosure(
 @Composable
 internal fun StatRow(label: String, value: String, detail: String? = null) {
   Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      Text(label, style = MaterialTheme.typography.bodyMedium, color = Dim, modifier = Modifier.weight(1f))
-      Spacer(Modifier.width(8.dp))
-      Text(value, style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"), color = White)
-    }
+    SideOrBelow(
+      start = { Text(label, style = MaterialTheme.typography.bodyMedium, color = Dim) },
+      end = { Text(value, style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"), color = White) },
+    )
     if (detail != null) {
       Text(detail, style = MaterialTheme.typography.bodySmall, color = Faint)
     }
@@ -159,37 +173,34 @@ internal fun BigStat(value: String, unit: String? = null, caption: String? = nul
 
 private val StatCellShape = ContinuousCornerShape(12.dp)
 
-/** Una griglia a due colonne di schede compatte etichetta / valore dentro i fogli dettaglio. */
+/** Una griglia a due colonne di schede compatte etichetta / valore dentro i fogli dettaglio; una sola se le parole non ci stanno. */
 @Composable
 internal fun StatGrid(items: List<Pair<String, String>>) {
-  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    items.chunked(2).forEach { pair ->
-      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        pair.forEach { (label, value) ->
-          Column(
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-            modifier = Modifier
-              .weight(1f)
-              .clip(StatCellShape)
-              .background(White.copy(alpha = 0.06f))
-              .padding(horizontal = 12.dp, vertical = 10.dp),
-          ) {
-            Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = Faint)
-            Text(
-              value,
-              style = MaterialTheme.typography.titleMedium.copy(
-                fontWeight = FontWeight.SemiBold,
-                fontFeatureSettings = "tnum",
-              ),
-              color = White,
-            )
-          }
-        }
-        if (pair.size == 1) Spacer(Modifier.weight(1f))
+  WordGrid(most = 2, gap = 8.dp) {
+    items.forEach { (label, value) ->
+      Column(
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = Modifier
+          .clip(StatCellShape)
+          .background(White.copy(alpha = 0.06f))
+          .padding(horizontal = 12.dp, vertical = 10.dp),
+      ) {
+        Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = Faint)
+        Text(
+          unbroken(value),
+          style = MaterialTheme.typography.titleMedium.copy(
+            fontWeight = FontWeight.SemiBold,
+            fontFeatureSettings = "tnum",
+          ),
+          color = White,
+        )
       }
     }
   }
 }
+
+/** «-0,40 hPa/h» va a capo intero: Android spezzerebbe dopo la barra. */
+private fun unbroken(value: String): String = value.replace("/", "/\u2060")
 
 /**
  * La curva morbida con le etichette dell'asse sotto e il massimo/minimo dichiarati: un grafico
@@ -198,6 +209,7 @@ internal fun StatGrid(items: List<Pair<String, String>>) {
 @Composable
 internal fun CurveWithLabels(
   values: List<Double>,
+  /** Le etichette sotto quando non ci sono i [timestamps] (i mesi dell'anno). */
   labels: List<String>,
   color: Color,
   /** Il fuso delle etichette quando ci sono i [timestamps]: quello del posto. */
@@ -218,11 +230,12 @@ internal fun CurveWithLabels(
   // Il grafico e' un disegno: a TalkBack si racconta con i suoi due estremi.
   val description = stringResource(R.string.a11y_curve, minText, maxText)
   Column(Modifier.semantics(mergeDescendants = true) { contentDescription = description }) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
       Text(
         stringResource(R.string.common_max_prefix) + maxText,
         style = MaterialTheme.typography.labelSmall,
         color = Faint,
+        modifier = Modifier.padding(end = 12.dp),
       )
       Text(
         stringResource(R.string.common_min_prefix) + minText,
@@ -240,21 +253,35 @@ internal fun CurveWithLabels(
         .fillMaxWidth()
         .height(height),
     )
-    val axisLabels = if (timestamps != null && timestamps.size >= 2) {
-      val start = timestamps.first()
-      val end = timestamps.last()
-      listOf(start, start + (end - start) / 2, end).map {
-        if (end - start > 36 * 3_600_000L) TimeFormats.shortDate(it, zone) + "\n" + TimeFormats.time(it, zone)
-        else TimeFormats.time(it, zone)
-      }
-    } else labels
-    if (axisLabels.isNotEmpty()) {
+    if (timestamps != null && timestamps.size >= 2) {
+      TimeAxis(timestamps.first(), timestamps.last(), zone)
+    } else if (labels.isNotEmpty()) {
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        axisLabels.forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = Faint) }
+        labels.forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = Faint) }
       }
     }
     if (timestamps != null && timestamps.zipWithNext().any { (a, b) -> b - a > maxGapMillis }) {
       PageNote(stringResource(R.string.quality_curve_gaps, (maxGapMillis / 60_000).toInt()))
+    }
+  }
+}
+
+/**
+ * Da che valore comincia ogni fascia di un quadrante, col suo colore e il nome intero, a capo quando serve. La legenda del
+ * quadrante dell'engine sta su una riga sola e a 360 dp lasciava «M» e «Mo».
+ */
+@Composable
+internal fun ThresholdNames(bands: List<Triple<Int, String, Color>>) {
+  FlowRow(
+    horizontalArrangement = Arrangement.spacedBy(14.dp),
+    verticalArrangement = Arrangement.spacedBy(2.dp),
+    modifier = Modifier.padding(top = 6.dp).semantics(mergeDescendants = true) {},
+  ) {
+    bands.forEach { (from, name, color) ->
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(Modifier.size(7.dp).background(color, FluidCapsuleShape))
+        Text("$from $name", style = MaterialTheme.typography.labelSmall, color = Dim)
+      }
     }
   }
 }
@@ -336,14 +363,25 @@ internal data class RegularChartSeries(
   val hasGaps: Boolean,
 )
 
+private const val MINUTE = 60_000L
+private const val HOUR = 3_600_000L
+
+/** I passi della griglia: quarti d'ora solo nelle storie corte, poi ore intere. */
+private val ChartSteps = listOf(15 * MINUTE, 30 * MINUTE, HOUR, 2 * HOUR, 3 * HOUR, 4 * HOUR, 6 * HOUR, 12 * HOUR, 24 * HOUR)
+
+/**
+ * I punti cadono sulle ore tonde del posto, e l'asse sotto dice «15:00» invece di «14:10»: la prima ora della serie e' la piu'
+ * vicina al primo dato, l'ultima al piu' recente, e ogni punto prende il dato piu' vicino.
+ */
 internal fun buildRegularChartSeries(
   samples: List<Pair<Long, Double>>,
   maxGapMillis: Long,
   zone: ZoneId,
   maxSlots: Int = 72,
-  minStepMillis: Long = 15 * 60_000L,
   labelOf: (Long, Boolean) -> String = { ts, multiDay ->
-    if (multiDay) TimeFormats.shortDate(ts, zone) + " " + TimeFormats.time(ts, zone) else TimeFormats.time(ts, zone)
+    // Data e ora ognuna intera: a capo si va solo fra le due.
+    if (multiDay) TimeFormats.shortDate(ts, zone).replace(' ', '\u00A0') + " " + TimeFormats.time(ts, zone).replace(' ', '\u00A0')
+    else TimeFormats.time(ts, zone)
   },
 ): RegularChartSeries? {
   val clean = samples.filter { it.second.isFinite() }.sortedBy { it.first }
@@ -352,54 +390,147 @@ internal fun buildRegularChartSeries(
   val last = clean.last().first
   val span = last - first
   if (span <= 0L) return null
-  val multiDay = span > 36 * 3_600_000L
+  val multiDay = span > 36 * HOUR
   val hasGaps = clean.zipWithNext().any { (a, b) -> b.first - a.first > maxGapMillis }
 
-  val targetSlots = maxSlots.coerceAtLeast(2)
-  val inGapSpacings = clean
-    .zipWithNext { a, b -> b.first - a.first }
-    .filter { it > 0L && it <= maxGapMillis }
-    .sorted()
-  val cadence = inGapSpacings.takeIf { it.isNotEmpty() }?.let { it[(it.size - 1) / 2] } ?: 0L
-  val naturalStep = maxOf((span.toDouble() / (targetSlots - 1)).toLong(), minStepMillis, cadence)
-  val slotCount = ((span / naturalStep).toInt() + 1).coerceIn(2, targetSlots)
-  val exactStep = span.toDouble() / (slotCount - 1)
-  val gapSnapTolerance = minOf(exactStep * 0.45, maxGapMillis.toDouble() * 0.45)
+  val cadence = clean.zipWithNext { a, b -> b.first - a.first }.filter { it in 1..maxGapMillis }.sorted()
+    .let { if (it.isEmpty()) 0L else it[(it.size - 1) / 2] }
+  val needed = maxOf(span / (maxSlots.coerceAtLeast(2) - 1), cadence, if (span >= 6 * HOUR) HOUR else 0L)
+  val step = ChartSteps.firstOrNull { it >= needed } ?: ChartSteps.last()
+  // Le ore tonde sono quelle dell'orologio del posto, anche dove il fuso ha la mezz'ora.
+  val offset = zone.rules.getOffset(java.time.Instant.ofEpochMilli(first)).totalSeconds * 1_000L
+  fun nearestSlot(millis: Long) = Math.floorDiv(millis + offset + step / 2, step)
+  val slots = nearestSlot(first)..maxOf(nearestSlot(last), nearestSlot(first) + 1)
+  val gapSnapTolerance = minOf(step * 0.45, maxGapMillis * 0.45)
 
-  val timestamps = ArrayList<Long>(slotCount)
-  val values = ArrayList<Float?>(slotCount)
-  val labels = ArrayList<String>(slotCount)
-  var leftIdx = 0
-  for (i in 0 until slotCount) {
-    val t = if (i == slotCount - 1) last else first + (i * exactStep).toLong()
-    while (leftIdx + 1 < clean.size && clean[leftIdx + 1].first <= t) {
-      leftIdx++
+  val timestamps = slots.map { it * step - offset }
+  val values = timestamps.map { t ->
+    val after = clean.binarySearchBy(t) { it.first }.let { if (it >= 0) it else -it - 1 }
+    val right = clean.getOrNull(after)
+    val left = clean.getOrNull(if (right?.first == t) after else after - 1)
+    val nearest = listOfNotNull(left, right).minBy { kotlin.math.abs(it.first - t) }
+    val inGap = left != null && right != null && right.first - left.first > maxGapMillis
+    nearest.second.toFloat().takeIf { !inGap || kotlin.math.abs(nearest.first - t) <= gapSnapTolerance }
+  }
+  if (values.count { it != null } < 2) return null
+  return RegularChartSeries(values, timestamps, timestamps.map { labelOf(it, multiDay) }, hasGaps)
+}
+
+/**
+ * Le ore sotto una curva che va da [start] a [end]: solo ore intere (oltre il giorno e mezzo anche le date, a mezzanotte),
+ * ognuna sul suo punto, quante ne stanno senza toccarsi.
+ */
+@Composable
+internal fun TimeAxis(start: Long, end: Long, zone: ZoneId, modifier: Modifier = Modifier) {
+  val style = MaterialTheme.typography.labelSmall
+  val measurer = rememberTextMeasurer()
+  BoxWithConstraints(modifier.fillMaxWidth()) {
+    val width = constraints.maxWidth
+    val density = LocalDensity.current
+    val ticks = remember(start, end, zone, width, style, density) {
+      val gap = with(density) { AxisGap.toPx() }
+      wholeHourTicks(start, end, zone) { labels ->
+        val spans = labels.map { (at, text) ->
+          val own = measurer.measure(text, style, maxLines = 1, density = density).size.width
+          val left = ((at - start).toFloat() / (end - start) * width - own / 2f).coerceIn(0f, maxOf(0f, (width - own).toFloat()))
+          left to left + own
+        }
+        spans.zipWithNext().all { (a, b) -> b.first - a.second >= gap }
+      }
     }
-    val value = when (i) {
-      0 -> clean.first().second.toFloat()
-      slotCount - 1 -> clean.last().second.toFloat()
-      else -> {
-        val left = clean[leftIdx]
-        val right = if (left.first == t || leftIdx + 1 >= clean.size) left else clean[leftIdx + 1]
-        val distLeft = (t - left.first).toDouble()
-        val distRight = (right.first - t).toDouble()
-        if (right.first - left.first > maxGapMillis) {
-          when {
-            distLeft <= gapSnapTolerance && distLeft <= distRight -> left.second.toFloat()
-            distRight <= gapSnapTolerance -> right.second.toFloat()
-            else -> null
-          }
-        } else {
-          if (distLeft <= distRight) left.second.toFloat() else right.second.toFloat()
+    Layout(content = { ticks.forEach { (_, text) -> Text(text, style = style, color = Faint, maxLines = 1, softWrap = false) } }) { labels, bounds ->
+      val placed = labels.map { it.measure(Constraints()) }
+      layout(width, placed.maxOfOrNull { it.height } ?: 0) {
+        placed.forEachIndexed { i, label ->
+          val center = (ticks[i].first - start).toFloat() / (end - start) * bounds.maxWidth
+          label.placeRelative((center - label.width / 2f).roundToInt().coerceIn(0, maxOf(0, bounds.maxWidth - label.width)), 0)
         }
       }
     }
-    timestamps += t
-    values += value
-    labels += labelOf(t, multiDay)
   }
-  if (values.count { it != null } < 2) return null
-  return RegularChartSeries(values = values, timestamps = timestamps, labels = labels, hasGaps = hasGaps)
+}
+
+/** Fra due etichette dell'asse: abbastanza da leggerle come due. */
+private val AxisGap = 20.dp
+
+/** Le ore intere fra [start] e [end] col passo piu' fitto che [fits] accetta; in una storia di pochi minuti, i quarti d'ora. */
+internal fun wholeHourTicks(start: Long, end: Long, zone: ZoneId, fits: (List<Pair<Long, String>>) -> Boolean): List<Pair<Long, String>> {
+  val multiDay = end - start > 36 * HOUR
+  val midnight = java.time.Instant.ofEpochMilli(start).atZone(zone).toLocalDate().atStartOfDay(zone)
+  fun ticks(minutes: Long): List<Pair<Long, String>> = generateSequence(0L) { it + minutes }
+    // Sull'orologio del posto: col cambio d'ora le tacche restano sulle ore tonde.
+    .map { midnight.toLocalDateTime().plusMinutes(it).atZone(zone).toInstant().toEpochMilli() }
+    .takeWhile { it <= end }.filter { it >= start }.distinct()
+    .map { at -> at to if (multiDay && TimeFormats.isMidnight(at, zone)) TimeFormats.shortDate(at, zone) else TimeFormats.time(at, zone) }
+    .toList()
+  val hours = if (multiDay) listOf(6L, 12L, 24L, 48L, 72L, 168L, 336L) else listOf(1L, 2L, 3L, 4L, 6L, 8L, 12L)
+  val minutes = if (end - start < 4 * HOUR) listOf(30L, 15L, 5L, 1L) else emptyList()
+  return (hours.asSequence().map { it * 60 } + minutes).map(::ticks).firstOrNull { it.size >= 2 && fits(it) } ?: ticks(60).take(1)
+}
+
+/**
+ * Un `FluidLineChart` con le ore sotto che non si toccano. L'engine scrive un'etichetta ogni tante caselle, a partire dalla
+ * prima, e l'ultima, se non ci sta, la spinge verso sinistra addosso a quella prima. Qui si sceglie un passo che le lascia il
+ * suo posto, e lo si chiede all'engine allargando la prima etichetta con spazi che non si vedono.
+ */
+@Composable
+internal fun HourChart(
+  regular: RegularChartSeries,
+  series: FluidChartSeries,
+  height: Dp,
+  valueText: (Float) -> String,
+  deltaText: (Float, Float) -> String,
+  rangeHighlight: FluidChartRangeHighlight,
+  contentDescription: String,
+  /** L'unita' sta sotto il grafico, una volta sola, invece che accanto a ogni numero dell'asse. */
+  unit: String? = null,
+  startAtZero: Boolean = false,
+  onScrub: ((IntRange?) -> Unit)? = null,
+) {
+  val style = MaterialTheme.typography.labelSmall
+  val measurer = rememberTextMeasurer()
+  BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val density = LocalDensity.current
+    val width = constraints.maxWidth
+    val labels = remember(regular, width, style, density) {
+      fun widthOf(text: String) = measurer.measure(text, style, softWrap = false, maxLines = 1, density = density).size.width
+      val gap = with(density) { 6.dp.toPx() }
+      val scale = regular.values.filterNotNull().let { widthOf(valueText(it.max())).coerceAtLeast(widthOf(valueText(it.min()))) }
+      spacedLabels(regular.labels, slot = (width - gap * 2f - scale) / regular.labels.size, gap = gap, ::widthOf)
+    }
+    FluidLineChart(
+      series = listOf(series),
+      points = listOf(regular.values),
+      xLabels = labels,
+      fill = false,
+      startAtZero = startAtZero,
+      showLegend = false,
+      height = height,
+      valueText = valueText,
+      deltaText = deltaText,
+      rangeHighlight = rangeHighlight,
+      scaleLabel = unit,
+      onScrub = onScrub,
+      contentDescription = contentDescription,
+    )
+  }
+}
+
+/** [labels] con la prima allargata fino al passo che non spinge l'ultima addosso alla penultima. [slot] e [gap] sono dell'engine. */
+internal fun spacedLabels(labels: List<String>, slot: Float, gap: Float, widthOf: (String) -> Int): List<String> {
+  val widest = labels.flatMap { it.split(' ') }.maxOf(widthOf)
+  val least = (1..labels.size).firstOrNull { it * slot - gap >= widest } ?: return labels
+  // L'ultima etichetta sta nel suo posto se dopo di lei ne resta mezzo.
+  for (stride in least until labels.size) {
+    if ((labels.size - 1) % stride + 0.5f < stride / 2f - gap / slot) continue
+    if (stride == least) return labels
+    // Tanti spazi quanti ne servono perche' al passo prima la prima etichetta non ci stia, e a questo si'.
+    val first = labels.first().split(' ')
+    val padded = generateSequence(1) { it + 1 }.map { n -> first.first().padStart(first.first().length + n / 2, '\u00A0').let { it.padEnd(it.length + n - n / 2, '\u00A0') } }
+      .first { widthOf(it) > (stride - 1) * slot - gap + 1f }
+    if (widthOf(padded) <= stride * slot - gap - 1f) return listOf((listOf(padded) + first.drop(1)).joinToString(" ")) + labels.drop(1)
+  }
+  return labels
 }
 
 /** Scompone una durata tra due punti del grafico in `(ore, minuti)` con minimo 1 minuto. */

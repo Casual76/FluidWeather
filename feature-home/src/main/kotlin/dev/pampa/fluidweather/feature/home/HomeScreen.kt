@@ -873,7 +873,7 @@ private const val ROUTINES_KEY = "routines"
 private const val SHARED_WITH_YOU_KEY = "shared_with_you"
 
 @Composable
-private fun HomeGrid(
+internal fun HomeGrid(
   state: HomeUiState,
   headerWeather: HomeHeaderWeather,
   onOpenRoutines: () -> Unit,
@@ -914,22 +914,30 @@ private fun HomeGrid(
   // la griglia si ricompone quando cambiano le colonne, non a ogni passo di un ridimensionamento.
   val windowInfo = LocalWindowInfo.current
   val density = LocalDensity.current
-  val gridShape by remember(availableWidthDp, windowInfo, density) {
+  // Una tessera a mezza larghezza ci sta finche' il suo titolo si legge intero; se no va a tutta riga.
+  val measurer = rememberTextMeasurer()
+  val halfTitles = HomeWidget.entries.filter { it.span == 1 }.map { stringResource(it.titleRes).uppercase() }
+  val halfTitleStyle = tileTitleStyle(half = true)
+  val widestTitle = remember(halfTitles, halfTitleStyle, density) {
+    with(density) { halfTitles.maxOf { measurer.measure(it, halfTitleStyle, maxLines = 1).size.width }.toDp().value }
+  }
+  val gridShape by remember(availableWidthDp, windowInfo, density, widestTitle) {
     derivedStateOf {
       val width = availableWidthDp?.invoke() ?: with(density) { windowInfo.containerSize.width.toDp().value }
       val isWide = width >= HomeWidget.WIDE_MIN_WIDTH_DP
-      isWide to HomeWidget.columnsFor(width - (if (isWide) 24f else 14f) * 2)
+      val room = width - (if (isWide) 24f else 14f) * 2
+      val columns = HomeWidget.columnsFor(room)
+      val half = (room - TileGap.value * (columns - 1)) / columns
+      GridShape(isWide, columns, halvesFit = half - TileTitleChrome.value >= widestTitle)
     }
   }
-  val wide = gridShape.first
-  val sidePadding = if (wide) 24.dp else 14.dp
-  val columns = gridShape.second
+  val sidePadding = if (gridShape.wide) 24.dp else 14.dp
   val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
   // Chi ha gia' l'app non ripassa dal primo avvio: «Consenti sempre» glielo si propone qui, una volta sola.
   val location = rememberLocationAccess()
   val alwaysProposal = rememberAlwaysLocationProposal(location)
   LazyVerticalGrid(
-    columns = GridCells.Fixed(columns),
+    columns = GridCells.Fixed(gridShape.columns),
     state = gridState,
     flingBehavior = flingBehavior,
     modifier = modifier
@@ -978,8 +986,8 @@ private fun HomeGrid(
       top = 0.dp,
       bottom = maxOf(104.dp + navBarBottom, extraBottomPadding + navBarBottom + 24.dp),
     ),
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
+    horizontalArrangement = Arrangement.spacedBy(TileGap),
+    verticalArrangement = Arrangement.spacedBy(TileGap),
   ) {
     item(key = HEADER_KEY, span = { GridItemSpan(maxLineSpan) }) {
       HomeHeader(
@@ -1031,7 +1039,10 @@ private fun HomeGrid(
     items(
       items = visible,
       key = { it },
-      span = { id -> GridItemSpan(HomeWidget.entries.firstOrNull { it.id == id }?.spanIn(maxLineSpan) ?: maxLineSpan) },
+      span = { id ->
+        val span = HomeWidget.entries.firstOrNull { it.id == id }?.spanIn(maxLineSpan) ?: maxLineSpan
+        GridItemSpan(if (span == 1 && !gridShape.halvesFit) 2 else span)
+      },
     ) { id ->
       val widget = HomeWidget.entries.firstOrNull { it.id == id } ?: return@items
       val dragging = drag.draggingKey == id
@@ -1069,16 +1080,11 @@ private fun HomeGrid(
             tint = widgetIconTint(widget),
             size = 16.dp,
           )
-          Spacer(Modifier.size(6.dp))
+          Spacer(Modifier.size(if (widget.span == 1) TileTitleGap else 6.dp))
           Text(
             text = stringResource(widget.titleRes).uppercase(),
-            style = MaterialTheme.typography.labelMedium.copy(
-              fontWeight = FontWeight.SemiBold,
-              letterSpacing = 0.6.sp,
-            ),
+            style = tileTitleStyle(half = widget.span == 1),
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
           )
           FluidIcon(
@@ -1098,6 +1104,22 @@ private fun HomeGrid(
     }
   }
 }
+
+/** La griglia di adesso: larga (tablet), quante colonne, e se nelle tessere a mezza larghezza ci stanno i titoli. */
+private data class GridShape(val wide: Boolean, val columns: Int, val halvesFit: Boolean)
+
+private val TileGap = 12.dp
+
+private val TileTitleGap = 4.dp
+
+/** Quello che in una tessera sta accanto al titolo: i margini, l'icona, il suo spazio e la freccia. */
+private val TileTitleChrome = 16.dp * 2 + 16.dp + TileTitleGap + 15.dp
+
+/** Nelle tessere a mezza larghezza le lettere stanno piu' vicine: «QUALITÀ ARIA» ci sta tutta anche a 360 dp. */
+@Composable
+private fun tileTitleStyle(half: Boolean) = MaterialTheme.typography.labelMedium.copy(
+  fontWeight = FontWeight.SemiBold, letterSpacing = if (half) 0.sp else 0.6.sp,
+)
 
 private fun widgetIcon(widget: HomeWidget) = when (widget) {
   HomeWidget.NOWCAST -> FluidIcons.Insights

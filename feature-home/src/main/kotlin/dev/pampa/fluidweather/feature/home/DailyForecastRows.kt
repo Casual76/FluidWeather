@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -73,11 +74,14 @@ fun DailyForecastRows(rows: List<DailyForecastRow>, periodMin: Double?, periodMa
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
           WeatherKindIcon(row.kind, size = 22.dp)
-          Text(stringResource(R.string.accessibility_minimum, dayDegrees(units, row.minC)),
+          // Corte, cosi' minima e massima stanno su una riga; TalkBack le dice per esteso.
+          val low = stringResource(R.string.accessibility_minimum, dayDegrees(units, row.minC))
+          val high = stringResource(R.string.accessibility_maximum, dayDegrees(units, row.maxC))
+          Text(stringResource(R.string.daily_min, dayDegrees(units, row.minC)),
             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.testTag("daily_min_${row.id}"))
-          Text(stringResource(R.string.accessibility_maximum, dayDegrees(units, row.maxC)),
-            style = MaterialTheme.typography.labelMedium, modifier = Modifier.testTag("daily_max_${row.id}"))
+            modifier = Modifier.testTag("daily_min_${row.id}").semantics { contentDescription = low })
+          Text(stringResource(R.string.daily_max, dayDegrees(units, row.maxC)),
+            style = MaterialTheme.typography.labelMedium, modifier = Modifier.testTag("daily_max_${row.id}").semantics { contentDescription = high })
         }
         Range(row, Modifier.fillMaxWidth().height(6.dp))
       }

@@ -28,7 +28,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -103,15 +102,7 @@ internal fun CelestialDaySection(day: CelestialDay, focus: CelestialFocus, nowMi
         .testTag(if (focus == CelestialFocus.SUN) "celestial_sun_curve" else "celestial_moon_curve")
         .semantics { contentDescription = description },
     )
-    // Le ore sotto la curva (del posto): cinque, o tre col testo grande o col formato a 12 ore («12:00 AM»), che
-    // altrimenti andrebbero a capo o si accavallerebbero.
-    val roomy = LocalDensity.current.fontScale < 1.3f && TimeFormats.is24Hour(locale)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-      (if (roomy) listOf(0, 6, 12, 18, 24) else listOf(0, 12, 24)).forEach { hour ->
-        val label = if (hour == 24) time(current.endMillis) else time(current.date.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli())
-        Text(label, style = MaterialTheme.typography.labelSmall, color = Faint)
-      }
-    }
+    TimeAxis(current.startMillis, current.endMillis, zone)
     CelestialLegend(current, focus, ::time)
     if (zone != device) PageNote(stringResource(R.string.celestial_zone_note, zone.id))
   }

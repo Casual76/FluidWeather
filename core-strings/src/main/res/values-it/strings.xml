@@ -1753,8 +1753,4 @@
   <string name="lab_diary_day_a11y">%1$s: %2$s</string>
   <string name="lab_diary_card_week">Questa settimana: %1$s, %2$d giorni su %3$d</string>
   <string name="lab_diary_note">Ogni giorno le fonti rispondono alle stesse domande sulla pioggia dove sei tu (entro 25 km da questo posto). Vince il giorno chi è andato più vicino a quello che è successo davvero, con il punteggio di Brier più basso; distacchi minimi valgono un pari. Con meno di 3 giorni decisi in una settimana, o 7 in un mese, il diario lo dice invece di fare una classifica.</string>
-  <string name="a11y_wind_from">Vento da %1$s</string>
-  <string name="daily_mm_suffix"> · %1$s</string>
-  <string name="daily_wind_suffix"> · vento %1$s</string>
-  <string name="details_dew_prefix">Punto di rugiada: </string>
 </resources>

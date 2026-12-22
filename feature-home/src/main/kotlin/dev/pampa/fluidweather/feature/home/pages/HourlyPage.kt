@@ -1,5 +1,10 @@
 package dev.pampa.fluidweather.feature.home.pages
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import dev.pampa.fluidweather.core.ui.icons.Air
+import dev.pampa.fluidweather.core.ui.icons.WaterDrop
 import dev.pampa.fluidweather.strings.TimeFormats
 import java.time.Instant
 import android.content.res.Resources
@@ -15,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
@@ -62,8 +66,10 @@ import dev.pampa.fluidweather.feature.home.isNightAt
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.formatNumber
 import dev.pampa.fluidweather.strings.UnitFormatter
-import dev.pampa.fluidweather.strings.compassPoint
+import dev.pampa.fluidweather.strings.labelRes
+import dev.pampa.fluidweather.strings.spokenWindFrom
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Una riga oraria **gia' scritta**: qui non c'e' niente da calcolare, solo da disporre.
@@ -83,8 +89,9 @@ internal class HourlyRow(
   val precipitation: String,
   val wind: String,
   val windDirectionDeg: Double?,
-  val windDescription: String?,
   val humidity: String,
+  /** La riga detta da una persona: «Ore 15, Temporale, 3°, pioggia 100%, 12,4 mm, vento 14 km/h da nord-est, umidita' 87%». */
+  val spoken: String,
 )
 
 /** Un giorno dell'orizzonte, col titolo gia' deciso. */
@@ -112,6 +119,8 @@ internal class HourlyModel(
   /** L'unita' della temperatura con cui e' scritto [agreement]. */
   val temperatureUnit: TemperatureUnit = TemperatureUnit.CELSIUS,
 ) {
+  /** Le colonne gia' misurate, e con che testo e che unita'. */
+  internal var measured: Pair<Any, HourlyColumns>? = null
 
   companion object {
     fun of(
@@ -131,7 +140,8 @@ internal class HourlyModel(
           ?.takeIf { it.isFinite() }
           ?.let { UnitMath.temperature(it, units.units.temperature).toFloat() }
       }
-      val chartLabels = next24.map { TimeFormats.hour(it.timestampMillis, zone) }
+      // «11 PM» non va a capo sotto il grafico.
+      val chartLabels = next24.map { TimeFormats.hour(it.timestampMillis, zone).replace(' ', '\u00A0') }
       val temperatureUnit = units.units.temperature
       val precipitationUnit = units.units.precipitation
       // FW-08: le fasce dai dati che la fusione ha gia' (Ondata 2a); dove non ci sono, un buco e non una fascia inventata.
@@ -159,22 +169,35 @@ internal class HourlyModel(
               val pop = value(FusionVariables.PRECIP_PROBABILITY)
               val mm = value(FusionVariables.PRECIPITATION)
               val direction = hour.windDirectionDeg
+              val hourLabel = TimeFormats.hour(hour.timestampMillis, zone)
+              val temperature = value(FusionVariables.TEMPERATURE)?.let { units.degrees(it) }
+              val wind = value(FusionVariables.WIND_SPEED)?.let { units.wind(it) }
+              val humidity = value(FusionVariables.HUMIDITY)?.let { "${it.toInt()}%" }
               HourlyRow(
                 timestampMillis = hour.timestampMillis,
-                hour = TimeFormats.hour(hour.timestampMillis, zone),
+                hour = hourLabel,
                 kind = hour.kind,
                 night = isNightAt(hour.timestampMillis, state.latitude, state.longitude, zone),
-                temperature = value(FusionVariables.TEMPERATURE)?.let { units.degrees(it) } ?: "—",
+                temperature = temperature ?: "—",
                 probability = precipitationProbability(pop),
                 precipitation = precipitationSampleValue(mm, units),
-                wind = value(FusionVariables.WIND_SPEED)?.let { units.wind(it) } ?: "—",
+                wind = wind ?: "—",
                 windDirectionDeg = direction,
-                // "da NE": la freccia punta dove va il vento, il nome cardinale dice da dove
-                // viene, e senza la preposizione le due cose si contraddicono.
-                windDescription = direction?.let {
-                  resources.getString(R.string.a11y_wind_from, compassPoint(resources, it))
-                },
-                humidity = value(FusionVariables.HUMIDITY)?.let { "${it.toInt()}%" } ?: "",
+                humidity = humidity ?: "",
+                spoken = listOfNotNull(
+                  resources.getString(R.string.a11y_hour, hourLabel),
+                  hour.kind?.labelRes()?.let(resources::getString),
+                  temperature,
+                  pop?.let { resources.getString(R.string.daily_rain, it.roundToInt()) },
+                  mm?.takeIf { it > 0.0 }?.let { units.precipitation(it) },
+                  // "da NE": la freccia punta dove va il vento, il nome cardinale dice da dove viene, e senza la
+                  // preposizione le due cose si contraddicono.
+                  wind?.let { speed ->
+                    listOfNotNull(resources.getString(R.string.daily_wind, speed),
+                      direction?.let { spokenWindFrom(resources, it) }).joinToString(" ")
+                  },
+                  humidity?.let { resources.getString(R.string.common_humidity).lowercase() + " " + it },
+                ).joinToString(", "),
               )
             },
           )
@@ -256,7 +279,9 @@ internal fun LazyListScope.hourlyPage(model: HourlyModel?, onSkyHour: (Long?) ->
         startAtZero = true,
         showLegend = false,
         height = 112.dp,
-        valueText = { v -> String.format(Locale.getDefault(), "%.${decimals}f %s", v, symbol) },
+        valueText = { v -> formatNumber(v.toDouble(), if (v % 1f == 0f) 0 else decimals, Locale.getDefault()) },
+        // L'unita' sta sotto il grafico, una volta sola: accanto ai numeri toccava le ore.
+        scaleLabel = symbol,
         onScrub = onScrub,
         contentDescription = if (band != null) stringResource(R.string.hourly_chart_band_a11y, title) else title,
         bands = band?.let { listOf(FluidChartBand(lower = it.lower, upper = it.upper)) } ?: emptyList(),
@@ -266,10 +291,10 @@ internal fun LazyListScope.hourlyPage(model: HourlyModel?, onSkyHour: (Long?) ->
   model.days.forEach { day ->
     item(key = "hourly-day-${day.label}") {
       PageSection(day.label)
-      if (LocalDensity.current.fontScale <= HourlyCompactMaxFontScale) HeaderRow()
+      if (LocalDensity.current.fontScale <= HourlyCompactMaxFontScale) HeaderRow(model.columns())
     }
     itemsIndexed(day.rows, key = { _, row -> row.timestampMillis }) { index, row ->
-      HourRow(row, alternate = index % 2 == 1)
+      HourRow(row, model, alternate = index % 2 == 1)
     }
   }
   item(key = "hourly-note") {
@@ -369,20 +394,53 @@ internal fun rememberHourlyModel(state: HomeUiState): HourlyModel? {
 
 private const val HourlyCompactMaxFontScale = 1.15f
 
+/**
+ * Le colonne della tabella, ognuna larga quanto la sua scritta piu' lunga; lo spazio che avanza si divide fra loro. A 360 dp
+ * «pioggia», «112 km/h» con la freccia e «100%» stanno interi.
+ */
+internal class HourlyColumns(val hour: Dp, val temperature: Dp, val probability: Dp, val amount: Dp, val wind: Dp, val humidity: Dp)
+
 @Composable
-private fun HeaderRow() {
+private fun HourlyModel.columns(): HourlyColumns {
+  val density = LocalDensity.current
+  val head = MaterialTheme.typography.labelSmall
+  val body = MaterialTheme.typography.bodySmall
+  val strong = MaterialTheme.typography.titleSmall
   val units = rememberUnitFormatter()
-  Row(
-    horizontalArrangement = Arrangement.spacedBy(4.dp),
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-  ) {
-    Text(stringResource(R.string.hourly_col_hour), style = MaterialTheme.typography.labelSmall, color = Faint, maxLines = 1, modifier = Modifier.width(42.dp))
+  val names = listOf(
+    stringResource(R.string.hourly_col_hour), units.temperatureSymbol(), stringResource(R.string.hourly_col_rain),
+    units.precipitationSymbol(), stringResource(R.string.hourly_col_wind), stringResource(R.string.hourly_humidity_short),
+  )
+  val key = listOf(density, head, body, strong, names)
+  // Una volta per modello: le righe sono fino a 246, e le misure sempre le stesse.
+  measured?.takeIf { it.first == key }?.let { return it.second }
+  val measurer = rememberTextMeasurer()
+  fun width(name: Int, style: TextStyle, extra: Dp = 0.dp, text: (HourlyRow) -> String): Dp = with(density) {
+    val longest = days.flatMap { it.rows }.map(text).distinct().sortedByDescending { it.length }.take(4)
+    val cell = longest.maxOfOrNull { measurer.measure(it, style.copy(fontFeatureSettings = "tnum"), maxLines = 1, softWrap = false).size.width } ?: 0
+    maxOf(cell.toDp() + extra, measurer.measure(names[name], head, maxLines = 1, softWrap = false).size.width.toDp()) + 1.dp
+  }
+  return HourlyColumns(
+    hour = width(0, body) { it.hour }, temperature = width(1, strong.copy(fontWeight = FontWeight.SemiBold)) { it.temperature },
+    probability = width(2, body) { it.probability }, amount = width(3, body) { it.precipitation },
+    wind = width(4, body, extra = 15.dp) { it.wind }, humidity = width(5, body) { it.humidity },
+  ).also { measured = key to it }
+}
+
+@Composable
+private fun HeaderRow(columns: HourlyColumns) {
+  val units = rememberUnitFormatter()
+  @Composable
+  fun Name(text: String, width: Dp) =
+    Text(text, style = MaterialTheme.typography.labelSmall, color = Faint, maxLines = 1, softWrap = false, modifier = Modifier.width(width))
+  Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth().padding(4.dp)) {
+    Name(stringResource(R.string.hourly_col_hour), columns.hour)
     Spacer(Modifier.width(20.dp))
-    Text(units.temperatureSymbol(), style = MaterialTheme.typography.labelSmall, color = Faint, maxLines = 1, modifier = Modifier.width(42.dp))
-    Text(stringResource(R.string.hourly_col_rain), style = MaterialTheme.typography.labelSmall, color = Faint, maxLines = 1, modifier = Modifier.width(38.dp))
-    Text(units.precipitationSymbol(), style = MaterialTheme.typography.labelSmall, color = Faint, maxLines = 1, modifier = Modifier.width(42.dp))
-    Text(stringResource(R.string.hourly_col_wind), style = MaterialTheme.typography.labelSmall, color = Faint, maxLines = 1, modifier = Modifier.weight(1f).widthIn(min = 66.dp))
-    Text(stringResource(R.string.hourly_humidity_short), style = MaterialTheme.typography.labelSmall, color = Faint, maxLines = 1, modifier = Modifier.width(34.dp))
+    Name(units.temperatureSymbol(), columns.temperature)
+    Name(stringResource(R.string.hourly_col_rain), columns.probability)
+    Name(units.precipitationSymbol(), columns.amount)
+    Name(stringResource(R.string.hourly_col_wind), columns.wind)
+    Name(stringResource(R.string.hourly_humidity_short), columns.humidity)
   }
 }
 
@@ -390,18 +448,20 @@ private val HourlyRowShape = ContinuousCornerShape(10.dp)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HourRow(row: HourlyRow, alternate: Boolean) {
+private fun HourRow(row: HourlyRow, model: HourlyModel, alternate: Boolean) {
   val rowBg = if (alternate) White.copy(alpha = 0.04f) else androidx.compose.ui.graphics.Color.Transparent
   val compact = LocalDensity.current.fontScale <= HourlyCompactMaxFontScale
   if (compact) {
+    val columns = model.columns()
     Row(
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(4.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
       modifier = Modifier
         .fillMaxWidth()
         .clip(HourlyRowShape)
         .background(rowBg)
-        .padding(horizontal = 4.dp, vertical = 6.dp),
+        .padding(horizontal = 4.dp, vertical = 6.dp)
+        .semantics(mergeDescendants = true) { contentDescription = row.spoken },
     ) {
       Text(
         row.hour,
@@ -409,7 +469,7 @@ private fun HourRow(row: HourlyRow, alternate: Boolean) {
         color = Dim,
         maxLines = 1,
         softWrap = false,
-        modifier = Modifier.width(42.dp),
+        modifier = Modifier.width(columns.hour),
       )
       WeatherKindIcon(row.kind, size = 20.dp, night = row.night)
       Text(
@@ -418,7 +478,7 @@ private fun HourRow(row: HourlyRow, alternate: Boolean) {
         color = White,
         maxLines = 1,
         softWrap = false,
-        modifier = Modifier.width(42.dp),
+        modifier = Modifier.width(columns.temperature),
       )
       Text(
         row.probability,
@@ -426,7 +486,7 @@ private fun HourRow(row: HourlyRow, alternate: Boolean) {
         color = PageBlue,
         maxLines = 1,
         softWrap = false,
-        modifier = Modifier.width(38.dp).testTag("hourly_probability_${row.timestampMillis}"),
+        modifier = Modifier.width(columns.probability).testTag("hourly_probability_${row.timestampMillis}"),
       )
       Text(
         row.precipitation,
@@ -434,9 +494,9 @@ private fun HourRow(row: HourlyRow, alternate: Boolean) {
         color = Dim,
         maxLines = 1,
         softWrap = false,
-        modifier = Modifier.width(42.dp).testTag("hourly_amount_${row.timestampMillis}"),
+        modifier = Modifier.width(columns.amount).testTag("hourly_amount_${row.timestampMillis}"),
       )
-      Row(Modifier.weight(1f).widthIn(min = 66.dp), verticalAlignment = Alignment.CenterVertically) {
+      Row(Modifier.width(columns.wind), verticalAlignment = Alignment.CenterVertically) {
         Text(
           row.wind,
           style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
@@ -448,7 +508,7 @@ private fun HourRow(row: HourlyRow, alternate: Boolean) {
           Spacer(Modifier.width(3.dp))
           FluidIcon(
             imageVector = FluidIcons.Navigation,
-            contentDescription = row.windDescription,
+            contentDescription = null,
             tint = Faint,
             size = 12.dp,
             modifier = Modifier.rotate((row.windDirectionDeg + 180).toFloat()),
@@ -461,7 +521,7 @@ private fun HourRow(row: HourlyRow, alternate: Boolean) {
         color = Dim,
         maxLines = 1,
         softWrap = false,
-        modifier = Modifier.width(34.dp),
+        modifier = Modifier.width(columns.humidity),
       )
     }
   } else {
@@ -472,7 +532,8 @@ private fun HourRow(row: HourlyRow, alternate: Boolean) {
         .fillMaxWidth()
         .clip(HourlyRowShape)
         .background(rowBg)
-        .padding(horizontal = 8.dp, vertical = 8.dp),
+        .padding(horizontal = 8.dp, vertical = 8.dp)
+        .semantics(mergeDescendants = true) { contentDescription = row.spoken },
     ) {
       Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -483,28 +544,34 @@ private fun HourRow(row: HourlyRow, alternate: Boolean) {
         WeatherKindIcon(row.kind, size = 22.dp, night = row.night)
         Text(row.temperature, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"), color = White)
       }
+      // Senza l'intestazione della tabella ogni numero porta il suo nome: un'icona, la sua unita' o la parola.
       FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
       ) {
-        Text(row.probability, style = MaterialTheme.typography.bodySmall, color = PageBlue,
-          modifier = Modifier.testTag("hourly_probability_${row.timestampMillis}"))
-        Text(row.precipitation, style = MaterialTheme.typography.bodySmall, color = Dim,
+        val units = rememberUnitFormatter()
+        val style = MaterialTheme.typography.bodySmall
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          FluidIcon(FluidIcons.WaterDrop, contentDescription = null, tint = PageBlue, size = 14.dp)
+          Text(row.probability, style = style, color = PageBlue, modifier = Modifier.testTag("hourly_probability_${row.timestampMillis}"))
+        }
+        Text("${row.precipitation} ${units.precipitationSymbol()}", style = style, color = Dim,
           modifier = Modifier.testTag("hourly_amount_${row.timestampMillis}"))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          Text(row.wind, style = MaterialTheme.typography.bodySmall, color = Dim)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          FluidIcon(FluidIcons.Air, contentDescription = null, tint = Dim, size = 14.dp)
+          Text(row.wind, style = style, color = Dim, softWrap = false)
           if (row.windDirectionDeg != null) {
-            Spacer(Modifier.width(4.dp))
             FluidIcon(
               imageVector = FluidIcons.Navigation,
-              contentDescription = row.windDescription,
+              contentDescription = null,
               tint = Faint,
               size = 14.dp,
               modifier = Modifier.rotate((row.windDirectionDeg + 180).toFloat()),
             )
           }
         }
-        Text(row.humidity, style = MaterialTheme.typography.bodySmall, color = Dim)
+        if (row.humidity.isNotEmpty()) Text("${stringResource(R.string.hourly_humidity_short)} ${row.humidity}", style = style, color = Dim)
       }
     }
   }

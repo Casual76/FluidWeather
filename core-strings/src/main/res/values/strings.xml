@@ -1753,8 +1753,4 @@
   <string name="lab_diary_day_a11y">%1$s: %2$s</string>
   <string name="lab_diary_card_week">This week: %1$s, %2$d days out of %3$d</string>
   <string name="lab_diary_note">Every day the sources answer the same rain questions where you are (within 25 km of this place). The one closest to what really happened, with the lowest Brier score, wins the day; tiny gaps count as a tie. With fewer than 3 decided days in a week, or 7 in a month, the diary says so instead of ranking.</string>
-  <string name="a11y_wind_from">Wind from %1$s</string>
-  <string name="daily_mm_suffix"> · %1$s</string>
-  <string name="daily_wind_suffix"> · wind %1$s</string>
-  <string name="details_dew_prefix">Dew point:</string>
 </resources>
