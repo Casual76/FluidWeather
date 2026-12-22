@@ -164,9 +164,10 @@ class WidgetFamilyModelsTest {
       line(timeline { if (it < 35) 10.0 else 70.0 }).first,
     )
     assertEquals(WidgetLine(R.string.next_hours_uncertain), line(timeline { 40.0 }).first)
+    // La finestra finisce quando ricomincia la pioggia (80), non all'ultimo passo asciutto.
     val window = line(timeline { if (it in 30..75) 10.0 else 80.0 })
-    assertEquals(WidgetLine(R.string.next_hours_dry_window, listOf(now + 30 * 60_000L, now + 75 * 60_000L)), window.first)
-    assertEquals(WidgetLine(R.string.next_hours_dry_window_a11y, listOf(now + 30 * 60_000L, now + 75 * 60_000L)), window.second)
+    assertEquals(WidgetLine(R.string.next_hours_dry_window, listOf(now + 30 * 60_000L, now + 80 * 60_000L)), window.first)
+    assertEquals(WidgetLine(R.string.next_hours_dry_window_a11y, listOf(now + 30 * 60_000L, now + 80 * 60_000L)), window.second)
   }
 
   @Test
@@ -591,7 +592,8 @@ class WidgetFamilyModelsTest {
     val agreed = WidgetFamily.models(evaluated(currentMm = 0.0, quarters = listOf(0.0, 0.0, 0.0, 0.0), fusedProbability = 10.0)).first
     assertTrue(agreed.rain.getValue(RainBarSpan.NEXT_HOUR).available)
     assertEquals(RainAnswer.NO, agreed.compactRain.answer)
-    assertEquals(evalNow + 120 * 60_000L, agreed.compactRain.atMillis)
+    // I passi stanno sui cinque minuti dell'orologio: «fino alle 14:05», non «14:07».
+    assertEquals(evalNow / 300_000L * 300_000L + 120 * 60_000L, agreed.compactRain.atMillis)
   }
 
   @Test

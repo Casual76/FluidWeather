@@ -4,6 +4,8 @@ import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.QuantileBand
 import dev.pampa.fluidweather.core.model.WeatherEvidenceType
+import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.weather.radar.EtaEstimator
 import dev.pampa.fluidweather.core.weather.radar.RadarObservations
 import dev.pampa.fluidweather.core.weather.radar.RadarReading
@@ -32,6 +34,8 @@ data class ShortRangeRainStep(
   val rateBandMmPerHour: QuantileBand?,
   val weights: ShortRangeSourceWeights,
   val evidence: Set<WeatherEvidenceType>,
+  /** La condizione dell'ora dei modelli che copre il passo: un'icona di pioggia non sta con «asciutto». */
+  val kind: WeatherKind? = null,
 )
 
 /**
@@ -52,6 +56,8 @@ object ShortRangeRainFusion {
     barometerHistoryHours: Double = 0.0,
     stepMinutes: Int = 15,
     horizonMinutes: Int = HORIZON_MINUTES,
+    /** Il primo passo: di serie adesso. Chi mostra gli orari lo allinea all'orologio, cosi' un'ora comincia alle 15:00. */
+    firstStepMillis: Long = nowMillis,
   ): List<ShortRangeRainStep> {
     val safeStep = stepMinutes.coerceIn(5, 60)
     val safeHorizon = horizonMinutes.coerceIn(safeStep, 360)
@@ -72,7 +78,7 @@ object ShortRangeRainFusion {
     val steps = mutableListOf<ShortRangeRainStep>()
     var lead = 0
     while (lead <= safeHorizon) {
-      val ts = nowMillis + lead * 60_000L
+      val ts = firstStepMillis + lead * 60_000L
       val evidence = linkedSetOf<WeatherEvidenceType>()
 
       // 1) Contributo radar advezione (solo se radar usabile e lead <= 120 min).
@@ -128,10 +134,9 @@ object ShortRangeRainFusion {
       }
 
       // 3) Contributo NWP multi-modello (cresce da 0,35 a t=0 fino a 1,0 oltre 2 h).
-      val nearestHour = fusedHours.minByOrNull { kotlin.math.abs(it.timestampMillis - ts) }
-        ?.takeIf { kotlin.math.abs(it.timestampMillis - ts) <= 60 * 60_000L }
-      val nwpPop = nearestHour?.values?.get(FusionVariables.PRECIP_PROBABILITY)?.value?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)
-      val nwpPrecip = nearestHour?.values?.get(FusionVariables.PRECIPITATION)
+      val hour = fusedHours.hourContaining(maxOf(ts, nowMillis))
+      val nwpPop = hour?.values?.get(FusionVariables.PRECIP_PROBABILITY)?.value?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)
+      val nwpPrecip = hour?.values?.get(FusionVariables.PRECIPITATION)
       val nwpRate = nwpPrecip?.value?.takeIf { it.isFinite() && it >= 0.0 }
       val nwpDerivedPop = nwpPop ?: nwpRate?.let { mm ->
         when {
@@ -182,6 +187,7 @@ object ShortRangeRainFusion {
           rateBandMmPerHour = nwpPrecip?.band,
           weights = ShortRangeSourceWeights(radar = wRadar, barometer = wBaro, nwp = wNwp),
           evidence = evidence,
+          kind = hour?.kind,
         )
       }
       lead += safeStep

@@ -64,13 +64,14 @@ class WeatherToolsEndToEndCardsTest {
       kind = kind,
     )
 
+  /** Da mezzanotte di oggi: un giorno scoperto non ha massima e minima, e nella scheda della settimana non entra. */
   private fun sampleHours(days: Int = 5): List<FusedHour> =
     (0 until days * 24).map { h ->
       val dayIdx = h / 24
       val hourOfDay = h % 24
       val kind = if (dayIdx % 2 == 0) WeatherKind.PARTLY_CLOUDY else WeatherKind.RAIN
       val temp = 10.0 + (hourOfDay % 12) * 0.6 + dayIdx * 0.4
-      fusedHour(h, temp, kind, if (kind == WeatherKind.RAIN) 75.0 else 15.0, if (kind == WeatherKind.RAIN) 1.5 else 0.0)
+      fusedHour(h - 12, temp, kind, if (kind == WeatherKind.RAIN) 75.0 else 15.0, if (kind == WeatherKind.RAIN) 1.5 else 0.0)
     }
 
   private fun ctx(nowMillis: Long = noon): ToolContext {

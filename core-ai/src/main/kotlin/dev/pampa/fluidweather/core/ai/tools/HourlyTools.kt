@@ -17,7 +17,9 @@ import dev.antigravity.fluidengine.ai.tools.Args.str
 import dev.pampa.fluidweather.core.model.ApparentTemperature
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.nearestHour
+import dev.pampa.fluidweather.core.model.overlapping
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.strings.TimeFormats
 import dev.pampa.fluidweather.strings.compassPoint
@@ -86,8 +88,10 @@ class NowTool internal constructor(
     val wind = hour.value(FusionVariables.WIND_SPEED)
     val dew = hour.value(FusionVariables.DEW_POINT)
     val feelsLike = if (t != null && rh != null && wind != null) ApparentTemperature.celsius(t, rh, wind) else null
-    val rainProb = hour.value(FusionVariables.PRECIP_PROBABILITY)
-    val conditionText = ctx.kindLabel(hour.kind)
+    // Pioggia e condizione valgono per l'ora in corso, le altre variabili per l'istante piu' vicino.
+    val rainHour = snapshot.fused.hours.hourContaining(ctx.nowMillis)
+    val rainProb = rainHour?.value(FusionVariables.PRECIP_PROBABILITY)
+    val conditionText = ctx.kindLabel(rainHour?.kind)
     val text = ToolText.build {
       line(ToolPhrases.header(ctx, place, snapshot))
       if (shared.text.isNotBlank()) line(shared.text)
@@ -111,7 +115,7 @@ class NowTool internal constructor(
       line("indice UV", hour.value(FusionVariables.UV_INDEX)?.let { "${it.roundToInt()} (${ctx.string(uvLabelRes(it))})" })
       line("visibilita'", hour.value(FusionVariables.VISIBILITY)?.let { "${u.visibilityMeters(it)} (${ctx.string(visibilityLabelRes(it))})" })
       line("probabilita' di pioggia in quest'ora", rainProb?.let { "${it.roundToInt()}%" })
-      line("pioggia prevista in quest'ora", hour.value(FusionVariables.PRECIPITATION)?.let { u.precipitation(it) })
+      line("pioggia prevista in quest'ora", rainHour?.value(FusionVariables.PRECIPITATION)?.let { u.precipitation(it) })
       val weights = snapshot.fused.providerWeights.entries.sortedByDescending { it.value }.take(3)
       if (weights.isNotEmpty()) line("servizi con piu' peso", weights.joinToString(", ") { "${it.key} ${(it.value * 100).roundToInt()}%" })
     }
@@ -122,7 +126,7 @@ class NowTool internal constructor(
       WeatherToolCards.weatherNow(
         place = place.label,
         condition = conditionText,
-        kind = hour.kind,
+        kind = rainHour?.kind,
         temperatureC = t,
         observedAtMillis = hour.timestampMillis,
         zone = ctx.zone,
@@ -165,7 +169,7 @@ class HourlyForecastTool(private val resolver: WeatherPlaceResolver) : WeatherTo
     val extra = args.list("variabili").mapNotNull { VARIABLES[it] }
     val start = ctx.nowMillis + from * 3_600_000L
     val end = ctx.nowMillis + to * 3_600_000L
-    val hours = snapshot.fused.hours.filter { it.timestampMillis in (start - 30 * 60_000L)..end }.sortedBy { it.timestampMillis }
+    val hours = snapshot.fused.hours.overlapping(start, end).sortedBy { it.timestampMillis }
     if (hours.isEmpty()) return ToolOutput("nessuna ora fusa nell'intervallo (orizzonte dei servizi: ${(snapshot.fused.hours.maxOfOrNull { it.timestampMillis }?.let { (it - ctx.nowMillis) / 3_600_000 } ?: 0)} h)")
     val step = when {
       hours.size <= 24 -> 1

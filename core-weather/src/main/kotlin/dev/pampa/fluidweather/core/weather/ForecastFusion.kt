@@ -1,6 +1,5 @@
 package dev.pampa.fluidweather.core.weather
 
-import dev.pampa.fluidweather.core.model.AccumulationAnchor
 import dev.pampa.fluidweather.core.model.Contribution
 import dev.pampa.fluidweather.core.model.ForecastBundle
 import dev.pampa.fluidweather.core.model.FusedForecast
@@ -11,6 +10,7 @@ import dev.pampa.fluidweather.core.model.HorizonBucket
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.model.WeightedQuantiles
 import dev.pampa.fluidweather.core.model.WetBulbTemperature
+import dev.pampa.fluidweather.core.model.fusedHoursStart
 
 /**
  * La fusione: per ogni ora e variabile, media pesata delle opinioni disponibili, con i pesi
@@ -60,7 +60,7 @@ class ForecastFusion(private val scoreboard: ProviderScoreboard) {
     }
 
     val timeline = bundles.flatMap { bundle -> bundle.hourly.map { it.timestampMillis } }
-      .filter { it >= nowMillis - 3_600_000L }
+      .filter { it >= fusedHoursStart(nowMillis) }
       .distinct()
       .sorted()
 
@@ -105,7 +105,10 @@ class ForecastFusion(private val scoreboard: ProviderScoreboard) {
           contributions = normalized.sortedByDescending { it.weight },
           band = WeightedQuantiles.fromContributions(normalized),
         )
-        normalized.forEach { usedWeights.getOrPut(it.providerId) { mutableListOf() } += it.weight }
+        // I pesi mostrati sono quelli della previsione: nelle ore passate mancano i fornitori che non le danno.
+        if (timestamp >= nowMillis - HOUR_MILLIS) {
+          normalized.forEach { usedWeights.getOrPut(it.providerId) { mutableListOf() } += it.weight }
+        }
       }
 
       // Condizione e direzione del vento non si mediano: parla il provider col peso maggiore.
@@ -113,16 +116,17 @@ class ForecastFusion(private val scoreboard: ProviderScoreboard) {
       var windWeight = -1.0
       for (bundle in bundles) {
         if (onlyProviderId != null && bundle.providerId != onlyProviderId) continue
-        val point = bundle.at(timestamp) ?: continue
         val weight = weightTable.getValue(bucket)
           .getValue(FusionVariables.PRECIPITATION)[bundle.providerId]?.weight ?: 0.0
-        if (point.kind != null && weight > kindWeight) {
+        val bundleKind = bundle.kindFrom(timestamp)
+        if (bundleKind != null && weight > kindWeight) {
           kindWeight = weight
-          kind = point.kind
+          kind = bundleKind
         }
-        if (point.windDirectionDeg != null && weight > windWeight) {
+        val direction = bundle.at(timestamp)?.windDirectionDeg
+        if (direction != null && weight > windWeight) {
           windWeight = weight
-          windDirection = point.windDirectionDeg
+          windDirection = direction
         }
       }
 
@@ -141,42 +145,19 @@ class ForecastFusion(private val scoreboard: ProviderScoreboard) {
   }
 
   /**
-   * Legge la variabile [variable] al [timestampMillis] normalizzando la precipitazione in mm/h:
-   * evita di mediare cumulate da 3 ore (es. OpenWeatherMap) con cumulate da 1 ora (es. Open-Meteo)
-   * e rispetta l'ancoraggio dell'intervallo (`PRECEDING`/`FOLLOWING`) sui passi multi-ora.
+   * Legge la variabile [variable] per l'ora che comincia a [timestampMillis]. Pioggia e probabilita' vengono dalla riga
+   * che copre quell'ora ([ForecastBundle.rainRowAt]), i millimetri gia' riportati a un'ora: cosi' una fonte che etichetta
+   * per inizio e una per fine intervallo, o un passo di 3 ore (OpenWeatherMap), dicono la stessa cosa sulla stessa ora.
    */
-  private fun valueFor(bundle: ForecastBundle, timestampMillis: Long, variable: String): Double? {
-    if (variable == FusionVariables.WET_BULB) {
-      val point = bundle.at(timestampMillis) ?: return null
-      point.wetBulbTemperatureC?.takeIf { it.isFinite() }?.let { return it }
-      val t = point.temperatureC ?: return null
-      val rh = point.relativeHumidityPercent ?: return null
-      return WetBulbTemperature.celsius(t, rh)
-    }
-    if (variable != FusionVariables.PRECIPITATION) {
-      val point = bundle.at(timestampMillis) ?: return null
-      return FusionVariables.of(point, variable)
-    }
-    val meta = bundle.hourlyPrecipitation
-    val duration = meta?.durationMillis
-    val point = if (duration != null && duration > HOUR_MILLIS) {
-      when (meta.anchor) {
-        AccumulationAnchor.PRECEDING ->
-          bundle.hourly.firstOrNull { timestampMillis > it.timestampMillis - duration && timestampMillis <= it.timestampMillis }
-        AccumulationAnchor.FOLLOWING ->
-          bundle.hourly.firstOrNull { timestampMillis >= it.timestampMillis && timestampMillis < it.timestampMillis + duration }
-        AccumulationAnchor.UNKNOWN -> bundle.at(timestampMillis)
+  private fun valueFor(bundle: ForecastBundle, timestampMillis: Long, variable: String): Double? = when (variable) {
+    FusionVariables.PRECIPITATION -> bundle.rainMmFrom(timestampMillis)
+    FusionVariables.PRECIP_PROBABILITY -> bundle.rainRowAt(timestampMillis)?.precipitationProbabilityPercent
+    FusionVariables.WET_BULB -> bundle.at(timestampMillis)?.let { point ->
+      point.wetBulbTemperatureC?.takeIf { it.isFinite() } ?: point.temperatureC?.let { t ->
+        point.relativeHumidityPercent?.let { rh -> WetBulbTemperature.celsius(t, rh) }
       }
-    } else {
-      bundle.at(timestampMillis)
     }
-    val raw = point?.precipitationMm ?: return null
-    if (!raw.isFinite() || raw < 0.0) return null
-    return if (duration != null && duration > 0L && duration != HOUR_MILLIS) {
-      raw * (HOUR_MILLIS.toDouble() / duration.toDouble())
-    } else {
-      raw
-    }
+    else -> bundle.at(timestampMillis)?.let { FusionVariables.of(it, variable) }
   }
 
   /**

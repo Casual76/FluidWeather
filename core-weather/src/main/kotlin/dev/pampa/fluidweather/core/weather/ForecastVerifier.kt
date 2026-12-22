@@ -1,11 +1,13 @@
 package dev.pampa.fluidweather.core.weather
 
+import dev.pampa.fluidweather.core.model.FUSED_HOUR_MILLIS
 import dev.pampa.fluidweather.core.model.ForecastBundle
 import dev.pampa.fluidweather.core.model.ForecastVerification
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.HorizonBucket
 import dev.pampa.fluidweather.core.model.PendingPrediction
 import dev.pampa.fluidweather.core.model.RainBoardIds
+import dev.pampa.fluidweather.core.model.VerificationSemantics
 import dev.pampa.fluidweather.core.model.VerificationStore
 import kotlin.math.abs
 import dev.pampa.fluidweather.core.data.DataWipeGuard
@@ -67,7 +69,7 @@ class ForecastVerifier(
         val target = now + horizonHours * 3_600_000L
         val point = bundle.at(target) ?: continue
         for (variable in FusionVariables.verified) {
-          val value = FusionVariables.of(point, variable) ?: continue
+          val value = bundle.valueAt(point.timestampMillis, variable) ?: continue
           pending += PendingPrediction(
             providerId = bundle.providerId,
             variable = variable,
@@ -76,6 +78,7 @@ class ForecastVerifier(
             issuedAtMillis = now,
             latitude = bundle.latitude,
             longitude = bundle.longitude,
+            semanticsVersion = VerificationSemantics.of(variable),
           )
         }
       }
@@ -93,7 +96,7 @@ class ForecastVerifier(
    * altro posto. Le righe scritte prima che il punto si registrasse (latitudine null) si giudicano
    * come allora finche' non scadono. Le righe dell'evento pioggia rimaste nelle tabelle generali si
    * tolgono senza giudizio: la loro verita' era quella circolare, e la classifica pioggia ora vive
-   * altrove.
+   * altrove. Lo stesso per i millimetri registrati prima di [VerificationSemantics.RAIN_INTERVAL].
    */
   suspend fun settle(fetches: List<ProviderFetch>) {
     val epoch = weatherWipeEpoch(wipeGuard)
@@ -109,15 +112,17 @@ class ForecastVerifier(
     val settled = mutableListOf<PendingPrediction>()
 
     for (prediction in due) {
-      if (RainEvent.isRainEvent(prediction.variable)) {
+      if (RainEvent.isRainEvent(prediction.variable) ||
+        !VerificationSemantics.isCurrent(prediction.variable, prediction.semanticsVersion)
+      ) {
         settled += prediction
         continue
       }
       val nearby = bundles.filter { it.isNear(prediction) }
       val truth = medianTruth(nearby, prediction.variable, prediction.targetTimestampMillis)
       if (truth == null) {
-        // Nessun quorum (offline, ora troppo vecchia per le analisi, un altro posto): la si lascia
-        // decadere quando e' piu' vecchia dell'orizzonte delle analisi, senza inventare un giudizio.
+        // Nessun quorum (offline, un altro posto): dopo sei ore la si lascia decadere, senza
+        // inventare un giudizio.
         if (now - prediction.targetTimestampMillis > TRUTH_WINDOW_MILLIS) settled += prediction
         continue
       }
@@ -127,6 +132,7 @@ class ForecastVerifier(
         horizonBucket = HorizonBucket.of(prediction.horizonHours),
         absoluteError = abs(prediction.predictedValue - truth),
         verifiedAtMillis = now,
+        semanticsVersion = prediction.semanticsVersion,
       )
       settled += prediction
     }
@@ -140,14 +146,17 @@ class ForecastVerifier(
   }
 
   private fun medianTruth(bundles: List<ForecastBundle>, variable: String, timestampMillis: Long): Double? {
-    val opinions = bundles.mapNotNull { bundle ->
-      bundle.at(timestampMillis)?.let { FusionVariables.of(it, variable) }
-    }
+    val opinions = bundles.mapNotNull { it.valueAt(timestampMillis, variable) }
     if (opinions.size < minTruthOpinions) return null
     val sorted = opinions.sorted()
     val middle = sorted.size / 2
     return if (sorted.size % 2 == 1) sorted[middle] else (sorted[middle - 1] + sorted[middle]) / 2.0
   }
+
+  /** Per la pioggia l'ora che **finisce** all'istante chiesto: quando si giudica e' gia' caduta tutta, per ogni fornitore. */
+  private fun ForecastBundle.valueAt(timestampMillis: Long, variable: String): Double? =
+    if (variable == FusionVariables.PRECIPITATION) rainMmFrom(timestampMillis - FUSED_HOUR_MILLIS)
+    else at(timestampMillis)?.let { FusionVariables.of(it, variable) }
 
   /** Il bundle e' del posto della previsione? Una riga senza punto (legacy) accetta tutti. */
   private fun ForecastBundle.isNear(prediction: PendingPrediction): Boolean {
@@ -162,7 +171,7 @@ class ForecastVerifier(
 
     private val HORIZONS = listOf(1, 3, 6, 12, 24)
 
-    /** Oltre sei ore nel passato le analisi dei bundle freschi non arrivano piu'. */
+    /** Quanto si aspetta il quorum prima di lasciar decadere una previsione senza giudizio. */
     private const val TRUTH_WINDOW_MILLIS = 6 * 3_600_000L
   }
 }

@@ -57,6 +57,7 @@ import java.util.Locale
 import dev.pampa.fluidweather.strings.R
 import androidx.compose.ui.res.stringResource
 import dev.pampa.fluidweather.strings.TimeFormats
+import dev.pampa.fluidweather.strings.formatNumber
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -224,9 +225,8 @@ internal fun CurveWithLabels(
     PageNote(stringResource(R.string.page_no_curve))
     return
   }
-  val format = if (decimals == 0) "%.0f" else "%.${decimals}f"
-  val maxText = String.format(Locale.getDefault(), format, values.max()) + unit
-  val minText = String.format(Locale.getDefault(), format, values.min()) + unit
+  val maxText = formatNumber(values.max(), decimals, Locale.getDefault()) + unit
+  val minText = formatNumber(values.min(), decimals, Locale.getDefault()) + unit
   // Il grafico e' un disegno: a TalkBack si racconta con i suoi due estremi.
   val description = stringResource(R.string.a11y_curve, minText, maxText)
   Column(Modifier.semantics(mergeDescendants = true) { contentDescription = description }) {

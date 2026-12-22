@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassContainer
 import dev.antigravity.fluidengine.ui.fluid.FluidIcon
 import dev.antigravity.fluidengine.ui.fluid.FluidPressFeedback
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
@@ -39,11 +40,13 @@ import dev.antigravity.fluidengine.ui.fluid.GlassTintMode
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidCanvasBackdrop
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidSurfaceSide
 import dev.antigravity.fluidengine.ui.fluid.LocalGlassBackdrop
+import dev.antigravity.fluidengine.ui.fluid.fluidGlassId
 import dev.antigravity.fluidengine.ui.fluid.fluidPressable
 import dev.antigravity.fluidengine.ui.fluid.forSystemContrast
 import dev.antigravity.fluidengine.ui.fluid.glassControlSurface
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.WbSunny
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassNamespace
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidPressState
 import dev.pampa.fluidweather.core.model.ApparentTemperature
 import dev.pampa.fluidweather.core.model.AqiBand
@@ -51,13 +54,20 @@ import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.PrecipitationState
+import dev.pampa.fluidweather.core.model.RainLevel
+import dev.pampa.fluidweather.core.model.RainLevels
 import dev.pampa.fluidweather.core.model.nearestHour
+import dev.pampa.fluidweather.core.model.overlapping
+import dev.pampa.fluidweather.core.model.rainLevel
 import dev.pampa.fluidweather.core.ui.HomeWidget
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.icons.Air
 import dev.pampa.fluidweather.core.ui.icons.Thermostat
 import dev.pampa.fluidweather.core.ui.icons.WaterDrop
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
+import dev.pampa.fluidweather.core.weather.NextHoursState
+import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
+import dev.pampa.fluidweather.core.weather.RainForecastKind
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.TimeFormats
 import java.time.Instant
@@ -71,16 +81,30 @@ sealed interface DecisionChipSpec {
   val tone: DecisionChipTone
   val tag: String
 
+  /** Il posto nella riga: i chip della pioggia si danno il cambio sullo stesso vetro, che cambia scritta. */
+  val slot: String get() = tag
+
+  /** Pioggia probabile da [atMillis]. */
   data class UmbrellaFrom(val atMillis: Long) : DecisionChipSpec {
     override val targetWidget: HomeWidget = HomeWidget.PRECIPITATION
     override val tone: DecisionChipTone = DecisionChipTone.RAIN
     override val tag: String = "decision_chip_umbrella"
+    override val slot: String = RAIN_SLOT
+  }
+
+  /** La zona in mezzo: ne' asciutto ne' pioggia probabile, da [atMillis] o gia' adesso (null). */
+  data class RainPossible(val atMillis: Long?) : DecisionChipSpec {
+    override val targetWidget: HomeWidget = HomeWidget.PRECIPITATION
+    override val tone: DecisionChipTone = DecisionChipTone.RAIN
+    override val tag: String = "decision_chip_rain_possible"
+    override val slot: String = RAIN_SLOT
   }
 
   data object RainNow : DecisionChipSpec {
     override val targetWidget: HomeWidget = HomeWidget.PRECIPITATION
     override val tone: DecisionChipTone = DecisionChipTone.RAIN
     override val tag: String = "decision_chip_rain_now"
+    override val slot: String = RAIN_SLOT
   }
 
   data class DryWindow(val startMillis: Long, val endMillis: Long) : DecisionChipSpec {
@@ -120,10 +144,12 @@ sealed interface DecisionChipSpec {
   }
 }
 
+private const val RAIN_SLOT = "decision_chip_rain"
+
 /**
  * Estrae al piu' 3 chip azionabili dai dati gia' presenti in [HomeUiState]:
- * - Ombrello / pioggia in corso / finestra asciutta nelle prossime 6 ore (rispettando `DataAge` e
- *   lo stato di bagnato a 3 valori: dati mancanti non diventano mai "asciutto");
+ * - Ombrello / pioggia possibile / pioggia in corso / finestra asciutta nelle prossime 6 ore, dalla stessa fonte e con le
+ *   stesse soglie del riquadro ([RainLevels]; dati mancanti non diventano mai "asciutto");
  * - Giacca (percepiti <= 10 °C o wind chill >= 3° sotto i 15 °C), afa (>= 31 °C) o raffiche (>= 45 km/h);
  * - Finestra UV alto (>= 6) nelle ore rimanenti di oggi;
  * - Qualita' dell'aria scarsa (`AqiBand.POOR` o peggiore, EAQI >= 61).
@@ -134,9 +160,8 @@ object HomeDecisionChips {
 
   const val MAX_CHIPS: Int = 3
   private const val HOUR_MILLIS: Long = 3_600_000L
+  private const val STEP_MILLIS: Long = NextHoursTimelineModel.STEP_MINUTES * 60_000L
   private const val RAIN_HORIZON_MILLIS: Long = 6 * HOUR_MILLIS
-  private const val WET_POP_THRESHOLD: Double = 60.0
-  private const val WET_MM_THRESHOLD: Double = 0.3
   private const val JACKET_APPARENT_MAX_C: Double = 10.0
   private const val CHILL_TEMP_CEILING_C: Double = 15.0
   private const val CHILL_DELTA_C: Double = 3.0
@@ -144,7 +169,8 @@ object HomeDecisionChips {
   private const val GUST_THRESHOLD_KMH: Double = 45.0
   private const val HIGH_UV_THRESHOLD: Double = 6.0
 
-  private enum class HourWet { WET, DRY, UNKNOWN }
+  /** Un tratto delle prossime ore con una risposta sola sulla pioggia. */
+  private data class RainStretch(val startMillis: Long, val endMillis: Long, val level: RainLevel)
 
   fun evaluate(
     state: HomeUiState,
@@ -153,67 +179,46 @@ object HomeDecisionChips {
   ): List<DecisionChipSpec> {
     val chips = mutableListOf<DecisionChipSpec>()
     val usableHours = if (state.dataAtMillis != null) {
-      DataAge.hoursForDecisions(state.fusedHours, state.dataAtMillis, nowMillis)
+      DataAge.hoursForDecisions(state.rainHours, state.dataAtMillis, nowMillis)
     } else {
-      state.fusedHours
+      state.rainHours
     }.sortedBy { it.timestampMillis }
 
     // 1. Pioggia / Ombrello / Finestra asciutta (prossime 6 ore).
     // Con `weatherBrief` presente rispettiamo il suo stato a 4 valori:
     // - UNCERTAIN (radar e modelli in disaccordo): nessun chip pioggia/asciutto per non contraddire il riepilogo.
-    // - UNAVAILABLE: nessun "Piove adesso" o "Finestra asciutta", al piu' "Ombrello dalle ..." da previsione futura.
-    // Solo se `weatherBrief == null` ripieghiamo sull'ora piu' vicina del modello.
-    val next6h = usableHours.filter {
-      it.timestampMillis >= nowMillis - 30 * 60_000L && it.timestampMillis <= nowMillis + RAIN_HORIZON_MILLIS
+    // - UNAVAILABLE: nessun "Piove adesso" o "Finestra asciutta", al piu' la pioggia prevista piu' avanti.
+    // Solo se `weatherBrief == null` ripieghiamo sull'ora in corso del modello.
+    val stretches = rainStretches(state, usableHours, nowMillis)
+    val current = stretches.firstOrNull()?.takeIf { it.startMillis <= nowMillis }
+    val rainingNow = when (state.weatherBrief?.precipitation?.state) {
+      PrecipitationState.WET -> true
+      PrecipitationState.DRY -> false
+      null -> when (current?.level) {
+        RainLevel.LIKELY -> true
+        RainLevel.POSSIBLE, RainLevel.DRY -> false
+        RainLevel.UNKNOWN, null -> null
+      }
+      PrecipitationState.UNAVAILABLE, PrecipitationState.UNCERTAIN -> null
     }
-    val briefState = state.weatherBrief?.precipitation?.state
-    val currentHour = usableHours.nearestHour(nowMillis)?.first
-    val upcoming = next6h.filter { it.timestampMillis > nowMillis }
-    when (briefState) {
-      PrecipitationState.UNCERTAIN -> Unit
-      PrecipitationState.UNAVAILABLE -> {
-        val firstWet = upcoming.firstOrNull { wetnessOf(it) == HourWet.WET }
-        if (firstWet != null) {
-          chips += DecisionChipSpec.UmbrellaFrom(firstWet.timestampMillis)
+    val ahead = stretches.filter { it.startMillis > nowMillis }
+    when {
+      rainingNow == true -> {
+        chips += DecisionChipSpec.RainNow
+        // Se dopo la pioggia attuale si apre una finestra asciutta entro 6 h, segnalala!
+        dryWindow(ahead.dropWhile { it.level != RainLevel.DRY })?.let { chips += it }
+      }
+      rainingNow == false -> {
+        rainAhead(stretches, nowMillis)?.let { rain ->
+          chips += rain
+          dryWindow(stretches)?.let { chips += it }
         }
       }
-      else -> {
-        val currentWet = when (briefState) {
-          PrecipitationState.WET -> HourWet.WET
-          PrecipitationState.DRY -> HourWet.DRY
-          else -> currentHour?.let(::wetnessOf) ?: HourWet.UNKNOWN
-        }
-        if (currentWet == HourWet.WET) {
-          chips += DecisionChipSpec.RainNow
-          // Se dopo la pioggia attuale si apre una finestra asciutta entro 6 h, segnalala!
-          val dryStartIdx = upcoming.indexOfFirst { wetnessOf(it) == HourWet.DRY }
-          if (dryStartIdx >= 0) {
-            val start = upcoming[dryStartIdx].timestampMillis
-            var end = start + HOUR_MILLIS
-            var idx = dryStartIdx + 1
-            while (idx < upcoming.size && wetnessOf(upcoming[idx]) == HourWet.DRY) {
-              end = upcoming[idx].timestampMillis + HOUR_MILLIS
-              idx++
-            }
-            chips += DecisionChipSpec.DryWindow(startMillis = start, endMillis = end)
-          }
-        } else if (currentWet == HourWet.DRY) {
-          val firstWet = upcoming.firstOrNull { wetnessOf(it) == HourWet.WET }
-          if (firstWet != null) {
-            chips += DecisionChipSpec.UmbrellaFrom(firstWet.timestampMillis)
-            if (firstWet.timestampMillis - nowMillis >= HOUR_MILLIS) {
-              // C'e' almeno un'ora asciutta prima dell'arrivo: finestra utile per uscire.
-              val anyUnknownBefore = upcoming.any { it.timestampMillis < firstWet.timestampMillis && wetnessOf(it) == HourWet.UNKNOWN }
-              if (!anyUnknownBefore) {
-                chips += DecisionChipSpec.DryWindow(startMillis = nowMillis, endMillis = firstWet.timestampMillis)
-              }
-            }
-          }
-        }
-      }
+      state.weatherBrief?.precipitation?.state == PrecipitationState.UNAVAILABLE -> rainAhead(ahead, nowMillis)?.let { chips += it }
     }
 
     // 2. Comfort termico (percepiti) o raffiche forti.
+    val currentHour = usableHours.nearestHour(nowMillis)?.first
     if (currentHour != null) {
       val temp = currentHour.values[FusionVariables.TEMPERATURE]?.value?.takeIf { it.isFinite() }
       val humidity = currentHour.values[FusionVariables.HUMIDITY]?.value?.takeIf { it.isFinite() }
@@ -266,12 +271,44 @@ object HomeDecisionChips {
     return chips.take(MAX_CHIPS)
   }
 
-  private fun wetnessOf(hour: FusedHour): HourWet {
-    val pop = hour.values[FusionVariables.PRECIP_PROBABILITY]?.value?.takeIf { it.isFinite() }
-    val mm = hour.values[FusionVariables.PRECIPITATION]?.value?.takeIf { it.isFinite() }
-    if (pop == null && mm == null) return HourWet.UNKNOWN
-    if ((pop != null && pop >= WET_POP_THRESHOLD) || (mm != null && mm >= WET_MM_THRESHOLD)) return HourWet.WET
-    return HourWet.DRY
+  /**
+   * Le prossime sei ore a tratti, dalla stessa fonte del riquadro: il grafico delle prossime due ore fin dove arriva, poi le
+   * ore. Senza grafico la prima ora la giudica il brief: se non e' d'accordo con le ore, la pioggia e' «possibile».
+   */
+  private fun rainStretches(state: HomeUiState, hours: List<FusedHour>, nowMillis: Long): List<RainStretch> {
+    val timeline = state.nextHours
+    val near = timeline?.blocks.orEmpty().map { block ->
+      RainStretch(timeline!!.steps[block.first].timestampMillis, timeline.endMillis(block.last), when (timeline.steps[block.first].state) {
+        NextHoursState.DRY -> RainLevel.DRY
+        NextHoursState.UNCERTAIN -> RainLevel.POSSIBLE
+        NextHoursState.WET -> RainLevel.LIKELY
+      })
+    }.filter { it.endMillis > it.startMillis }
+    // Come il grafico: si parte dai cinque minuti tondi, non dalle 14:22.
+    val from = near.lastOrNull()?.endMillis ?: (nowMillis - Math.floorMod(nowMillis, STEP_MILLIS))
+    val brief = if (timeline == null) HomeRainPresentation.forecast(state.weatherBrief, nowMillis).kind else RainForecastKind.NONE
+    val later = hours.overlapping(from, nowMillis + RAIN_HORIZON_MILLIS).map { hour ->
+      val disputed = hour.timestampMillis < nowMillis + HOUR_MILLIS &&
+        (brief == RainForecastKind.DRY && hour.rainLevel == RainLevel.LIKELY || brief == RainForecastKind.WET && hour.rainLevel == RainLevel.DRY)
+      RainStretch(maxOf(hour.timestampMillis, from), hour.timestampMillis + HOUR_MILLIS, if (disputed) RainLevel.POSSIBLE else hour.rainLevel)
+    }
+    return near + later
+  }
+
+  /** La pioggia probabile, o in mancanza quella possibile, e da quando. */
+  private fun rainAhead(stretches: List<RainStretch>, nowMillis: Long): DecisionChipSpec? {
+    stretches.firstOrNull { it.level == RainLevel.LIKELY }?.let { return DecisionChipSpec.UmbrellaFrom(maxOf(it.startMillis, nowMillis)) }
+    return stretches.firstOrNull { it.level == RainLevel.POSSIBLE }
+      ?.let { possible -> DecisionChipSpec.RainPossible(possible.startMillis.takeIf { it > nowMillis }) }
+  }
+
+  /** Le ore asciutte in fila dalla prima di [stretches], se sono almeno una: un buco nei dati la chiude senza prometterla. */
+  private fun dryWindow(stretches: List<RainStretch>): DecisionChipSpec.DryWindow? {
+    val dry = stretches.takeWhile { it.level == RainLevel.DRY }
+    if (dry.isEmpty() || dry.zipWithNext().any { (a, b) -> a.endMillis != b.startMillis }) return null
+    val next = stretches.getOrNull(dry.size)
+    if (next != null && (next.level == RainLevel.UNKNOWN || next.startMillis != dry.last().endMillis)) return null
+    return DecisionChipSpec.DryWindow(dry.first().startMillis, dry.last().endMillis).takeIf { it.endMillis - it.startMillis >= HOUR_MILLIS }
   }
 }
 
@@ -286,14 +323,16 @@ internal fun HomeDecisionChipRow(
   if (chips.isEmpty()) return
   val units = rememberUnitFormatter()
   val backdrop = LocalFluidCanvasBackdrop.current ?: LocalGlassBackdrop.current
+  val glass = rememberFluidGlassNamespace()
   CompositionLocalProvider(LocalFluidSurfaceSide provides true) {
-    FlowRow(
+    // I chip vanno e vengono coi dati: nel contenitore dell'engine uno nuovo nasce dal vetro accanto e ci rientra.
+    FluidGlassContainer(modifier.fillMaxWidth()) { FlowRow(
       horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
       verticalArrangement = Arrangement.spacedBy(4.dp),
-      modifier = modifier.fillMaxWidth(),
+      modifier = Modifier.fillMaxWidth(),
     ) {
       chips.forEach { spec ->
-        key(spec.tag) {
+        key(spec.slot) {
         val accent = when (spec.tone) {
           DecisionChipTone.RAIN -> WeatherColors.RainLight
           DecisionChipTone.POSITIVE -> WeatherColors.Positive
@@ -301,13 +340,16 @@ internal fun HomeDecisionChipRow(
           DecisionChipTone.DANGER -> WeatherColors.Danger
         }
         val icon: ImageVector = when (spec) {
-          is DecisionChipSpec.UmbrellaFrom, DecisionChipSpec.RainNow -> FluidIcons.WaterDrop
+          is DecisionChipSpec.UmbrellaFrom, is DecisionChipSpec.RainPossible, DecisionChipSpec.RainNow -> FluidIcons.WaterDrop
           is DecisionChipSpec.DryWindow, is DecisionChipSpec.HighUv -> FluidIcons.WbSunny
           is DecisionChipSpec.JacketFeels, is DecisionChipSpec.HeatFeels -> FluidIcons.Thermostat
           is DecisionChipSpec.WindGusts, is DecisionChipSpec.PoorAir -> FluidIcons.Air
         }
         val label = when (spec) {
           is DecisionChipSpec.UmbrellaFrom -> stringResource(R.string.chip_umbrella_from, TimeFormats.time(spec.atMillis, zone))
+          is DecisionChipSpec.RainPossible -> spec.atMillis
+            ?.let { stringResource(R.string.chip_rain_possible_from, TimeFormats.time(it, zone)) }
+            ?: stringResource(R.string.chip_rain_possible)
           DecisionChipSpec.RainNow -> stringResource(R.string.chip_rain_now)
           is DecisionChipSpec.DryWindow -> stringResource(
             R.string.chip_dry_window,
@@ -334,7 +376,7 @@ internal fun HomeDecisionChipRow(
           )
         }.forSystemContrast()
         val pillSurface = if (backdrop != null) {
-          Modifier.glassControlSurface(
+          Modifier.fluidGlassId(spec.slot, glass).glassControlSurface(
             backdrop = backdrop,
             shape = FluidCapsuleShape,
             tint = chipTint,
@@ -385,6 +427,6 @@ internal fun HomeDecisionChipRow(
         }
         }
       }
-    }
+    } }
   }
 }

@@ -45,11 +45,13 @@ import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.WbSunny
 import dev.pampa.fluidweather.core.model.DailyAggregate
 import dev.pampa.fluidweather.core.model.FusionVariables
-import dev.pampa.fluidweather.core.ui.Charts
+import dev.pampa.fluidweather.core.model.overlapping
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
+import dev.pampa.fluidweather.feature.home.DayRangeBar
 import dev.pampa.fluidweather.feature.home.HomeUiState
 import dev.pampa.fluidweather.feature.home.WeatherKindIcon
+import dev.pampa.fluidweather.feature.home.dayDegrees
 import dev.pampa.fluidweather.feature.home.isNightAt
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.TimeFormats
@@ -58,6 +60,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Giorno per giorno, fino all'orizzonte del servizio piu' lungo: condizione prevalente di
@@ -71,15 +74,15 @@ internal fun DailyPage(state: HomeUiState) {
   val zone = celestialZone(state)
   val today = remember(now / 60_000L, zone) { Instant.ofEpochMilli(now).atZone(zone).toLocalDate() }
   // L'aggregato condiviso (fase 19): la stessa aritmetica della home la legge anche l'assistente.
-  val days = remember(state.fusedHours, state.latitude, state.longitude, zone, today) {
-    DailyAggregate.of(state.fusedHours, zone, state.latitude, state.longitude, today, 10)
+  val days = remember(state.fusedHours, state.providerCurrent, state.latitude, state.longitude, zone, today) {
+    DailyAggregate.of(state.fusedHours, zone, state.latitude, state.longitude, today, 10, state.providerCurrent)
   }
   if (days.isEmpty()) {
     PageNote(stringResource(if (state.fusedHours.isEmpty()) R.string.common_waiting_providers else R.string.tile_no_fused_temperature))
     return
   }
-  val periodMin = days.minOf { it.minC }
-  val periodMax = days.maxOf { it.maxC }
+  val periodMin = days.mapNotNull { it.minC }.minOrNull()
+  val periodMax = days.mapNotNull { it.maxC }.maxOrNull()
   var expanded by remember { mutableStateOf<LocalDate?>(null) }
   val units = rememberUnitFormatter()
   val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
@@ -91,7 +94,8 @@ internal fun DailyPage(state: HomeUiState) {
 
   days.forEachIndexed { index, day ->
     val date = day.date
-    val hours = day.hours
+    // La riga racconta il giorno intero; l'elenco di oggi comincia dall'ora in corso.
+    val hours = day.hours.overlapping(now)
     val kind = day.kind
     val dayMin = day.minC
     val dayMax = day.maxC
@@ -135,26 +139,26 @@ internal fun DailyPage(state: HomeUiState) {
           modifier = Modifier.weight(1f),
         )
         Text(
-          units.degrees(dayMin),
+          dayDegrees(units, dayMin),
           style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
           color = Faint,
           maxLines = 1,
           modifier = Modifier.widthIn(min = 28.dp),
         )
-        Charts.RangeBar(
+        DayRangeBar(
           periodMin = periodMin,
           periodMax = periodMax,
           dayMin = dayMin,
           dayMax = dayMax,
           nowValue = if (date == today) state.temperatureC else null,
           trackColor = White.copy(alpha = 0.16f),
-          barBrushColors = listOf(PageBlue, PageAmber),
+          colors = listOf(PageBlue, PageAmber),
           modifier = Modifier
             .width(84.dp)
             .height(6.dp),
         )
         Text(
-          units.degrees(dayMax),
+          dayDegrees(units, dayMax),
           style = MaterialTheme.typography.labelMedium.copy(
             fontWeight = FontWeight.SemiBold,
             fontFeatureSettings = "tnum",
@@ -171,7 +175,7 @@ internal fun DailyPage(state: HomeUiState) {
         )
       }
       val summaryMeta = buildString {
-        if (popMax != null) append(stringResource(R.string.daily_rain, popMax.toInt()))
+        if (popMax != null) append(stringResource(R.string.daily_rain, popMax.roundToInt()))
         if (mm >= 0.1) append(stringResource(R.string.daily_mm_suffix, units.precipitation(mm)))
         if (windMax != null) append(stringResource(R.string.daily_wind_suffix, units.wind(windMax)))
       }
@@ -234,7 +238,7 @@ internal fun DailyPage(state: HomeUiState) {
               )
               val pop = hour.values[FusionVariables.PRECIP_PROBABILITY]?.value
               Text(
-                if (pop != null && pop >= 5) "${pop.toInt()}%" else "",
+                if (pop != null && pop >= 5) "${pop.roundToInt()}%" else "",
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 color = PageBlue,
                 maxLines = 1,

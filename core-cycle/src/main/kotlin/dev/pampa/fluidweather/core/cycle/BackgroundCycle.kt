@@ -23,8 +23,14 @@ import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.RainEventStore
+import dev.pampa.fluidweather.core.model.RainLevel
+import dev.pampa.fluidweather.core.model.RainLevels
 import dev.pampa.fluidweather.core.model.RoutineWindow
+import dev.pampa.fluidweather.core.model.WeatherZones
 import dev.pampa.fluidweather.core.model.hourAround
+import dev.pampa.fluidweather.core.model.hourContaining
+import dev.pampa.fluidweather.core.model.rainLevel
+import dev.pampa.fluidweather.core.model.todayRange
 import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.weather.AlertCoverage
 import dev.pampa.fluidweather.core.weather.CapResolution
@@ -497,7 +503,9 @@ class BackgroundCycle(
         // «Oggi 4° piu' fresco di ieri» ha senso solo per lo stesso posto: dopo un viaggio si tace,
         // anche col GPS (la chiave porta dove si era, [summaryPlaceKey]).
         val placeKey = summaryPlaceKey(key, latitude, longitude)
-        val yesterdayMax = if (
+        // «Oggi» e' quello del posto.
+        val placeZone = WeatherZones.resolve(null, snapshot?.zoneId, zone()).zoneId
+        val yesterdayMax = DailySummary.yesterdayMaxC(snapshot?.dayArchive, latitude, longitude, now, placeZone) ?: if (
           nextLedger.lastSummaryMaxTempDay == today - 1L && sameSummaryPlace(nextLedger.lastSummaryPlaceKey, placeKey)
         ) {
           nextLedger.lastSummaryMaxTempC
@@ -507,7 +515,7 @@ class BackgroundCycle(
         val summaryHours = snapshot?.fused?.hours ?: emptyList()
         val summary = DailySummary.compose(
           nowMillis = now,
-          zone = zone(),
+          zone = placeZone,
           hours = summaryHours,
           verdict = verdict,
           pressureTrendHpaPerHour = cleaning?.latest?.trendHpaPerHour,
@@ -515,13 +523,14 @@ class BackgroundCycle(
           texts = texts,
           dataAtMillis = snapshot?.fetchedAtMillis,
           yesterdayMaxTempC = yesterdayMax,
+          current = snapshot?.context?.current,
         )
         if (summary != null) {
           val enriched = enrichDailySummaryWithAria(summary, now, morningAriaEnricher)
           val posted = if (epoch != null) epoch.write { deliver(enriched) } else deliver(enriched)
           if (posted) {
             delivered += enriched
-            val todayMax = DailySummary.todayMaxTemperatureC(now, zone(), summaryHours)
+            val todayMax = summaryHours.todayRange(now, placeZone, snapshot?.context?.current).second
             nextLedger = nextLedger.copy(
               summaryEpochDay = today,
               lastSummaryMaxTempC = todayMax ?: nextLedger.lastSummaryMaxTempC,
@@ -659,7 +668,7 @@ class BackgroundCycle(
     } else {
       null
     }
-    val cachedWet = cached?.fused?.hourAround(nowMillis)?.let { PrecipitationTransitions.isWet(it) } == true
+    val cachedWet = cached?.fused?.hours?.hourContaining(nowMillis)?.rainLevel == RainLevel.LIKELY
     return base.copy(
       pressureTrendHpaPerHour = cleaning?.latest?.trendHpaPerHour ?: cleaning?.dynamics?.slope3hHpaPerHour,
       barometricRegime = cleaning?.dynamics?.regime,
@@ -800,15 +809,13 @@ class BackgroundCycle(
       return lat to lon
     }
 
-    /** Probabilita' da cui una pioggia «possibile» nelle prossime ore merita uno sguardo al radar. */
-    private const val RADAR_LOOK_PROBABILITY: Double = 30.0
     private const val RADAR_LOOK_HORIZON_MILLIS: Long = 3 * 3_600_000L
 
-    /** Le ore fuse dicono pioggia possibile (>= 30% o quantita' > 0) da adesso alle prossime tre ore? */
+    /** Le ore fuse dicono pioggia possibile ([RainLevels.POSSIBLE_PERCENT] o quantita' > 0) da adesso alle prossime tre ore? */
     internal fun rainPossibleSoon(hours: List<dev.pampa.fluidweather.core.model.FusedHour>, nowMillis: Long): Boolean =
       hours.any { hour ->
         hour.timestampMillis in (nowMillis - 3_600_000L)..(nowMillis + RADAR_LOOK_HORIZON_MILLIS) &&
-          ((hour.values[FusionVariables.PRECIP_PROBABILITY]?.value?.takeIf { it.isFinite() } ?: 0.0) >= RADAR_LOOK_PROBABILITY ||
+          ((hour.values[FusionVariables.PRECIP_PROBABILITY]?.value?.takeIf { it.isFinite() } ?: 0.0) >= RainLevels.POSSIBLE_PERCENT ||
             (hour.values[FusionVariables.PRECIPITATION]?.value?.takeIf { it.isFinite() } ?: 0.0) > 0.0)
       }
 

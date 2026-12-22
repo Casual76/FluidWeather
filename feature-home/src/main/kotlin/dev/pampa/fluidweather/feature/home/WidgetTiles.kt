@@ -51,6 +51,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidNumericText
 import dev.antigravity.fluidengine.ui.fluid.FluidProgressBar
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
+import dev.pampa.fluidweather.core.model.DailyAggregate
 import dev.pampa.fluidweather.core.model.AqiBand
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.FusedHour
@@ -61,6 +62,7 @@ import dev.pampa.fluidweather.core.model.ReadinessStage
 import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.model.nearestHour
+import dev.pampa.fluidweather.core.model.overlapping
 import dev.pampa.fluidweather.core.ui.AnimatedTwilightIcon
 import dev.pampa.fluidweather.core.ui.AnimatedWeatherIcon
 import dev.pampa.fluidweather.core.ui.Charts
@@ -264,12 +266,10 @@ private fun HourlyTile(state: HomeUiState) {
       }
     }
   }
-  val hours = remember(state.fusedHours, hourStamp) {
-    val now = hourStamp * 1_800_000L
-    state.fusedHours
-      .filter {
-        it.timestampMillis >= now - 30 * 60_000L && it.values[FusionVariables.TEMPERATURE] != null
-      }
+  val hours = remember(state.rainHours, hourStamp) {
+    // Dall'ora in corso: le ore passate di oggi servono a massima e minima, non qui.
+    state.rainHours.overlapping(hourStamp * 1_800_000L)
+      .filter { it.values[FusionVariables.TEMPERATURE] != null }
       .take(24)
   }
   if (hours.isEmpty()) {
@@ -382,7 +382,7 @@ private fun HourlyTile(state: HomeUiState) {
           val pop = hour.values[FusionVariables.PRECIP_PROBABILITY]?.value
           Column(Modifier.width(hourColumnWidth), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-              text = if (pop != null && pop >= 5) "${pop.toInt()}%" else " ",
+              text = if (pop != null && pop >= 5) "${pop.roundToInt()}%" else " ",
               style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = FontWeight.Medium,
                 fontFeatureSettings = "tnum",
@@ -400,59 +400,28 @@ private fun HourlyTile(state: HomeUiState) {
 
 // --------------------------------------------------------------------------------- giornaliero
 
-/** Il giornaliero della home, precalcolato: raggruppare 246 ore non e' lavoro da composizione. */
-private class DailyTileModel(
-  val days: List<Triple<java.time.LocalDate, List<Double>, WeatherKind?>>,
-  val periodMin: Double,
-  val periodMax: Double,
-  val today: java.time.LocalDate,
-) {
-  companion object {
-    fun of(hours: List<FusedHour>, zone: ZoneId, nowMillis: Long): DailyTileModel? {
-      val byDay = hours
-        .groupBy { Instant.ofEpochMilli(it.timestampMillis).atZone(zone).toLocalDate() }
-        .toSortedMap()
-        .entries
-        .take(10)
-      if (byDay.isEmpty()) return null
-      val days = byDay.mapNotNull { (date, list) ->
-        val temps = list.mapNotNull { it.values[FusionVariables.TEMPERATURE]?.value }
-        if (temps.isEmpty()) {
-          null
-        } else {
-          val kind = list.mapNotNull { it.kind }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
-          Triple(date, temps, kind)
-        }
-      }
-      val all = days.flatMap { it.second }
-      if (all.isEmpty()) return null
-      return DailyTileModel(days, all.min(), all.max(), Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate())
-    }
-  }
-}
-
 @Composable
 private fun DailyTile(state: HomeUiState) {
   val zone = celestialZone(state)
-  // L'ora al passo dell'ora, non del fotogramma: `System.currentTimeMillis()` in composizione
-  // rendeva la chiave sempre diversa, e con lei si rifacevano raggruppamento e ordinamento.
-  val hourStamp = remember(state.fusedHours) { System.currentTimeMillis() / 3_600_000L }
-  val model = remember(state.fusedHours, zone, hourStamp) {
-    DailyTileModel.of(state.fusedHours, zone, hourStamp * 3_600_000L)
+  // La chiave e' il giorno, non l'istante: il conto si rifa' solo a mezzanotte, anche senza un giro nuovo.
+  val today = Instant.ofEpochMilli(System.currentTimeMillis()).atZone(zone).toLocalDate()
+  // Gli stessi giorni della pagina: da oggi in poi, con la stessa icona e gli stessi estremi.
+  val days = remember(state.fusedHours, state.providerCurrent, zone, today) {
+    DailyAggregate.of(state.fusedHours, zone, state.latitude, state.longitude, today, 10, state.providerCurrent)
   }
-  if (model == null) {
+  if (days.isEmpty()) {
     EmptyTileBody(stringResource(R.string.common_waiting_providers))
     return
   }
   val locale = LocalConfiguration.current.locales[0]
   val compact = LocalDensity.current.fontScale <= 1.4f
   val formatter = remember(locale, compact) { DateTimeFormatter.ofPattern(if (compact) "EEE" else "EEEE d MMMM", locale) }
-  DailyForecastRows(model.days.map { (date, temps, kind) ->
-    val formattedDay = formatter.format(date).replaceFirstChar { it.titlecase(locale) }
-    DailyForecastRow(date.toString(),
-      if (date == model.today) stringResource(R.string.common_today) + (if (compact) "" else " \u00b7 " + formattedDay) else formattedDay,
-      temps.min(), temps.max(), kind, if (date == model.today) state.temperatureC else null)
-  }, model.periodMin, model.periodMax, compact = compact)
+  DailyForecastRows(days.map { day ->
+    val formattedDay = formatter.format(day.date).replaceFirstChar { it.titlecase(locale) }
+    DailyForecastRow(day.date.toString(),
+      if (day.date == today) stringResource(R.string.common_today) + (if (compact) "" else " \u00b7 " + formattedDay) else formattedDay,
+      day.minC, day.maxC, day.kind, if (day.date == today) state.temperatureC else null)
+  }, days.mapNotNull { it.minC }.minOrNull(), days.mapNotNull { it.maxC }.maxOrNull(), compact = compact)
 }
 
 // ------------------------------------------------------------------------------ precipitazioni

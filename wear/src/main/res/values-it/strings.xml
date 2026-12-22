@@ -9,6 +9,7 @@
   <string name="no_location">Posizione non disponibile</string>
   <string name="no_weather">Meteo non disponibile</string>
   <string name="no_rain">Previsione di pioggia non disponibile</string>
+  <string name="no_rain_detail">Manca solo il dettaglio delle prossime 6 ore</string>
   <string name="no_forecast">Previsione non disponibile</string>
   <string name="stale">Non aggiornato alle %1$s</string>
   <string name="data_time">Dati delle %1$s</string>

@@ -48,6 +48,7 @@ import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.TemperatureUnit
 import dev.pampa.fluidweather.core.model.UnitMath
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.model.overlapping
 import dev.pampa.fluidweather.core.ui.LiveSkyTimeline
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
@@ -57,6 +58,7 @@ import dev.pampa.fluidweather.feature.home.DetailClockNote
 import dev.pampa.fluidweather.feature.home.WeatherKindIcon
 import dev.pampa.fluidweather.feature.home.isNightAt
 import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.strings.formatNumber
 import dev.pampa.fluidweather.strings.UnitFormatter
 import dev.pampa.fluidweather.strings.compassPoint
 import java.util.Locale
@@ -117,7 +119,7 @@ internal class HourlyModel(
       resources: Resources,
       todayLabel: String,
     ): HourlyModel? {
-      val hours = state.fusedHours.filter { it.timestampMillis >= nowMillis - 3_600_000L }
+      val hours = state.rainHours.overlapping(nowMillis)
       if (hours.isEmpty()) return null
       val next24 = hours.take(24)
       val chartTemps = next24.map { h ->
@@ -223,7 +225,7 @@ internal fun LazyListScope.hourlyPage(model: HourlyModel?, onSkyHour: (Long?) ->
         startAtZero = false,
         showLegend = false,
         height = 136.dp,
-        valueText = { v -> String.format(Locale.getDefault(), "%.0f°", v) },
+        valueText = { v -> formatNumber(v.toDouble(), 0, Locale.getDefault()) + "°" },
         deltaText = { from, to -> formatSignedNumber(to - from, 1, "°") },
         rangeHighlight = FluidChartRangeHighlight.Band,
         onScrub = onScrub,
@@ -356,7 +358,7 @@ internal fun rememberHourlyModel(state: HomeUiState): HourlyModel? {
   // L'ora al passo dell'ora: `System.currentTimeMillis()` in composizione rendeva la chiave
   // sempre nuova, e con lei si rifaceva tutto.
   val hourStamp = remember(state.fusedHours) { System.currentTimeMillis() / 3_600_000L }
-  return remember(state.fusedHours, state.providersResponding, units, hourStamp, todayLabel) {
+  return remember(state.rainHours, state.providersResponding, units, hourStamp, todayLabel) {
     HourlyModel.of(state, hourStamp * 3_600_000L, units, resources, todayLabel)
   }
 }

@@ -57,7 +57,7 @@ data class ProviderFetchSummary(
  * L'istantanea di un giro meteo per un posto: e' cio' che il ciclo in background salva e che la
  * home legge SUBITO all'apertura, invece di rifare il giro dei provider davanti all'utente
  * (feedback sul telefono, 2026-09-02). Porta con se' anche l'opinione piu' completa
- * ([context], Open-Meteo con le 6 ore passate) perche' e' il contesto del verdetto locale.
+ * ([context], Open-Meteo con le ore passate) perche' e' il contesto del verdetto locale.
  */
 data class WeatherSnapshot(
   /** "gps" per la posizione del telefono, "place-<id>" per una localita' salvata. */
@@ -117,7 +117,7 @@ data class WeatherSnapshot(
         // Il contesto e' il bundle GREZZO con le ore passate (analisi), da cui il nowcast prende
         // 7 delle 16 feature. Prima veniva solo da `open-meteo`: se falliva quello, il contesto
         // spariva anche con altre cinque varianti Open-Meteo che avevano risposto. Passano tutte
-        // dallo stesso client, con lo stesso `past_hours=6` e le stesse variabili — cambia solo
+        // dallo stesso client, con lo stesso `past_hours` e le stesse variabili — cambia solo
         // il modello — quindi una vale l'altra.
         context = round.fetches.firstOrNull { it.descriptor.id == ProviderRegistry.OPEN_METEO }?.bundle
           ?: round.fetches.firstOrNull { it.descriptor.id.startsWith(ProviderRegistry.OPEN_METEO) && it.bundle != null }?.bundle,
@@ -143,8 +143,16 @@ object WeatherSnapshotCodec {
 
   private const val VERSION = 1
 
+  /**
+   * Di quale ora parla la pioggia di `hours` e `dayArchive`: «starts» = dall'ora T all'ora dopo ([FusedHour]). I file di
+   * prima non hanno la chiave e scrivevano nell'ora T la pioggia caduta **prima** di T.
+   */
+  private const val RAIN_HOUR = "rainHour"
+  private const val RAIN_HOUR_STARTS = "starts"
+
   fun encode(snapshot: WeatherSnapshot): String = buildJsonObject {
     put("version", VERSION)
+    put(RAIN_HOUR, RAIN_HOUR_STARTS)
     put("placeKey", snapshot.placeKey)
     put("latitude", snapshot.latitude)
     put("longitude", snapshot.longitude)
@@ -196,20 +204,46 @@ object WeatherSnapshotCodec {
     val weights = (root["weights"] as? JsonObject)?.mapNotNull { (id, value) ->
       value.double()?.let { id to it }
     }?.toMap() ?: emptyMap()
-    val hours = root["hours"].asArray().mapNotNull { decodeHour(it) }
+    val decoded = root["hours"].asArray().mapNotNull { decodeHour(it) }
+    val archive = decodeArchive(root["dayArchive"])
+    val current = root[RAIN_HOUR].string() == RAIN_HOUR_STARTS
     return WeatherSnapshot(
       placeKey = placeKey,
       latitude = latitude,
       longitude = longitude,
       fetchedAtMillis = fetchedAt,
       fetches = fetches,
-      fused = FusedForecast(hours = hours, providerWeights = weights),
+      fused = FusedForecast(hours = if (current) decoded else rainFromHourStart(decoded), providerWeights = weights),
       context = root["context"]?.let { decodeBundle(it) },
       contextCarriedFromMillis = root["contextCarriedFromMillis"].double()?.toLong(),
       predictionsRegisteredAtMillis = root["predictionsRegisteredAtMillis"].double()?.toLong(),
       zoneId = WeatherZones.validId(root["zoneId"].string()),
-      dayArchive = decodeArchive(root["dayArchive"]),
+      dayArchive = if (current) archive else archive?.rainFromHourStart(),
     )
+  }
+
+  // ------------------------------------------------------------------- pioggia dei file vecchi
+
+  private val RAIN_VARIABLES = setOf(FusionVariables.PRECIPITATION, FusionVariables.PRECIP_PROBABILITY)
+
+  /**
+   * Una previsione scritta prima di [RAIN_HOUR]: la pioggia dell'ora T stava nella riga dell'ora dopo. Si sposta, invece
+   * di buttare la cache, perche' senza rete e' l'unica che c'e'. L'ultima ora resta senza pioggia, non asciutta.
+   */
+  private fun rainFromHourStart(hours: List<FusedHour>): List<FusedHour> {
+    val byTime = hours.associateBy { it.timestampMillis }
+    return hours.map { hour ->
+      val next = byTime[hour.timestampMillis + FUSED_HOUR_MILLIS]
+      hour.copy(
+        values = hour.values - RAIN_VARIABLES + next?.values.orEmpty().filterKeys { it in RAIN_VARIABLES },
+        kind = if (next?.kind?.isPrecipitation == true || hour.kind?.isPrecipitation == true) next?.kind else hour.kind,
+      )
+    }
+  }
+
+  private fun DayArchive.rainFromHourStart(): DayArchive {
+    val byTime = hours.associateBy { it.timestampMillis }
+    return copy(hours = hours.map { it.copy(precipitationMm = byTime[it.timestampMillis + FUSED_HOUR_MILLIS]?.precipitationMm) })
   }
 
   // ------------------------------------------------------------------- archivio delle ore (2c-4a)
@@ -753,7 +787,7 @@ class WeatherSnapshotRefresher(
           // (E il gancio del registratore non parte: un giro a vuoto non si iscrive.)
           if (!round.producedAnything) throw EmptyRoundException(fresh.fetches)
           // Ondata 2c-4a · Le ore passate di questo giro si aggiungono all'archivio dello stesso posto (ieri contro oggi).
-          val snap = fresh.carryingContextFrom(previous, now).copy(
+          val snap = fresh.carryingContextFrom(previous, now).keepingSeenHoursOf(previous, now).copy(
             dayArchive = DayArchive.carry(previous?.dayArchive, latitude, longitude, round.fused.hours, now),
           )
           store.write(snap)
@@ -786,11 +820,11 @@ class WeatherSnapshotRefresher(
   /**
    * Il contesto del giro precedente, quando questo giro non ne ha uno.
    *
-   * E' l'unico campo che si riporta avanti, e non e' un compromesso: il contesto non e' fuso con
-   * niente, e' un bundle grezzo coi suoi timestamp letto per conto suo dal nowcast e dalle
-   * precipitazioni osservate. Le ore FUSE invece si sostituiscono sempre per intero — innestarci
-   * l'ora di un altro giro darebbe un valore i cui contributori non hanno risposto adesso, pesati
-   * da una classifica che nel frattempo si e' mossa, e la provenienza diventerebbe una finzione.
+   * Il contesto non e' fuso con niente, e' un bundle grezzo coi suoi timestamp letto per conto suo
+   * dal nowcast e dalle precipitazioni osservate. Le ore FUSE che questo giro porta invece si
+   * sostituiscono sempre per intero — innestarci l'ora di un altro giro darebbe un valore i cui
+   * contributori non hanno risposto adesso, pesati da una classifica che nel frattempo si e' mossa,
+   * e la provenienza diventerebbe una finzione.
    */
   private fun WeatherSnapshot.carryingContextFrom(previous: WeatherSnapshot?, now: Long): WeatherSnapshot {
     if (context != null || previous?.context == null) return this
@@ -799,6 +833,18 @@ class WeatherSnapshotRefresher(
     // Se non copre piu' "adesso" non serve a nessuno: `at()` restituirebbe null comunque.
     if (carried.at(now) == null) return this
     return copy(context = carried, contextCarriedFromMillis = carried.fetchedAtMillis)
+  }
+
+  /**
+   * Le ore gia' passate che questo giro non porta, dal giro precedente nello stesso posto: con Open-Meteo giu' nessun
+   * fornitore da' la mattina, e alle 21 massima e minima sarebbero quelle della sera. Col passato viaggia anche il fuso,
+   * che gli altri fornitori non dicono e che decide quando comincia «oggi».
+   */
+  private fun WeatherSnapshot.keepingSeenHoursOf(previous: WeatherSnapshot?, now: Long): WeatherSnapshot {
+    if (previous == null || previous.distanceKmTo(latitude, longitude) > MAX_DISTANCE_KM) return this
+    val first = minOf(now, fused.hours.minOfOrNull { it.timestampMillis } ?: now)
+    val seen = previous.fused.hours.filter { it.timestampMillis in fusedHoursStart(now) until first }
+    return copy(fused = fused.copy(hours = seen + fused.hours), zoneId = zoneId ?: previous.zoneId)
   }
 
   companion object {
@@ -817,7 +863,7 @@ class WeatherSnapshotRefresher(
     /**
      * Fin dove si riporta avanti il contesto: tre ore.
      *
-     * Open-Meteo si chiede con `past_hours=6` proprio perche' porta l'ANALISI recente — pioggia
+     * Open-Meteo si chiede con le ore passate proprio perche' porta l'ANALISI recente — pioggia
      * dell'ultima ora, rotazione del vento. Oltre le tre ore quelle feature si leggerebbero da una
      * previsione invece che da un'analisi, e smetterebbero di significare cio' su cui il modello
      * e' stato addestrato.

@@ -67,6 +67,33 @@ quando la risposta arriva dalla cache URL. Nessun uso di `System.currentTimeMill
 Accumulo current: `[time-interval,time)`, mai il quarto futuro. Unix time resta UTC,
 indipendente da `utc_offset_seconds`. Il fuso IANA valido e conservato nel bundle.
 Hourly precipitation: durata 3_600_000 e PRECEDING; minutely: 900_000 e PRECEDING.
+La richiesta oraria usa `past_hours=24`: le ultime sei ore restano il contesto del barometro, le altre servono a massima
+e minima del giorno. Le righe grezze del bundle non si spostano mai: il v3 legge gli stessi slot di prima.
+
+## Di quale ora parla la pioggia (21/12/2026)
+
+Ogni client dichiara in `hourlyPrecipitation` l'intervallo coperto da una sua riga, dalla documentazione del fornitore:
+
+| Fornitore | Riga T | Fonte |
+| --- | --- | --- |
+| Open-Meteo, tutti i modelli | da T-1h a T | «Preceding hour sum», «preceding hour probability»; `weather_code`: «instant for clouds and fog, preceding hour for precipitation» |
+| MET Norway | da T a T+1h | `next_1_hours`: «the next hour starting with time» |
+| NWS | da T a T+1h | `startTime` / `endTime` del periodo |
+| OpenWeatherMap | da T-3h a T | `rain.3h`: «rain volume for last 3 hours» |
+| Meteosource | da T a T+1h | «data with timestamp as 12:00:00 is rain accumulated from 12:00:00 to 13:00:00» |
+
+`PrecipitationAccumulation.intervalAt` è l'unica funzione che traduce etichetta e intervallo; `ForecastBundle.rainRowAt`,
+`rainMmFrom` e `kindFrom` la usano per chi legge un bundle. La fusione normalizza all'ingresso: un'ora **fusa** va sempre
+dall'ora T all'ora dopo per millimetri, probabilità e condizione, e chi legge le ore fuse non deve più saperlo.
+Per la pioggia di adesso vale `hourContaining`, non l'ora più vicina.
+
+Istantanee: la chiave opzionale `rainHour` = `starts` dichiara questa convenzione. Un file senza chiave è di prima, e in
+lettura la sua pioggia si sposta di un'ora. Le verifiche sui millimetri portano `semanticsVersion` = `rain-interval-1`;
+quelle precedenti restano nel database e non pesano più. La classifica della pioggia (`board-3`) leggeva già l'ora giusta
+e non cambia.
+
+Le ore fuse cominciano ventiquattro ore prima di adesso (`fusedHoursStart`). Chi mostra il futuro parte da adesso con
+`overlapping`; massima, minima e icona leggono il giorno intero.
 
 Le condizioni current provengono da modelli e le serie a 15 minuti possono essere
 interpolate dalle orarie. Il payload non prova la risoluzione nativa del modello selezionato:

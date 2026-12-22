@@ -10,7 +10,8 @@ class HomeSkyAtmosphereTest {
   private val state = HomeUiState(latitude = 45.0, longitude = 9.0)
   private fun bundle(download: Long = now, current: ProviderCurrent? = null) = ForecastBundle(
     "model", download, 45.0, 9.0,
-    listOf(HourlyPoint(now, cloudCoverPercent = 95.0, precipitationMm = 12.0)),
+    // La pioggia di adesso sta nella riga che finisce fra un'ora.
+    listOf(HourlyPoint(now, cloudCoverPercent = 95.0, precipitationMm = 12.0), HourlyPoint(now + 3_600_000L, precipitationMm = 12.0)),
     current = current,
   )
   private fun snapshot(b: ForecastBundle) = WeatherSnapshot(

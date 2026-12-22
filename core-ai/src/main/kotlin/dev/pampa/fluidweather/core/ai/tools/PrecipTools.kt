@@ -237,7 +237,7 @@ internal fun ToolContext.nextHoursSummary(timeline: NextHoursTimeline): String {
     NextHoursOutlook.RAIN_NOW -> string(R.string.next_hours_rain_now)
     NextHoursOutlook.RAIN_LATER -> string(R.string.next_hours_rain_later, time(timeline.firstWetIndex ?: 0))
     NextHoursOutlook.DRY_WINDOW -> timeline.dryWindow
-      ?.let { string(R.string.next_hours_dry_window_a11y, time(it.firstIndex), time(it.lastIndex)) }
+      ?.let { string(R.string.next_hours_dry_window_a11y, timeLabel(it.startMillis), timeLabel(it.endMillis)) }
       ?: string(R.string.next_hours_uncertain)
   }
 }
@@ -251,7 +251,7 @@ internal fun ToolContext.nextHoursText(timeline: NextHoursTimeline): String = To
   timeline.steps.forEach { step ->
     val state = when (step.state) {
       NextHoursState.DRY -> "asciutto"
-      NextHoursState.UNCERTAIN -> "incerto"
+      NextHoursState.UNCERTAIN -> "pioggia possibile"
       NextHoursState.WET -> "pioggia probabile"
     }
     val rate = step.rateMmPerHour?.takeIf { it >= 0.05 }?.let { " · ${units.precipitation(it)}/h" } ?: ""

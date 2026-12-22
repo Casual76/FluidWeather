@@ -30,6 +30,10 @@ class AppWidgetModelTest {
   private val adesso = 1_781_517_600_000L
   private val ora = 3_600_000L
 
+  /** L'inizio di oggi: massima e minima ci sono solo se le ore coprono tutto il giorno. */
+  private val mezzanotte = java.time.Instant.ofEpochMilli(adesso).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+    .atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+
   private fun ore(count: Int, from: Long = adesso) = (0 until count).map { h ->
     FusedHour(
       timestampMillis = from + h * ora,
@@ -164,7 +168,7 @@ class AppWidgetModelTest {
   fun `le taglie compatte portano massima, minima e pioggia`() {
     // Lo spazio che restava in fondo: e' la richiesta dell'utente dopo aver visto la 1.2.0.
     listOf(AppWidgetTier.SMALL, AppWidgetTier.MEDIUM).forEach { tier ->
-      val model = AppWidgetModelBuilder.of(istantanea(), null, null, adesso, tier)
+      val model = AppWidgetModelBuilder.of(istantanea(hours = ore(24, mezzanotte)), null, null, adesso, tier)
 
       assertNotNull("$tier senza massima", model.maxC)
       assertNotNull("$tier senza minima", model.minC)
@@ -184,10 +188,12 @@ class AppWidgetModelTest {
   fun `massima e minima sono quelle di OGGI, non delle prossime 24 ore`() {
     // Alle 23 "la massima delle prossime 24 ore" sarebbe quella di domani: un numero giusto per
     // una domanda che nessuno ha fatto. Qui domani e' molto piu' caldo e non deve entrare.
-    val oggi = ore(3, adesso)
-    val domani = (0 until 3).map { h ->
+    val oggi = ore(24, mezzanotte).mapIndexed { h, hour ->
+      hour.copy(values = mapOf(FusionVariables.TEMPERATURE to FusedValue(18.0 + h / 2.0, emptyList())))
+    }
+    val domani = (24 until 27).map { h ->
       FusedHour(
-        timestampMillis = adesso + (30 + h) * ora,
+        timestampMillis = mezzanotte + h * ora,
         values = mapOf(FusionVariables.TEMPERATURE to FusedValue(40.0, emptyList())),
         kind = WeatherKind.CLEAR,
       )

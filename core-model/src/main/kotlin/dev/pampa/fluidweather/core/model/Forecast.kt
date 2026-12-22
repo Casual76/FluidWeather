@@ -18,6 +18,14 @@ enum class WeatherKind {
   HEAVY_SNOW,
   THUNDERSTORM,
   UNKNOWN,
+  ;
+
+  /** Pioggia, neve o temporale: la condizione racconta un intervallo, non un istante. */
+  val isPrecipitation: Boolean
+    get() = when (this) {
+      DRIZZLE, RAIN, HEAVY_RAIN, SLEET, SNOW, HEAVY_SNOW, THUNDERSTORM -> true
+      CLEAR, MOSTLY_CLEAR, PARTLY_CLOUDY, CLOUDY, FOG, UNKNOWN -> false
+    }
 }
 
 /**
@@ -61,6 +69,20 @@ data class PrecipitationAccumulation(
   val anchor: AccumulationAnchor = AccumulationAnchor.UNKNOWN,
 ) {
   init { require(durationMillis == null || durationMillis > 0) }
+
+  /**
+   * L'intervallo coperto dalla riga con l'etichetta [timestampMillis]: **l'unico punto** che sa se la pioggia di una riga
+   * cade prima o dopo la sua etichetta. Null se il fornitore non lo dichiara (o se l'istante e' assurdo).
+   */
+  fun intervalAt(timestampMillis: Long): WeatherInterval? {
+    val duration = durationMillis ?: return null
+    val start = when (anchor) {
+      AccumulationAnchor.PRECEDING -> timestampMillis - duration
+      AccumulationAnchor.FOLLOWING -> timestampMillis
+      AccumulationAnchor.UNKNOWN -> return null
+    }
+    return if (start <= Long.MAX_VALUE - duration && start <= timestampMillis) WeatherInterval(start, start + duration) else null
+  }
 }
 
 /** Provider model current. Instantaneous temperature/kind at time; rain over preceding interval. */
@@ -115,6 +137,36 @@ data class ForecastBundle(
   fun at(timestampMillis: Long): HourlyPoint? =
     hourly.minByOrNull { kotlin.math.abs(it.timestampMillis - timestampMillis) }
       ?.takeIf { kotlin.math.abs(it.timestampMillis - timestampMillis) <= 90 * 60_000L }
+
+  /**
+   * La riga la cui pioggia (quantita', probabilita') copre [instantMillis]. Open-Meteo scrive nella riga delle 15 la
+   * pioggia caduta fra le 14 e le 15, MET Norway quella fra le 15 e le 16: chi legge l'etichetta sbaglia di un'ora.
+   * Senza metadati resta la riga piu' vicina.
+   */
+  fun rainRowAt(instantMillis: Long): HourlyPoint? {
+    if (hourlyPrecipitation?.intervalAt(0L) == null) return at(instantMillis)
+    return hourly.firstOrNull { row ->
+      hourlyPrecipitation.intervalAt(row.timestampMillis)
+        ?.let { instantMillis >= it.startMillis && instantMillis < it.endMillis } == true
+    }
+  }
+
+  /** I millimetri caduti nell'ora che comincia a [startMillis], anche da passi di piu' ore. */
+  fun rainMmFrom(startMillis: Long): Double? {
+    val mm = rainRowAt(startMillis)?.precipitationMm?.takeIf { it.isFinite() && it >= 0.0 } ?: return null
+    val duration = hourlyPrecipitation?.durationMillis ?: return mm
+    return mm * 3_600_000L / duration
+  }
+
+  /**
+   * La condizione dell'ora che comincia a [startMillis]: la precipitazione vale per l'intervallo della riga, nuvole e
+   * nebbia per l'istante dell'etichetta. E' la definizione di Open-Meteo; dove i due coincidono non cambia niente.
+   */
+  fun kindFrom(startMillis: Long): WeatherKind? {
+    val covering = rainRowAt(startMillis)?.kind
+    val instant = at(startMillis)?.kind
+    return if (covering?.isPrecipitation == true || instant == null || instant.isPrecipitation) covering else instant
+  }
 
   /** Latest unique closed model quarter, with finite/nonnegative amount and explicit age gate. */
   fun rainNowMm(nowMillis: Long, maxAgeMillis: Long = 45 * 60_000L): Double? =

@@ -108,9 +108,10 @@ object AppWidgetModelBuilder {
     val current = WidgetSharedRainFormatter.current(brief, nowMillis)
     // A missing new current block must not erase existing forecast data after an upgrade.
     // This fallback stays explicitly labelled a model forecast in the launcher.
-    val forecast = WeatherGlanceSummary.forecastHour(snapshot?.fused?.hours.orEmpty(), nowMillis)
-    val kind = current?.kind ?: forecast?.kind
-    val range = snapshot?.fused?.hours?.todayRange(nowMillis, zone) ?: (null to null)
+    val fused = snapshot?.fused?.hours.orEmpty()
+    val forecast = WeatherGlanceSummary.forecastHour(fused, nowMillis, zone)
+    val kind = current?.kind ?: WeatherGlanceSummary.forecastKind(fused, nowMillis, zone)
+    val range = fused.todayRange(nowMillis, zone, snapshot?.context?.current)
     val phase = SkyScene.phaseOf(snapshot?.latitude, snapshot?.longitude, nowMillis, zone)
     return AppWidgetModel(
       placeName = placeName,

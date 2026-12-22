@@ -1,17 +1,35 @@
 package dev.pampa.fluidweather.core.cycle
 
 import androidx.work.ListenableWorker
+import dev.pampa.fluidweather.core.model.AccumulationAnchor
+import dev.pampa.fluidweather.core.model.ArchivedHour
+import dev.pampa.fluidweather.core.model.DayArchive
+import dev.pampa.fluidweather.core.model.ForecastBundle
+import dev.pampa.fluidweather.core.model.ForecastVerification
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.HorizonBucket
+import dev.pampa.fluidweather.core.model.HourlyPoint
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
+import dev.pampa.fluidweather.core.model.PendingPrediction
+import dev.pampa.fluidweather.core.model.PrecipitationAccumulation
+import dev.pampa.fluidweather.core.model.ProviderCurrent
+import dev.pampa.fluidweather.core.model.RainLevel
+import dev.pampa.fluidweather.core.model.VerificationStore
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.model.rainLevel
+import dev.pampa.fluidweather.core.weather.ForecastFusion
+import dev.pampa.fluidweather.core.weather.ProviderFetch
+import dev.pampa.fluidweather.core.weather.ProviderRegistry
+import dev.pampa.fluidweather.core.weather.ProviderScoreboard
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
 import java.time.ZoneId
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,10 +62,47 @@ class TransitionsAndSummaryTest {
 
   @Test
   fun `un'ora e' bagnata per probabilita' alta o per accumulo misurabile`() {
-    assertTrue(PrecipitationTransitions.isWet(hour(noon, 0, probability = 65.0)))
-    assertTrue(PrecipitationTransitions.isWet(hour(noon, 0, probability = 20.0, amount = 0.5)))
-    assertTrue(!PrecipitationTransitions.isWet(hour(noon, 0, probability = 40.0, amount = 0.1)))
-    assertTrue(!PrecipitationTransitions.isWet(hour(noon, 0)))
+    assertEquals(RainLevel.LIKELY, hour(noon, 0, probability = 65.0).rainLevel)
+    assertEquals(RainLevel.LIKELY, hour(noon, 0, probability = 20.0, amount = 0.5).rainLevel)
+    assertEquals(RainLevel.POSSIBLE, hour(noon, 0, probability = 40.0, amount = 0.1).rainLevel)
+    assertEquals(RainLevel.UNKNOWN, hour(noon, 0).rainLevel)
+  }
+
+  /** Open-Meteo scrive nella riga delle 15 la pioggia caduta fra le 14 e le 15; MET Norway in quella delle 14. */
+  @Test
+  fun `la pioggia fra le 14 e le 15 si annuncia per le 14 e finisce alle 15, con qualunque fornitore`() = runTest {
+    val h = 3_600_000L
+    fun bundle(id: String, rainRow: Int, anchor: AccumulationAnchor) = ForecastBundle(id, noon, 43.8, 11.2,
+      (0..6).map { HourlyPoint(noon + it * h, precipitationMm = if (it == rainRow) 4.0 else 0.0) },
+      hourlyPrecipitation = PrecipitationAccumulation(h, anchor))
+    for (source in listOf(bundle(ProviderRegistry.OPEN_METEO, 3, AccumulationAnchor.PRECEDING), bundle(ProviderRegistry.MET_NORWAY, 2, AccumulationAnchor.FOLLOWING))) {
+      fun next(minutes: Int) = noon + minutes * 60_000L
+      suspend fun transition(minutes: Int) = PrecipitationTransitions.next(
+        ForecastFusion(ProviderScoreboard(NoVerifications)).fuse(
+          listOf(ProviderFetch(ProviderRegistry.all.first { it.id == source.providerId }, source, null)), 43.8, 11.2, next(minutes),
+        ).hours, next(minutes))
+      // 13:40, 14:20 e 15:10.
+      assertEquals(source.providerId, PrecipitationTransition(TransitionKind.ONSET, noon + 2 * h, null), transition(100))
+      assertEquals(source.providerId, PrecipitationTransition(TransitionKind.END, noon + 3 * h, null), transition(140))
+      assertNull(source.providerId, transition(190))
+    }
+  }
+
+  @Test
+  fun `una pioggia solo possibile non e' un inizio e non e' una fine`() {
+    val dryThenMaybe = listOf(hour(noon, 0, 5.0), hour(noon, 1, 45.0))
+    val rainThenMaybe = listOf(hour(noon, 0, 90.0), hour(noon, 1, 45.0))
+    assertNull(PrecipitationTransitions.next(dryThenMaybe, noon + 10 * 60_000L))
+    assertNull(PrecipitationTransitions.next(rainThenMaybe, noon + 10 * 60_000L))
+  }
+
+  private object NoVerifications : VerificationStore {
+    override suspend fun addPending(predictions: List<PendingPrediction>) = Unit
+    override suspend fun duePending(nowMillis: Long) = emptyList<PendingPrediction>()
+    override suspend fun removePending(predictions: List<PendingPrediction>) = Unit
+    override suspend fun addVerifications(verifications: List<ForecastVerification>) = Unit
+    override suspend fun verificationsFor(variable: String, bucket: HorizonBucket) = emptyList<ForecastVerification>()
+    override suspend fun allVerifications(sinceMillis: Long) = emptyList<ForecastVerification>()
   }
 
   @Test
@@ -105,6 +160,35 @@ class TransitionsAndSummaryTest {
   }
 
   @Test
+  fun `la sera il riepilogo racconta il giorno intero, e di un giorno a meta' non inventa la massima`() {
+    val midnight = noon - 12 * 3_600_000L
+    val evening = noon + 9 * 3_600_000L + 5 * 60_000L // 21:05
+    val hours = (0..23).map { h -> hour(midnight, h, probability = if (h in 14..16) 90.0 else 5.0, amount = if (h in 14..16) 5.0 else 0.0,
+      temperature = if (h <= 15) 18.0 + h else 48.0 - h, kind = if (h in 14..16) WeatherKind.THUNDERSTORM else WeatherKind.CLEAR) }
+    fun summary(of: List<FusedHour>, current: ProviderCurrent? = null) =
+      DailySummary.compose(evening, zone, of, null, null, null, ItalianTexts, yesterdayMaxTempC = 28.0, current = current)!!
+    val whole = summary(hours)
+    assertTrue(whole.text, whole.text.startsWith("THUNDERSTORM"))
+    assertTrue(whole.text, whole.text.contains("max 33° min 18°"))
+    assertFalse("la pioggia del pomeriggio e' passata: ${whole.text}", whole.text.contains("pioggia"))
+    assertTrue(whole.bigText!!, whole.bigText!!.contains("5° più caldo di ieri"))
+    assertTrue(summary(hours, ProviderCurrent(evening, temperatureC = 34.2)).text.contains("max 34°"))
+    val partial = summary(hours.drop(21))
+    assertFalse(partial.text, partial.text.contains("max"))
+    assertFalse(partial.bigText!!, partial.bigText!!.contains("ieri"))
+  }
+
+  @Test
+  fun `la massima di ieri viene dalle ore conservate qui, se coprono il giorno`() {
+    val yesterday = noon - 36 * 3_600_000L
+    val archive = DayArchive(43.8, 11.2, (0..40).map { ArchivedHour(yesterday + it * 3_600_000L, if (it == 15) 33.0 else 20.0) })
+    assertEquals(33.0, DailySummary.yesterdayMaxC(archive, 43.8, 11.2, noon, zone)!!, 0.0)
+    assertNull("un altro posto", DailySummary.yesterdayMaxC(archive, 45.5, 9.2, noon, zone))
+    assertNull("un giorno a meta'", DailySummary.yesterdayMaxC(archive.copy(hours = archive.hours.drop(12)), 43.8, 11.2, noon, zone))
+    assertNull(DailySummary.yesterdayMaxC(null, 43.8, 11.2, noon, zone))
+  }
+
+  @Test
   fun `senza ore di oggi non c'e' riepilogo`() {
     assertNull(DailySummary.compose(noon, zone, listOf(hour(noon + 48 * 3_600_000L, 0, temperature = 20.0)), null, null, null, ItalianTexts))
   }
@@ -119,10 +203,10 @@ class TransitionsAndSummaryTest {
 
   @Test
   fun `dati precipitazione mancanti sono incerti e non generano falsa fine o falso inizio pioggia`() {
-    assertEquals(Wetness.UNKNOWN, PrecipitationTransitions.wetnessOf(hour(noon, 0, temperature = 18.0)))
-    assertEquals(Wetness.DRY, PrecipitationTransitions.wetnessOf(hour(noon, 0, probability = 10.0)))
-    assertEquals(Wetness.DRY, PrecipitationTransitions.wetnessOf(hour(noon, 0, amount = 0.0)))
-    assertEquals(Wetness.WET, PrecipitationTransitions.wetnessOf(hour(noon, 0, amount = 0.4)))
+    assertEquals(RainLevel.UNKNOWN, hour(noon, 0, temperature = 18.0).rainLevel)
+    assertEquals(RainLevel.DRY, hour(noon, 0, probability = 10.0).rainLevel)
+    assertEquals(RainLevel.DRY, hour(noon, 0, amount = 0.0).rainLevel)
+    assertEquals(RainLevel.LIKELY, hour(noon, 0, amount = 0.4).rainLevel)
 
     // Ora corrente bagnata + ora prossima priva di PoP e mm -> NESSUN falso avviso "ha smesso di piovere"!
     val wetThenMissing = listOf(

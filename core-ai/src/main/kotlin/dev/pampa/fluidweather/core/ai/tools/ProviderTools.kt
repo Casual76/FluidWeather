@@ -7,6 +7,7 @@ import dev.antigravity.fluidengine.ai.tools.Args.int
 import dev.antigravity.fluidengine.ai.tools.Args.str
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.RainBoardIds
+import dev.pampa.fluidweather.core.model.overlapping
 import dev.pampa.fluidweather.core.weather.Benchmark
 import dev.pampa.fluidweather.core.weather.Coverage
 import dev.pampa.fluidweather.core.weather.ProviderRegistry
@@ -76,7 +77,7 @@ class ProviderComparisonTool(private val resolver: PlaceResolver) : WeatherTool(
     val variable = VARIABLES[args.str("variabile")?.lowercase()] ?: return "errore: variabile non capita (${VARIABLES.keys.joinToString(", ")})"
     val hours = (args.int("ore") ?: 6).coerceIn(1, 24)
     val end = ctx.nowMillis + hours * 3_600_000L
-    val fused = snapshot.fused.hours.filter { it.timestampMillis >= ctx.nowMillis - 30 * 60_000L && it.timestampMillis <= end }.sortedBy { it.timestampMillis }
+    val fused = snapshot.fused.hours.overlapping(ctx.nowMillis, end).sortedBy { it.timestampMillis }
     if (fused.isEmpty()) return ToolPhrases.NO_DATA
     val step = if (fused.size <= 8) 1 else if (fused.size <= 16) 2 else 3
     val u = ctx.units

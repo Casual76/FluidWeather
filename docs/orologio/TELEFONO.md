@@ -29,6 +29,14 @@ firma dell’APK del telefono, compreso il suffisso `.debug` nelle prove.
 - In W5 il polso calcola le tre specifiche con `weather.complications(nowMillis)` alla propria ora.
   Per le allerte, solo `none` conferma che non ce ne sono. `off`, `not-covered` e `unavailable` sono distinti.
 
+## Che cosa vogliono dire i numeri
+
+Il formato del messaggio non cambia. Dal 21/12/2026 `rainPercent` e `kind` di un'ora valgono da quell'ora alla successiva
+con qualunque fornitore, massima e minima sono del giorno intero del posto (assenti se non è coperto) e l'icona del giorno
+segue la regola unica di `DailyAggregate.kindOf`. Il telefono manda i numeri già giusti, quindi vale anche per un orologio
+non aggiornato. Se manca la stima fresca delle prossime ore ma le ore hanno la percentuale, il polso scrive «Manca solo il
+dettaglio delle prossime 6 ore».
+
 ## Aggiornamento dalla R38
 
 Al primo avvio, anche quello provocato da `MY_PACKAGE_REPLACED`, `WatchPhone.install()` riprende i

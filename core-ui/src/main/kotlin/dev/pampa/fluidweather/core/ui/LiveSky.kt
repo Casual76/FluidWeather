@@ -10,6 +10,7 @@ import dev.pampa.fluidweather.core.model.PrecipitationState
 import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.model.hourAround
+import dev.pampa.fluidweather.core.model.hourContaining
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.abs
@@ -714,7 +715,8 @@ object LiveSkyTimeline {
     longitude: Double?,
     zone: ZoneId = ZoneId.systemDefault(),
   ): LiveSkyMoment? {
-    val hour = hours.hourAround(timeMillis) ?: return null
+    // Il cielo di un istante e' quello della sua ora: la pioggia delle 14 cade fino alle 15.
+    val hour = hours.hourContaining(timeMillis) ?: hours.hourAround(timeMillis) ?: return null
     fun value(variable: String): Double? = hour.values[variable]?.value?.takeIf { it.isFinite() }
     val rate = value(FusionVariables.PRECIPITATION)?.takeIf { it >= 0.0 }
     val wet = rate?.let { it >= WET_MM_PER_HOUR } ?: (hour.kind in WetKinds)

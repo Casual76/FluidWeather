@@ -4,6 +4,7 @@ import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.NotificationSettings
+import dev.pampa.fluidweather.core.model.overlapping
 import dev.pampa.fluidweather.core.weather.ShortRangeRainStep
 import kotlin.math.roundToInt
 
@@ -66,8 +67,7 @@ object RainEpisodeTracker {
         .filter { it.timestampMillis in nowMillis..horizonEnd }
         .map { Triple(it.timestampMillis, it.probabilityPercent, it.rateMmPerHour?.takeIf { r -> r.isFinite() } ?: 0.0) }
     } else {
-      fusedHours
-        .filter { it.timestampMillis in (nowMillis - 3_600_000L)..horizonEnd }
+      fusedHours.overlapping(nowMillis, horizonEnd)
         .mapNotNull { h ->
           val pop = h.values[FusionVariables.PRECIP_PROBABILITY]?.value?.takeIf { it.isFinite() }
           val mm = h.values[FusionVariables.PRECIPITATION]?.value?.takeIf { it.isFinite() }

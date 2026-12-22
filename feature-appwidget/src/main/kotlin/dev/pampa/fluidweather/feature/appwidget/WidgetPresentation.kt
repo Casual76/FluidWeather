@@ -1,8 +1,9 @@
 package dev.pampa.fluidweather.feature.appwidget
 
+import dev.pampa.fluidweather.core.model.DailyAggregate
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.FusedHour
-import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.dayRange
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -36,26 +37,13 @@ data class AppWidgetDay(
   val iconRes: Int,
 )
 
-/** Forecast-only future local days. Incomplete days retain unknown extrema, not zero. */
+/** Forecast-only future local days, with the app's one rule for the icon and for the extrema (unknown when incomplete). */
 internal fun widgetDays(hours: List<FusedHour>, now: Long, zone: ZoneId): List<AppWidgetDay> {
   val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-  return hours.groupBy { it.timestampMillis }.values.mapNotNull { it.singleOrNull() }
-    .groupBy { Instant.ofEpochMilli(it.timestampMillis).atZone(zone).toLocalDate() }
+  return hours.groupBy { Instant.ofEpochMilli(it.timestampMillis).atZone(zone).toLocalDate() }
     .filterKeys { it > today }.toSortedMap().entries.take(5).map { (date, samples) ->
-      val ordered = samples.sortedBy { it.timestampMillis }
-      val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
-      val end = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-      val temperatures = ordered.map { it.values[FusionVariables.TEMPERATURE]?.value?.takeIf(Double::isFinite) }
-      val complete = ordered.first().timestampMillis <= start + 3_599_999L &&
-        ordered.last().timestampMillis >= end - 3_600_000L &&
-        ordered.zipWithNext().all { (a, b) -> b.timestampMillis - a.timestampMillis <= 3_600_000L } &&
-        temperatures.all { it != null }
-      val noon = date.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
-      val kind = ordered.minByOrNull { kotlin.math.abs(it.timestampMillis - noon) }?.kind
-      AppWidgetDay(date,
-        if (complete) temperatures.filterNotNull().minOrNull() else null,
-        if (complete) temperatures.filterNotNull().maxOrNull() else null,
-        kind.appWidgetIconRes(DayPhase.DAY))
+      val (minC, maxC) = samples.dayRange(date, zone)
+      AppWidgetDay(date, minC, maxC, DailyAggregate.kindOf(samples, zone).appWidgetIconRes(DayPhase.DAY))
     }
 }
 

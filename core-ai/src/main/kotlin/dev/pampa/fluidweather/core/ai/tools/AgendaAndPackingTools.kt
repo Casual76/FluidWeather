@@ -15,9 +15,13 @@ import dev.pampa.fluidweather.core.ai.data.WeatherPlaceResolver
 import dev.pampa.fluidweather.core.model.ApparentTemperature
 import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.DataFreshness
+import dev.pampa.fluidweather.core.model.FUSED_HOUR_MILLIS
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.RainLevel
 import dev.pampa.fluidweather.core.model.TemperatureUnit
+import dev.pampa.fluidweather.core.model.overlapping
+import dev.pampa.fluidweather.core.model.rainLevel
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import java.time.Instant
 import java.time.LocalDate
@@ -131,9 +135,7 @@ class AgendaWeatherTool(private val resolver: WeatherPlaceResolver) : WeatherToo
         anyStale = true
       }
 
-      val windowHours = snapshot.fused.hours
-        .filter { it.timestampMillis in (startMillis - 30 * 60_000L)..(endMillis + 30 * 60_000L) }
-        .sortedBy { it.timestampMillis }
+      val windowHours = snapshot.fused.hours.overlapping(startMillis, endMillis).sortedBy { it.timestampMillis }
       val timeSpan = "${localCtx.dayTimeLabel(startMillis)}–${localCtx.timeLabel(endMillis)}"
       if (windowHours.isEmpty()) {
         lines += "- $title · $timeSpan · ${place.label}: nessun dato nell'intervallo (fuori orizzonte)"
@@ -286,15 +288,13 @@ class WhatToPackTool(private val resolver: WeatherPlaceResolver) : WeatherTool()
       }
       hours = snapshot.fused.hours.filter {
         val sameDay = Instant.ofEpochMilli(it.timestampMillis).atZone(localCtx.zone).toLocalDate() == targetDate
-        if (targetDate == today) sameDay && it.timestampMillis >= localCtx.nowMillis - 30 * 60_000L else sameDay
+        if (targetDate == today) sameDay && it.timestampMillis + FUSED_HOUR_MILLIS > localCtx.nowMillis else sameDay
       }.sortedBy { it.timestampMillis }
       windowDescription = targetDate.toString()
     } else {
       val horizon = (args.int("ore") ?: 12).coerceIn(1, 48)
       val end = localCtx.nowMillis + horizon * 3_600_000L
-      hours = snapshot.fused.hours.filter {
-        it.timestampMillis in (localCtx.nowMillis - 30 * 60_000L)..end
-      }.sortedBy { it.timestampMillis }
+      hours = snapshot.fused.hours.overlapping(localCtx.nowMillis, end).sortedBy { it.timestampMillis }
       windowDescription = "prossime $horizon ore"
     }
 
@@ -351,13 +351,12 @@ class WhatToPackTool(private val resolver: WeatherPlaceResolver) : WeatherTool()
       val missing = mutableListOf<String>()
 
       val pops = hours.mapNotNull { it.value(FusionVariables.PRECIP_PROBABILITY)?.takeIf(Double::isFinite) }
-      val mms = hours.mapNotNull { it.value(FusionVariables.PRECIPITATION)?.takeIf(Double::isFinite) }
       val maxPop = pops.maxOrNull()
-      val maxMm = mms.maxOrNull()
+      val rain = hours.map { it.rainLevel }
       when {
-        (maxPop != null && maxPop >= 60.0) || (maxMm != null && maxMm >= 0.3) -> items += "ombrello o giacca antipioggia"
-        maxPop != null && maxPop >= 35.0 -> items += "ombrello pieghevole di scorta (pioggia possibile)"
-        maxPop == null && maxMm == null -> missing += "precipitazioni"
+        RainLevel.LIKELY in rain -> items += "ombrello o giacca antipioggia"
+        RainLevel.POSSIBLE in rain -> items += "ombrello pieghevole di scorta (pioggia possibile)"
+        rain.all { it == RainLevel.UNKNOWN } -> missing += "precipitazioni"
       }
 
       var usedRawFallback = false
