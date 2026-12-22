@@ -18,6 +18,8 @@ import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.OfficialAlertSource
 import dev.pampa.fluidweather.core.model.OfficialLineageMark
 import dev.pampa.fluidweather.core.model.PrecipitationState
+import dev.pampa.fluidweather.core.model.RainLevel
+import dev.pampa.fluidweather.core.model.RainLevels
 import dev.pampa.fluidweather.core.model.ResolvedWeatherZone
 import dev.pampa.fluidweather.core.model.RoutineOccurrence
 import dev.pampa.fluidweather.core.model.RoutineWindow
@@ -27,6 +29,8 @@ import dev.pampa.fluidweather.core.model.WeatherEvidenceType
 import dev.pampa.fluidweather.core.model.WeatherInterval
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.model.WeatherZoneSource
+import dev.pampa.fluidweather.core.weather.RainOutlook
+import dev.pampa.fluidweather.core.weather.RainStretch
 import dev.pampa.fluidweather.core.weather.ShortRangeRainStep
 import dev.pampa.fluidweather.core.weather.ShortRangeSourceWeights
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
@@ -192,7 +196,7 @@ class Ondata2bNotificationsAndBatteryTest {
     )
     val evidence = listOf(WeatherEvidence(sourceId = "fused", type = WeatherEvidenceType.MODEL, effectiveInterval = occ.interval))
     val dryRoutine = RoutineWindowAssessment(occ, noon, PrecipitationState.DRY, 3_600_000L, 0.0, 10.0, 18.0, 22.0, evidence, emptySet(), occ.interval)
-    val wetRoutine = RoutineWindowAssessment(occ, noon, PrecipitationState.WET, 3_600_000L, 2.5, 80.0, 16.0, 19.0, evidence, emptySet(), occ.interval)
+    val wetRoutine = RoutineWindowAssessment(occ, noon, PrecipitationState.WET, 3_600_000L, 2.5, 80.0, 16.0, 19.0, evidence, emptySet(), occ.interval, RainLevel.LIKELY)
 
     // Giorno calmo: zero notifiche per la routine.
     val calm = AlertPolicy.decide(
@@ -538,35 +542,46 @@ class Ondata2bNotificationsAndBatteryTest {
     val routine = RoutineWindow("r-bike", "Bici", DayOfWeek.entries.toSet(), LocalTime.of(13, 0), LocalTime.of(14, 0))
     val occ = RoutineOccurrence(routine, WeatherInterval(noon + 3_600_000L, noon + 7_200_000L), ResolvedWeatherZone(zone, WeatherZoneSource.DEVICE_FALLBACK))
     val evidence = listOf(WeatherEvidence(sourceId = "fused", type = WeatherEvidenceType.MODEL, effectiveInterval = occ.interval))
-    val trace = RoutineWindowAssessment(occ, noon, PrecipitationState.WET, 3_600_000L, 0.1, 10.0, 15.0, 18.0, evidence, emptySet(), occ.interval)
-    val real = trace.copy(rainAmountMm = 1.2, maxProbabilityPercent = 45.0)
+    val trace = RoutineWindowAssessment(occ, noon, PrecipitationState.WET, 3_600_000L, 0.1, 10.0, 15.0, 18.0, evidence, emptySet(), occ.interval, rainLevel = RainLevel.DRY)
+    val real = trace.copy(rainAmountMm = 1.2, maxProbabilityPercent = 45.0, rainLevel = RainLevel.LIKELY)
     fun decideWith(a: RoutineWindowAssessment) = AlertPolicy.decide(
       AlertInputs(noon, zone, NotificationSettings(routineMoments = true, precipitation = true), NotificationLedger(), null, emptyList(), emptyList(), routineAssessments = listOf(a)),
       texts,
     )
     assertTrue(decideWith(trace).notifications.isEmpty())
+    assertTrue("Per tutta l'app e' «possibile»: non si dice «prevista»", decideWith(real.copy(rainAmountMm = 0.3, rainLevel = RainLevel.POSSIBLE)).notifications.isEmpty())
     val notified = decideWith(real).notifications.single()
     assertTrue("Il nome della routine non si vede a schermo bloccato", notified.sensitive)
   }
 
+  /** Le prossime ore a tratti: minuto d'inizio e percentuale; l'ultimo dura fino a sera. */
+  private fun outlook(vararg stretches: Pair<Int, Double>) = RainOutlook(noon, stretches.mapIndexed { i, (minute, percent) ->
+    RainStretch(noon + minute * 60_000L, noon + (stretches.getOrNull(i + 1)?.first ?: 360) * 60_000L, RainLevels.of(percent, 0.0), percent = percent)
+  })
+
+  private fun follow(outlook: RainOutlook, rainingNow: Boolean = false, rainOpen: Boolean = false, active: Boolean = false, etaMinutes: Int? = null) =
+    BackgroundCycle.rainFollowSnapshotFor(outlook, rainingNow, rainOpen, active, null, etaMinutes?.let { noon + it * 60_000L })
+
+  private fun stage(decision: BackgroundCycle.RainFollowDecision) = (decision as BackgroundCycle.RainFollowDecision.Show).snapshot.let { it.stage to it.etaMinutes }
+
   @Test
   fun `Segui la pioggia senza dati aspetta invece di dire che la pioggia e' passata`() {
-    assertEquals(
-      BackgroundCycle.RainFollowDecision.Keep,
-      BackgroundCycle.rainFollowSnapshotFor(noon, emptyList(), rainingNow = false, episodeCleared = false, episodeStillActive = true, locationName = null),
-    )
-    val clearing = BackgroundCycle.rainFollowSnapshotFor(
-      noon, listOf(step(15, 10.0), step(30, 5.0)), rainingNow = false, episodeCleared = false, episodeStillActive = true, locationName = null,
-    )
-    assertEquals(RainFollowStage.CLEARING, (clearing as BackgroundCycle.RainFollowDecision.Show).snapshot.stage)
-    assertEquals(
-      BackgroundCycle.RainFollowDecision.Finish,
-      BackgroundCycle.rainFollowSnapshotFor(noon, listOf(step(15, 10.0)), rainingNow = false, episodeCleared = false, episodeStillActive = false, locationName = null),
-    )
-    assertEquals(
-      BackgroundCycle.RainFollowDecision.Finish,
-      BackgroundCycle.rainFollowSnapshotFor(noon, emptyList(), rainingNow = false, episodeCleared = true, episodeStillActive = false, locationName = null),
-    )
+    assertEquals(BackgroundCycle.RainFollowDecision.Keep, follow(outlook(), active = true))
+    assertEquals(RainFollowStage.CLEARING to null, stage(follow(outlook(0 to 10.0), active = true)))
+    assertEquals(BackgroundCycle.RainFollowDecision.Finish, follow(outlook(0 to 10.0)))
+  }
+
+  @Test
+  fun `Segui la pioggia dice cio' che dice lo schermo e si chiude solo all'asciutto`() {
+    // Probabile da ore ma mai vista dal quarto d'ora: piove, non «in arrivo tra 3 minuti».
+    assertEquals(RainFollowStage.RAINING to null, stage(follow(outlook(0 to 80.0), rainOpen = true, active = true)))
+    assertEquals(RainFollowStage.RAINING to 40, stage(follow(outlook(0 to 80.0, 40 to 10.0), rainOpen = true, active = true)))
+    assertEquals(RainFollowStage.CLEARING to 10, stage(follow(outlook(0 to 80.0, 10 to 10.0), rainOpen = true, active = true)))
+    // Sfuma: per lo schermo e' ancora «possibile» e l'avviso dice «dovrebbe smettere». Non e' passata.
+    assertEquals(RainFollowStage.CLEARING to null, stage(follow(outlook(0 to 30.0, 53 to 5.0), rainOpen = true)))
+    assertEquals(RainFollowStage.APPROACHING to 60, stage(follow(outlook(0 to 5.0, 60 to 80.0))))
+    // Il barometro contrario la fa «possibile» sullo schermo: in arrivo si', con un conto alla rovescia inventato no.
+    assertEquals(RainFollowStage.APPROACHING to null, stage(follow(RainOutlook(noon, listOf(RainStretch(noon, noon + 3_600_000L, RainLevel.POSSIBLE, RainLevel.LIKELY, 40.0))))))
   }
 
   @Test
@@ -705,30 +720,12 @@ class Ondata2bNotificationsAndBatteryTest {
 
   @Test
   fun `Segui la pioggia non dice in esaurimento prima che la pioggia arrivi`() {
-    // Picco al 46%: sotto la vecchia soglia del 50%, ma l'episodio resta aperto fino al 40%.
-    val band = BackgroundCycle.rainFollowSnapshotFor(
-      noon, listOf(step(15, 30.0), step(30, 46.0)), rainingNow = false, episodeCleared = false,
-      episodeStillActive = true, locationName = null, episodeEtaMillis = noon + 30 * 60_000L,
-    )
-    val bandSnapshot = (band as BackgroundCycle.RainFollowDecision.Show).snapshot
-    assertEquals(RainFollowStage.APPROACHING, bandSnapshot.stage)
-    assertEquals(30, bandSnapshot.etaMinutes)
-
-    // Tutto asciutto, ma l'inizio annunciato e' fra venti minuti: ancora «in arrivo», con quell'orario.
-    val dryBefore = BackgroundCycle.rainFollowSnapshotFor(
-      noon, listOf(step(15, 20.0), step(30, 25.0)), rainingNow = false, episodeCleared = false,
-      episodeStillActive = true, locationName = null, episodeEtaMillis = noon + 20 * 60_000L,
-    )
-    val dryBeforeSnapshot = (dryBefore as BackgroundCycle.RainFollowDecision.Show).snapshot
-    assertEquals(RainFollowStage.APPROACHING, dryBeforeSnapshot.stage)
-    assertEquals(20, dryBeforeSnapshot.etaMinutes)
-
+    // Un'ora «possibile» prima di quella annunciata: ancora «in arrivo», con quell'orario.
+    assertEquals(RainFollowStage.APPROACHING to 30, stage(follow(outlook(0 to 20.0, 15 to 46.0), active = true, etaMinutes = 30)))
+    // Tutto asciutto, ma l'inizio annunciato e' fra venti minuti.
+    assertEquals(RainFollowStage.APPROACHING to 20, stage(follow(outlook(0 to 20.0), active = true, etaMinutes = 20)))
     // Dopo l'inizio annunciato, asciutto ma ancora nell'isteresi: la schiarita.
-    val dryAfter = BackgroundCycle.rainFollowSnapshotFor(
-      noon, listOf(step(15, 20.0), step(30, 25.0)), rainingNow = false, episodeCleared = false,
-      episodeStillActive = true, locationName = null, episodeEtaMillis = noon - 10 * 60_000L,
-    )
-    assertEquals(RainFollowStage.CLEARING, (dryAfter as BackgroundCycle.RainFollowDecision.Show).snapshot.stage)
+    assertEquals(RainFollowStage.CLEARING to null, stage(follow(outlook(0 to 20.0), active = true, etaMinutes = -10)))
   }
 
   @Test

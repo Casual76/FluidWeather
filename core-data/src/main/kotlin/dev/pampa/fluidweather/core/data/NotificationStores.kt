@@ -16,8 +16,11 @@ import androidx.datastore.preferences.preferencesDataStore
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.OfficialLineageMark
+import dev.pampa.fluidweather.core.model.OnsetNotice
+import dev.pampa.fluidweather.core.model.OnsetWord
 import dev.pampa.fluidweather.core.model.RainMemory
 import dev.pampa.fluidweather.core.model.NotificationSettings
+import dev.pampa.fluidweather.core.model.WeatherKind
 import java.time.ZoneId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -294,10 +297,11 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
         }?.toMap() ?: emptyMap()
       val rain = this[Keys.RainElsewhere]?.split('\n')?.mapNotNull { line ->
         val parts = line.split('\t')
-        if (parts.size !in 7..9 || parts[0].isBlank()) return@mapNotNull null
+        if (parts.size !in 7..11 || parts[0].isBlank()) return@mapNotNull null
         parts[0] to RainMemory(
           parts[1].toLongOrNull(), parts[2].toLongOrNull(), parts[3] == "true", parts[4].toLongOrNull(), parts[5].toLongOrNull(),
           parts[6].toLongOrNull(), parts.getOrNull(7)?.toLongOrNull(), parts.getOrNull(8) == "true",
+          parts.getOrNull(9).toKind(), parts.getOrNull(10).toOnset(),
         )
       }?.toMap() ?: emptyMap()
       return NotificationLedger(
@@ -309,6 +313,8 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
         precipitationEndMillis = this[Keys.PrecipEnd],
         rainOpenAtMillis = this[Keys.RainOpenAt],
         rainEndSaid = this[Keys.RainEndSaid] ?: false,
+        rainKind = this[Keys.RainKind].toKind(),
+        rainOnset = this[Keys.RainOnset].toOnset(),
         officialAlertIds = this[Keys.OfficialIds]?.split('\n')?.filter { it.isNotBlank() } ?: emptyList(),
         summaryEpochDay = this[Keys.SummaryDay],
         lastCycleAtMillis = this[Keys.CycleAt],
@@ -333,6 +339,15 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
       )
     }
 
+    private fun String?.toKind(): WeatherKind? = WeatherKind.entries.firstOrNull { it.name == this }
+
+    private fun OnsetNotice.encoded(): String = "$word:$atMillis:${shown ?: "-"}"
+
+    private fun String?.toOnset(): OnsetNotice? {
+      val parts = this?.split(':')?.takeIf { it.size == 3 } ?: return null
+      return OnsetNotice(OnsetWord.entries.firstOrNull { it.name == parts[0] } ?: return null, parts[1].toLongOrNull() ?: return null, parts[2].toIntOrNull())
+    }
+
     internal fun MutablePreferences.write(ledger: NotificationLedger) {
       fun <T> set(key: Preferences.Key<T>, value: T?) {
         if (value == null) remove(key) else this[key] = value
@@ -345,6 +360,8 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
       set(Keys.PrecipEnd, ledger.precipitationEndMillis)
       set(Keys.RainOpenAt, ledger.rainOpenAtMillis)
       this[Keys.RainEndSaid] = ledger.rainEndSaid
+      set(Keys.RainKind, ledger.rainKind?.name)
+      set(Keys.RainOnset, ledger.rainOnset?.encoded())
       val cappedIds = ledger.officialAlertIds.takeLast(NotificationLedger.MAX_OFFICIAL_IDS)
       this[Keys.OfficialIds] = cappedIds.joinToString("\n")
       this[Keys.OfficialLineages] = ledger.officialLineages.entries
@@ -372,6 +389,7 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
         listOf(
           key, rain.onsetMillis ?: "-", rain.endMillis ?: "-", rain.episodeActive, rain.episodeClearSinceMillis ?: "-",
           rain.episodeEtaMillis ?: "-", rain.openAtMillis ?: "-", rain.seenAtMillis ?: "-", rain.endSaid,
+          rain.kind?.name ?: "-", rain.onset?.encoded() ?: "-",
         ).joinToString("\t")
       }
       this[Keys.RoutineKeys] = ledger.routineNotifiedKeys
@@ -393,6 +411,8 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
     val PrecipEnd = longPreferencesKey("ledger_precip_end")
     val RainOpenAt = longPreferencesKey("ledger_rain_open_at")
     val RainEndSaid = booleanPreferencesKey("ledger_rain_end_said")
+    val RainKind = stringPreferencesKey("ledger_rain_kind")
+    val RainOnset = stringPreferencesKey("ledger_rain_onset")
     val OfficialIds = stringPreferencesKey("ledger_official_ids")
     val OfficialLineages = stringPreferencesKey("ledger_official_lineages")
     val OfficialUnverified = booleanPreferencesKey("ledger_official_unverified")

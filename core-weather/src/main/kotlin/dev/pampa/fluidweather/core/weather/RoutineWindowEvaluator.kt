@@ -4,8 +4,9 @@ import dev.pampa.fluidweather.core.model.*
 import java.time.*
 
 /**
- * Pure evaluation of original model products. No current, radar or IO. The shown chance is the one exception: it is the
- * highest of the hours everybody else shows ([WeatherSnapshot.hoursAt]), never a second number for the same hour.
+ * Pure evaluation of original model products. No current, radar or IO. The shown chance and [RoutineWindowAssessment.rainLevel]
+ * are the exceptions: they are the highest of the hours everybody else shows ([WeatherSnapshot.hoursAt]), never a second
+ * answer for the same hour.
  */
 class RoutineWindowEvaluator {
   fun nextOccurrences(
@@ -53,8 +54,12 @@ class RoutineWindowEvaluator {
       val own = assess(occurrence, evaluatedAtMillis, bundle, baseLimits)
       val shown = local?.hoursAt(evaluatedAtMillis).orEmpty()
         .overlapping(maxOf(occurrence.interval.startMillis, evaluatedAtMillis), occurrence.interval.endMillis)
-        .mapNotNull { it.values[FusionVariables.PRECIP_PROBABILITY]?.value?.takeIf { p -> p.isFinite() && p in 0.0..100.0 } }.maxOrNull()
-      own.copy(maxProbabilityPercent = own.maxProbabilityPercent?.let { shown ?: it })
+      val percent = shown.mapNotNull { it.values[FusionVariables.PRECIP_PROBABILITY]?.value?.takeIf { p -> p.isFinite() && p in 0.0..100.0 } }.maxOrNull()
+      own.copy(
+        maxProbabilityPercent = own.maxProbabilityPercent?.let { percent ?: it },
+        rainLevel = if (own.precipitation == PrecipitationState.UNAVAILABLE) RainLevel.UNKNOWN else
+          listOf(RainLevel.LIKELY, RainLevel.POSSIBLE, RainLevel.DRY).firstOrNull { level -> shown.any { it.rainLevel == level } } ?: RainLevel.UNKNOWN,
+      )
     }
   }
 

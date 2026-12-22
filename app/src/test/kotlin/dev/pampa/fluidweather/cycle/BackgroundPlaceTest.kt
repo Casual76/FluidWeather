@@ -11,6 +11,9 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import dev.antigravity.fluidengine.foundation.live.FluidLiveOutcome
+import dev.antigravity.fluidengine.foundation.live.FluidLiveUpdate
+import dev.antigravity.fluidengine.foundation.live.FluidLiveUpdateSink
 import dev.antigravity.fluidengine.net.EngineHttp
 import dev.pampa.fluidweather.core.cycle.AppVisibility
 import dev.pampa.fluidweather.core.cycle.BackgroundCycle
@@ -18,6 +21,9 @@ import dev.pampa.fluidweather.core.cycle.CycleTrigger
 import dev.pampa.fluidweather.core.cycle.InAppAlertBus
 import dev.pampa.fluidweather.core.cycle.NotificationExpiryReceiver
 import dev.pampa.fluidweather.core.cycle.PlaceContextResolver
+import dev.pampa.fluidweather.core.cycle.RainFollowController
+import dev.pampa.fluidweather.core.cycle.RainFollowSnapshot
+import dev.pampa.fluidweather.core.cycle.RainFollowStage
 import dev.pampa.fluidweather.core.cycle.ResourceNotificationTexts
 import dev.pampa.fluidweather.core.cycle.SystemNotifier
 import dev.pampa.fluidweather.core.data.BarometerBaselineStore
@@ -82,6 +88,9 @@ import dev.pampa.fluidweather.core.weather.WeatherRound
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotRefresher
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotStore
+import dev.pampa.fluidweather.core.weather.radar.GeographicCoverage
+import dev.pampa.fluidweather.core.weather.radar.RadarReading
+import dev.pampa.fluidweather.core.weather.radar.RadarTrend
 import dev.pampa.fluidweather.idleSamplingEngine
 import dev.pampa.fluidweather.nowcast.cleaning.CalibrationReferenceSample
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline
@@ -104,6 +113,8 @@ import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -146,13 +157,22 @@ class BackgroundPlaceTest {
   private lateinit var places: SavedLocationsRepository
 
   private var online = true
+  /** La pioggia ora per ora, se la prova la vuole diversa: percentuale, millimetri, condizione. */
+  private var forecast: ((Long) -> Triple<Double, Double, WeatherKind>)? = null
 
   /** Piove dalla prossima ora ovunque si chieda; le ore passate completano la giornata. */
   private val rounds = object : RoundSource {
     override suspend fun refresh(latitude: Double, longitude: Double, registerPredictions: Boolean): WeatherRound {
       if (!online) throw IOException("rete assente")
       val descriptor = ProviderRegistry.all.first()
-      val hours = (-24..30).map {
+      val hours = forecast?.let { rain ->
+        (-24..30).map { h ->
+          val at = now - Math.floorMod(now, hour) + h * hour
+          val (pop, mm, kind) = rain(at)
+          FusedHour(at, mapOf(FusionVariables.TEMPERATURE to FusedValue(10.0, emptyList()), FusionVariables.PRECIP_PROBABILITY to FusedValue(pop, emptyList()),
+            FusionVariables.PRECIPITATION to FusedValue(mm, emptyList()), FusionVariables.PRESSURE_MSL to FusedValue(1013.0, emptyList())), kind)
+        }
+      } ?: (-24..30).map {
         val wet = it >= 1
         FusedHour(
           now + it * hour,
@@ -195,7 +215,11 @@ class BackgroundPlaceTest {
     cycle = cycleOver()
   }
 
-  private fun cycleOver(learning: LearningDao = db.learningDao()) = BackgroundCycle(
+  private fun cycleOver(
+    learning: LearningDao = db.learningDao(),
+    radar: (suspend (Double, Double) -> RadarReading?)? = null,
+    follow: RainFollowController? = null,
+  ) = BackgroundCycle(
     locationProvider = LocationProvider(app, lastFix, clock = { now }, request = { name -> asked += name; null }),
     savedLocations = places,
     refresher = WeatherSnapshotRefresher(rounds, WeatherSnapshotStore(File(directory, "snapshots")), clock = { phone }, expiryNow = proven::expiryNow),
@@ -241,6 +265,8 @@ class BackgroundPlaceTest {
     redateReadings = { proven.bootedAtMillis()?.let { pressure.redate(it, bootCount = 7) } },
     clock = { phone },
     zone = { rome },
+    radarReadingProvider = radar,
+    rainFollowController = follow,
   )
 
   @After fun close() = db.close()
@@ -279,6 +305,85 @@ class BackgroundPlaceTest {
     allow(true)
     now += 60_000L
     assertTrue(cycle.run(CycleTrigger.SAMPLING_PASS).delivered.isEmpty())
+  }
+
+  /** Un chilometro piu' in la' il telefono e' ancora qui: la stessa pioggia non suona di nuovo. */
+  @Test fun spostandosiDiPocoLaPioggiaGiaAnnunciataNonSiRipete() = runBlocking {
+    allow(true)
+    lastFix.record(LastFix(43.80, 11.20, now))
+    assertEquals(1, cycle.run(CycleTrigger.SAMPLING_PASS).delivered.size)
+    now += 15 * 60_000L
+    lastFix.record(LastFix(43.815, 11.20, now))
+    assertTrue(cycle.run(CycleTrigger.SAMPLING_PASS).delivered.isEmpty())
+  }
+
+  private val dry = Triple(5.0, 0.0, WeatherKind.CLOUDY)
+  private fun clearRadar() = RadarReading(frameTimeMillis = now - 5 * 60_000L, frameAgeMin = 5, boxKm = 30, atPointDbz = 0, nearest = null, searchedKm = 30.0,
+    areaRainingPct = 0, maxDbz = 0, trend = RadarTrend.STEADY, trendDbzPer10Min = 0.0, motion = null, eta = null, nowcastAtPoint = emptyList(), coverage = 1.0,
+    confidence = 0.9, notes = emptyList(), geographicCoverage = GeographicCoverage.SUPPORTED, complete = true)
+
+  /** Pioggia leggera al 70% dalle 13: il radar che non vede niente la smentisce, e l'avviso tace. */
+  @Test fun ilRadarContrarioZittisceLAvvisoDelCiclo() = runBlocking {
+    allow(true)
+    now += 30 * 60_000L
+    lastFix.record(LastFix(43.80, 11.20, now))
+    val from = now + 30 * 60_000L
+    forecast = { if (it == from) Triple(70.0, 0.3, WeatherKind.RAIN) else dry }
+    assertEquals(listOf("Pioggia in arrivo"), cycle.run(CycleTrigger.MANUAL).delivered.map { it.title })
+    ledger.update { NotificationLedger() }
+    val seen = cycleOver(radar = { _, _ -> clearRadar() }).run(CycleTrigger.MANUAL)
+    assertEquals(0, seen.snapshot!!.rain!!.radar!!.atPointDbz)
+    assertTrue("${seen.delivered}", seen.delivered.isEmpty())
+  }
+
+  /** Senza rete da tre ore: il temporale fra un'ora lo dicono solo i modelli di allora, il radar non vede niente. Non si annuncia. */
+  @Test fun unaPrevisioneVecchiaDaSolaNonSuona() = runBlocking {
+    allow(true)
+    lastFix.record(LastFix(43.80, 11.20, now))
+    val storm = now + 4 * hour
+    forecast = { if (it >= storm) Triple(95.0, 9.0, WeatherKind.THUNDERSTORM) else dry }
+    assertTrue(cycle.run(CycleTrigger.MANUAL).delivered.isEmpty())
+    online = false
+    now += 3 * hour
+    lastFix.record(LastFix(43.80, 11.20, now))
+    WeatherSnapshotStore(File(directory, "snapshots")).correctRain(WeatherSnapshot.GPS_KEY, GeoPoint(43.80, 11.20)) { it.withRadar(now, clearRadar()) }
+    val late = cycleOver().run(CycleTrigger.MANUAL)
+    assertEquals(0, late.snapshot!!.rain!!.radar!!.atPointDbz)
+    assertTrue("${late.delivered}", late.delivered.isEmpty())
+    // Coi dati di adesso invece si'.
+    online = true
+    assertEquals(listOf("Temporale in arrivo"), cycle.run(CycleTrigger.MANUAL).delivered.map { it.title })
+  }
+
+  /** Detta la fine per le 13, la previsione si allunga fino a sera: l'avviso se ne va, «Segui la pioggia» no. */
+  @Test fun laFineRitirataEsceDallaTendinaENonChiudeSeguiLaPioggia() = runBlocking {
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    allow(true)
+    val sink = FakeLiveSink()
+    val follow = RainFollowController({ sink }, ResourceNotificationTexts(app) { UnitFormatter(app.resources, UnitPreferences.forCountry("IT")) }, { 10_000L }, { now })
+    val followed = cycleOver(follow = follow)
+    visibility.set(false)
+    var until = now + hour
+    forecast = { if (it in now - 2 * hour until until) Triple(90.0, 2.0, WeatherKind.RAIN) else dry }
+    now += 5 * 60_000L
+    lastFix.record(LastFix(43.80, 11.20, now))
+    follow.start(RainFollowSnapshot(RainFollowStage.RAINING, null, 0.5f))
+    assertEquals(listOf("Dovrebbe smettere verso le 13:00."), followed.run(CycleTrigger.MANUAL).delivered.map { it.text })
+    assertEquals(1, shown().size)
+
+    now += 15 * 60_000L
+    until = now + 10 * hour
+    assertTrue(followed.run(CycleTrigger.MANUAL).delivered.isEmpty())
+    assertTrue("${shown()}", shown().isEmpty())
+    assertTrue(follow.isFollowing())
+    assertEquals("Sta piovendo", sink.published.last().text)
+    assertTrue(sink.finished.isEmpty())
+
+    // Asciutto davvero, e per piu' di venti minuti: adesso si chiude.
+    until = 0L
+    repeat(3) { now += 15 * 60_000L; followed.run(CycleTrigger.MANUAL) }
+    assertFalse(follow.isFollowing())
+    assertEquals(1, sink.finished.size)
   }
 
   @Test fun aggiornaDalPolsoSenzaPosizioneNonFaTacereLaPioggiaDiQui() = runBlocking {
@@ -941,5 +1046,16 @@ class BackgroundPlaceTest {
     } finally {
       Locale.setDefault(before)
     }
+  }
+
+  /** La sessione «Segui la pioggia» come la vedrebbe il sistema. */
+  private class FakeLiveSink : FluidLiveUpdateSink {
+    val published = mutableListOf<FluidLiveUpdate>()
+    val finished = mutableListOf<FluidLiveOutcome>()
+    override fun publish(update: FluidLiveUpdate) { published += update }
+    override fun finish(id: String, outcome: FluidLiveOutcome) { finished += outcome }
+    override fun remove(id: String) = Unit
+    override val outside: StateFlow<Boolean> = MutableStateFlow(true)
+    override val sampleMillis: Long = 1_000L
   }
 }

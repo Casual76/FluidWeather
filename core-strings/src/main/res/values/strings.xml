@@ -700,7 +700,7 @@
   <string name="notif_official_area">Area:</string>
   <string name="notif_official_source">Source:</string>
   <string name="notif_official_verbatim">\nText reported as issued, without reinterpretation.</string>
-  <string name="notif_onset_possible_now">Any time now.</string>
+  <string name="notif_onset_possible_now">Even right now.</string>
   <string name="notif_onset_possible_text">Around %1$s where you are.</string>
   <string name="notif_onset_possible_text_elsewhere">Around %1$s.</string>
   <string name="notif_onset_possible_title">%1$s possible</string>

@@ -25,7 +25,9 @@ class RoutineLowBatteryTest {
 
   /** Piove a dirotto nell'ora di uscita: la previsione scaricata a [fetchedAt] lo dice. */
   private fun snapshot(fetchedAt: Long) = WeatherSnapshot(
-    WeatherSnapshot.GPS_KEY, 43.8, 11.2, fetchedAt, emptyList(), FusedForecast(emptyList(), emptyMap()),
+    WeatherSnapshot.GPS_KEY, 43.8, 11.2, fetchedAt, emptyList(),
+    FusedForecast((-12..12).map { FusedHour(leave + it * 60 * minute, mapOf(FusionVariables.PRECIPITATION to FusedValue(if (it == 0) 3.0 else 0.0, emptyList()),
+      FusionVariables.PRECIP_PROBABILITY to FusedValue(if (it == 0) 90.0 else 5.0, emptyList())), null) }, emptyMap()),
     ForecastBundle("open-meteo", fetchedAt, 43.8, 11.2,
       (-12..12).map { HourlyPoint(leave + it * 60 * minute, precipitationMm = if (it == 1) 3.0 else 0.0, precipitationProbabilityPercent = if (it == 1) 90.0 else 5.0) },
       hourlyPrecipitation = PrecipitationAccumulation(60 * minute, AccumulationAnchor.PRECEDING)),

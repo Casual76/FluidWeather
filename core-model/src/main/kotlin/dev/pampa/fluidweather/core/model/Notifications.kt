@@ -100,6 +100,10 @@ data class NotificationLedger(
   val rainOpenAtMillis: Long? = null,
   /** La fine di quella pioggia e' gia' stata detta: se cambia si corregge in silenzio, non si annuncia di nuovo. */
   val rainEndSaid: Boolean = false,
+  /** Che pioggia era: quando ha smesso la previsione parla gia' della prossima. */
+  val rainKind: WeatherKind? = null,
+  /** L'ultimo avviso d'inizio: finche' e' in tendina segue lo schermo in silenzio. */
+  val rainOnset: OnsetNotice? = null,
   /** Gli identificativi delle allerte ufficiali gia' notificate, dalla piu' vecchia. */
   val officialAlertIds: List<String> = emptyList(),
   /** Il giorno (epoch day locale) dell'ultimo riepilogo inviato. */
@@ -165,7 +169,7 @@ data class NotificationLedger(
   private val rain: RainMemory
     get() = RainMemory(
       precipitationOnsetMillis, precipitationEndMillis, rainEpisodeActive, rainEpisodeClearSinceMillis, rainEpisodeEtaMillis,
-      rainOpenAtMillis, rainSeenAtMillis, rainEndSaid,
+      rainOpenAtMillis, rainSeenAtMillis, rainEndSaid, rainKind, rainOnset,
     )
 
   private fun with(rain: RainMemory) = copy(
@@ -177,6 +181,8 @@ data class NotificationLedger(
     rainEpisodeActive = rain.episodeActive,
     rainEpisodeClearSinceMillis = rain.episodeClearSinceMillis,
     rainEpisodeEtaMillis = rain.episodeEtaMillis,
+    rainKind = rain.kind,
+    rainOnset = rain.onset,
   )
 
   /**
@@ -190,9 +196,11 @@ data class NotificationLedger(
     fun RainMemory.known(): RainMemory {
       val eta = episodeEtaMillis.within(RAIN_AHEAD_MILLIS)
       val end = endMillis.within(RAIN_END_AHEAD_MILLIS)
+      val open = openAtMillis.within(0L)
       return RainMemory(
         onsetMillis.within(RAIN_AHEAD_MILLIS), end, episodeActive && (episodeEtaMillis == null || eta != null),
-        episodeClearSinceMillis.within(0L), eta, openAtMillis.within(0L), seenAtMillis.within(0L), endSaid && (endMillis == null || end != null),
+        episodeClearSinceMillis.within(0L), eta, open, seenAtMillis.within(0L), endSaid && (endMillis == null || end != null),
+        kind.takeIf { open != null }, onset?.takeIf { it.atMillis.within(RAIN_END_AHEAD_MILLIS) != null },
       )
     }
     val alertAt = nowcastAlertAtMillis.within(0L)
@@ -213,7 +221,7 @@ data class NotificationLedger(
   companion object {
     /** Con quanto anticipo al massimo si parla di una pioggia o di un momento, e quanto dura un avviso del barometro. */
     private const val RAIN_AHEAD_MILLIS = 2 * 3_600_000L
-    /** La fine gia' detta si segue mentre slitta, fin dove guarda la previsione della pioggia. */
+    /** La fine e l'inizio gia' detti si seguono mentre slittano, fin dove guarda la previsione della pioggia. */
     private const val RAIN_END_AHEAD_MILLIS = 6 * 3_600_000L
     private const val NOWCAST_AHEAD_MILLIS = 6 * 3_600_000L
 
@@ -230,6 +238,19 @@ data class NotificationLedger(
   }
 }
 
+/** Quanto era sicura una pioggia quando la si e' annunciata; [STRONG] = da [RainLevels.STRONG_MM]. */
+enum class OnsetWord { POSSIBLE, LIKELY, STRONG }
+
+/** Un avviso d'inizio gia' dato. */
+data class OnsetNotice(
+  /** Com'e' stata detta. Se da probabile lo schermo e' sceso a possibile, possibile: una forte che arriva dopo e' una notizia. */
+  val word: OnsetWord,
+  /** L'ora d'inizio scritta in tendina. */
+  val atMillis: Long,
+  /** L'impronta di cio' che c'e' scritto; null se li' adesso c'e' altro (la fine) o piu' niente. */
+  val shown: Int?,
+)
+
 /** Che pioggia si e' gia' annunciata in un posto: gli stessi campi di [NotificationLedger]. */
 data class RainMemory(
   val onsetMillis: Long? = null,
@@ -241,6 +262,8 @@ data class RainMemory(
   /** L'ultimo giro che ha guardato la pioggia in quel posto. */
   val seenAtMillis: Long? = null,
   val endSaid: Boolean = false,
+  val kind: WeatherKind? = null,
+  val onset: OnsetNotice? = null,
 ) {
   /** Inizio e fine sono ore precise e valgono sempre; una pioggia in corso vale solo se la si e' vista da poco. */
   internal fun stillOpenAt(nowMillis: Long): RainMemory {

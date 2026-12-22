@@ -17,9 +17,9 @@ class LedgerClockJumpTest {
     nowcastAlertAtMillis = at - hour, nowcastAlertProbability = 0.8, nowcastAlertActive = true, nowcastShownUntilMillis = at + 5 * hour,
     precipitationOnsetMillis = at + hour, precipitationEndMillis = at + 5 * hour, rainOpenAtMillis = at - hour,
     // La fine gia' detta si segue mentre slitta, anche oltre le due ore dell'inizio.
-    rainEndSaid = true, rainSeenAtMillis = at,
+    rainEndSaid = true, rainSeenAtMillis = at, rainKind = WeatherKind.SNOW, rainOnset = OnsetNotice(OnsetWord.LIKELY, at + 5 * hour, 7),
     rainEpisodeActive = true, rainEpisodeClearSinceMillis = at - hour, rainEpisodeEtaMillis = at + hour, rainPlaceKey = "gps",
-    rainElsewhere = mapOf("place-7" to RainMemory(at + hour, at + 5 * hour, true, null, at + hour, at, at, true)),
+    rainElsewhere = mapOf("place-7" to RainMemory(at + hour, at + 5 * hour, true, null, at + hour, at, at, true, WeatherKind.RAIN, OnsetNotice(OnsetWord.POSSIBLE, at + hour, null))),
     officialAlertIds = listOf("a"), summaryEpochDay = epochDay(at), ordinarySentEpochDay = epochDay(at),
     lastSummaryMaxTempC = 20.0, lastSummaryMaxTempDay = epochDay(at), lastCycleAtMillis = at, lastCycleNote = "nota",
     routineNotifiedKeys = listOf("w@${at + hour}"), snoozedUntilMillis = at + NotificationLedger.SNOOZE_MILLIS,
