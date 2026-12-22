@@ -422,6 +422,7 @@ private fun FluidWeatherRoutes(
         ReportDependencies(
           observations = graph.observationRepository,
           locationProvider = graph.locationProvider,
+          saveScope = graph.applicationScope,
         )
       }
       var shareRequest by remember { mutableStateOf<ShareForecastRequest?>(null) }

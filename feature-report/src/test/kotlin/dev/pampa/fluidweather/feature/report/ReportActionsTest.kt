@@ -145,7 +145,7 @@ class ReportActionsTest {
         ) {
           Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().glassBackdropSource(backdrop).background(Color(0xFF181E2A)))
-            val deps = ReportDependencies(ObservationRepository(dao), LocationProvider(context))
+            val deps = ReportDependencies(ObservationRepository(dao), LocationProvider(context), kotlinx.coroutines.MainScope())
             if (inSheet) ReportSheet(open = true, deps = deps, onDismiss = {})
             else Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) { ReportContent(deps) }
           }
