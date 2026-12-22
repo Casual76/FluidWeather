@@ -25,6 +25,8 @@ class NextHoursPolicyTest {
     },
   )!!
 
+  private fun level(percent: Double) = when { percent >= 60.0 -> WET; percent >= 25.0 -> UNCERTAIN; else -> DRY }
+
   private fun brief(state: PrecipitationState, vararg types: WeatherEvidenceType, conflict: Boolean = false): WeatherBrief {
     val evidence = types.map { WeatherEvidence("fonte", it, precipitationState = state.takeIf { s -> s != PrecipitationState.UNAVAILABLE && s != PrecipitationState.UNCERTAIN }) }
     val limits = buildSet {
@@ -64,7 +66,7 @@ class NextHoursPolicyTest {
     var checked = 0
     for (b in briefs) for (first in listOf(10.0, 45.0, 80.0)) for (then in listOf(10.0, 45.0, 80.0)) {
       val shown = NextHoursRainPolicy.shown(b, now, timeline { if (it < 40) first else then })!!
-      val headline = WeatherBriefPresentation.headline(NextHoursRainPolicy.agreed(b, shown))
+      val headline = WeatherBriefPresentation.headline(NextHoursRainPolicy.agreed(b, now, shown))
       val where = "${b.precipitation.state} ${b.precipitation.evidence.map { it.type }} $first $then: $headline, ${shown.now}, ${shown.outlook}"
       assertEquals(where, when {
         headline.isWet -> WET
@@ -72,14 +74,18 @@ class NextHoursPolicyTest {
         else -> UNCERTAIN
       }, shown.now)
       assertTrue(where, headline != BriefRainHeadline.UNAVAILABLE && headline != BriefRainHeadline.UNCERTAIN)
-      // La frase su due ore non smentisce adesso.
-      val allowed = when (shown.outlook) {
-        NextHoursOutlook.ALL_DRY -> setOf(DRY)
-        NextHoursOutlook.ALL_WET, NextHoursOutlook.RAIN_NOW -> setOf(WET)
-        NextHoursOutlook.RAIN_LATER -> setOf(DRY, UNCERTAIN)
-        NextHoursOutlook.DRY_WINDOW, NextHoursOutlook.UNCERTAIN -> setOf(DRY, UNCERTAIN, WET)
-      }
-      assertTrue(where, shown.now in allowed)
+      // Il quarto d'ora puo' togliere «asciutto», mai «probabile»: livello, inizio e frase sono quelli delle ore.
+      val doubt = b.precipitation.state == PrecipitationState.WET || b.precipitation.state == PrecipitationState.UNCERTAIN
+      assertEquals(where, if (level(first) == DRY && doubt) UNCERTAIN else level(first), shown.now)
+      assertEquals(where, if (level(first) == WET) 0 else if (level(then) == WET) 8 else null, shown.firstWetIndex)
+      assertEquals(where, when (shown.now to if (then == first) shown.now else level(then)) {
+        DRY to DRY -> NextHoursOutlook.ALL_DRY
+        WET to WET -> NextHoursOutlook.ALL_WET
+        DRY to WET, UNCERTAIN to WET -> NextHoursOutlook.RAIN_LATER
+        WET to UNCERTAIN -> NextHoursOutlook.RAIN_NOW
+        UNCERTAIN to UNCERTAIN -> NextHoursOutlook.UNCERTAIN
+        else -> NextHoursOutlook.DRY_WINDOW
+      }, shown.outlook)
       // Le percentuali restano quelle delle ore: si mette d'accordo la parola, non il numero.
       assertEquals(where, first, shown.steps.first().probabilityPercent, 0.0)
       checked++
@@ -88,12 +94,19 @@ class NextHoursPolicyTest {
   }
 
   @Test
-  fun `in disaccordo e' possibile, ma la pioggia vista dal radar e' pioggia`() {
-    fun now(b: WeatherBrief, percent: Double) = NextHoursRainPolicy.shown(b, now, timeline { percent })!!.now
-    assertEquals(UNCERTAIN, now(brief(PrecipitationState.DRY, model), 45.0))
-    assertEquals(UNCERTAIN, now(brief(PrecipitationState.DRY, model), 80.0))
-    assertEquals(UNCERTAIN, now(brief(PrecipitationState.WET, model), 15.0))
-    assertEquals(WET, now(brief(PrecipitationState.WET, radar), 15.0))
-    assertEquals(DRY, now(brief(PrecipitationState.UNAVAILABLE), 15.0))
+  fun `il titolo dice chi vede la pioggia, e che i segnali discordano solo dove restano incerti`() {
+    fun title(b: WeatherBrief, percent: Double) = WeatherBriefPresentation.headline(NextHoursRainPolicy.agreed(b, now, timeline { percent }))
+    val conflict = brief(PrecipitationState.UNCERTAIN, model, radar, conflict = true)
+    val radarSees = conflict.copy(precipitation = conflict.precipitation.copy(evidence = listOf(
+      WeatherEvidence("open-meteo", model, precipitationState = PrecipitationState.DRY), WeatherEvidence("radar", radar, precipitationState = PrecipitationState.WET))))
+    assertEquals(BriefRainHeadline.RADAR_WET, title(radarSees, 71.0))
+    assertEquals(BriefRainHeadline.CONFLICT, title(radarSees, 45.0))
+    assertEquals(BriefRainHeadline.MODEL_WET, title(brief(PrecipitationState.DRY, model), 95.0))
+    assertEquals(BriefRainHeadline.WET, title(brief(PrecipitationState.WET, model, radar), 95.0))
+    assertEquals(BriefRainHeadline.POSSIBLE, title(brief(PrecipitationState.WET, model), 15.0))
+    assertEquals(BriefRainHeadline.POSSIBLE, title(brief(PrecipitationState.DRY, model), 45.0))
+    // Senza niente su adesso ne' sulla prossima ora il titolo resta «non disponibile».
+    val nothing = brief(PrecipitationState.UNAVAILABLE).copy(timeline = emptyList())
+    assertEquals(BriefRainHeadline.UNAVAILABLE, title(nothing, 95.0))
   }
 }

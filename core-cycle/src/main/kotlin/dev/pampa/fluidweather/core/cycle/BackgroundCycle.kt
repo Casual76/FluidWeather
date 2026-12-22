@@ -386,7 +386,8 @@ class BackgroundCycle(
     // 4) La politica decide, il registro ricorda, la consegna sceglie il mezzo.
     // Stessa soglia della riga in testata: l'app e il centro notifiche devono essere d'accordo su
     // cosa vuol dire "fresco", e un numero solo e' l'unico modo perche' lo restino.
-    val ledger = ledgerStore.current().forPlace(key)
+    // Col GPS la chiave porta dove si e': in un'altra citta' non si racconta la fine della pioggia di quella di prima.
+    val ledger = ledgerStore.current().forPlace(summaryPlaceKey(key, latitude, longitude), ::sameRainPlace)
     // Gli orari scritti sono quelli del posto di cui si parla; fascia silenziosa e giorno restano del telefono.
     val placeZone = WeatherZones.resolve(point.zoneId, snapshot?.zoneId, zone()).zoneId
     val locationName = point.placeName ?: context?.locality
@@ -847,6 +848,10 @@ class BackgroundCycle(
       val b = summaryGpsPoint(current) ?: return false
       return haversineKm(a.first, a.second, b.first, b.second) <= SUMMARY_SAME_PLACE_KM
     }
+
+    /** Come sopra per la memoria della pioggia; i registri scritti prima delle coordinate dicono solo «gps». */
+    internal fun sameRainPlace(previous: String, current: String): Boolean =
+      previous == WeatherSnapshot.GPS_KEY && current.startsWith(SUMMARY_GPS_PREFIX) || sameSummaryPlace(previous, current)
 
     private fun summaryGpsPoint(key: String): Pair<Double, Double>? {
       if (!key.startsWith(SUMMARY_GPS_PREFIX)) return null

@@ -202,13 +202,8 @@ class HomeDecisionChipsTest {
         ),
       ),
     )
-    val uncertainChips = HomeDecisionChips.evaluate(uncertainState, noon, zone)
-    assertTrue(
-      "UNCERTAIN non deve emettere RainNow, DryWindow ne' UmbrellaFrom",
-      uncertainChips.none {
-        it is DecisionChipSpec.RainNow || it is DecisionChipSpec.DryWindow || it is DecisionChipSpec.UmbrellaFrom
-      },
-    )
+    // Fonti discordanti su adesso: niente «piove adesso» ne' finestra asciutta, ma la pioggia di fra due ore resta detta.
+    assertEquals(listOf(DecisionChipSpec.UmbrellaFrom(noon + 2 * hour)), HomeDecisionChips.evaluate(uncertainState.atTime(noon), noon, zone))
 
     val unavailableState = HomeUiState(
       dataAtMillis = noon,

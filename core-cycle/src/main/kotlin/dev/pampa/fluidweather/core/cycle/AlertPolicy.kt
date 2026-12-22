@@ -14,7 +14,9 @@ import dev.pampa.fluidweather.core.model.RainLevel
 import dev.pampa.fluidweather.core.model.RoutineWindowAssessment
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.model.hourContaining
-import dev.pampa.fluidweather.core.model.rainLevel
+import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
+import dev.pampa.fluidweather.core.weather.RainOutlook
+import dev.pampa.fluidweather.core.weather.RainStretch
 import dev.pampa.fluidweather.core.weather.ShortRangeRainStep
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.AlertThresholds
@@ -23,6 +25,7 @@ import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** Tutto quello che la politica guarda: lo stato del mondo e la memoria di cio' che ha detto. */
 data class AlertInputs(
@@ -73,13 +76,12 @@ sealed interface LedgerMutation {
     )
   }
 
-  data class PrecipitationEnd(
-    val atMillis: Long,
-    val ordinaryDay: Long? = null,
-  ) : LedgerMutation {
-    override fun apply(ledger: NotificationLedger): NotificationLedger = incrementOrdinary(
-      ledger.copy(precipitationEndMillis = atMillis, rainOpenAtMillis = null),
-      ordinaryDay,
+  /** [over]: ha gia' smesso, e la pioggia si chiude qui; altrimenti resta aperta finche' non e' asciutto davvero. */
+  data class PrecipitationEnd(val atMillis: Long, val over: Boolean = false) : LedgerMutation {
+    override fun apply(ledger: NotificationLedger): NotificationLedger = ledger.copy(
+      precipitationEndMillis = atMillis,
+      rainOpenAtMillis = ledger.rainOpenAtMillis.takeUnless { over },
+      rainEndSaid = !over,
     )
   }
 
@@ -203,7 +205,9 @@ data class AlertDecision(
  *    «Troppo frequente» alza le sue soglie di 5 punti per passo ([nowcastPassesFeedback]);
  *  - inizio/fine precipitazione: un evento si annuncia una volta; un altro evento e' tale se
  *    dista piu' di [EVENT_DISTINCT_MILLIS] da quello gia' annunciato. La pioggia resta «aperta»
- *    ([NotificationLedger.rainOpenAtMillis]) finche' non si arriva all'asciutto, anche se sfuma per ore;
+ *    ([NotificationLedger.rainOpenAtMillis]) finche' non si arriva all'asciutto, anche se sfuma per ore. La fine e' una
+ *    previsione: se slitta la notifica si corregge in silenzio, se non se ne vede piu' una si ritira, e non risuona;
+ *  - l'inizio lo decidono modelli e radar: il barometro da solo non lo zittisce ([RainOutlook.onset]);
  *  - episodi di pioggia con isteresi ([RainEpisodeTracker]): ingresso >=70% o >=0,5 mm/h, uscita
  *    sotto il 40% per almeno 20 minuti, e allora la notifica Precipitazioni si ritira da sola;
  *  - momenti delle routine: silenzio nei giorni calmi, un avviso solo per una finestra che inizia
@@ -223,6 +227,8 @@ object AlertPolicy {
   /** Di quanto deve allungarsi l'avviso del barometro perche' valga la pena riscriverlo. */
   const val NOWCAST_REFRESH_MILLIS: Long = 10 * 60_000L
   const val EVENT_DISTINCT_MILLIS: Long = 2 * 3_600_000L
+  /** Di quanto deve slittare la fine gia' detta perche' valga la pena correggerla. */
+  const val END_SHIFT_MILLIS: Long = 15 * 60_000L
 
   /** L'orizzonte del verdetto: oltre le sei ore le due notifiche non parlano piu' della stessa cosa. */
   const val NOWCAST_HORIZON_MILLIS: Long = 6 * 3_600_000L
@@ -356,16 +362,6 @@ object AlertPolicy {
     }
   }
 
-  /** La memoria della pioggia da chiudere: si apre quando piove (o la pioggia e' probabile), si spegne all'asciutto. */
-  private fun rainOpenAfter(inputs: AlertInputs): Long? {
-    val level = inputs.fusedHours.hourContaining(inputs.nowMillis)?.rainLevel ?: RainLevel.UNKNOWN
-    return when {
-      inputs.rainingNow || level == RainLevel.LIKELY -> inputs.nowMillis
-      level == RainLevel.DRY -> null
-      else -> inputs.ledger.rainOpenAtMillis
-    }
-  }
-
   fun decide(inputs: AlertInputs, texts: NotificationTexts): AlertDecision {
     val planned = mutableListOf<PlannedNotification>()
     var baseLedger = inputs.ledger
@@ -416,21 +412,51 @@ object AlertPolicy {
     var scheduledOnsetIndex: Int? = null
     var scheduledOnsetAtMillis: Long? = null
     if (inputs.settings.precipitation) {
-      // Il giro prima conta solo se era qui: tornando in un posto non si sa quando la pioggia di allora ha smesso.
-      val lastHere = inputs.ledger.lastCycleAtMillis?.takeIf {
-        inputs.ledger.rainPlaceKey == null || inputs.ledger.lastCyclePlaceKey == inputs.ledger.rainPlaceKey
-      }
-      val transition = PrecipitationTransitions.next(inputs.fusedHours, inputs.nowMillis, inputs.ledger.rainOpenAtMillis, lastHere)
+      val now = inputs.nowMillis
+      val outlook = RainOutlook.of(NextHoursTimelineModel.of(inputs.shortRangeSteps), inputs.fusedHours, now)
+      val dryNow = outlook.now == RainLevel.DRY && !inputs.rainingNow
+      val open = inputs.ledger.rainOpenAtMillis
+      val transition = PrecipitationTransitions.next(outlook, open != null, inputs.ledger.rainLookedAtMillis)
         // Se si vede piovere, un'ora che i modelli danno asciutta non e' la fine.
-        ?.takeUnless { it.kind == TransitionKind.END && it.atMillis <= inputs.nowMillis && inputs.rainingNow }
+        ?.takeUnless { it.kind == TransitionKind.END && it.atMillis <= now && inputs.rainingNow }
+      fun endNotification(atMillis: Long, kind: WeatherKind?) = AppNotification(
+        channel = NotificationChannelKind.PRECIPITATION,
+        id = PRECIPITATION_ID,
+        title = titled(texts.endTitle(kind)),
+        text = if (atMillis <= now) texts.endedText() else texts.endText(texts.time(atMillis, inputs.placeZone)),
+        urgency = NotificationUrgency.CLEAR,
+        actions = feedbackActions,
+        expiresAtMillis = atMillis + 3_600_000L,
+      )
       val transitionAllowed = when (transition?.kind) {
         null -> false
         TransitionKind.ONSET -> canEmitOrdinary()
         // La fine della pioggia e' una buona notizia: non consuma il budget, ma rispetta fascia e posticipo.
-        TransitionKind.END -> !ordinaryBlockedByQuietOrSnooze
+        TransitionKind.END -> !ordinaryBlockedByQuietOrSnooze && !inputs.ledger.rainEndSaid
       }
       val endToSay = transition?.kind == TransitionKind.END && transitionAllowed && isNewRainEvent(transition, inputs)
-      baseLedger = baseLedger.copy(rainOpenAtMillis = rainOpenAfter(inputs))
+      // La fine gia' detta e' una previsione: finche' piove la si segue, in silenzio.
+      val saidEnd = inputs.ledger.precipitationEndMillis?.takeIf { inputs.ledger.rainEndSaid }
+      if (saidEnd != null && outlook.now != RainLevel.UNKNOWN) {
+        val end = if (dryNow) now else outlook.nextDry?.startMillis?.takeUnless { outlook.now == RainLevel.DRY }
+        if (end == null) {
+          cancelPrecipitation = true
+          baseLedger = baseLedger.copy(precipitationEndMillis = null)
+        } else if (dryNow || abs(end - saidEnd) >= END_SHIFT_MILLIS) {
+          refreshed += endNotification(end, outlook.stretches.firstOrNull { it.level == RainLevel.LIKELY }?.kind).copy(onlyAlertOnce = true)
+          baseLedger = baseLedger.copy(precipitationEndMillis = if (dryNow) minOf(now, saidEnd) else end)
+        }
+      }
+      baseLedger = baseLedger.copy(
+        rainOpenAtMillis = when {
+          inputs.rainingNow || outlook.now == RainLevel.LIKELY -> now
+          // «Posticipa» rimanda la fine, non la cancella.
+          dryNow && !(inSnooze && !inQuietHours && !inputs.ledger.rainEndSaid) -> null
+          else -> open
+        },
+        rainEndSaid = inputs.ledger.rainEndSaid && !dryNow,
+        rainLookedAtMillis = if (outlook.now == RainLevel.UNKNOWN) inputs.ledger.rainLookedAtMillis else now,
+      )
       val episodeEval = if (inputs.shortRangeSteps.isNotEmpty() || inputs.ledger.rainEpisodeActive) {
         RainEpisodeTracker.evaluate(
           nowMillis = inputs.nowMillis,
@@ -446,8 +472,9 @@ object AlertPolicy {
 
       if (episodeEval != null) {
         if (episodeEval.shouldAutoDismiss) {
-          // La fine da dire prende il posto della notifica dell'inizio: ritirarla farebbe sparire anche lei.
-          cancelPrecipitation = !endToSay
+          // La fine, da dire o gia' detta, ha preso il posto della notifica dell'inizio: ritirarla farebbe sparire lei.
+          val endShown = inputs.ledger.precipitationEndMillis?.let { it >= (inputs.ledger.precipitationOnsetMillis ?: it) } == true
+          if (!endToSay && !endShown) cancelPrecipitation = true
           baseLedger = baseLedger.copy(
             rainEpisodeActive = false,
             rainEpisodeClearSinceMillis = null,
@@ -462,33 +489,32 @@ object AlertPolicy {
         }
       }
 
+      /** Lo stesso livello che si legge sullo schermo: se li' e' «possibile» lo dice anche l'avviso. */
+      fun onsetNotification(onset: RainStretch, text: String, until: Long? = null): AppNotification {
+        val likely = onset.level == RainLevel.LIKELY
+        val at = maxOf(onset.startMillis, now)
+        return AppNotification(
+          channel = NotificationChannelKind.PRECIPITATION,
+          id = PRECIPITATION_ID,
+          title = titled(if (likely) texts.onsetTitle(onset.kind) else texts.onsetPossibleTitle(onset.kind)),
+          text = if (likely) text else texts.onsetPossibleText(texts.time(at, inputs.placeZone).takeIf { at > now }, here = inputs.placeName == null),
+          urgency = NotificationUrgency.WATCH,
+          actions = rainActions,
+          // Le ore fuse valgono un'ora: passata quella, «inizia verso le 16» non dice piu' niente.
+          expiresAtMillis = until ?: (at + 3_600_000L),
+        )
+      }
+
       // Se l'episodio si chiude in questo giro la notifica Precipitazioni si ritira: pianificarne
       // un'altra sullo stesso id la farebbe suonare e sparire subito, bruciando anche il budget.
       if (transition != null && transitionAllowed && !cancelPrecipitation) {
         if (isNewRainEvent(transition, inputs)) {
-          val time = texts.time(transition.atMillis, inputs.placeZone)
-          // Le ore fuse valgono un'ora: passata quella, «inizia verso le 16» non dice piu' niente.
-          val expiresAt = transition.atMillis + 3_600_000L
           val slotDay = if (transition.kind == TransitionKind.ONSET) reserveOrdinarySlot() else null
           val notification = when (transition.kind) {
-            TransitionKind.ONSET -> AppNotification(
-              channel = NotificationChannelKind.PRECIPITATION,
-              id = PRECIPITATION_ID,
-              title = titled(texts.onsetTitle(transition.weatherKind)),
-              text = texts.onsetText(time, here = inputs.placeName == null),
-              urgency = NotificationUrgency.WATCH,
-              actions = rainActions,
-              expiresAtMillis = expiresAt,
+            TransitionKind.ONSET -> onsetNotification(
+              outlook.onset!!, texts.onsetText(texts.time(transition.atMillis, inputs.placeZone), here = inputs.placeName == null),
             )
-            TransitionKind.END -> AppNotification(
-              channel = NotificationChannelKind.PRECIPITATION,
-              id = PRECIPITATION_ID,
-              title = titled(texts.endTitle(transition.weatherKind)),
-              text = texts.endText(time),
-              urgency = NotificationUrgency.CLEAR,
-              actions = feedbackActions,
-              expiresAtMillis = expiresAt,
-            )
+            TransitionKind.END -> endNotification(transition.atMillis, transition.weatherKind)
           }
           val mutation = when (transition.kind) {
             TransitionKind.ONSET -> {
@@ -500,27 +526,26 @@ object AlertPolicy {
                 ordinaryDay = slotDay,
               )
             }
-            TransitionKind.END -> LedgerMutation.PrecipitationEnd(transition.atMillis, ordinaryDay = slotDay)
+            TransitionKind.END -> LedgerMutation.PrecipitationEnd(transition.atMillis, over = transition.atMillis <= now)
           }
           planned += PlannedNotification(notification = notification, mutation = mutation)
         }
       } else if (episodeEval != null && episodeEval.shouldNotifyEpisodeOnset && canEmitOrdinary()) {
-        val etaStart = episodeEval.etaStartMillis ?: inputs.nowMillis
-        if (isNewRainEvent(PrecipitationTransition(TransitionKind.ONSET, etaStart, WeatherKind.RAIN), inputs)) {
+        // Il momento e' quello di tutta l'app, non il primo passo sopra la soglia dell'episodio.
+        val onset = outlook.onset
+        val etaStart = maxOf(onset?.startMillis ?: now, now)
+        if (onset != null && isNewRainEvent(PrecipitationTransition(TransitionKind.ONSET, etaStart, onset.kind), inputs)) {
           val startLabel = texts.time(etaStart, inputs.placeZone)
-          val bodyText = episodeEval.etaEndMillis?.let { endTs ->
-            texts.episodeEtaEndText(startLabel, texts.time(endTs, inputs.placeZone), episodeEval.peakProbabilityPercent)
-          } ?: texts.episodeEtaText(startLabel, episodeEval.peakProbabilityPercent)
+          val percent = onset.percent?.roundToInt()
+          val end = outlook.stretches.firstOrNull { it.level == RainLevel.DRY && it.startMillis > etaStart }?.startMillis
+            ?.takeIf { it <= now + RainEpisodeTracker.EPISODE_HORIZON_MILLIS }
           val slotDay = reserveOrdinarySlot()
-          val notification = AppNotification(
-            channel = NotificationChannelKind.PRECIPITATION,
-            id = PRECIPITATION_ID,
-            title = titled(texts.onsetTitle(WeatherKind.RAIN)),
-            text = bodyText,
-            urgency = NotificationUrgency.WATCH,
-            actions = rainActions,
-            expiresAtMillis = episodeEval.etaEndMillis ?: (etaStart + 3_600_000L),
-          )
+          val notification = onsetNotification(onset, when {
+            percent == null -> texts.onsetText(startLabel, here = inputs.placeName == null)
+            etaStart <= now -> texts.episodeNowText(percent)
+            end != null -> texts.episodeEtaEndText(startLabel, texts.time(end, inputs.placeZone), percent)
+            else -> texts.episodeEtaText(startLabel, percent)
+          }, until = end)
           scheduledOnsetIndex = planned.size
           scheduledOnsetAtMillis = etaStart
           planned += PlannedNotification(
@@ -536,7 +561,7 @@ object AlertPolicy {
     } else {
       // Precipitazioni spento a episodio aperto: l'episodio si chiude qui. Restando aperto, alla
       // riaccensione il primo episodio nuovo non si annuncerebbe finche' non passano 20 minuti asciutti.
-      baseLedger = baseLedger.copy(rainOpenAtMillis = null, rainEpisodeActive = false, rainEpisodeClearSinceMillis = null, rainEpisodeEtaMillis = null)
+      baseLedger = baseLedger.copy(rainOpenAtMillis = null, rainEndSaid = false, rainEpisodeActive = false, rainEpisodeClearSinceMillis = null, rainEpisodeEtaMillis = null)
     }
 
     // ------------------------------------------------------------- 2) allerta del barometro

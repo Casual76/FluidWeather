@@ -236,7 +236,7 @@ class OneRainAnswerEverywhereTest {
   @Test
   fun `senza una correzione valgono per tutti i modelli, anche quando quella di prima e' scaduta`() {
     val now = System.currentTimeMillis()
-    val old = now - RainCorrection.VALID_MILLIS - 60_000L
+    val old = now - RainCorrection.VERDICT_VALID_MILLIS - 60_000L
     val models = models(now)
     val verdict = NowcastVerdict(listOf("0-1h", "1-3h", "3-6h").map { WindowVerdict(it, 0.1, 0.1, 0.1, emptyList()) }, AlertLevel.QUIETE)
     val snapshot = snapshot(now, RainCorrection(old, point).withBarometer(old, verdict, 24.0))

@@ -49,7 +49,7 @@ class RainCorrectionTest {
   private fun snapshot(now: Long, hours: List<FusedHour> = rainy, at: GeoPoint = point) = WeatherSnapshot(WeatherSnapshot.GPS_KEY, at.latitude, at.longitude,
     now, emptyList(), FusedForecast(hours, emptyMap()), null, zoneId = rome.id)
 
-  private fun verdict(p: Double) = NowcastVerdict(listOf("0-1h", "1-3h", "3-6h").map { WindowVerdict(it, p, p, p, emptyList()) }, AlertLevel.QUIETE)
+  private fun verdict(p: Double, level: AlertLevel = AlertLevel.QUIETE) = NowcastVerdict(listOf("0-1h", "1-3h", "3-6h").map { WindowVerdict(it, p, p, p, emptyList()) }, level)
   private fun radar(now: Long, dbz: Int, eta: Eta? = null, motion: Motion? = null) = RadarReading(
     frameTimeMillis = now - 5 * 60_000L, frameAgeMin = 5, boxKm = 30, atPointDbz = dbz, nearest = if (dbz > 0) NearestEcho(0.0, 0, dbz) else null, searchedKm = 30.0,
     areaRainingPct = if (dbz > 0) 60 else 0, maxDbz = dbz, trend = RadarTrend.STEADY, trendDbzPer10Min = 0.0, motion = motion, eta = eta,
@@ -67,7 +67,8 @@ class RainCorrectionTest {
     )
     for (rain in corrections) {
       val snapshot = snapshot(written).copy(rain = rain)
-      for (minutes in listOf(0, 7, 25, 44)) {
+      // Finche' valgono tutte: il radar quindici minuti (il fotogramma ne aveva gia' cinque), il barometro quarantacinque.
+      for (minutes in if (rain.radar != null) listOf(0, 7, 14) else listOf(0, 7, 25, 44)) {
         val now = written + minutes * 60_000L
         val hours = snapshot.hoursAt(now)
         val chart = snapshot.nextHoursAt(now)!!
@@ -84,18 +85,37 @@ class RainCorrectionTest {
     // Il barometro ha davvero spostato qualcosa, e i modelli restano scritti accanto.
     val lowered = snapshot(written).copy(rain = corrections[0]).hoursAt(written).first { it.timestampMillis == at(15) }
     assertTrue("${lowered.values}", lowered.values.getValue(FusionVariables.PRECIP_PROBABILITY).value < 60.0)
-    assertEquals(RainLevel.LIKELY, lowered.modelRainLevel)
+    assertEquals(RainLevel.LIKELY, lowered.levelWithoutBarometer)
     assertEquals(80.0, lowered.values.getValue(FusionVariables.PRECIP_PROBABILITY).contributions.single().value, 0.0)
   }
 
   @Test
-  fun `scaduta la correzione valgono per tutti i modelli`() {
-    val written = at(14, 5)
-    val snapshot = snapshot(written).copy(rain = RainCorrection(written, point).withBarometer(written, verdict(0.10), 24.0))
-    val expired = written + RainCorrection.VALID_MILLIS
-    assertNotEquals(80.0, snapshot.hoursAt(expired - 1).pop(15)!!, 1.0)
-    assertEquals(rainy, snapshot.hoursAt(expired))
-    assertEquals(80.0, snapshot.nextHoursAt(expired)!!.steps.first { it.timestampMillis == at(15) }.probabilityPercent, 0.0)
+  fun `ogni fonte vale fino alla sua scadenza, chiunque scriva dopo di lei`() {
+    val seen = at(14, 5)
+    val dry = (0..40).map { fused(it, 5.0, 0.0, WeatherKind.PARTLY_CLOUDY) }
+    fun level(rain: RainCorrection, minutes: Int) = snapshot(seen, dry).copy(rain = rain).let { s ->
+      val now = seen + minutes * 60_000L
+      assertEquals("+$minutes: grafico e ore", NextHoursTimelineModel.state(s.hoursAt(now).hourContaining(now)!!.rainLevel), s.nextHoursAt(now)!!.now)
+      s.hoursAt(now).hourContaining(now)!!.rainLevel
+    }
+    // Un fotogramma di cinque minuti che vede piovere: vale altri quindici.
+    val alone = RainCorrection(seen, point).withRadar(seen, radar(seen, 40))
+    assertEquals(listOf(RainLevel.LIKELY, RainLevel.LIKELY, RainLevel.DRY, RainLevel.DRY), listOf(0, 15, 16, 44).map { level(alone, it) })
+    // Il barometro che scrive dopo non lo tiene in vita, neanche per le ore piu' avanti.
+    val withBarometer = alone.withBarometer(seen + 12 * 60_000L, verdict(0.05), 24.0)
+    assertEquals(listOf(RainLevel.LIKELY, RainLevel.DRY, RainLevel.DRY), listOf(14, 16, 40).map { level(withBarometer, it) })
+    assertNull(withBarometer.aliveAt(seen + 16 * 60_000L)!!.radar)
+    // E il radar non tiene in vita un verdetto vecchio: quarantacinque minuti dalla sua lettura.
+    val rainySnapshot = snapshot(seen).copy(rain = RainCorrection(seen, point).withBarometer(seen, verdict(0.10), 24.0)
+      .withRadar(seen + 40 * 60_000L, radar(seen + 40 * 60_000L, 0)))
+    assertNotNull(rainySnapshot.rain!!.aliveAt(seen + 44 * 60_000L)!!.verdict)
+    assertNull(rainySnapshot.rain!!.aliveAt(seen + 45 * 60_000L)!!.verdict)
+    // Scadute tutte, valgono per tutti i modelli.
+    val expired = seen + RainCorrection.VERDICT_VALID_MILLIS
+    val barometer = snapshot(seen).copy(rain = RainCorrection(seen, point).withBarometer(seen, verdict(0.10), 24.0))
+    assertNotEquals(80.0, barometer.hoursAt(expired - 1).pop(15)!!, 1.0)
+    assertEquals(rainy, barometer.hoursAt(expired))
+    assertEquals(80.0, barometer.nextHoursAt(expired)!!.steps.first { it.timestampMillis == at(15) }.probabilityPercent, 0.0)
   }
 
   @Test
@@ -154,6 +174,34 @@ class RainCorrectionTest {
   }
 
   @Test
+  fun `un altro processo rilegge la stessa correzione, a ogni livello del barometro e con ogni combinazione di fonti`() = runTest {
+    val now = at(14, 5)
+    val barometers = AlertLevel.entries.flatMap { level -> listOf(0.10, 0.65).map { p -> { rain: RainCorrection -> rain.withBarometer(now, verdict(p, level), 24.0) } } } +
+      { rain: RainCorrection -> rain }
+    val moving = Motion(30.0, 270.0, 90.0, 4, 20.0, agreement = true, atSearchEdge = false, dxPxPer10Min = 1.0, dyPxPer10Min = 0.0)
+    val radars = listOf<(RainCorrection) -> RainCorrection>({ it }, { it.withRadar(now, radar(now, 0)) }, { it.withRadar(now, radar(now, 35)) },
+      { it.withRadar(now, radar(now, 0, eta = Eta(arrivesInMin = 40, expectedDbz = 35, endsInMin = null, horizonMin = 60), motion = moving)) })
+    var checked = 0
+    for (barometer in barometers) for (radar in radars) {
+      val directory = Files.createTempDirectory("istantanee").toFile()
+      val store = WeatherSnapshotStore(directory)
+      store.write(snapshot(now))
+      // Un'ora finita, poi la lettura, poi la stessa lettura un minuto dopo: passano dal disco anche le ore finite e la conferma.
+      store.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withBarometer(at(13, 20), verdict(0.9), 24.0) }
+      val written = store.correctRain(WeatherSnapshot.GPS_KEY, point) { radar(barometer(it.withBarometer(now, null, 0.0))) }!!
+      val reread = WeatherSnapshotStore(directory).read(WeatherSnapshot.GPS_KEY)!!
+      assertEquals(1, written.rain!!.past.size)
+      for (later in listOf(now, now + 10 * 60_000L, now + 30 * 60_000L)) assertEquals(written.hoursAt(later), reread.hoursAt(later))
+      assertEquals(written.rain, reread.rain)
+      val confirmed = written.rain!!.copy(confirmedBy = written.rain!!.copy(past = emptyList(), atMillis = now + 60_000L))
+      assertEquals(confirmed, RainCorrection.decode(confirmed.encode()))
+      checked++
+    }
+    assertEquals(28, checked)
+    assertNull("un file della versione prima si scarta", RainCorrection.decode(byteArrayOf(0, 0, 0, 1) + ByteArray(80)))
+  }
+
+  @Test
   fun `radar e barometro si aggiungono, nessuno cancella l'altro`() = runTest {
     val store = WeatherSnapshotStore(Files.createTempDirectory("istantanee").toFile())
     val now = at(14, 5)
@@ -170,6 +218,17 @@ class RainCorrectionTest {
   }
 
   @Test
+  fun `dove vale l'istantanea valgono anche radar e barometro`() = runTest {
+    val now = at(14, 5)
+    fun away(km: Double) = GeoPoint(point.latitude + km / 111.2, point.longitude)
+    for ((km, near) in listOf(1.0 to true, 2.5 to true, 3.5 to false)) {
+      val store = WeatherSnapshotStore(Files.createTempDirectory("istantanee").toFile())
+      store.write(snapshot(now))
+      assertEquals("$km km", near, store.correctRain(WeatherSnapshot.GPS_KEY, away(km)) { it.withBarometer(now, verdict(0.1), 24.0) }!!.rain != null)
+    }
+  }
+
+  @Test
   fun `chi legge mentre arriva la correzione non la cancella`() = runTest {
     val directory = Files.createTempDirectory("istantanee").toFile()
     val now = at(14, 5)
@@ -181,53 +240,159 @@ class RainCorrectionTest {
         val reads = List(4) { launch { store.read(WeatherSnapshot.GPS_KEY) } }
         launch { store.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withBarometer(now + round * 20 * 60_000L, verdict(0.1), 24.0) } }.join()
         reads.joinAll()
-        assertEquals("giro $round", now + round * 20 * 60_000L, store.read(WeatherSnapshot.GPS_KEY)!!.rain?.atMillis)
+        assertEquals("giro $round", now + round * 20 * 60_000L, store.read(WeatherSnapshot.GPS_KEY)!!.rain?.let { it.confirmedBy ?: it }?.atMillis)
       }
     }
   }
 
   @Test
-  fun `una lettura quasi uguale pochi minuti dopo non ridisegna niente`() = runTest {
+  fun `una lettura quasi uguale allunga la correzione e non ridisegna niente`() = runTest {
     val store = WeatherSnapshotStore(Files.createTempDirectory("istantanee").toFile())
     val now = at(14, 5)
     store.write(snapshot(now))
     val first = store.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withBarometer(now, verdict(0.10), 24.0) }!!
     val drawn = store.changes.value
-    val same = store.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withBarometer(now + 60_000L, verdict(0.12), 24.0) }!!
-    assertEquals(first.rain, same.rain)
+    val told = store.revisions.value
+    val minute = 60_000L
+    val same = store.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withBarometer(now + 5 * minute, verdict(0.12), 24.0) }!!
+    assertEquals("gli stessi numeri", first.hoursAt(now), same.hoursAt(now + 5 * minute))
     assertEquals(drawn, store.changes.value)
-    // Se cambia davvero, o se passa il tempo, si riscrive.
-    val rain = store.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withBarometer(now + 120_000L, verdict(0.95), 24.0) }!!
-    assertNotEquals(first.rain, rain.rain)
+    assertNotEquals("chi tiene una copia sa che vale piu' a lungo", told, store.revisions.value)
+    val expired = now + RainCorrection.VERDICT_VALID_MILLIS + minute
+    assertEquals(rainy, first.hoursAt(expired))
+    assertEquals(first.hoursAt(now), same.hoursAt(expired).map { it })
+    // Se cambia davvero si riscrive.
+    val rain = store.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withBarometer(now + 7 * minute, verdict(0.95), 24.0) }!!
+    assertNotEquals(first.hoursAt(now), rain.hoursAt(now + 7 * minute))
     assertNotEquals(drawn, store.changes.value)
-    assertEquals(now + 15 * 60_000L, store.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withBarometer(now + 15 * 60_000L, verdict(0.95), 24.0) }!!.rain!!.atMillis)
   }
 
+  /** Una giornata di giri del ciclo col barometro immobile: quante volte si ridisegnano i widget e si scrive il file. */
   @Test
-  fun `l'inizio della pioggia e' quello dei modelli, non il punto in cui la correzione si attenua`() {
-    for (h in 13..16) {
-      val now = at(h, 20)
-      val snapshot = snapshot(now).copy(rain = RainCorrection(now, point).withBarometer(now, verdict(0.08), 24.0))
-      val hours = snapshot.hoursAt(now)
-      val likely = hours.first { it.timestampMillis + hour > now && it.rainLevel == RainLevel.LIKELY }
-      assertTrue("alle $h:20 la correzione si attenua piu' avanti", likely.timestampMillis > at(15))
-      assertEquals("alle $h:20", at(15), hours.rainStart(likely))
-      // E il grafico non promette una pioggia «dalle» che fra un'ora sarebbe un'ora dopo.
-      assertNull("alle $h:20", snapshot.nextHoursAt(now)!!.firstWetIndex)
+  fun `col barometro fermo la correzione non ridisegna i widget e scrive poco`() = runTest {
+    val minute = 60_000L
+    fun day(rain: IntRange) = (-3..40).map { h -> if (h in rain) fused(h, 80.0, 0.3, WeatherKind.DRIZZLE) else fused(h, 5.0, 0.0, WeatherKind.PARTLY_CLOUDY) }
+    for (every in listOf(1, 5, 15, 30)) for ((name, hours, most) in listOf(Triple("asciutto", day(IntRange.EMPTY), 1), Triple("pioggia leggera dalle 15 alle 21", day(15..20), 40))) {
+      val directory = Files.createTempDirectory("istantanee").toFile()
+      val store = WeatherSnapshotStore(directory)
+      store.write(snapshot(at(0), hours))
+      val file = directory.resolve("${WeatherSnapshot.GPS_KEY}.rain")
+      var drawn = store.changes.value; var redraws = 0; var writes = 0; var bytes = ByteArray(0)
+      for (i in 0 until 24 * 60 / every) {
+        val now = at(0) + i * every * minute
+        store.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withBarometer(now, verdict(0.08), 24.0) }
+        if (store.changes.value != drawn) { redraws++; drawn = store.changes.value }
+        if (!file.readBytes().contentEquals(bytes)) { writes++; bytes = file.readBytes() }
+        val ahead = WeatherSnapshotStore(directory).read(WeatherSnapshot.GPS_KEY)!!.rain!!
+        assertNotNull("$name ogni $every: sul disco vale ancora", ahead.aliveAt(now + 14 * minute))
+      }
+      println("Barometro fermo, $name, giri ogni $every min: ${24 * 60 / every} letture, $redraws ridisegni, $writes scritture")
+      assertTrue("$name ogni $every: $redraws ridisegni", redraws <= most)
+      assertTrue("$name ogni $every: $writes scritture", writes <= 48 + redraws)
     }
   }
 
   @Test
-  fun `se i sensori smentiscono la pioggia gia' cominciata non si inventa da quando comincia`() {
-    // Per i modelli piove dalle 14; il radar non vede niente adesso e le ore dopo restano possibili.
-    fun corrected(h: Int, pop: Double) = fused(h, pop, 0.0).copy(modelRainLevel = RainLevel.LIKELY)
-    val hours = listOf(fused(13, 5.0, 0.0), corrected(14, 10.0), corrected(15, 40.0), corrected(16, 50.0), fused(17, 80.0, 0.3))
-    assertNull(hours.rainStart(hours.last()))
-    // Se invece i modelli la danno dalle 16, l'inizio e' quello.
-    val later = listOf(fused(15, 5.0, 0.0), corrected(16, 50.0), fused(17, 80.0, 0.3))
-    assertEquals(at(16), later.rainStart(later.last()))
-    // Una pioggia senza correzioni comincia dove comincia il suo tratto.
-    assertEquals(at(15), rainy.rainStart(rainy.first { it.timestampMillis == at(18) }))
+  fun `con modelli e barometro fermi l'icona di oggi non cambia mai e le percentuali non fanno gradini`() = runTest {
+    // Pioggia leggera all'80% dalle 15 alle 21, il barometro dice 8% tutto il giorno: un giro ogni quarto d'ora, dalle 9 alle 23.
+    val day = (0..40).map { h -> if (h in 15..20) fused(h, 80.0, 0.3, WeatherKind.DRIZZLE) else fused(h, 5.0, 0.0, WeatherKind.PARTLY_CLOUDY) }
+    val store = WeatherSnapshotStore(Files.createTempDirectory("istantanee").toFile())
+    store.write(snapshot(at(9), day))
+    val icons = mutableSetOf<WeatherKind?>(); val seen = mutableMapOf<Int, MutableList<Double>>()
+    for (i in 0..56) {
+      val now = at(9) + i * 15 * 60_000L
+      val hours = store.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withBarometer(now, verdict(0.08), 24.0) }!!.hoursAt(now)
+      icons += DailyAggregate.kindOf(hours.filter { it.timestampMillis in at(0) until at(24) }, rome)
+      for (h in 0..23) seen.getOrPut(h) { mutableListOf() } += hours.pop(h)!!
+    }
+    assertEquals(setOf<WeatherKind?>(WeatherKind.DRIZZLE), icons)
+    val jumps = seen.mapValues { (_, values) -> values.zipWithNext().maxOf { (a, b) -> kotlin.math.abs(a - b) } }
+    println("Salto piu' alto di un'ora fra due giri: ${jumps.values.max().roundToInt()} punti; le 17: ${seen.getValue(17).map { it.roundToInt() }}")
+    assertTrue("$jumps", jumps.values.all { it < 10.0 })
+    // Un'ora finita resta com'era: non torna ai numeri dei modelli.
+    val end = 4 * (18 - 9)
+    assertEquals(1, seen.getValue(17).drop(end).distinct().size)
+    assertTrue("${seen.getValue(17)}", seen.getValue(17).last() < 60.0)
+  }
+
+  @Test
+  fun `il radar cambia l'icona di oggi solo se vede una pioggia che i modelli non davano`() {
+    val now = at(14, 5)
+    fun icon(hours: List<FusedHour>, dbz: Int) = DailyAggregate.kindOf(
+      snapshot(now, hours).copy(rain = RainCorrection(now, point).withRadar(now, radar(now, dbz))).hoursAt(now).filter { it.timestampMillis in at(0) until at(24) }, rome)
+    val dry = (0..40).map { fused(it, 5.0, 0.0, WeatherKind.PARTLY_CLOUDY) }
+    assertEquals(WeatherKind.PARTLY_CLOUDY, icon(dry, 0))
+    assertEquals(WeatherKind.RAIN, icon(dry, 45))
+    // Il radar asciutto di adesso non toglie la pioggia a una giornata che i modelli danno bagnata.
+    val wet = (0..40).map { h -> if (h in 14..16) fused(h, 80.0, 0.7, WeatherKind.RAIN) else fused(h, 5.0, 0.0, WeatherKind.PARTLY_CLOUDY) }
+    assertEquals(WeatherKind.RAIN, icon(wet, 0))
+  }
+
+  @Test
+  fun `dove il barometro si attenua non comincia niente, ma chi avvisa sa da quando`() {
+    fun seen(now: Long) = snapshot(now).copy(rain = RainCorrection(now, point).withBarometer(now, verdict(0.05), 24.0))
+      .let { it to RainOutlook.of(it.nextHoursAt(now), it.hoursAt(now), now) }
+    // Da lontano il barometro pesa poco: la pioggia e' probabile, dalle 15.
+    assertEquals(at(15), seen(at(13, 20)).second.likely!!.startMillis)
+    for (h in 14..19) {
+      val now = at(h, 50)
+      val (snapshot, outlook) = seen(now)
+      // Sullo schermo la prima ora di pioggia e' «possibile», e il punto dove torna «probabile» non e' un inizio.
+      val first = outlook.stretches.first { it.endMillis > at(15) }
+      assertEquals("alle $h:50", RainLevel.POSSIBLE, first.level)
+      assertNull("alle $h:50", outlook.likely)
+      assertNull("alle $h:50", snapshot.nextHoursAt(now)!!.firstWetIndex)
+      // Per l'avviso l'inizio e' quello dei modelli, sempre lo stesso, e il livello quello che si legge.
+      assertEquals("alle $h:50", maxOf(at(15), NextHoursTimelineModel.stepStart(now)), outlook.onset!!.startMillis)
+      assertEquals("alle $h:50", RainLevel.POSSIBLE, outlook.onset!!.level)
+    }
+  }
+
+  @Test
+  fun `il radar puo' smentire un inizio, il barometro da solo no`() {
+    val now = at(14, 30)
+    val hours = (0..40).map { h -> if (h == 15) fused(h, 70.0, 0.3) else fused(h, 5.0, 0.0) }
+    fun outlook(rain: RainCorrection?, at: Long = now) = snapshot(now, hours).copy(rain = rain).let { RainOutlook.of(it.nextHoursAt(at), it.hoursAt(at), at) }
+    val none = RainCorrection(now, point)
+    assertEquals(at(15), outlook(null).likely!!.startMillis)
+    assertEquals(at(15), outlook(none.withBarometer(now, verdict(0.02), 24.0)).onset!!.startMillis)
+    val radarSaysNo = none.withRadar(now, radar(now, 0))
+    assertNull(outlook(radarSaysNo).onset)
+    assertNull(outlook(radarSaysNo.withBarometer(now, verdict(0.9), 24.0).withBarometer(now, verdict(0.02), 24.0)).onset)
+    // Letto da troppo tempo, il radar non smentisce piu' niente.
+    assertEquals(at(15), outlook(radarSaysNo, now + 16 * 60_000L).onset!!.startMillis)
+  }
+
+  @Test
+  fun `il barometro da solo non fa diventare asciutta una pioggia probabile`() {
+    for (pop in listOf(60.0, 70.0, 80.0, 95.0, 100.0)) for (minute in 0..55 step 5) {
+      val now = at(14, minute)
+      val hours = snapshot(now, (0..40).map { fused(it, pop, 0.3) }).copy(rain = RainCorrection(now, point).withBarometer(now, verdict(0.0), 24.0)).hoursAt(now)
+      assertTrue("$pop alle 14:$minute", (14..18).none { hours[it].rainLevel == RainLevel.DRY })
+    }
+  }
+
+  @Test
+  fun `se il radar non vede la pioggia dei modelli l'ora in corso non resta probabile`() {
+    for (minute in 0..55 step 5) for ((pop, mm) in listOf(80.0 to 0.4, 95.0 to 2.0, 95.0 to 8.0)) {
+      val now = at(14, minute)
+      val snapshot = snapshot(now, (0..40).map { fused(it, pop, mm, WeatherKind.RAIN) }).copy(rain = RainCorrection(now, point).withRadar(now, radar(now, 0)))
+      val hour = snapshot.hoursAt(now)[14]
+      val percent = hour.values.getValue(FusionVariables.PRECIP_PROBABILITY).value
+      // Fra piu' di mezz'ora puo' sempre arrivare; prima no, per quanta ne diano i modelli.
+      if (minute >= 20) assertNotEquals("14:$minute $pop $mm: $percent", RainLevel.LIKELY, hour.rainLevel)
+    }
+  }
+
+  @Test
+  fun `la pioggia che il radar vede qui e' pioggia, qualunque cosa dicano modelli e barometro`() {
+    for (minute in listOf(0, 10, 25, 40, 55)) for (pop in listOf(0.0, 5.0, 40.0, 90.0)) for (p in listOf(null, 0.02, 0.5)) {
+      val now = at(14, minute)
+      val sensed = RainCorrection(now, point).withRadar(now, radar(now, 20)).let { if (p == null) it else it.withBarometer(now, verdict(p), 24.0) }
+      val snapshot = snapshot(now, (0..40).map { fused(it, pop, if (pop > 50) 0.4 else 0.0) }).copy(rain = sensed)
+      assertEquals("$minute $pop $p", RainLevel.LIKELY, snapshot.hoursAt(now)[14].rainLevel)
+      assertEquals("$minute $pop $p", NextHoursState.WET, snapshot.nextHoursAt(now)!!.now)
+    }
   }
 
   @Test
@@ -239,13 +404,21 @@ class RainCorrectionTest {
       assertEquals("$mm mm", NextHoursTimelineModel.state(snapshot.hoursAt(now)[12].rainLevel), chart.now)
       assertNull("$mm mm", chart.peakPercent)
       assertTrue(chart.steps.none { it.hasProbability })
-      // Col barometro una percentuale c'e', ed e' la stessa nelle ore.
-      val sensed = snapshot.copy(rain = RainCorrection(now, point).withBarometer(now, verdict(0.3), 24.0))
-      assertEquals(sensed.hoursAt(now).pop(12)!!.roundToInt(), sensed.nextHoursAt(now)!!.steps.first().probabilityPercent.roundToInt())
+      // Il barometro non ne inventa una: mescolato ai millimetri farebbe un numero che non ha detto nessuno.
+      for (p in listOf(0.1, 0.9)) {
+        val sensed = snapshot.copy(rain = RainCorrection(now, point).withBarometer(now, verdict(p), 24.0))
+        assertNull("$mm mm", sensed.hoursAt(now).pop(12))
+        assertNull("$mm mm", sensed.nextHoursAt(now)!!.peakPercent)
+        assertEquals("$mm mm", chart.now, sensed.nextHoursAt(now)!!.now)
+        assertEquals("$mm mm", snapshot.hoursAt(now)[12].rainLevel, sensed.hoursAt(now)[12].rainLevel)
+      }
+      // Il radar corregge i millimetri, e con loro il livello.
+      val wet = snapshot.copy(rain = RainCorrection(now, point).withRadar(now, radar(now, 35)))
+      assertEquals("$mm mm", RainLevel.LIKELY, wet.hoursAt(now)[12].rainLevel)
+      assertNull("$mm mm", wet.hoursAt(now).pop(12))
+      assertEquals("$mm mm", NextHoursState.WET, wet.nextHoursAt(now)!!.now)
     }
-    // Un barometro che dice quasi lo stesso non toglie dal «probabile» i millimetri che ci stavano da soli.
-    val light = snapshot(now, (0..23).map { fused(it, null, 0.3) }).copy(rain = RainCorrection(now, point).withBarometer(now, verdict(0.62), 24.0))
-    assertEquals(RainLevel.LIKELY, light.hoursAt(now)[12].rainLevel)
+    assertEquals(RainLevel.DRY, snapshot(now, (0..23).map { fused(it, null, 0.3) }).copy(rain = RainCorrection(now, point).withRadar(now, radar(now, 0))).hoursAt(now)[12].rainLevel)
   }
 
   @Test

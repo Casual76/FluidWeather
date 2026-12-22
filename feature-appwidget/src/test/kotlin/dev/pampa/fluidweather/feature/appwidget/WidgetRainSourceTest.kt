@@ -59,15 +59,27 @@ class WidgetRainSourceTest {
     assertEquals(12, rain.bars.size)
     assertEquals(3, rain.bars.map { it.block }.distinct().size)
     assertEquals(shown, rain.bars.first().probabilityPercent, 1e-9)
-    assertTrue(rain.bars.all { it.state == NextHoursState.UNCERTAIN })
-    assertEquals(RainAnswer.MAYBE, family.compactRain.answer)
+    assertTrue(rain.bars.filter { it.timestampMillis < midnight + 16 * hour }.all { it.state == NextHoursState.UNCERTAIN })
+    assertEquals("dove il barometro si attenua non comincia niente", RainAnswer.MAYBE, family.compactRain.answer)
     assertEquals(BriefRainHeadline.POSSIBLE, main.headline)
     assertEquals(corrected.hoursAt(now).rainProbabilityPercent(now), main.rainProbabilityPercent)
     assertTrue(main.rainProbabilityPercent!! < 80)
     // Scaduta la correzione, tornano i modelli per tutti.
-    val later = now + RainCorrection.VALID_MILLIS
+    val later = now + RainCorrection.VERDICT_VALID_MILLIS
     assertEquals(80, AppWidgetModelBuilder.of(inputs.snapshot, "Firenze", null, later, AppWidgetTier.MEDIUM, rome).rainProbabilityPercent)
     assertEquals(80.0, inputs.snapshot!!.nextHoursAt(later)!!.steps.first().probabilityPercent, 0.0)
+  }
+
+  @Test
+  fun `una pioggia certa e' un si', anche se il quarto d'ora dice zero`() {
+    val brief = LocalPrecipitationEvaluator().evaluate(Place.gps(), point, snapshot(), null, now)
+    assertEquals(PrecipitationState.DRY, brief.precipitation.state)
+    val inputs = WidgetFamilyInputs.empty(now, rome).copy(snapshot = snapshot(), brief = brief)
+    assertEquals(RainAnswer.YES to null, WidgetFamily.models(inputs).first.compactRain.let { it.answer to it.atMillis })
+    val before = now - hour
+    val then = snapshot().let { it.copy(fetchedAtMillis = before, context = it.context!!.copy(fetchedAtMillis = before)) }
+    val earlier = WidgetFamilyInputs.empty(before, rome).copy(snapshot = then, brief = LocalPrecipitationEvaluator().evaluate(Place.gps(), point, then, null, before))
+    assertEquals(RainAnswer.YES to midnight + 14 * hour, WidgetFamily.models(earlier).first.compactRain.let { it.answer to it.atMillis })
   }
 
   @Test

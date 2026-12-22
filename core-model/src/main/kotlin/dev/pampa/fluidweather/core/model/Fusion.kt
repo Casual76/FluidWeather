@@ -156,8 +156,13 @@ data class FusedHour(
   val kind: WeatherKind?,
   /** Circolare: non si media — la dice il provider col peso maggiore, come [kind]. */
   val windDirectionDeg: Double? = null,
-  /** Che cosa dicevano i modelli da soli, se radar e barometro hanno corretto la pioggia di quest'ora; altrimenti null. */
-  val modelRainLevel: RainLevel? = null,
+  /** Il livello di pioggia di modelli e radar, se il barometro di qui l'ha corretto; altrimenti null. */
+  val levelWithoutBarometer: RainLevel? = null,
+  /**
+   * L'ora com'era per i modelli, se radar e barometro l'hanno corretta. Null anche quando il radar vede una pioggia che i
+   * modelli non davano: allora quest'ora conta com'e'. Ci si decide l'icona del giorno, che non cambia con l'orologio.
+   */
+  val beforeSensors: FusedHour? = null,
 )
 
 data class FusedForecast(

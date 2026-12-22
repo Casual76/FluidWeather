@@ -54,8 +54,10 @@ class AlertPlaceAndExpiryTest {
 
   private val starting = listOf(rain(0, 5.0), rain(1, 90.0), rain(2, 90.0))
   private val ending = listOf(rain(0, 90.0), rain(1, 5.0), rain(2, 5.0))
-  private val episode = listOf(30, 45, 90).map {
-    ShortRangeRainStep(now + it * 60_000L, it, 85.0, 1.0, null, ShortRangeSourceWeights(0.33, 0.33, 0.34), emptySet())
+  /** Pioggia da mezz'ora a un'ora e mezza, a passi da cinque minuti come quelli veri. */
+  private val episode = (0..120 step 5).map {
+    val wet = it in 30..90
+    ShortRangeRainStep(now + it * 60_000L, it, if (wet) 85.0 else 5.0, if (wet) 1.0 else 0.0, null, ShortRangeSourceWeights(0.33, 0.33, 0.34), emptySet())
   }
 
   private val alert = OfficialAlert(
