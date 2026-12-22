@@ -150,7 +150,7 @@ private fun HomeSummarySession(
           fillWidth = true, grip = FluidPressGrip.YieldsToScroll, modifier = Modifier.testTag("weather_summary_cancel"))
       } else if (!configured || phase == HomeSummaryPhase.NOT_CONFIGURED) {
         FluidButton(stringResource(R.string.weather_summary_ui_settings), { controller.pause(); onDismiss(); onOpenAiSettings() },
-          fillWidth = true, grip = FluidPressGrip.YieldsToScroll, modifier = Modifier.testTag("weather_summary_settings"))
+          style = FluidButtonStyle.Tinted, fillWidth = true, grip = FluidPressGrip.YieldsToScroll, modifier = Modifier.testTag("weather_summary_settings"))
       } else if (!controller.wiped) {
         FluidButton(stringResource(if (phase in setOf(HomeSummaryPhase.FAILED, HomeSummaryPhase.CANCELLED, HomeSummaryPhase.INVALIDATED)) R.string.weather_summary_ui_retry else R.string.glance_ai),
           { controller.request(configured) }, enabled = resumed && owned, fillWidth = true,
