@@ -168,13 +168,16 @@ data class RainCorrection(
   private fun fallenBy(nowMillis: Long, hours: List<FusedHour>): SensedHour? {
     val hour = hours.hourContaining(nowMillis)?.timestampMillis ?: return null
     val already = past.firstOrNull { it.hourMillis == hour }
-    val seen = steps(hours).filter { it.radarSeesRain && it.hourMillis == hour && it.timestampMillis < nowMillis && radarAlive(it.timestampMillis) }
+    // Di ogni passo conta solo il tratto fra questa lettura e la prossima: con la Home aperta si rilegge ogni minuto.
+    fun minutes(step: ShortRangeRainStep) =
+      (minOf(nowMillis, step.timestampMillis + STEP_MILLIS) - maxOf(atMillis, step.timestampMillis)).coerceAtLeast(0L) / 60_000.0
+    val seen = steps(hours).filter { it.radarSeesRain && it.hourMillis == hour && minutes(it) > 0.0 && radarAlive(it.timestampMillis) }
     if (seen.isEmpty()) return already
     val rain = SensedHour(
       hourMillis = hour,
       percent = if (seen.any { it.hasProbability }) seen.maxOf { it.probabilityPercent } else null,
       percentWithoutBarometer = if (seen.any { it.hasProbability }) seen.maxOf { it.percentWithoutBarometer } else null,
-      mm = (already?.mm ?: 0.0) + seen.sumOf { it.rateMmPerHour ?: 0.0 } * NextHoursTimelineModel.STEP_MINUTES / 60.0,
+      mm = (already?.mm ?: 0.0) + seen.sumOf { (it.rateMmPerHour ?: 0.0) * minutes(it) / 60.0 },
     )
     return highest(rain, already)
   }
@@ -220,6 +223,8 @@ data class RainCorrection(
     const val RADAR_VALID_MILLIS: Long = 45 * 60_000L
 
     private const val CLOCK_SLACK_MILLIS: Long = 5 * 60_000L
+
+    private const val STEP_MILLIS: Long = NextHoursTimelineModel.STEP_MINUTES * 60_000L
 
     /** Fin dove arriva la fonte che guarda piu' avanti. */
     private const val COVERED_MILLIS: Long = ShortRangeRainFusion.BAROMETER_MINUTES * 60_000L

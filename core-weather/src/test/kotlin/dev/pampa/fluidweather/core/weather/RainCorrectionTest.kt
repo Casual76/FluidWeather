@@ -468,6 +468,11 @@ class RainCorrectionTest {
     assertEquals(fallen, evening.hoursAt(at(20)).first { it.timestampMillis == at(14) }.values.getValue(FusionVariables.PRECIPITATION).value, 1e-9)
     assertEquals("e resta dopo un riavvio", fallen, RainCorrection.decode(evening.rain!!.encode())!!.applyTo(dry, at(20)).let {
       DailyAggregate.of(it, rome, null, null, LocalDate.of(2026, 7, 10), 1).single().precipitationMm }, 1e-9)
+    // Con la Home aperta si rilegge ogni minuto, e ogni volta un po' diverso: gli stessi minuti non si contano due volte.
+    val often = WeatherSnapshotStore(Files.createTempDirectory("istantanee").toFile()).also { it.write(snapshot(at(13), dry)) }
+    for (m in 5..35) often.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withRadar(at(14, m), radar(at(14, m), if (m == 35) 0 else 42 - 8 * (m % 2))) }
+    val half = often.read(WeatherSnapshot.GPS_KEY)!!.today(at(14, 36)).precipitationMm
+    assertTrue("$half mm in mezz'ora con $hourly mm/h", half > hourly / 6 && half < hourly / 2)
     // Quella che doveva arrivare e non e' arrivata non e' caduta.
     val never = WeatherSnapshotStore(Files.createTempDirectory("istantanee").toFile()).also { it.write(snapshot(at(13), dry)) }
     val moving = Motion(30.0, 270.0, 90.0, 4, 20.0, agreement = true, atSearchEdge = false, dxPxPer10Min = 1.0, dyPxPer10Min = 0.0)
