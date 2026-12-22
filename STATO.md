@@ -77,6 +77,7 @@ Ordine ottimizzato per procedere senza attese mentre `[Fluid engine v4]` prepara
 - [x] **D-22 (2026-12-22, Alessio):** sole e luna passano **accanto ai numeri e restano sempre visibili**, anche a mezzogiorno, pure se la posizione è un po' meno fedele.
 - [x] **D-23 (2026-12-22, Alessio):** «I tuoi momenti» e «Dal Laboratorio» hanno il titolo **dentro la tessera**, come le altre tessere della Home; niente capsula sul cielo.
 - [x] **D-24 (2026-12-22, Alessio):** **la pioggia forte suona sempre**: una pioggia probabile da almeno 1 mm in un'ora, non ancora annunciata, suona anche oltre il tetto giornaliero degli avvisi. Fascia silenziosa e «Posticipa» valgono sempre; gli altri avvisi restano sotto il tetto. Misura del revisore: circa un suono in più ogni 25 giorni.
+- [x] **D-25 (2026-12-22, Alessio nel thread «Fluid engine v4», verificato lì; cambia l'account di D-16):** i delegate Claude **nuovi** partono sull'account **primario** (`providerInstanceId: "claudeAgent"`), per dividere il carico e non fermarsi di notte sui limiti. Modelli e livelli restano quelli di D-16. Chi sta già lavorando finisce dov'è e l'orchestratore resta sul secondario; il tool nativo `Agent` eredita il secondario, quindi si usa `delegate_task`. Indicazione dell'engine: se un account arriva al limite si passa all'altro fra primario e secondario e lo si scrive qui; il terziario no. Astra e Neon come prima.
 
 ---
 
