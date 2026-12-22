@@ -15,6 +15,7 @@ import dev.pampa.fluidweather.core.data.PressureRepository
 import dev.pampa.fluidweather.core.data.RoomVerificationStore
 import dev.pampa.fluidweather.core.data.SamplingSettingsStore
 import dev.pampa.fluidweather.core.data.SavedLocationsRepository
+import dev.pampa.fluidweather.core.model.CalibrationRecord
 import dev.pampa.fluidweather.core.model.AppNotification
 import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.DataFreshness
@@ -53,6 +54,7 @@ import dev.pampa.fluidweather.core.weather.radar.RadarReading
 import dev.pampa.fluidweather.core.weather.withWeatherWipeEpoch
 import dev.pampa.fluidweather.nowcast.cleaning.CalibrationMath
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline
+import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import java.time.Instant
@@ -648,10 +650,11 @@ class BackgroundCycle(
    * riferimento che non descriveva piu' niente, un ventesimo di residuo per volta, per giorni.
    *
    * Meglio non limare che limare storto: una taratura non aggiornata resta valida, una taratura
-   * spostata verso un riferimento sbagliato no, e nessuno se ne accorge.
+   * spostata verso un riferimento sbagliato no, e nessuno se ne accorge. Vale anche per la quota: cento metri
+   * non saputi sono dodici hPa, e il bias li inseguirebbe.
    */
   private suspend fun refineCalibration(
-    cleaning: dev.pampa.fluidweather.nowcast.cleaning.CleaningResult?,
+    cleaning: CleaningResult?,
     snapshot: WeatherSnapshot?,
     now: Long,
     epoch: WeatherWipeEpoch?,
@@ -663,11 +666,10 @@ class BackgroundCycle(
     } catch (_: Exception) {
       null
     } ?: return
-    val local = cleaning?.cleaned?.lastOrNull()?.takeIf { abs(it.timestampMillis - now) <= 30 * 60_000L } ?: return
     val fresh = snapshot?.takeIf { it.ageMillis(now) <= REFINE_MAX_SNAPSHOT_AGE_MILLIS } ?: return
     val hour = fresh.fused.hourAround(now) ?: return
     val reference = hour.values[FusionVariables.PRESSURE_MSL]?.value ?: return
-    val refined = CalibrationMath.refine(record, local.seaLevelPressureHpa, reference, now)
+    val refined = refinedCalibration(record, cleaning, reference, now) ?: return
     try {
       if (epoch != null) epoch.write { calibrationStore.save(refined) } else calibrationStore.save(refined)
     } catch (cancelled: CancellationException) {
@@ -855,6 +857,13 @@ class BackgroundCycle(
       val lat = parts[0].toDoubleOrNull()?.takeIf { it.isFinite() && it in -90.0..90.0 } ?: return null
       val lon = parts[1].toDoubleOrNull()?.takeIf { it.isFinite() && it in -180.0..180.0 } ?: return null
       return lat to lon
+    }
+
+    /** La taratura limata su [referenceHpa]; null se la lettura e' vecchia o ridotta al mare con la quota di un altro posto. */
+    internal fun refinedCalibration(record: CalibrationRecord, cleaning: CleaningResult?, referenceHpa: Double, nowMillis: Long): CalibrationRecord? {
+      val local = cleaning?.takeIf { it.altitudeKnown }?.cleaned?.lastOrNull()
+        ?.takeIf { abs(it.timestampMillis - nowMillis) <= 30 * 60_000L } ?: return null
+      return CalibrationMath.refine(record, local.seaLevelPressureHpa, referenceHpa, nowMillis, local.reductionAltitudeMeters)
     }
 
     private const val RADAR_LOOK_HORIZON_MILLIS: Long = 3 * 3_600_000L

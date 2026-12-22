@@ -843,6 +843,7 @@
   <string name="precip_total">Totale sull\'orizzonte</string>
   <string name="precip_windows_note">Le finestre sono il verdetto del barometro del telefono: indipendente dai provider, e per questo interessante quando non è d\'accordo.</string>
   <string name="pressure_altitude_source">dal GPS, media del periodo</string>
+  <string name="pressure_altitude_unknown">Qui la quota non è nota: il valore al livello del mare può sbagliare di molto. La tendenza resta buona.</string>
   <string name="pressure_altitude_used">Quota usata per la riduzione</string>
   <string name="pressure_bias_note">La taratura confronta le letture del sensore con la pressione di riferimento per la tua posizione. Uno scarto costante cambia il livello della pressione, non la tendenza.</string>
   <string name="pressure_change">Cambio di tempo in vista: 1,6 hPa in tre ore è la soglia di Zambretti.</string>

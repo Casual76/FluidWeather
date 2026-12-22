@@ -92,6 +92,10 @@ internal fun PressurePage(state: HomeUiState, deps: HomeDependencies) {
   } else {
     BigStat(units.pressureValue(latest.levelHpa, 1), units.pressureSymbol(), stringResource(state.cleaning.tide.source.pressureCaptionRes()))
     Spacer(Modifier.height(8.dp))
+    if (!state.cleaning.altitudeKnown) {
+      PageNote(stringResource(R.string.pressure_altitude_unknown))
+      Spacer(Modifier.height(8.dp))
+    }
     val threeHoursAgo = state.cleaning.filtered
       .minByOrNull { abs(it.timestampMillis - (latest.timestampMillis - 3 * 3_600_000L)) }
       ?.takeIf { abs(it.timestampMillis - (latest.timestampMillis - 3 * 3_600_000L)) <= 45 * 60_000L }

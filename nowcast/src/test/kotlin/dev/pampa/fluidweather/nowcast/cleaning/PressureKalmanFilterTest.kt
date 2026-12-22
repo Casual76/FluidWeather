@@ -103,6 +103,20 @@ class PressureKalmanFilterTest {
   }
 
   @Test
+  fun `un livello che riparte da un'altra quota porta con se' la storia e non tocca la tendenza`() {
+    val base = (0..8).map { i -> measurement(i * 15, 1013.0 - i * 0.25) }
+    // Tre ore di viaggio e ottocento metri di salita: novanta hPa che non sono tempo.
+    val mountain = (9..14).map { i ->
+      Measurement(start + (i * 15 + 180) * 60_000L, 920.0 - i * 0.25, 0.0, newDatum = i == 9)
+    }
+    val output = filter.filter(base + mountain)
+    assertTrue("${output.map { it.trendHpaPerHour }}", output.drop(4).all { abs(it.trendHpaPerHour + 1.0) < 0.3 })
+    assertEquals("la differenza col passato e' quella della tendenza", 5 * 0.25, output[9].levelHpa - output.last().levelHpa, 0.2)
+    assertEquals(output[9].levelHpa + 3.25, output[8].levelHpa, 0.4)
+    assertEquals(8 * 0.25, output.first().levelHpa - output[8].levelHpa, 0.2)
+  }
+
+  @Test
   fun `misure allo stesso istante non producono passi degeneri`() {
     val series = listOf(
       measurement(0, 1013.0),

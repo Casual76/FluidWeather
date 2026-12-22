@@ -53,4 +53,19 @@ class CalibrationMathTest {
     assertEquals(CalibrationMath.MAX_CONFIDENCE, current.confidence, 1e-9)
     assertEquals(refined.biasHpa, current.biasHpa, 1e-9)
   }
+
+  @Test
+  fun `una taratura fatta senza quota la prende tutta la prima volta che si conosce`() {
+    // A sessanta metri senza saperlo: il bias si e' preso i sette hPa della quota.
+    val blind = CalibrationMath.estimate(List(600) { 1006.0 }, altitudeMeters = null, temperatureCelsius = null, referenceMslHpa = 1013.0, nowMillis = 0L)!!
+    val local = SeaLevel.reduce(1006.0 - blind.biasHpa, 60.0)
+    assertTrue("contata due volte: $local", local > 1019.0)
+    val known = CalibrationMath.refine(blind, local, 1013.0, 1L, altitudeMeters = 60.0)
+    assertEquals(60.0, known.altitudeMeters!!, 0.0)
+    assertEquals(1013.0, SeaLevel.reduce(1006.0 - known.biasHpa, 60.0), 0.1)
+    // Da li' in poi si lima come sempre.
+    val next = CalibrationMath.refine(known, 1013.4, 1013.0, 2L, altitudeMeters = 61.0)
+    assertEquals(known.biasHpa + 0.02, next.biasHpa, 1e-9)
+    assertEquals(60.0, next.altitudeMeters!!, 0.0)
+  }
 }
