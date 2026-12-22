@@ -38,8 +38,14 @@ internal object WidgetFamilySizes {
   /** La 2×1 alta (un launcher con celle alte, o allargata a due righe). */
   val StripTall = DpSize(110.dp, 64.dp)
 
+  /** La 2×1 di quasi tutti i telefoni: qui il testo doppio ha posto per le parole intere. */
+  val StripBroad = DpSize(150.dp, 62.dp)
+
   /** La 2×2. */
   val Square = DpSize(110.dp, 110.dp)
+
+  /** La 2×2 di quasi tutti i telefoni. */
+  val SquareBroad = DpSize(150.dp, 110.dp)
 
   /** La 4×2. */
   val Wide = DpSize(250.dp, 110.dp)
@@ -47,10 +53,10 @@ internal object WidgetFamilySizes {
   /** La 4×3 e oltre. */
   val WideTall = DpSize(250.dp, 180.dp)
 
-  val Rain: Set<DpSize> = setOf(Square, Wide, WideTall)
+  val Rain: Set<DpSize> = setOf(Square, SquareBroad, Wide, WideTall)
   val Barometer: Set<DpSize> = setOf(Square, Wide)
   val Now: Set<DpSize> = setOf(Tiny, Cell, Strip)
-  val RainAnswer: Set<DpSize> = setOf(Tiny, Strip, StripTall)
+  val RainAnswer: Set<DpSize> = setOf(Tiny, Strip, StripTall, StripBroad)
 
   /**
    * La taglia che il launcher sceglie per [actual] fra [set]: la stessa regola di AOSP e Glance 1.1.1 del widget di oggi

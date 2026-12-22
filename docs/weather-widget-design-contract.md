@@ -18,7 +18,9 @@ Since 22/12/2026 what a size shows is decided by measuring the real texts (`Widg
 
 - No text below 11 sp, and nothing cut: a text that does not fit whole is not written. Only a place name may end with dots, and only when it already has the whole row (one line, then a smaller size, then two lines).
 - The current temperature never gets smaller than it is with the normal font scale. With large text, secondary content leaves in this order: a little air between the parts, the age of fresh data, the condition (the icon says it), high/low, day rows, the hour strip. The age of old data and the time of a forecast always stay; in the 110 x 110 cell at 200% they take the place of the name.
-- A time never stays alone: «Pioggia probabile dalle 16:15», then «Pioggia dalle 16:15», then «Pioggia 16:15», then the drop and the time.
+- A rain sentence is never cut: `WidgetRainWords` has the same sentence in shorter and shorter forms, and the widget writes the first that fits whole. «Pioggia probabile dalle 16:15», then the drop and «Probabile dalle 16:15», «Probabile 16:15», «Pioggia 16:15», the drop and the time. The certainty never changes and never reads as another one: seen («Piove»), likely («Probabile»), possible («Possibile», «Forse»), dry («Asciutto», «No»). «Asciutto» without its time is never written when it is raining now.
+- The rain yes/no widget gives one answer: the drop already says «rain», so the text does not. A second line only adds what the answer does not say: the age of old data, the zone note, when it stops raining.
+- The two 150 dp sizes (2x1 and 2x2 on most phones) are there for large text: at 200% «Probabile dalle 16:15» fits there, not in 110 dp.
 - Day names have the width of the longest one, so «mar» and «mer» stay different.
 - `WidgetReadabilityTest` renders every size at 100%, 130% and 200%, fresh and old, in Italian and English, and fails naming the text that does not fit.
 

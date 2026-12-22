@@ -14,9 +14,17 @@ import androidx.compose.ui.unit.DpSize
 import androidx.glance.appwidget.ExperimentalGlanceRemoteViewsApi
 import androidx.glance.appwidget.GlanceRemoteViews
 import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.pampa.fluidweather.core.model.BriefRainHeadline
 import dev.pampa.fluidweather.core.model.UnitPreferences
+import dev.pampa.fluidweather.core.model.WeatherEvidenceType
 import dev.pampa.fluidweather.core.model.WidgetStyle
+import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
+import dev.pampa.fluidweather.core.weather.RainForecastKind
+import dev.pampa.fluidweather.core.weather.ShortRangeRainStep
+import dev.pampa.fluidweather.core.weather.ShortRangeSourceWeights
+import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.UnitFormatter
+import dev.pampa.fluidweather.strings.WidgetSharedRainFormatter
 import java.io.File
 import java.time.ZoneId
 import java.util.Locale
@@ -105,14 +113,16 @@ class WidgetReadabilityTest {
       val layout = view.layout
       val dots = (0 until layout.lineCount).any { layout.getEllipsisCount(it) > 0 }
       val whole = view.paint.measureText(view.text.toString())
+      val drawn = (0 until layout.lineCount).maxOf(layout::getLineMax)
       val sp = view.textSize / metrics.scaledDensity
       listOfNotNull(
         // Un nome lungo puo' finire coi puntini solo se ha gia' tutta la riga.
         "tagliata".takeIf { dots && !(view.text.toString() == place && view.width >= shown.root.width * 0.5f && whole > view.width) },
         "in uno spazio troppo basso (${view.height} px per ${layout.height})".takeIf { layout.height > view.height + 1 },
-        "esce dal widget".takeIf { !dots && whole > view.width + 1 && layout.lineCount == 1 },
+        "esce dal widget".takeIf { !dots && drawn > view.width + 1 },
         "esce dal fondo".takeIf { bottomOf(shown.root, view) > shown.root.height + 1 },
         "piccola: $sp sp".takeIf { sp < 10.99f },
+        "con l'ora spezzata".takeIf { (1 until layout.lineCount).any { line -> view.text.startsWith("PM", layout.getLineStart(line)) } },
       ).map { "$where: «${view.text}» $it" }
     }
   }
@@ -154,15 +164,106 @@ class WidgetReadabilityTest {
     }
   }
 
-  private fun shoot(name: String, shown: List<Shown>) {
+  /** Quanto e' certa la pioggia di una risposta; [MIXED] se nelle due ore cambia, e la frase dice quando. */
+  private enum class Sure { SEEN, LIKELY, POSSIBLE, DRY, UNKNOWN, MIXED }
+
+  private class Answer(val name: String, val sure: Sure, val rain: Map<RainBarSpan, RainWidgetModel>, val compact: CompactRainModel)
+
+  /** Tutto quello che i widget sanno rispondere sulla pioggia, col grafico e senza. */
+  private val answers: List<Answer> by lazy {
+    fun chart(name: String, sure: Sure, minutes: Int = 120, percent: (Int) -> Double): Answer {
+      val timeline = NextHoursTimelineModel.of((0..minutes step 5).map { lead ->
+        ShortRangeRainStep(now + lead * 60_000L, lead, percent(lead), null, null, ShortRangeSourceWeights(0.5, 0.0, 0.5), setOf(WeatherEvidenceType.MODEL))
+      })
+      return Answer(name, sure, RainBarSpan.entries.associateWith { RainWidgetModels.of(timeline, it, RainForecastHint.None, BriefRainHeadline.MODEL_DRY, now, now) },
+        RainWidgetModels.compact(timeline, RainForecastHint.None, BriefRainHeadline.MODEL_DRY, now, now))
+    }
+    fun brief(name: String, sure: Sure, headline: BriefRainHeadline, hint: RainForecastHint = RainForecastHint.None) =
+      Answer(name, sure, RainBarSpan.entries.associateWith { RainWidgetModels.of(null, it, hint, headline, now, now) }, RainWidgetModels.compact(null, hint, headline, now, now))
+    listOf(
+      chart("piu' tardi", Sure.LIKELY) { if (it < 35) 10.0 else 80.0 },
+      chart("adesso", Sure.LIKELY) { if (it < 40) 80.0 else 40.0 },
+      chart("fino a", Sure.LIKELY) { if (it < 40) 80.0 else 5.0 },
+      chart("sempre", Sure.LIKELY) { 80.0 },
+      chart("finestra asciutta", Sure.MIXED) { if (it in 30..75) 10.0 else 80.0 },
+      chart("asciutto, poi forse", Sure.MIXED) { if (it < 55) 10.0 else 40.0 },
+      chart("forse", Sure.POSSIBLE) { 40.0 },
+      chart("asciutto", Sure.DRY) { 5.0 },
+      chart("asciutto fino a", Sure.DRY, minutes = 60) { 5.0 },
+      brief("prevista", Sure.LIKELY, BriefRainHeadline.MODEL_DRY, RainForecastHint(RainForecastKind.WET, now + 25 * 60_000L, now + 60 * 60_000L)),
+      brief("non prevista", Sure.DRY, BriefRainHeadline.MODEL_DRY, RainForecastHint(RainForecastKind.DRY, null, now + 60 * 60_000L)),
+      brief("prevista a buchi", Sure.DRY, BriefRainHeadline.MODEL_DRY, RainForecastHint(RainForecastKind.DRY, null, null)),
+      brief("vista", Sure.SEEN, BriefRainHeadline.RADAR_WET), brief("vista e prevista", Sure.SEEN, BriefRainHeadline.WET),
+      brief("dai modelli", Sure.LIKELY, BriefRainHeadline.MODEL_WET), brief("possibile", Sure.POSSIBLE, BriefRainHeadline.POSSIBLE),
+      brief("discordi", Sure.POSSIBLE, BriefRainHeadline.CONFLICT), brief("non si sa se", Sure.POSSIBLE, BriefRainHeadline.UNCERTAIN),
+      brief("non piove", Sure.DRY, BriefRainHeadline.DRY), brief("senza dati", Sure.UNKNOWN, BriefRainHeadline.UNAVAILABLE),
+    )
+  }
+
+  private fun rainWidgets(context: Context, surfaces: Map<AppWidgetTier, WeatherWidgetSurface>, answer: Answer, stale: Boolean): List<Shown> {
+    val sample = WidgetFamilyShowcaseSample.models("Pisa", now).copy(rain = answer.rain, compactRain = answer.compact).let { if (stale) it.old() else it }
+    val bundle = WidgetFamilyBundle(sample, surfaces, UnitPreferences.METRIC, now, zone, 7L, target)
+    return WidgetFamilySizes.Rain.map { size -> show(context, "pioggia", size) { RainNextHourContent(bundle, size) } } +
+      WidgetFamilySizes.RainAnswer.filter { it != WidgetFamilySizes.Tiny }.map { size -> show(context, "pioggia sì o no", size) { CompactRainContent(bundle, size) } }
+  }
+
+  @Test
+  fun `ogni risposta sulla pioggia e' intera, dice quanto e' certa e non si ripete`() {
+    val found = mutableListOf<String>()
+    for (locale in languages) for (scale in scales) for (stale in listOf(false, true)) {
+      val context = context(locale, scale)
+      val name = "pioggia-${locale.language}-${(scale * 100).toInt()}${if (stale) "-vecchi" else ""}"
+      val sky = AppWidgetModelBuilder.of(null, "Pisa", null, now, AppWidgetTier.SMALL, zone)
+      val surfaces = widgetFamilySurfaces(context, WidgetStyle.SKY, EngineSettings(), null, sky, AppWidgetTier.entries.toSet(), now, zone)
+      val shown = answers.associateWith { rainWidgets(context, surfaces, it, stale) }
+      shoot(name, *shown.values.toTypedArray())
+      shown.forEach { (answer, widgets) -> found += widgets.flatMap(::problems).map { "$name · ${answer.name} · $it" } }
+      val dry = context.getString(R.string.widget_dry)
+      val likely = context.getString(R.string.widget_likely)
+      val chrome = setOf("Pisa", widgetAgeText(context.resources, 95), widgetAgeText(context.resources, 0))
+      shown.values.first().indices.forEach { index ->
+        val size = shown.values.first()[index].let { "${it.name} ${it.size.width.value.toInt()}x${it.size.height.value.toInt()}" }
+        fun words(answer: Answer) = shown.getValue(answer)[index].texts.map { it.text.toString() }.filter { it !in chrome }
+        // La stessa scritta non puo' voler dire due certezze diverse.
+        for (one in answers) for (other in answers) if (one.sure < other.sure && other.sure != Sure.MIXED) {
+          // Il 2×1 della pioggia vista dice «probabile» per scelta del modello, come la Home.
+          if (index >= WidgetFamilySizes.Rain.size && one.sure == Sure.SEEN) continue
+          val same = words(one).firstOrNull() ?: continue
+          if (same == words(other).firstOrNull()) found += "$name · $size: «$same» vale per «${one.name}» e per «${other.name}»"
+        }
+        // Fino al 130%, e nei widget larghi come sui telefoni anche al 200%, «probabile» e' scritto.
+        val broad = shown.values.first()[index].size.width.value >= 150f
+        if (scale < 2f || broad && !stale) answers.filter { it.sure == Sure.LIKELY }.forEach { answer ->
+          val said = words(answer)
+          // «Prevista adesso» e' la frase della Home per la pioggia dei soli modelli.
+          val home = answer.rain.values.first().headline?.let { WidgetSharedRainFormatter.headline(context.resources, it) }
+          if (said.none { it.contains(likely, ignoreCase = true) || it == home }) found += "$name · $size · ${answer.name}: $said non dice «$likely»"
+        }
+        words(answers.first { it.name == "finestra asciutta" }).filter { it == dry }.forEach { found += "$name · $size: dice «$it», e adesso piove" }
+        // Nella striscia di 40 dp col testo doppio di righe ce ne sta una sola.
+        if (stale && !(scale == 2f && shown.values.first()[index].size == WidgetFamilySizes.Strip)) shown.forEach { (answer, widgets) ->
+          if (widgets[index].texts.none { it.text.toString() == widgetAgeText(context.resources, 95) }) found += "$name · $size · ${answer.name}: non dice quanto sono vecchi i dati"
+        }
+        if (index >= WidgetFamilySizes.Rain.size) answers.forEach { answer ->
+          val said = words(answer).flatMap { it.split(' ', '\u00A0', '–') }.filter { it.length > 4 || it == dry }
+          said.groupBy { it.lowercase() }.filter { it.value.size > 1 }.keys.forEach { found += "$name · $size · ${answer.name}: ripete «$it»" }
+        }
+      }
+    }
+    assertEquals("Risposte sulla pioggia da rivedere", "", found.distinct().joinToString("\n"))
+  }
+
+  /** Un foglio coi widget in fila; ogni elenco comincia una riga nuova. */
+  private fun shoot(name: String, vararg rows: List<Shown>) {
     val dir = System.getenv("FLUIDWEATHER_SHOTS")?.let(::File) ?: return
     val gap = 24
-    val width = 1700
+    val width = if (rows.size > 1) 2600 else 1700
     var x = gap
     var y = gap
     var row = 0
+    val shown = rows.toList().flatten()
     val spots = shown.map {
-      if (x + it.root.width + gap > width) { x = gap; y += row + gap; row = 0 }
+      if (x + it.root.width + gap > width || rows.size > 1 && rows.any { line -> line.first() === it }) { x = gap; y += row + gap; row = 0 }
       (x to y).also { _ -> x += it.root.width + gap; row = maxOf(row, it.root.height) }
     }
     val image = Bitmap.createBitmap(width, y + row + gap, Bitmap.Config.ARGB_8888)

@@ -332,7 +332,7 @@ fun WeatherWidgetContent(
   val validTime = if (model.usesHourlyForecast) model.forecastAtMillis?.let {
     resources.getString(
       R.string.widget_quality_valid_time,
-      TimeFormats.time(it, model.zone, resources.configuration.locales[0]),
+      TimeFormats.time(it, model.zone, resources.configuration.locales[0]).replace(' ', NBSP),
     )
   } ?: resources.getString(R.string.widget_quality_valid_time_unknown) else null
   val temperature = model.temperatureC?.takeIf { it.isFinite() }?.let { units.degrees(it) } ?: "\u2014"

@@ -439,12 +439,14 @@ class WidgetFamilyModelsTest {
 
   @Test
   fun `la vetrina mostra la taglia che il launcher sceglierebbe`() {
-    assertEquals(WidgetFamilySizes.Square, WidgetFamilySizes.bucketFor(DpSize(158.dp, 158.dp), WidgetFamilySizes.Rain))
+    assertEquals(WidgetFamilySizes.SquareBroad, WidgetFamilySizes.bucketFor(DpSize(158.dp, 158.dp), WidgetFamilySizes.Rain))
+    assertEquals(WidgetFamilySizes.Square, WidgetFamilySizes.bucketFor(DpSize(134.dp, 158.dp), WidgetFamilySizes.Rain))
     assertEquals(WidgetFamilySizes.Wide, WidgetFamilySizes.bucketFor(DpSize(338.dp, 158.dp), WidgetFamilySizes.Rain))
     assertEquals(WidgetFamilySizes.WideTall, WidgetFamilySizes.bucketFor(DpSize(338.dp, 354.dp), WidgetFamilySizes.Rain))
     assertEquals(WidgetFamilySizes.Cell, WidgetFamilySizes.bucketFor(DpSize(73.dp, 73.dp), WidgetFamilySizes.Now))
     assertEquals(WidgetFamilySizes.Strip, WidgetFamilySizes.bucketFor(DpSize(158.dp, 73.dp), WidgetFamilySizes.Now))
-    assertEquals(WidgetFamilySizes.StripTall, WidgetFamilySizes.bucketFor(DpSize(158.dp, 73.dp), WidgetFamilySizes.RainAnswer))
+    assertEquals(WidgetFamilySizes.StripBroad, WidgetFamilySizes.bucketFor(DpSize(158.dp, 73.dp), WidgetFamilySizes.RainAnswer))
+    assertEquals(WidgetFamilySizes.StripTall, WidgetFamilySizes.bucketFor(DpSize(134.dp, 73.dp), WidgetFamilySizes.RainAnswer))
     assertEquals(WidgetFamilySizes.Tiny, WidgetFamilySizes.bucketFor(DpSize(73.dp, 73.dp), WidgetFamilySizes.RainAnswer))
     // Piu' piccola di tutte: la piu' piccola, come AOSP.
     assertEquals(WidgetFamilySizes.Tiny, WidgetFamilySizes.bucketFor(DpSize(20.dp, 20.dp), WidgetFamilySizes.Now))

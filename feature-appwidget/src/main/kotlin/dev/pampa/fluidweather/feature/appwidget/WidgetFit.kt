@@ -34,7 +34,7 @@ internal class WidgetRuler(resources: Resources) {
   }
 
   /** Quanto e' grande davvero una scritta di [sp], in dp. */
-  private fun physical(sp: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, metrics) / metrics.density
+  fun physical(sp: Float): Float = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, metrics) / metrics.density
 
   /** La grandezza che col testo di oggi si vede come [sp] col testo normale: la piu' piccola per la temperatura. */
   fun asAtNormalScale(sp: Float): Float = steps(sp, 1f).lastOrNull { physical(it) >= sp } ?: sp
@@ -56,7 +56,7 @@ internal class WidgetRuler(resources: Resources) {
 }
 
 /** Le grandezze da [from] in giu' fino a [least], mezzo punto alla volta. */
-private fun steps(from: Float, least: Float): Sequence<Float> = generateSequence(from) { (it - 0.5f).takeIf { next -> next >= least } }
+internal fun steps(from: Float, least: Float): Sequence<Float> = generateSequence(from) { (it - 0.5f).takeIf { next -> next >= least } }
 
 /** Sotto questa grandezza nel widget non si scrive niente. */
 internal const val WIDGET_LEAST_SP = 11f
