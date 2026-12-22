@@ -115,9 +115,14 @@ class FutureRowsTest {
     fixes.asked(now + year, gps = true)
     fixes.stillAt(now + year)
     assertNull(fixes.current())
-    assertEquals("e si puo' chiedere di nuovo", LocationAsks(null, null, null), fixes.asks())
+    assertEquals("e si puo' chiedere di nuovo", LocationAsks(null, emptyList(), null, null), fixes.asks())
     fixes.record(LastFix(43.8, 11.2, now))
     assertEquals(LastFix(43.8, 11.2, now), fixes.current())
+    // Fermi nello stesso punto, col telefono prima avanti e poi a posto: si e' li' da adesso, non dall'anno prossimo.
+    fixes.clear()
+    fixes.record(LastFix(43.8, 11.2, now + year))
+    fixes.record(LastFix(43.8, 11.2, now))
+    assertEquals(now, fixes.asks().sameSpotSinceMillis)
 
     val activity = LatestActivityStore(app, clock)
     activity.store(LatestActivity(ActivityKind.IN_VEHICLE, 90, now + year), inTransit = true)

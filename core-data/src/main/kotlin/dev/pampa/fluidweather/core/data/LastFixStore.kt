@@ -54,7 +54,9 @@ class LastFixStore(private val context: Context, private val clock: () -> Long =
     context.lastFixDataStore.edit { preferences ->
       val stored = preferences[FixedAt]
       if (stored != null && stored > fix.fixedAtMillis && stored <= until()) return@edit
-      if (!sameSpot(preferences[Latitude], preferences[Longitude], fix)) preferences[SpotSince] = fix.fixedAtMillis
+      if (!sameSpot(preferences[Latitude], preferences[Longitude], fix) || (preferences[SpotSince] ?: 0L) > until()) {
+        preferences[SpotSince] = fix.fixedAtMillis
+      }
       preferences[Latitude] = fix.latitude
       preferences[Longitude] = fix.longitude
       preferences[FixedAt] = fix.fixedAtMillis
