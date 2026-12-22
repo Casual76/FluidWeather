@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.pampa.fluidweather.core.model.LastFix
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -35,7 +36,7 @@ class LastFixStore(private val context: Context) {
     val longitude = preferences[Longitude] ?: return@map null
     val fixedAt = preferences[FixedAt] ?: return@map null
     LastFix(latitude, longitude, fixedAt)
-  }
+  }.distinctUntilChanged()
 
   suspend fun current(): LastFix? = fixes.first()
 
@@ -51,7 +52,25 @@ class LastFixStore(private val context: Context) {
       preferences[Latitude] = fix.latitude
       preferences[Longitude] = fix.longitude
       preferences[FixedAt] = fix.fixedAtMillis
+      if (stored != fix.fixedAtMillis) preferences -= StillAt
     }
+  }
+
+  /** Le domande gia' fatte ad Android: chi gira da solo non ne fa un'altra troppo presto, nemmeno a processo nuovo. */
+  suspend fun asks(): LocationAsks = context.lastFixDataStore.data.first().let {
+    LocationAsks(it[AskedAt], it[GpsAt], it[StillAt])
+  }
+
+  suspend fun asked(atMillis: Long, gps: Boolean) {
+    context.lastFixDataStore.edit { preferences ->
+      preferences[AskedAt] = atMillis
+      if (gps) preferences[GpsAt] = atMillis
+    }
+  }
+
+  /** Il telefono e' stato visto fermo dove dice l'ultimo fix. */
+  suspend fun stillAt(atMillis: Long) {
+    context.lastFixDataStore.edit { it[StillAt] = atMillis }
   }
 
   suspend fun clear() {
@@ -62,5 +81,11 @@ class LastFixStore(private val context: Context) {
     val Latitude = doublePreferencesKey("last_fix_latitude")
     val Longitude = doublePreferencesKey("last_fix_longitude")
     val FixedAt = longPreferencesKey("last_fix_at")
+    val AskedAt = longPreferencesKey("last_fix_asked_at")
+    val GpsAt = longPreferencesKey("last_fix_gps_at")
+    val StillAt = longPreferencesKey("last_fix_still_at")
   }
 }
+
+/** Quando si e' chiesta la posizione l'ultima volta, quando col GPS, e quando si e' visto il telefono fermo li'. */
+data class LocationAsks(val atMillis: Long?, val gpsAtMillis: Long?, val stillAtMillis: Long?)

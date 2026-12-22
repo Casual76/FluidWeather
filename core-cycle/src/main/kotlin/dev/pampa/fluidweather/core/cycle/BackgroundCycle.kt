@@ -33,6 +33,7 @@ import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.rainLevel
 import dev.pampa.fluidweather.core.model.todayRange
 import dev.pampa.fluidweather.core.sensor.LocationProvider
+import dev.pampa.fluidweather.core.sensor.SamplingEngine
 import dev.pampa.fluidweather.core.weather.AlertCoverage
 import dev.pampa.fluidweather.core.weather.CapResolution
 import dev.pampa.fluidweather.core.weather.MeteoalarmFeeds
@@ -281,7 +282,7 @@ class BackgroundCycle(
   private suspend fun runInEpoch(trigger: CycleTrigger, epoch: WeatherWipeEpoch?, gpsOnly: Boolean): CycleOutcome {
     val now = clock()
     epoch?.checkCurrent()
-    val point = resolvePoint(now, epoch, gpsOnly)
+    val point = resolvePoint(now, epoch, gpsOnly, asked = trigger == CycleTrigger.MANUAL)
     epoch?.checkCurrent()
     if (point == null) {
       val outcome = CycleOutcome(texts.cycleNoPosition(), null, null, emptyList(), GpsCycle(epoch?.observed))
@@ -724,16 +725,25 @@ class BackgroundCycle(
    *
    * Il fix nuovo in background spesso non arriva: senza l'ultimo fix recente il giro finiva sulla
    * localita' salvata, dove il barometro non parla, e la classifica perdeva il caso.
+   *
+   * [asked]: l'ha chiesto qualcuno adesso. Gli altri giri seguono una passata del barometro, che la posizione l'ha
+   * appena presa: la si riusa, una domanda sola per giro.
    */
-  private suspend fun resolvePoint(now: Long, epoch: WeatherWipeEpoch?, gpsOnly: Boolean): ResolvedPoint? {
+  private suspend fun resolvePoint(now: Long, epoch: WeatherWipeEpoch?, gpsOnly: Boolean, asked: Boolean): ResolvedPoint? {
     val permitted = locationProvider.hasPermission()
-    val current = if (permitted) {
-      locationProvider.snapshot(
-        timeoutMillis = LOCATION_TIMEOUT_MILLIS,
-        observedWipeGeneration = epoch?.observed,
-      )
-    } else {
-      null
+    val current = when {
+      !permitted -> null
+      asked -> locationProvider.snapshot(timeoutMillis = LOCATION_TIMEOUT_MILLIS, observedWipeGeneration = epoch?.observed)
+      else -> {
+        val stillSince = try {
+          latestActivityStore.stillSinceMillis(now, SamplingEngine.ACTIVITY_FRESHNESS_MILLIS)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          null
+        }
+        locationProvider.routineFix(stillSince, LOCATION_TIMEOUT_MILLIS, observedWipeGeneration = epoch?.observed)
+      }
     }
     epoch?.checkCurrent()
     val lastFix = try {

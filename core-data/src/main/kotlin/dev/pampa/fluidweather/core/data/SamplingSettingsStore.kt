@@ -249,12 +249,21 @@ class LatestActivityStore(private val context: Context) {
       preferences[Keys.Confidence] = activity.confidence
       preferences[Keys.ObservedAt] = activity.observedAtMillis
       if (inTransit) preferences[Keys.InTransitAt] = activity.observedAtMillis
+      if (activity.kind != ActivityKind.STILL) preferences[Keys.MovedAt] = activity.observedAtMillis
     }
   }
 
   /** L'ultima volta che si e' stati in auto o in bici; null se non si e' mai saputo. */
   suspend fun lastInTransitMillis(): Long? =
     context.fluidWeatherStore.data.map { it[Keys.InTransitAt] }.first()
+
+  /** L'ultima volta che il telefono non era fermo di sicuro; null se non e' mai successo. */
+  suspend fun lastMovedMillis(): Long? = context.fluidWeatherStore.data.map { it[Keys.MovedAt] }.first()
+
+  /** Da quando non lo si vede muovere, se anche adesso ([freshMillis] al massimo) e' fermo; null altrimenti. */
+  suspend fun stillSinceMillis(nowMillis: Long, freshMillis: Long): Long? =
+    current()?.takeIf { it.kind == ActivityKind.STILL && nowMillis - it.observedAtMillis <= freshMillis }
+      ?.let { lastMovedMillis() ?: Long.MIN_VALUE }
 
   /** Cancella l'ultima attivita' riconosciuta e l'orario di transito (wipe dati/account). */
   suspend fun clear() {
@@ -263,6 +272,7 @@ class LatestActivityStore(private val context: Context) {
       preferences -= Keys.Confidence
       preferences -= Keys.ObservedAt
       preferences -= Keys.InTransitAt
+      preferences -= Keys.MovedAt
     }
   }
 
@@ -271,5 +281,6 @@ class LatestActivityStore(private val context: Context) {
     val Confidence = intPreferencesKey("latest_activity_confidence")
     val ObservedAt = longPreferencesKey("latest_activity_observed_at")
     val InTransitAt = longPreferencesKey("latest_activity_in_transit_at")
+    val MovedAt = longPreferencesKey("latest_activity_moved_at")
   }
 }
