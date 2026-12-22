@@ -187,11 +187,6 @@ data class BarometerWidgetModel(
   val altitudeUnknown: Boolean = false,
 ) {
   val isEmpty: Boolean get() = pressureHpa == null
-
-  companion object {
-    /** L'arco del quadrante: copre quasi tutte le pressioni al livello del mare (record a parte). */
-    val GaugeRange: ClosedFloatingPointRange<Float> = 960f..1050f
-  }
 }
 
 /** I quattro modelli insieme, letti una volta dalla cache e condivisi da tutti i widget nuovi e dal riquadro rapido. */
