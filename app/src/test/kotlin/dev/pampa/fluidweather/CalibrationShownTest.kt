@@ -8,8 +8,10 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.antigravity.fluidengine.foundation.EngineSettings
@@ -166,6 +168,21 @@ class CalibrationShownTest {
     assertEquals("riuscita", 1, celebrated { graph.calibrationStore.saveMeasured(record(now)) })
   }
   private val felt = Felt()
+
+  /** Chi esporta le letture le vuole tutte, anche quelle prese col telefono avanti che nessun altro legge. */
+  @Test fun lEsportazionePortaAncheLeLettureDiDomani() {
+    runBlocking {
+      graph.pressureRepository.clear()
+      graph.pressureRepository.record(listOf(now - hour, now + day).map { PressureSample(it, 1010.0, SampleSource.PERIODIC) })
+    }
+    scene {
+      DataPrivacyScreen(DataPrivacyDependencies(graph.pressureRepository, graph.verificationStore, graph.observationRepository, graph.rainEventStore,
+        graph.learningRepository, wipeAll = {}), onBack = {})
+    }
+    await("i tasti") { shown(app.getString(R.string.data_export_csv)) }
+    compose.onAllNodesWithText(app.getString(R.string.data_export))[0].performSemanticsAction(SemanticsActions.OnClick)
+    await("quante letture") { shown("(2 letture)") }
+  }
 
   @Test fun laPaginaDeiDatiDiceCheCosaSiRitrovaSuUnTelefonoNuovo() {
     scene {

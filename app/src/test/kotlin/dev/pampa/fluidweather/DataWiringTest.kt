@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather
 
+import android.Manifest
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -7,6 +8,7 @@ import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.hardware.Sensor
 import android.hardware.SensorManager
+import android.location.LocationManager
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
@@ -37,9 +39,11 @@ import dev.pampa.fluidweather.core.model.FusedForecast
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.LastFix
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.NotificationSettings
 import dev.pampa.fluidweather.core.model.NowcastVerdictRecord
+import dev.pampa.fluidweather.core.model.Observation
 import dev.pampa.fluidweather.core.model.ObservedCondition
 import dev.pampa.fluidweather.core.model.PendingCalibrationBurst
 import dev.pampa.fluidweather.core.model.PendingPrediction
@@ -50,6 +54,7 @@ import dev.pampa.fluidweather.core.model.RainEventPending
 import dev.pampa.fluidweather.core.model.SampleSource
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.sensor.Movement
 import dev.pampa.fluidweather.core.weather.ProviderRegistry
 import dev.pampa.fluidweather.core.weather.RainViewerPalette
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
@@ -343,6 +348,15 @@ class DataWiringTest {
 
   // --- Quello che il grafo deve attaccare ---
 
+  /** Fatta col telefono avanti e senza rete per saperlo, una segnalazione non si vede: nel backup pero' ci va. */
+  @Test fun ilBackupPortaAncheLeSegnalazioniDiDomani() = runBlocking {
+    graph = AppGraph(ApplicationProvider.getApplicationContext())
+    graph.observationRepository.clear()
+    graph.observationRepository.mergeAll(listOf(now - hour, now + day).map { Observation(0, it, ObservedCondition.RAIN, null, null, null) })
+    assertEquals(1, graph.observationRepository.since(0L).size)
+    assertEquals(listOf(now - hour, now + day), graph.backupGateway.readObservations().map { it.timestampMillis })
+  }
+
   /** La segnalazione prende l'ora dei servizi anche nell'app vera. */
   @Test fun laSegnalazioneColTelefonoAvantiPortaLOraDeiServizi() = runBlocking {
     graph = AppGraph(ApplicationProvider.getApplicationContext())
@@ -394,6 +408,18 @@ class DataWiringTest {
     graph.calibrationStore.setPendingBurst(PendingCalibrationBurst("niente", now - hour, now - hour))
     graph.calibrationController.retryPendingEstimate()
     assertEquals(1, graph.pressureRepository.allSamples().size)
+  }
+
+  /** La quota misurata qui la volta scorsa basta: senza, il barometro la chiederebbe al GPS. */
+  @Test fun laPosizioneSaLaQuotaGiaMisurataLi() = runBlocking {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+    graph = withBarometer()
+    val locations = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    locations.allProviders.forEach { shadowOf(locations).setProviderEnabled(it, false) }
+    graph.lastFixStore.record(LastFix(43.8, 11.2, System.currentTimeMillis() - 5 * 60_000L))
+    graph.pressureRepository.record(List(5) { reading(now - it * hour).copy(altitudeMeters = 60.0, latitude = 43.8, longitude = 11.2, activity = ActivityKind.STILL) })
+    assertEquals(60.0, graph.locationProvider.routineFix(Movement(stillSinceMillis = now - day))!!.altitudeMeters!!, 0.0)
   }
 
   /**
