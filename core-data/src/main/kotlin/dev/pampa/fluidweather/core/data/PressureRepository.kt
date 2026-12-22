@@ -138,6 +138,7 @@ class PressureRepository(private val dao: PressureDao, private val clock: () -> 
     bootCount = bootCount,
     verticalAccuracyMeters = verticalAccuracyMeters,
     speedMetersPerSecond = speedMetersPerSecond,
+    horizontalAccuracyMeters = horizontalAccuracyMeters,
   )
 
   private fun PressureSampleEntity.toModel() = PressureSample(
@@ -156,5 +157,6 @@ class PressureRepository(private val dao: PressureDao, private val clock: () -> 
     bootCount = bootCount,
     verticalAccuracyMeters = verticalAccuracyMeters,
     speedMetersPerSecond = speedMetersPerSecond,
+    horizontalAccuracyMeters = horizontalAccuracyMeters,
   )
 }

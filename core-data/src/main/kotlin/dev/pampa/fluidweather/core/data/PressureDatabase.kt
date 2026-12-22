@@ -37,6 +37,7 @@ data class PressureSampleEntity(
   val bootCount: Int? = null,
   val verticalAccuracyMeters: Double? = null,
   val speedMetersPerSecond: Double? = null,
+  val horizontalAccuracyMeters: Double? = null,
 )
 
 /** Un possibile inizio di un'accensione, e quante letture lo dicono. */
@@ -70,7 +71,8 @@ interface PressureDao {
       "NULL AS elapsedRealtimeNanos, " +
       "NULL AS bootCount, " +
       "AVG(verticalAccuracyMeters) AS verticalAccuracyMeters, " +
-      "NULL AS speedMetersPerSecond " +
+      "NULL AS speedMetersPerSecond, " +
+      "MAX(horizontalAccuracyMeters) AS horizontalAccuracyMeters " +
       "FROM pressure_samples " +
       "WHERE timestampMillis BETWEEN :sinceMillis AND :untilMillis " +
       "AND NOT (activity IN ('IN_VEHICLE', 'ON_BICYCLE') AND COALESCE(activityConfidence, 0) >= 50) " +
@@ -178,7 +180,7 @@ interface PressureDao {
     RainEventPendingEntity::class,
     RainEventVerificationEntity::class,
   ],
-  version = 10,
+  version = 11,
   exportSchema = true,
 )
 abstract class FluidWeatherDatabase : RoomDatabase() {

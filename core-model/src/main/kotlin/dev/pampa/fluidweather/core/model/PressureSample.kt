@@ -60,4 +60,8 @@ data class PressureSample(
   val verticalAccuracyMeters: Double? = null,
   /** Velocita' orizzontale stimata del fix fresco o fra fix successivi (m/s); null se non disponibile. */
   val speedMetersPerSecond: Double? = null,
-)
+  /** Quanto puo' sbagliare la posizione, in metri: dice se due posti vicini sono due posti o lo stesso. Null se non si sa. */
+  val horizontalAccuracyMeters: Double? = null,
+) {
+  val place: Pair<Double, Double>? get() = latitude?.let { latitude -> longitude?.let { latitude to it } }
+}

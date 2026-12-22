@@ -2,9 +2,12 @@ package dev.pampa.fluidweather.core.data
 
 import android.database.sqlite.SQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
+import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.core.model.ForecastVerification
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.HorizonBucket
+import dev.pampa.fluidweather.core.model.PressureSample
+import dev.pampa.fluidweather.core.model.SampleSource
 import dev.pampa.fluidweather.core.model.VerificationSemantics
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -60,7 +63,7 @@ class DatabaseUpgradeTest {
       val room = FluidWeatherDatabase.buildForName(context, name)
       try {
         val database = room.openHelper.writableDatabase
-        assertEquals(10, database.version)
+        assertEquals(11, database.version)
         assertEquals("Bologna", database.single("SELECT name FROM saved_locations WHERE zoneId = 'Europe/Rome'"))
         assertEquals("1001.5", database.single("SELECT pressureHpa FROM pressure_samples"))
         assertEquals("1", database.single("SELECT count(*) FROM pending_predictions WHERE placeKey = 'legacy'"))
@@ -131,6 +134,26 @@ class DatabaseUpgradeTest {
     verifyUpgrade { database ->
       assertEquals("123456", database.single("SELECT elapsedRealtimeNanos FROM pressure_samples WHERE bootCount = 4"))
       assertEquals("legacy", database.single("SELECT semanticsVersion FROM forecast_verifications"))
+    }
+  }
+
+  /** Le letture di prima non dicono quanto era precisa la posizione, quelle nuove si'. */
+  @Test fun oldSamplesDoNotKnowTheirPositionError() {
+    seed("10") { database -> database.execSQL("UPDATE pressure_samples SET latitude = 43.8, longitude = 11.2, verticalAccuracyMeters = 8") }
+    verifyUpgrade { database ->
+      assertEquals("1", database.single("SELECT count(*) FROM pressure_samples WHERE verticalAccuracyMeters = 8 AND horizontalAccuracyMeters IS NULL"))
+    }
+    val room = FluidWeatherDatabase.buildForName(context, name)
+    try {
+      runBlocking {
+        val repository = PressureRepository(room.pressureDao()) { 100L }
+        val sample = PressureSample(50, 1_000.0, SampleSource.PERIODIC, latitude = 43.8, longitude = 11.2, activity = ActivityKind.STILL, activityConfidence = 85, horizontalAccuracyMeters = 25.0)
+        repository.record(listOf(sample))
+        assertEquals(listOf(null, 25.0), repository.samplesSince(0).map { it.horizontalAccuracyMeters })
+        assertEquals("anche nelle mezz'ore", 25.0, repository.halfHourlyStationarySamplesSince(0).single().horizontalAccuracyMeters!!, 0.0)
+      }
+    } finally {
+      room.close()
     }
   }
 
