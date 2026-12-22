@@ -590,9 +590,22 @@ class WatchPublisherTest {
     assertFalse(storage.pending("domani", now))
     assertTrue(storage.accept(FluidWearEvent("adesso", "aggiorna", "", now, now + 60_000), now) { _, _ -> })
     assertEquals("adesso", storage.latestRequest(now))
-    // L'orologio puo' essere avanti di qualche minuto.
-    assertTrue(storage.accept(FluidWearEvent("poco", "aggiorna", "", now + 180_000, now + 240_000), now) { _, _ -> })
-    assertFalse(storage.accept(FluidWearEvent("tanto", "aggiorna", "", ahead, ahead + 60_000), now) { _, _ -> })
+  }
+
+  /** Conta quanto dura la richiesta: l'orologio puo' essere avanti sul telefono, e la sua ora non deve farla durare di piu'. */
+  @Test fun unOrologioAvantiPuoChiedereDiAggiornare() {
+    val now = System.currentTimeMillis()
+    for (minutes in listOf(0L, 3L, 10L, 60L, 24L * 60)) {
+      val id = "avanti$minutes"
+      val at = now + minutes * 60_000L
+      assertTrue(id, storage.accept(FluidWearEvent(id, "aggiorna", "", at, at + 60_000), now) { _, _ -> })
+      assertTrue(id, storage.pending(id, now + 59_000))
+      assertFalse(id, storage.pending(id, now + 60_000))
+      assertFalse("dura troppo", storage.accept(FluidWearEvent("lunga$minutes", "aggiorna", "", at, at + 61_000), now) { _, _ -> })
+    }
+    // Vince l'ultima chiesta davvero, non quella con l'ora piu' avanti.
+    assertTrue(storage.accept(FluidWearEvent("ultima", "aggiorna", "", now + 1_000, now + 61_000), now + 1_000) { _, _ -> })
+    assertEquals("ultima", storage.latestRequest(now + 1_000))
   }
 
   @Test fun aggiornaUnaVoltaAnchePrimaDellaRicevutaEPoiDopoRiavvio() = runTest {

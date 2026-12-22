@@ -1,17 +1,34 @@
 package dev.pampa.fluidweather
 
+import android.Manifest
 import android.app.Application
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.hardware.Sensor
+import android.hardware.SensorManager
+import android.location.LocationManager
 import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
 import androidx.work.ListenableWorker
 import androidx.work.WorkManager
+import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.antigravity.fluidengine.foundation.FluidConditions
 import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.net.EngineHttp
 import dev.antigravity.fluidengine.net.EngineHttpResponse
+import dev.pampa.fluidweather.account.FluidWeatherSyncWork
+import dev.pampa.fluidweather.account.SyncClockReceiver
+import dev.pampa.fluidweather.core.ai.data.ResolvedPlace
+import dev.pampa.fluidweather.core.ai.tools.ActionSink
+import dev.pampa.fluidweather.core.ai.tools.RadarAroundTool
+import dev.pampa.fluidweather.core.ai.tools.ToolContext
 import dev.pampa.fluidweather.core.cycle.CycleRuntime
 import dev.pampa.fluidweather.core.cycle.DailySummaryWorker
 import dev.pampa.fluidweather.core.model.ActivityKind
@@ -22,8 +39,12 @@ import dev.pampa.fluidweather.core.model.FusedForecast
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.LastFix
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.NotificationSettings
+import dev.pampa.fluidweather.core.model.NowcastVerdictRecord
+import dev.pampa.fluidweather.core.model.Observation
+import dev.pampa.fluidweather.core.model.ObservedCondition
 import dev.pampa.fluidweather.core.model.PendingCalibrationBurst
 import dev.pampa.fluidweather.core.model.PendingPrediction
 import dev.pampa.fluidweather.core.model.Place
@@ -31,11 +52,16 @@ import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.RainBoardIds
 import dev.pampa.fluidweather.core.model.RainEventPending
 import dev.pampa.fluidweather.core.model.SampleSource
+import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.sensor.Movement
 import dev.pampa.fluidweather.core.weather.ProviderRegistry
+import dev.pampa.fluidweather.core.weather.RainViewerPalette
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.weather.radar.RadarSample
 import dev.pampa.fluidweather.nowcast.verdict.ModelVersions
+import dev.pampa.fluidweather.strings.UnitFormatter
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.time.Duration
@@ -43,12 +69,14 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -61,6 +89,9 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSensor
+import org.robolectric.shadows.ShadowSystemClock
 
 /** Il lavoro del riepilogo sul grafo vero: di tutta l'app gli serve solo questo. */
 internal class SummaryApplication : Application(), CycleRuntime {
@@ -265,23 +296,174 @@ class DataWiringTest {
     assertFalse(sample.reason, "20 minuti" in sample.reason)
   }
 
-  /** P3-10 · Col telefono avanti di un giorno il giro porta la data di domani: si giudicherebbe con la pioggia di un altro giorno. */
-  @Test fun colTelefonoAvantiIlGiroNonSiIscriveAllaClassificaDellaPioggia() = runBlocking {
+  /**
+   * Il telefono sbaglia di qualche minuto da sempre, o di un giorno: il giro si iscrive lo stesso, con l'ora dei servizi. Con la
+   * sua si giudicherebbe con la pioggia di un altro momento.
+   */
+  @Test fun colTelefonoSbagliatoIlGiroSiIscriveConLOraDeiServizi() = runBlocking {
     val service = object : Service(now) {
       override suspend fun get(url: String, headers: Map<String, String>, ifNoneMatch: String?, ifModifiedSince: String?): EngineHttpResponse {
         val answer = super.get(url, headers, ifNoneMatch, ifModifiedSince)
         return EngineHttpResponse(200, answer.headers, answer.body!!.replace("\"temperature_2m\"", "\"precipitation_probability\""), null, null, false)
       }
     }
-    var phone = now + day
+    var phone = now
     graph = AppGraph(ApplicationProvider.getApplicationContext(), null, service) { phone }
-    graph.rainEventStore.clear()
-    suspend fun round() { graph.snapshotRefresher.refresh(WeatherSnapshot.GPS_KEY, 43.8, 11.2, registerPredictions = true) }
-    round()
-    assertEquals(0, graph.rainEventStore.pendingCount())
+    for (minutes in listOf(0, 4, 11, 20, -11, 60, 24 * 60)) {
+      graph.rainEventStore.clear()
+      phone = now + minutes * 60_000L
+      graph.snapshotRefresher.refresh(WeatherSnapshot.GPS_KEY, 43.8, 11.2, registerPredictions = true)
+      val rows = graph.rainEventStore.pendingIssuedBefore(Long.MAX_VALUE)
+      assertTrue("$minutes", rows.isNotEmpty())
+      assertTrue("$minutes: ${rows.first().roundId - now}", rows.all { abs(it.roundId - now) <= 60_000L })
+    }
+  }
+
+  /** Piove ovunque, e il telefono sbaglia l'ora: chi annuncia la pioggia e Aria il radar lo vedono lo stesso. */
+  @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+  fun colTelefonoSbagliatoIlRadarEntraLoStessoNellaPioggia() = runBlocking {
+    fun png(argb: Int) = ByteArrayOutputStream().also { out ->
+      Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888).apply { eraseColor(argb) }.compress(Bitmap.CompressFormat.PNG, 100, out)
+    }.toByteArray()
+    val rain = RainViewerPalette.universalBlue.last { it.dbz <= 40 }.argb.toInt()
+    for (minutes in listOf(0, 12, 30, -12, -30, 24 * 60)) {
+      val service = object : Service(now - minutes * 60_000L) {
+        override suspend fun download(url: String, target: File, expectedBytes: Long, headers: Map<String, String>, onProgress: (Float, Long, Long) -> Unit): File =
+          target.apply { writeBytes(png(if ("/coverage/" in url) 0 else rain)) }
+      }
+      graph = AppGraph(ApplicationProvider.getApplicationContext(), null, service)
+      graph.wipeAllData()
+      val reading = (graph.weatherBriefService.radarSample(43.8, 11.2) as RadarSample.Ok).reading
+      assertTrue("$minutes: ${(System.currentTimeMillis() - reading.frameTimeMillis) / 60_000}", reading.isUsableAt(System.currentTimeMillis()))
+      assertTrue(reading.rainingNow)
+      val place = ResolvedPlace("Prato", null, 43.8, 11.2, "ai-1", null, isSelected = false, isSaved = false, isGps = false)
+      val units = UnitFormatter(ApplicationProvider.getApplicationContext<Application>().resources, UnitPreferences.METRIC, Locale.ITALIAN)
+      val context = ToolContext({ graph.aiAssistant.dataSources }, { units }, { ApplicationProvider.getApplicationContext<Application>().resources },
+        Locale.ITALIAN, ZoneId.of("Europe/Rome"), System.currentTimeMillis(), place, false, ActionSink.Disabled)
+      val said = RadarAroundTool(graph.aiAssistant.resolver).run(JsonObject(emptyMap()), context).text
+      assertTrue("$minutes: $said", "sul punto" in said)
+      graph.applicationScope.cancel()
+    }
+  }
+
+  // --- Quello che il grafo deve attaccare ---
+
+  /** Fatta col telefono avanti e senza rete per saperlo, una segnalazione non si vede: nel backup pero' ci va. */
+  @Test fun ilBackupPortaAncheLeSegnalazioniDiDomani() = runBlocking {
+    graph = AppGraph(ApplicationProvider.getApplicationContext())
+    graph.observationRepository.clear()
+    graph.observationRepository.mergeAll(listOf(now - hour, now + day).map { Observation(0, it, ObservedCondition.RAIN, null, null, null) })
+    assertEquals(1, graph.observationRepository.since(0L).size)
+    assertEquals(listOf(now - hour, now + day), graph.backupGateway.readObservations().map { it.timestampMillis })
+  }
+
+  /** La segnalazione prende l'ora dei servizi anche nell'app vera. */
+  @Test fun laSegnalazioneColTelefonoAvantiPortaLOraDeiServizi() = runBlocking {
+    graph = AppGraph(ApplicationProvider.getApplicationContext())
+    graph.observationRepository.clear()
+    graph.provenClock.heard(now - day)
+    assertEquals(now - day, graph.observationRepository.record(ObservedCondition.RAIN, now, null, null, null).timestampMillis)
+  }
+
+  private fun withBarometer(clock: () -> Long = System::currentTimeMillis): AppGraph {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    shadowOf(app.getSystemService(Context.SENSOR_SERVICE) as SensorManager).addSensor(ShadowSensor.newInstance(Sensor.TYPE_PRESSURE))
+    Settings.Global.putInt(app.contentResolver, Settings.Global.BOOT_COUNT, 7)
+    return AppGraph(app, null, clock = clock)
+  }
+
+  /** La raffica in sospeso ha la data dell'anno prossimo: prima di riprovarci il grafo rimette a posto le letture. */
+  @Test fun laTaraturaRidataLaRafficaAncheSenzaUnCiclo() = runBlocking {
+    ShadowSystemClock.advanceBy(Duration.ofHours(10))
+    var phone = now
+    graph = withBarometer { phone }
+    val bootedAt = now - SystemClock.elapsedRealtime()
+    val year = 365 * day
+    val hours = (-24..24).map { FusedHour(now + it * hour, mapOf(FusionVariables.PRESSURE_MSL to FusedValue(1013.0, emptyList())), null) }
+    graph.weatherSnapshotStore.write(WeatherSnapshot(WeatherSnapshot.GPS_KEY, 43.8, 11.2, now, emptyList(), FusedForecast(hours, emptyMap()), null))
+    val burst = PendingCalibrationBurst("avanti", now + year - 5 * hour - 10 * 60_000L, now + year - 5 * hour)
+    graph.pressureRepository.record((0 until 600).map {
+      val at = burst.startedAtMillis - year + it * 1_000L
+      PressureSample(at + year, 1014.0, SampleSource.CALIBRATION, burst.burstId, altitudeMeters = 0.0, latitude = 43.8, longitude = 11.2,
+        activity = ActivityKind.STILL, activityConfidence = 90, elapsedRealtimeNanos = (at - bootedAt) * 1_000_000L, bootCount = 7)
+    } + reading(now + year))
+    graph.nowcastHistoryStore.record(NowcastVerdictRecord(now + year, 0.9, 0.9, 0.9, "ALLERTA"))
+    graph.calibrationStore.clear()
+    graph.calibrationStore.setPendingBurst(burst)
+    graph.provenClock.heard(now)
+    assertTrue(graph.calibrationController.retryPendingEstimate())
+    assertEquals(1.0, graph.calibrationStore.current()!!.biasHpa, 0.3)
+    // Quello che resta «di domani» non si sa piu' di quando sia, e con l'ora confermata esce.
+    assertFalse(graph.pressureRepository.hasFutureSamples())
+    assertEquals(600, graph.pressureRepository.allSamples().size)
+    phone = now + 2 * year
+    assertEquals(emptyList<NowcastVerdictRecord>(), graph.nowcastHistoryStore.since(now + hour))
+  }
+
+  /** Finche' nessuno conferma l'ora, «di domani» potrebbe essere il telefono di adesso: non si toglie niente. */
+  @Test fun senzaUnServizioCheConfermiLeLettureDiDomaniRestano() = runBlocking {
+    graph = withBarometer()
+    graph.pressureRepository.record(listOf(reading(now + day)))
+    graph.provenClock.heard(now - 2 * day)
+    graph.calibrationStore.setPendingBurst(PendingCalibrationBurst("niente", now - hour, now - hour))
+    graph.calibrationController.retryPendingEstimate()
+    assertEquals(1, graph.pressureRepository.allSamples().size)
+  }
+
+  /** La quota misurata qui la volta scorsa basta: senza, il barometro la chiederebbe al GPS. */
+  @Test fun laPosizioneSaLaQuotaGiaMisurataLi() = runBlocking {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+    graph = withBarometer()
+    val locations = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    locations.allProviders.forEach { shadowOf(locations).setProviderEnabled(it, false) }
+    graph.lastFixStore.record(LastFix(43.8, 11.2, System.currentTimeMillis() - 5 * 60_000L))
+    graph.pressureRepository.record(List(5) { reading(now - it * hour).copy(altitudeMeters = 60.0, latitude = 43.8, longitude = 11.2, activity = ActivityKind.STILL) })
+    assertEquals(60.0, graph.locationProvider.routineFix(Movement(stillSinceMillis = now - day))!!.altitudeMeters!!, 0.0)
+  }
+
+  /**
+   * WorkManager non fa partire un lavoro prima dell'ora che si e' segnato: quello messo in attesa col telefono avanti di un anno
+   * aspetterebbe un anno, e chiederlo di nuovo non lo sblocca.
+   */
+  @Test @Config(application = FluidWeatherApp::class)
+  fun quandoLOraCambiaLaSincronizzazioneRiparteDaCapo() {
+    val app = ApplicationProvider.getApplicationContext<FluidWeatherApp>()
+    graph = app.graph
+    var phone = now + 365 * day
+    val inline = SynchronousExecutor()
+    WorkManagerTestInitHelper.initializeTestWorkManager(app, Configuration.Builder().setClock { phone }.setExecutor(inline).setTaskExecutor(inline).build())
+    fun waiting(name: String) = WorkManager.getInstance(app).getWorkInfosForUniqueWork(name).get().filter { !it.state.isFinished }
+    fun settle(done: () -> Boolean = { false }) {
+      repeat(60) { if (!done()) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50)); Thread.sleep(20) } }
+    }
+    val names = listOf(FluidWeatherSyncWork.PERIODIC_NAME, FluidWeatherSyncWork.UNIQUE_NAME, FluidWeatherSyncWork.FOLLOWUP_NAME, FluidWeatherSyncWork.RETRY_AFTER_NAME)
+    fun hoursLeft() = names.map { (waiting(it).single().nextScheduleTimeMillis - phone) / hour }
+    // Senza un account l'app all'avvio toglie quello che trova: si aspetta che abbia finito.
+    do {
+      FluidWeatherSyncWork.schedulePeriodic(app)
+      FluidWeatherSyncWork.request(app)
+      FluidWeatherSyncWork.requestFollowup(app)
+      FluidWeatherSyncWork.scheduleRetryAfter(app, 60_000L)
+      settle()
+    } while (names.any { waiting(it).isEmpty() })
     phone = now
-    round()
-    assertTrue(graph.rainEventStore.pendingCount() > 0)
+    FluidWeatherSyncWork.schedulePeriodic(app)
+    FluidWeatherSyncWork.request(app)
+    assertEquals("chiederlo di nuovo non basta", List(4) { 365 * 24L }, hoursLeft())
+
+    val changed = Intent(Intent.ACTION_TIME_CHANGED).setPackage(app.packageName)
+    assertTrue(app.packageManager.queryBroadcastReceivers(changed, 0).any { it.activityInfo.name == SyncClockReceiver::class.java.name })
+    // Robolectric fa partire da solo soltanto i ricevitori dei moduli, non quelli dell'app.
+    app.registerReceiver(SyncClockReceiver(), IntentFilter(Intent.ACTION_TIME_CHANGED), Context.RECEIVER_NOT_EXPORTED)
+    app.sendBroadcast(changed)
+    settle { hoursLeft().max() <= 1 }
+    assertEquals("chi doveva aspettare il server aspetta ancora un'ora", listOf(0L, 0L, 0L, 1L), hoursLeft())
+    // Chi non ha un account non ha niente in attesa, e il cambio dell'ora non glielo mette.
+    FluidWeatherSyncWork.cancelAll(app)
+    app.sendBroadcast(changed)
+    settle()
+    assertTrue(names.all { waiting(it).isEmpty() })
   }
 
   /** P3-5 · Il ritardo della sveglia non e' un nuovo tentativo: lo e' solo il lavoro che riparte. */

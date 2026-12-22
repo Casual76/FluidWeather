@@ -206,6 +206,7 @@ class AppGraph internal constructor(
     wipeGuard = wipeGuard,
     provisionalGate = storageProvisional,
     clock = clock,
+    phoneAhead = { provenClock.phoneAheadMillis() },
   )
   // Apprendimento on-device (fase 16): l'archivio da cui si impara e le mappe di ricalibrazione.
   val learningRepository = LearningRepository(database.learningDao(), clock)
@@ -306,6 +307,7 @@ class AppGraph internal constructor(
     // L'eta' di un fotogramma si misura con l'ora di chi l'ha fatto, non con quella del telefono.
     clock = { radarNow() ?: clock() },
     prune = { radarTiles.prune() },
+    phoneAhead = { provenClock.phoneAheadMillis(RainViewerClient.MAPS_HOST) },
   )
   private fun radarNow(): Long? = provenClock.serviceNow(RainViewerClient.MAPS_HOST)
 
@@ -313,7 +315,7 @@ class AppGraph internal constructor(
     File(appContext.cacheDir, "radar-assessment-inputs"), wipeGuard, clock = clock)
   val weatherBriefService = dev.pampa.fluidweather.core.weather.WeatherBriefService(
     scope = applicationScope,
-    radarLoader = { latitude, longitude -> radarSampler.sample(latitude, longitude) },
+    radarLoader = { latitude, longitude -> radarSampler.samplePhoneTime(latitude, longitude) },
     radarCache = radarAssessmentCache,
     wipeGuard = wipeGuard,
     clock = clock,
@@ -381,9 +383,10 @@ class AppGraph internal constructor(
     recordIssue = { learningRepository.recordIssue(it) },
     climatology = { latitude, longitude -> localClimatology.cached(latitude, longitude) },
     sensorAvailable = { barometer.isAvailable },
-    // L'ora di chi ha risposto: un giro datato domani si giudicherebbe con la pioggia di un altro giorno.
-    clock = { provenClock.serviceNow() ?: clock() },
+    clock = clock,
     wipeGuard = wipeGuard,
+    // Un giro datato domani si giudicherebbe con la pioggia di un altro giorno.
+    phoneAhead = { provenClock.phoneAheadMillis() },
   )
 
   /**
@@ -438,6 +441,10 @@ class AppGraph internal constructor(
 
   private suspend fun redateReadings() {
     provenClock.bootedAtMillis()?.let { pressureRepository.redate(it, bootCount()) }
+    if (provenClock.confirmed()) {
+      pressureRepository.dropFuture()
+      nowcastHistoryStore.dropFuture()
+    }
   }
 
   /** Quante volte si e' acceso questo telefono. */

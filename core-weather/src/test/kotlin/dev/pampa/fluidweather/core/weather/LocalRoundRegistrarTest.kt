@@ -103,6 +103,7 @@ class LocalRoundRegistrarTest {
       soloVerdict = verdict(0.12, 0.40, 0.25),
     ),
     var localClimate: LocalClimate? = climate,
+    phoneAhead: Long = 0L,
   ) {
     val store = InMemoryRainEventStore()
     val issues = mutableListOf<NowcastIssueRecord>()
@@ -118,10 +119,29 @@ class LocalRoundRegistrarTest {
       climatology = { _, _ -> localClimate },
       sensorAvailable = { hasBarometer },
       clock = { now },
+      phoneAhead = { phoneAhead },
     )
 
     fun probability(providerId: String, window: String) =
       store.pending.single { it.providerId == providerId && it.window == window }.probability
+  }
+
+  /** Il telefono sbagliato di venti minuti o di un giorno: le righe portano l'ora dei servizi, il barometro si valuta con la sua. */
+  @Test
+  fun `col telefono sbagliato il giro si iscrive con l'ora dei servizi`() = runTest {
+    for (ahead in listOf(20 * 60_000L, -20 * 60_000L, 24 * HOUR)) {
+      val bench = Bench(phoneAhead = ahead)
+      val result = bench.registrar.register(RegisteredRound(roundId, snapshot(), fetches))!!
+      assertEquals(roundId - ahead, result.roundId)
+      assertTrue(bench.store.pending.isNotEmpty())
+      assertTrue(bench.store.pending.all { it.roundId == roundId - ahead && it.issuedAtMillis == roundId - ahead })
+      assertTrue(bench.issues.all { it.roundId == roundId - ahead })
+      assertEquals(listOf(roundId), bench.evaluated.map { it.second })
+      assertEquals(ContextTier.FRESH, result.tier)
+      // Un giro di un'ora fa resta fuori: il ritardo si conta con lo stesso orologio.
+      bench.now = roundId + HOUR
+      assertNull(bench.registrar.register(RegisteredRound(roundId, snapshot(), fetches)))
+    }
   }
 
   @Test

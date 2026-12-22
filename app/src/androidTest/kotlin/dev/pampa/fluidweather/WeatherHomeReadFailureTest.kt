@@ -52,6 +52,7 @@ class WeatherHomeReadFailureTest {
       override suspend fun since(sinceMillis: Long, untilMillis: Long) = emptyList<NowcastVerdictEntity>()
       override suspend fun latestMillis(untilMillis: Long): Long? = null
       override suspend fun pruneOlderThan(beforeMillis: Long) = Unit
+      override suspend fun deleteNewerThan(afterMillis: Long) = error("Read-only fixture")
     })
     try {
       val baseline = BarometerBaselineStore(PreferenceDataStoreFactory.create(scope = scope,
@@ -168,7 +169,8 @@ class WeatherHomeReadFailureTest {
     override suspend fun averageHourlyPressureSince(sinceMillis: Long, untilMillis: Long): Double? = null
     override suspend fun redate(bootCount: Int, bootedAtMillis: Long, toleranceMillis: Long): Int = error("Read-only fixture")
     override suspend fun bootsAfter(untilMillis: Long) = emptyList<Int>()
-    override suspend fun bootedAt(bootCount: Int, untilMillis: Long): Long? = null
+    override suspend fun bootGuesses(bootCount: Int, untilMillis: Long) = emptyList<BootGuess>()
+    override suspend fun deleteNewerThan(afterMillis: Long) = error("Read-only fixture")
     override suspend fun samplesOfBurst(burstId: String) = emptyList<PressureSampleEntity>()
     override suspend fun samplesWithAltitude(south: Double, north: Double, west: Double, east: Double, limit: Int) = emptyList<PressureSampleEntity>()
     override suspend fun insertAll(samples: List<PressureSampleEntity>): Unit = error("Read-only fixture")

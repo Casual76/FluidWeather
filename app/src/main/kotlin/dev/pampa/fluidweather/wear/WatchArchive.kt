@@ -69,9 +69,11 @@ internal class WatchArchive(root: File) {
     observed: Long = generation,
     enqueue: (String, Long) -> Unit,
   ): Boolean = synchronized(registrations) {
-    val expires = event.expiresAtMillis ?: return false
-    if (event.type != WatchProtocol.REFRESH || !live(expires, now) ||
-      expires - event.createdAtMillis !in 1..WatchProtocol.REFRESH_TTL_MILLIS) return false
+    val until = event.expiresAtMillis ?: return false
+    // Conta quanto dura, non a che ora la data l'orologio: puo' essere avanti sul telefono. Qui vale al massimo da adesso.
+    if (event.type != WatchProtocol.REFRESH || until <= now ||
+      until - event.createdAtMillis !in 1..WatchProtocol.REFRESH_TTL_MILLIS) return false
+    val expires = minOf(until, now + WatchProtocol.REFRESH_TTL_MILLIS)
     synchronized(this) {
       if (observed != generation) return false
       val pending = requests(now)

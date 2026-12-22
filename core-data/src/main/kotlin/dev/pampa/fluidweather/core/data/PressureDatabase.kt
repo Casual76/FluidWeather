@@ -39,6 +39,9 @@ data class PressureSampleEntity(
   val speedMetersPerSecond: Double? = null,
 )
 
+/** Un possibile inizio di un'accensione, e quante letture lo dicono. */
+data class BootGuess(val bootedAtMillis: Long, val readings: Int)
+
 @Dao
 interface PressureDao {
 
@@ -120,12 +123,20 @@ interface PressureDao {
   )
   suspend fun bootsAfter(untilMillis: Long): List<Int>
 
-  /** Quando e' cominciata l'accensione [bootCount], secondo l'ultima delle sue letture fino a [untilMillis]. */
+  /**
+   * Quando puo' essere cominciata l'accensione [bootCount], minuto per minuto secondo le sue letture. Non vale un inizio che
+   * metterebbe la sua ultima lettura oltre [untilMillis]: e' del telefono avanti.
+   */
   @Query(
-    "SELECT timestampMillis - elapsedRealtimeNanos / 1000000 FROM pressure_samples WHERE timestampMillis <= :untilMillis " +
-      "AND bootCount = :bootCount AND elapsedRealtimeNanos IS NOT NULL ORDER BY timestampMillis DESC LIMIT 1",
+    "SELECT MAX(timestampMillis - elapsedRealtimeNanos / 1000000) AS bootedAtMillis, COUNT(*) AS readings FROM pressure_samples " +
+      "WHERE bootCount = :bootCount AND elapsedRealtimeNanos IS NOT NULL AND timestampMillis - elapsedRealtimeNanos / 1000000 + " +
+      "(SELECT MAX(elapsedRealtimeNanos) / 1000000 FROM pressure_samples WHERE bootCount = :bootCount) <= :untilMillis " +
+      "GROUP BY (timestampMillis - elapsedRealtimeNanos / 1000000) / 60000",
   )
-  suspend fun bootedAt(bootCount: Int, untilMillis: Long): Long?
+  suspend fun bootGuesses(bootCount: Int, untilMillis: Long): List<BootGuess>
+
+  @Query("DELETE FROM pressure_samples WHERE timestampMillis > :afterMillis")
+  suspend fun deleteNewerThan(afterMillis: Long)
 
   /**
    * I campioni piu' recenti a quota misurata dentro un riquadro, senza quelli presi in viaggio. La misura del GPS porta il

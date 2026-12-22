@@ -120,7 +120,8 @@ class AriaFarPlacesTest {
         asked += url
         val name = URLDecoder.decode(url.substringAfter("name=").substringBefore('&'), "UTF-8")
         return search(name)?.let {
-          """{"results":[{"id":99,"name":"$it","latitude":44.28,"longitude":12.35,"admin1":"Emilia-Romagna","timezone":"Europe/Rome"}]}"""
+          """{"results":[{"id":99,"name":"$it","latitude":44.28,"longitude":12.35,"admin1":"Emilia-Romagna","timezone":"Europe/Rome",
+            "feature_code":"PPL","population":${inhabitants[it]}}]}"""
         } ?: """{"generationtime_ms":0.1}"""
       }
     }
@@ -131,6 +132,12 @@ class AriaFarPlacesTest {
       "snapshotRefresher" to refresher,
     ))
   }
+
+  /** Gli abitanti delle citta' vere; degli altri il servizio ne dice pochi o nessuno. */
+  private val inhabitants = mapOf(
+    "Milano" to 1_371_498, "Porto" to 249_633, "Rome" to 36_323, "Mexico City" to 12_294_193, "Mexico" to 154_624, "Atlantic City" to 37_743,
+    "L'Aia" to 474_292, "L'Aquila" to 33_691, "Il Cairo" to 9_606_916, "La Spezia" to 78_425, "Bolzano" to 106_107, "Campagna" to 16_183,
+  )
 
   private fun providerHttp(http: EngineHttp) = ProviderHttp(http, UrlCache(Files.createTempDirectory("aria").toFile()), conditionalRequests = false)
 
@@ -221,8 +228,9 @@ class AriaFarPlacesTest {
     // Il servizio risponde «Casablanca» a «casa» e «Casa Mia Mobile Home Park», in California, a «casa mia».
     val asked = mutableListOf<String>()
     val resolver = searchingResolver(emptyList(), asked) { if (it == "casa") "Casablanca" else "Casa Mia Mobile Home Park" }
-    for (text in listOf("casa", "a casa", "casa mia", "home", "my home", "il mio ufficio")) assertNull(text, resolver.resolve(text, null))
-    assertTrue(asked.toString(), asked.size <= 1)
+    for (text in listOf("casa", "a casa", "casa mia", "home", "my home")) assertNull(text, resolver.resolve(text, null))
+    assertTrue(asked.toString(), asked.isEmpty())
+    assertNull(resolver.resolve("il mio ufficio", null))
   }
 
   /**
@@ -234,6 +242,8 @@ class AriaFarPlacesTest {
     "aquila" to "Aquila", "l'aquila" to "L'Aquila", "The Hague" to "L'Aia", "hague" to "Hague", "aia" to "Aia", "l'aia" to "L'Aia",
     "il cairo" to "Il Cairo", "cairo" to "Cairo", "la spezia" to "La Spezia", "spezia" to "La Spezia", "canea" to "Canea",
     "Marittima" to "Marittima Alta", "rome" to "Rome", "Rome city" to "Rome City", "Mexico City" to "Mexico City", "mexico" to "Mexico",
+    "atlantic" to "Atlantic", "atlantic city" to "Atlantic City", "cortina" to "Cortina", "san benedetto" to "San Benedetto",
+    "nonna" to "Nonnamgi", "garda" to "Garda", "lido" to "Lido", "del mar" to "Del Mar", "Bolzano" to "Bolzano", "St. Moritz" to "Sankt Moritz",
   )
 
   /** Che cosa e' salvato, che cosa si chiede, il posto giusto; «salvato» se e' quello dell'utente, null se non si trova. */
@@ -267,7 +277,64 @@ class AriaFarPlacesTest {
     Triple(null, "La Canea", null),
     Triple(null, "Rome city centre", "Rome"),
     Triple(null, "Mexico City center", "Mexico City"),
+    Triple(null, "atlantic city center", "Atlantic City"),
+    Triple(null, "sul Garda", "Garda"),
+    Triple(null, "a Bolzano/Bozen", "Bolzano"),
+    Triple(null, "St. Moritz", "Sankt Moritz"),
   )
+
+  /** Contro un posto salvato che ha quel nome dentro vince solo una citta' vera, non un paesino della Spagna. */
+  @Test fun `Cortina e' la Cortina d'Ampezzo salvata`() = places(
+    Triple("Cortina d'Ampezzo", "Cortina", "Cortina d'Ampezzo salvato"),
+    Triple("Cortina d'Ampezzo", "a Cortina", "Cortina d'Ampezzo salvato"),
+    Triple("San Benedetto del Tronto", "a San Benedetto", "San Benedetto del Tronto salvato"),
+    Triple("Lido di Camaiore", "al Lido", "Lido di Camaiore salvato"),
+    Triple("Porto San Giorgio", "a Porto", "Porto"),
+    // Il nome intero e' un paese vero: «Mar» da solo non basta a dire Mar del Plata.
+    Triple("Mar del Plata", "Del Mar", "Del Mar"),
+  )
+
+  @Test fun `le parole comuni sono dell'utente, o di nessuno`() = places(
+    Triple("Casa mare", "al mare", "Casa mare salvato"),
+    Triple("Casa montagna", "in montagna", "Casa montagna salvato"),
+    Triple("Casa mare", "mare", "Casa mare salvato"),
+    Triple("Nonna", "dalla nonna", "Nonna salvato"),
+    Triple("Casa dei nonni", "dai nonni", "Casa dei nonni salvato"),
+    Triple("Le Eolie", "alle Eolie", "Le Eolie salvato"),
+    Triple(null, "al mare", null),
+    Triple(null, "dal mare", null),
+    Triple(null, "mare", null),
+    Triple(null, "in montagna", null),
+    Triple(null, "at the beach", null),
+    // Un nome che comincia soltanto cosi': Nonnamgi e' in Corea.
+    Triple(null, "dalla nonna", null),
+    // Questi pero' sono due paesi.
+    Triple(null, "a Montagna", "Montagna"),
+    Triple(null, "Campagna", "Campagna"),
+  )
+
+  @Test fun `si riprova in inglese solo se in italiano non c'e' niente, e dopo aver tolto le parole di contorno`() = runTest {
+    val asked = mutableListOf<String>()
+    fun languages() = asked.map { it.substringAfter("language=").substringBefore('&') }
+    val resolver = searchingResolver(emptyList(), asked) { name ->
+      if (name.equals("Milano", true)) "Milano" else "Reggio Emilia".takeIf { name.equals(it, true) && languages().last() == "en" }
+    }
+    val before = Locale.getDefault()
+    try {
+      Locale.setDefault(Locale.ITALY)
+      assertEquals("Milano", resolver.resolve("a Milano", null)?.name)
+      assertEquals(listOf("it", "it"), languages())
+      asked.clear()
+      assertEquals("Reggio Emilia", resolver.resolve("a Reggio Emilia", null)?.name)
+      assertEquals(listOf("it", "it", "en", "en"), languages())
+    } finally {
+      Locale.setDefault(before)
+    }
+  }
+
+  @Test fun `una domanda senza nome non e' un posto`() = runTest {
+    assertNull(realResolver(listOf(saved(1, "Milano", null)), null).resolve("?", null))
+  }
 
   /** Trovata la frase intera, anche con un altro nome, non si chiede altro alla rete. */
   @Test fun `un nome in un'altra lingua si cerca una volta sola`() = runTest {

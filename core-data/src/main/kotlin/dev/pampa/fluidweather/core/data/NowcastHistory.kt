@@ -39,6 +39,9 @@ interface NowcastHistoryDao {
 
   @Query("DELETE FROM nowcast_verdicts WHERE timestampMillis < :beforeMillis")
   suspend fun pruneOlderThan(beforeMillis: Long)
+
+  @Query("DELETE FROM nowcast_verdicts WHERE timestampMillis > :afterMillis")
+  suspend fun deleteNewerThan(afterMillis: Long)
 }
 
 /**
@@ -68,6 +71,9 @@ class NowcastHistoryStore(private val dao: NowcastHistoryDao, private val clock:
     dao.since(sinceMillis, clock() + DataAge.CLOCK_SKEW_MILLIS).map {
       NowcastVerdictRecord(it.timestampMillis, it.probability01, it.probability13, it.probability36, it.level, it.variant)
     }
+
+  /** Toglie i verdetti dati col telefono avanti: arrivato quel giorno sembrerebbero di allora. */
+  suspend fun dropFuture() = dao.deleteNewerThan(clock() + DataAge.CLOCK_SKEW_MILLIS)
 
   suspend fun prune(nowMillis: Long) {
     dao.pruneOlderThan(nowMillis - KEEP_MILLIS)

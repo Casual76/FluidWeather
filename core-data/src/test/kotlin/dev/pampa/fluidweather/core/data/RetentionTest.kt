@@ -35,7 +35,8 @@ class RetentionTest {
     override suspend fun newestTimestamp(untilMillis: Long): Long? = null
     override suspend fun redate(bootCount: Int, bootedAtMillis: Long, toleranceMillis: Long): Int = 0
     override suspend fun bootsAfter(untilMillis: Long): List<Int> = emptyList()
-    override suspend fun bootedAt(bootCount: Int, untilMillis: Long): Long? = null
+    override suspend fun bootGuesses(bootCount: Int, untilMillis: Long): List<BootGuess> = emptyList()
+    override suspend fun deleteNewerThan(afterMillis: Long) = Unit
     override suspend fun samplesOfBurst(burstId: String): List<PressureSampleEntity> = emptyList()
     override suspend fun samplesWithAltitude(south: Double, north: Double, west: Double, east: Double, limit: Int): List<PressureSampleEntity> = emptyList()
     override suspend fun deleteOlderThan(beforeMillis: Long) {
