@@ -1,5 +1,7 @@
 package dev.pampa.fluidweather.core.data
 
+import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import dev.pampa.fluidweather.core.data.NotificationLedgerStore.Codec.toLedger
@@ -7,6 +9,7 @@ import dev.pampa.fluidweather.core.data.NotificationLedgerStore.Codec.write
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.OfficialLineageMark
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class NotificationLedgerCodecTest {
@@ -41,5 +44,22 @@ class NotificationLedgerCodecTest {
       mapOf("METEOALARM|liguria|wind warning|20619" to OfficialLineageMark(3, 1_781_604_000_000L)),
       prefs.toLedger().officialLineages,
     )
+  }
+
+  @Test
+  fun `la pioggia da chiudere resta aperta fra un processo e l'altro`() {
+    val prefs = mutablePreferencesOf()
+    prefs.write(NotificationLedger(rainOpenAtMillis = 1_781_604_000_000L))
+    assertEquals(1_781_604_000_000L, prefs.toLedger().rainOpenAtMillis)
+    prefs.write(prefs.toLedger().copy(rainOpenAtMillis = null))
+    assertNull(prefs.toLedger().rainOpenAtMillis)
+  }
+
+  @Test
+  fun `la massima delle ore rimaste salvata dalla versione prima non fa da confronto`() {
+    val prefs = mutablePreferencesOf(doublePreferencesKey("ledger_last_summary_max_temp") to 12.0, longPreferencesKey("ledger_last_summary_max_temp_day") to 20_619L)
+    assertNull(prefs.toLedger().lastSummaryMaxTempC)
+    prefs.write(prefs.toLedger().copy(lastSummaryMaxTempC = 21.0))
+    assertEquals(21.0, prefs.toLedger().lastSummaryMaxTempC!!, 0.0)
   }
 }

@@ -156,6 +156,8 @@ data class FusedHour(
   val kind: WeatherKind?,
   /** Circolare: non si media — la dice il provider col peso maggiore, come [kind]. */
   val windDirectionDeg: Double? = null,
+  /** Che cosa dicevano i modelli da soli, se radar e barometro hanno corretto la pioggia di quest'ora; altrimenti null. */
+  val modelRainLevel: RainLevel? = null,
 )
 
 data class FusedForecast(

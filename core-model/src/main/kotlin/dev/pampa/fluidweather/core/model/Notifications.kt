@@ -91,6 +91,8 @@ data class NotificationLedger(
   /** L'inizio e la fine di precipitazione gia' annunciati (ora dell'evento, non dell'avviso). */
   val precipitationOnsetMillis: Long? = null,
   val precipitationEndMillis: Long? = null,
+  /** L'ultimo ciclo che ha visto piovere (o la pioggia probabile), finche' la fine non e' stata detta; null = niente da dire. */
+  val rainOpenAtMillis: Long? = null,
   /** Gli identificativi delle allerte ufficiali gia' notificate, dalla piu' vecchia. */
   val officialAlertIds: List<String> = emptyList(),
   /** Il giorno (epoch day locale) dell'ultimo riepilogo inviato. */
@@ -128,6 +130,7 @@ data class NotificationLedger(
     if (lastCyclePlaceKey == null || lastCyclePlaceKey == NO_PLACE || lastCyclePlaceKey == placeKey) this else copy(
       precipitationOnsetMillis = null,
       precipitationEndMillis = null,
+      rainOpenAtMillis = null,
       rainEpisodeActive = false,
       rainEpisodeClearSinceMillis = null,
       rainEpisodeEtaMillis = null,

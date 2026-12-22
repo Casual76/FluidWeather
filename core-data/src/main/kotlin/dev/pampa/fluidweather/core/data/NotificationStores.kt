@@ -293,6 +293,7 @@ class NotificationLedgerStore(private val context: Context) {
         nowcastAlertActive = this[Keys.NowcastActive] ?: false,
         precipitationOnsetMillis = this[Keys.PrecipOnset],
         precipitationEndMillis = this[Keys.PrecipEnd],
+        rainOpenAtMillis = this[Keys.RainOpenAt],
         officialAlertIds = this[Keys.OfficialIds]?.split('\n')?.filter { it.isNotBlank() } ?: emptyList(),
         summaryEpochDay = this[Keys.SummaryDay],
         lastCycleAtMillis = this[Keys.CycleAt],
@@ -321,6 +322,7 @@ class NotificationLedgerStore(private val context: Context) {
       this[Keys.NowcastActive] = ledger.nowcastAlertActive
       set(Keys.PrecipOnset, ledger.precipitationOnsetMillis)
       set(Keys.PrecipEnd, ledger.precipitationEndMillis)
+      set(Keys.RainOpenAt, ledger.rainOpenAtMillis)
       val cappedIds = ledger.officialAlertIds.takeLast(NotificationLedger.MAX_OFFICIAL_IDS)
       this[Keys.OfficialIds] = cappedIds.joinToString("\n")
       this[Keys.OfficialLineages] = ledger.officialLineages.entries
@@ -355,6 +357,7 @@ class NotificationLedgerStore(private val context: Context) {
     val NowcastActive = booleanPreferencesKey("ledger_nowcast_active")
     val PrecipOnset = longPreferencesKey("ledger_precip_onset")
     val PrecipEnd = longPreferencesKey("ledger_precip_end")
+    val RainOpenAt = longPreferencesKey("ledger_rain_open_at")
     val OfficialIds = stringPreferencesKey("ledger_official_ids")
     val OfficialLineages = stringPreferencesKey("ledger_official_lineages")
     val SummaryDay = longPreferencesKey("ledger_summary_day")
@@ -368,7 +371,8 @@ class NotificationLedgerStore(private val context: Context) {
     val RainEpisodeEta = longPreferencesKey("ledger_rain_episode_eta")
     val RoutineKeys = stringPreferencesKey("ledger_routine_keys")
     val SnoozedUntil = longPreferencesKey("ledger_snoozed_until")
-    val LastSummaryMaxTemp = doublePreferencesKey("ledger_last_summary_max_temp")
+    /** Di tutto il giorno. Le versioni prima salvavano sotto `ledger_last_summary_max_temp` quella delle ore rimaste. */
+    val LastSummaryMaxTemp = doublePreferencesKey("ledger_last_summary_day_max_temp")
     val LastSummaryMaxTempDay = longPreferencesKey("ledger_last_summary_max_temp_day")
     val LastSummaryPlaceKey = stringPreferencesKey("ledger_last_summary_place")
   }
