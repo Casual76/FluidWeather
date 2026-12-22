@@ -198,6 +198,13 @@ fun FluidWeatherNavHost(
   }
 }
 
+/** Il salvataggio di una segnalazione vive quanto l'app: il foglio, e la Home con lui, si possono chiudere prima. */
+internal fun reportDependencies(graph: AppGraph) = ReportDependencies(
+  observations = graph.observationRepository,
+  locationProvider = graph.locationProvider,
+  saveScope = graph.applicationScope,
+)
+
 @Composable
 private fun FluidWeatherRoutes(
   graph: AppGraph,
@@ -368,13 +375,7 @@ private fun FluidWeatherRoutes(
           barometerAvailable = graph.barometer.isAvailable,
         )
       }
-      val reportDeps = remember(graph) {
-        ReportDependencies(
-          observations = graph.observationRepository,
-          locationProvider = graph.locationProvider,
-          saveScope = graph.applicationScope,
-        )
-      }
+      val reportDeps = remember(graph) { reportDependencies(graph) }
       var shareRequest by remember { mutableStateOf<ShareForecastRequest?>(null) }
       val accountMenuAction = rememberPampaAccountMenuAction()
       val sharedPlaces = rememberHomeSharedPlaces(graph.wipeGuard, graph.remoteWipeEpoch)

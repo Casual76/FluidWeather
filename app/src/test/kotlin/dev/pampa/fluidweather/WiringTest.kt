@@ -17,21 +17,31 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.pampa.fluidweather.account.ForecastSharePostcard
+import dev.pampa.fluidweather.core.data.LatestActivity
+import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.core.model.FusedForecast
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.LastFix
 import dev.pampa.fluidweather.core.model.NotificationSettings
+import dev.pampa.fluidweather.core.model.ObservedCondition
+import dev.pampa.fluidweather.core.model.OfficialAlert
+import dev.pampa.fluidweather.core.model.OfficialAlertSource
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.feature.settings.NotificationsDependencies
 import dev.pampa.fluidweather.feature.settings.NotificationsSettingsScreen
 import dev.pampa.fluidweather.navigation.FluidWeatherNavHost
+import dev.pampa.fluidweather.navigation.reportDependencies
 import dev.pampa.fluidweather.strings.R
 import java.time.Duration
+import java.time.ZoneId
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -111,7 +121,33 @@ class WiringTest {
     runBlocking { graph.notificationSettingsStore.replace(NotificationSettings(officialAlerts = true)) }
     scene { FluidWeatherNavHost(graph, startAtOnboarding = false) }
     await("non verificabili") { shown(app.getString(R.string.home_official_alerts_unverified)) }
-    assertTrue("in Europa si manda su MeteoAlarm", shown("meteoalarm.org"))
+    assertFalse("senza il paese non si manda su un sito che potrebbe non coprirlo", shown("meteoalarm.org"))
+  }
+
+  /** «Segnala» salva in un ambito che resta vivo quando il foglio si chiude: uno gia' spento non salverebbe niente. */
+  @Test fun laSegnalazioneSiSalvaNellAmbitoDellApp() {
+    val deps = reportDependencies(graph)
+    val saved = runBlocking { deps.saveScope.async { deps.observations.record(ObservedCondition.RAIN, System.currentTimeMillis(), null, null, null) }.await() }
+    assertEquals(ObservedCondition.RAIN, saved.condition)
+    assertTrue(graph.applicationScope.isActive)
+    graph.applicationScope.cancel()
+    assertFalse("e' proprio quello dell'app", deps.saveScope.isActive)
+  }
+
+  /** Chi riceve la cartolina non ha l'app: fonte ed emissione devono stare nell'immagine (termini di MeteoAlarm, §5). */
+  @Test fun laCartolinaPortaFonteEmissioneEInizio() {
+    val now = 1_781_517_600_000L
+    val alert = OfficialAlert(
+      "a", OfficialAlertSource.METEOALARM, "Orange Wind Warning", "Severe", "Orange Wind Warning issued for Italy - Toscana", null, null, "Toscana",
+      null, now + 2 * hour, now + 6 * hour, null, sentMillis = now - hour,
+    )
+    scene {
+      ForecastSharePostcard("Firenze", "15°", "Nuvoloso", WeatherKind.CLOUDY, false, null, null, alert, ZoneId.of("Europe/Rome"), now, "Dati delle 12:00")
+    }
+    compose.mainClock.advanceTimeBy(100)
+    assertTrue(shown("EUMETNET – MeteoAlarm · Emessa: "))
+    assertTrue(shown("11:00"))
+    assertTrue(shown("Inizia: "))
   }
 
   /** Chi ha gia' l'app non ripassa dal primo avvio: «Consenti sempre» lo trova in Home. */
@@ -161,6 +197,20 @@ class WiringTest {
     assertFalse(real.gpsIsCurrent())
     graph.lastFixStore.record(LastFix(43.8, 11.2, System.currentTimeMillis() - hour))
     assertTrue(real.gpsIsCurrent())
+    // In viaggio: la posizione del giro di dodici minuti fa e' gia' superata, ma il giro dopo deve ancora venire.
+    val now = System.currentTimeMillis()
+    graph.latestActivityStore.store(LatestActivity(ActivityKind.IN_VEHICLE, 85, now - 12 * 60_000L), inTransit = true)
+    assertFalse(real.gpsIsCurrent())
+    graph.notificationLedgerStore.update { it.copy(lastCycleAtMillis = now - 12 * 60_000L, lastCyclePlaceKey = WeatherSnapshot.GPS_KEY) }
+    assertTrue("un ridisegno fra due giri non salta altrove", real.gpsIsCurrent())
+    graph.notificationLedgerStore.update { it.copy(lastCycleAtMillis = now - 40 * 60_000L) }
+    assertFalse("i giri si sono fermati", real.gpsIsCurrent())
+    graph.notificationLedgerStore.update { it.copy(lastCycleAtMillis = now, lastCyclePlaceKey = "place-7") }
+    assertFalse("il giro parla gia' di un altro posto", real.gpsIsCurrent())
+    graph.notificationLedgerStore.update { it.copy(lastCyclePlaceKey = WeatherSnapshot.GPS_KEY) }
+    shadowOf(app).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+    assertFalse("permesso tolto", real.gpsIsCurrent())
+    graph.latestActivityStore.clear()
     assertEquals(app.packageName, real.packageName)
   }
 }
