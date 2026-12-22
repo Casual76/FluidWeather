@@ -5,9 +5,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -45,11 +43,8 @@ import dev.antigravity.fluidengine.ui.fluid.fluidLanguage
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
-import dev.antigravity.fluidengine.ui.tutorial.fluidTutorialAnchor
 import dev.pampa.fluidweather.core.ai.AiAssistant
 import dev.pampa.fluidweather.core.ai.AriaPreferences
-import dev.pampa.fluidweather.core.ui.TutorialScreen
-import dev.pampa.fluidweather.core.ui.TutorialSlot
 import dev.pampa.fluidweather.strings.R
 import kotlinx.coroutines.launch
 
@@ -113,11 +108,6 @@ fun AiSettingsScreen(deps: AiSettingsDependencies, onBack: () -> Unit) {
   }
 
   FluidScreen(title = stringResource(R.string.aria_settings_title), onBack = onBack) {
-    item(key = "aria-tutorial") {
-      TutorialSlot(screen = TutorialScreen.AI)
-      Spacer(Modifier.fluidTutorialAnchor("ai_state_group").fillMaxWidth().height(1.dp))
-    }
-
     item(key = "aria-status-header") {
       FluidSectionHeader(title = stringResource(R.string.aria_status_section))
     }

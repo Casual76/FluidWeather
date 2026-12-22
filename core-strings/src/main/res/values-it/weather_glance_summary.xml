@@ -2,7 +2,7 @@
   <string name="glance_partial_dry">Niente pioggia nei periodi coperti</string>
   <string name="glance_details">Dettagli</string>
   <string name="glance_less">Meno</string>
-  <string name="glance_sources">Fonti e metodo</string>
+  <string name="glance_sources">Metodo e fonti</string>
   <string name="glance_complete">Riepilogo completo</string>
   <string name="glance_ai">Punti chiave IA</string>
   <string name="glance_partial">Parziale</string>

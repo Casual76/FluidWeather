@@ -53,7 +53,7 @@
   <string name="share_forecast_not_allowed">Invio tramite Pampa non disponibile</string>
   <string name="share_forecast_signed_out">Accedi tramite Pampa Store per inviare a una persona</string>
   <string name="share_forecast_failed">Impossibile preparare la cartolina meteo</string>
-  <string name="share_card_range">Min %1$s · Max %2$s</string>
+  <string name="share_card_range">Max %2$s · Min %1$s</string>
   <string name="share_card_rain_chance">Pioggia %1$d%%</string>
   <string name="share_card_footer_time">Aggiornata: %1$s</string>
   <string name="shared_forecast_sheet_title">Previsione condivisa</string>

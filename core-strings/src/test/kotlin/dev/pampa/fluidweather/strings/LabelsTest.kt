@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.strings
 
+import dev.pampa.fluidweather.core.model.ObservedCondition
 import dev.pampa.fluidweather.core.model.RainBoardIds
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.nowcast.features.ContextTier
@@ -29,6 +30,14 @@ class LabelsTest {
     assertNull(WeatherKind.UNKNOWN.labelRes())
     assertEquals(R.string.kind_snow, WeatherKind.HEAVY_SNOW.precipitationNounRes())
     assertEquals(R.string.kind_rain, null.precipitationNounRes())
+  }
+
+  @Test
+  fun `il cielo osservato ha lo stesso nome del cielo previsto`() {
+    // La grandine la vede solo chi osserva: la previsione non ce l'ha.
+    ObservedCondition.entries.filter { it != ObservedCondition.HAIL }.forEach { observed ->
+      assertEquals(observed.name, observed.kind.labelRes(), observed.labelRes())
+    }
   }
 
   @Test
