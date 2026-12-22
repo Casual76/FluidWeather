@@ -240,6 +240,79 @@ class RainHourFusionTest {
     assertEquals(after, WeatherSnapshotCodec.decode(WeatherSnapshotCodec.encode(snapshot))!!.context!!.contextAsOf(downloaded))
   }
 
+  // ------------------------------------------------------------- fusi a mezz'ora e fornitore scelto
+
+  /** Piove [mm] solo fra le 14 e le 15 locali. Open-Meteo conta le ore del posto, MET Norway quelle UTC. */
+  private fun local(zone: ZoneId, mm: Double, pop: Double, kind: WeatherKind): Triple<Long, ForecastBundle, ForecastBundle> {
+    val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
+    fun fallen(from: Long) = mm * (minOf(from + hour, start + 15 * hour) - maxOf(from, start + 14 * hour)).coerceAtLeast(0) / hour
+    fun row(t: Long, rain: Double) = HourlyPoint(t, temperatureC = 25.0, precipitationMm = rain, kind = if (rain > 0) kind else WeatherKind.PARTLY_CLOUDY)
+    val openMeteo = ForecastBundle(ProviderRegistry.OPEN_METEO, start, latitude, longitude, (-24..72).map { i ->
+      val rain = fallen(start + (i - 1) * hour)
+      row(start + i * hour, rain).copy(precipitationProbabilityPercent = if (rain > 0) pop else 5.0)
+    }, zoneId = zone.id, hourlyPrecipitation = PrecipitationAccumulation(hour, AccumulationAnchor.PRECEDING))
+    val utc = start - Math.floorMod(start, hour)
+    val metNorway = ForecastBundle(ProviderRegistry.MET_NORWAY, start, latitude, longitude, (0..72).map { i -> row(utc + i * hour, fallen(utc + i * hour)) },
+      hourlyPrecipitation = PrecipitationAccumulation(hour, AccumulationAnchor.FOLLOWING))
+    return Triple(start, openMeteo, metNorway)
+  }
+
+  @Test
+  fun `a Delhi e a Kathmandu la giornata ha ventiquattro ore e la stessa pioggia di Roma`() = runTest {
+    for (id in listOf("Europe/Rome", "Asia/Kolkata", "Asia/Kathmandu")) {
+      val zone = ZoneId.of(id)
+      suspend fun today(mm: Double, pop: Double, kind: WeatherKind) = local(zone, mm, pop, kind).let { (start, openMeteo, metNorway) ->
+        DailyAggregate.of(fuse(start, openMeteo, metNorway).hours, zone, null, null, day).first()
+      }
+      val rain = today(1.5, 45.0, WeatherKind.RAIN)
+      assertEquals(id, 24, rain.hours.size)
+      assertTrue(id, rain.hours.all { java.time.Instant.ofEpochMilli(it.timestampMillis).atZone(zone).minute == 0 })
+      assertEquals(id, 1.5, rain.precipitationMm, 1e-6)
+      // Sotto i due millimetri il giorno resta poco nuvoloso, e un temporale solo possibile per un'ora non lo cambia.
+      assertEquals(id, WeatherKind.PARTLY_CLOUDY, rain.kind)
+      assertEquals(id, WeatherKind.PARTLY_CLOUDY, today(0.3, 30.0, WeatherKind.THUNDERSTORM).kind)
+    }
+  }
+
+  @Test
+  fun `il grafico comincia a bagnarsi alle 14 in ogni fuso`() = runTest {
+    for (id in listOf("Europe/Rome", "Asia/Kolkata", "Asia/Kathmandu")) {
+      val (start, openMeteo, metNorway) = local(ZoneId.of(id), 4.0, 90.0, WeatherKind.RAIN)
+      val now = start + 13 * hour + 10 * 60_000L
+      val timeline = NextHoursTimelineModel.build(now, fuse(start, openMeteo, metNorway).hours, now, null)!!
+      assertEquals(id, start + 14 * hour, timeline.steps[timeline.firstWetIndex!!].timestampMillis)
+      assertEquals(id, listOf(start + 14 * hour, start + 15 * hour), timeline.blocks.map { timeline.endMillis(it.last) }.take(2))
+    }
+  }
+
+  @Test
+  fun `con un solo fornitore scelto l'icona di oggi resta anche quando le ore passate le danno gli altri`() = runTest {
+    for (evening in listOf(17, 21, 23)) {
+      val now = at(evening, 5)
+      fun storm(h: Int) = if (h in 15..16) WeatherKind.THUNDERSTORM else WeatherKind.PARTLY_CLOUDY
+      val openMeteo = openMeteo(hours = -3..48).let { b -> b.copy(hourly = b.hourly.mapIndexed { i, p ->
+        val h = i - 4
+        p.copy(precipitationMm = if (h in 15..16) 8.0 else 0.0, precipitationProbabilityPercent = if (h in 15..16) 90.0 else 5.0, kind = storm(h))
+      }) }
+      val chosen = metNorway(evening..48).let { b -> b.copy(hourly = b.hourly.map { it.copy(precipitationMm = 0.0, kind = WeatherKind.PARTLY_CLOUDY) }) }
+      val fused = ForecastFusion(ProviderScoreboard(InMemoryVerificationStore(), clock = { now }))
+        .fuse(listOf(openMeteo, chosen).map(::fetch), latitude, longitude, now, onlyProviderId = ProviderRegistry.MET_NORWAY)
+      val today = DailyAggregate.of(fused.hours, rome, null, null, day).first()
+      assertEquals("alle $evening", WeatherKind.THUNDERSTORM, today.kind)
+      assertEquals("alle $evening", 16.0, today.precipitationMm, 1e-9)
+    }
+  }
+
+  @Test
+  fun `a Open-Meteo si chiedono ventiquattro ore di passato, la mattina di chi guarda la sera`() = runTest {
+    val asked = mutableListOf<String>()
+    val http = object : EngineHttp() {
+      override suspend fun readText(url: String, headers: Map<String, String>): String { asked += url; error("basta la richiesta") }
+    }
+    runCatching { OpenMeteoClient(ProviderRegistry.all.first { it.id == ProviderRegistry.OPEN_METEO }, ProviderHttp(http, UrlCache(Files.createTempDirectory("cache").toFile()))).fetch(53.27, -9.05, null) }
+    assertTrue("$asked", asked.any { "past_hours=24" in it })
+  }
+
   // ------------------------------------------------------------- il grafico delle prossime due ore
 
   @Test
@@ -254,13 +327,12 @@ class RainHourFusionTest {
   @Test
   fun `il grafico ha un tratto per ora e gli orari dell'orologio`() = runTest {
     val hours = fuse(at(13), openMeteo()).hours
-    val timeline = NextHoursTimelineModel.build(at(13, 42), hours, at(13), null, null, 0.0)!!
+    val timeline = NextHoursTimelineModel.build(at(13, 42), hours, at(13), null)!!
     val spans = timeline.blocks.map { timeline.steps[it.first].timestampMillis to timeline.endMillis(it.last) }
     assertEquals(listOf(at(13, 40) to at(14), at(14) to at(15), at(15) to at(15, 40)), spans)
     assertEquals(NextHoursOutlook.RAIN_LATER, timeline.outlook)
     assertEquals(at(14), timeline.steps[timeline.firstWetIndex!!].timestampMillis)
-    assertEquals(90.0, timeline.peakPercent, 1e-9)
-    assertEquals(RainForecastKind.WET, timeline.kind)
+    assertEquals(90.0, timeline.peakPercent!!, 1e-9)
   }
 
   @Test
@@ -271,16 +343,16 @@ class RainHourFusionTest {
     val verdict = NowcastVerdict(listOf(WindowVerdict("0-1h", 0.1, 0.1, 0.1, emptyList()), WindowVerdict("1-3h", 0.1, 0.1, 0.1, emptyList())), AlertLevel.QUIETE)
     val raw = ShortRangeRainFusion.fuse(at(9, 10), hours, null, verdict, 24.0, 5, 120)
     assertTrue("la fusione cambia a ogni passo", raw.map { it.probabilityPercent }.distinct().size > 10)
-    val timeline = NextHoursTimelineModel.build(at(9, 10), hours, at(9), null, verdict, 24.0)!!
+    val correction = RainCorrection(at(9), GeoPoint(43.8, 11.2)).withBarometer(at(9, 10), verdict, 24.0)
+    val timeline = NextHoursTimelineModel.build(at(9, 10), hours, at(9), correction)!!
     assertEquals(3, timeline.blocks.size)
     timeline.blocks.forEach { block -> assertEquals(1, block.map { timeline.steps[it].probabilityPercent }.distinct().size) }
     // La stessa ora ha la stessa percentuale nel grafico e nelle ore accanto.
-    val refined = NextHoursTimelineModel.refine(hours, timeline)
+    val refined = correction.applyTo(hours)
     val nine = refined.first { it.timestampMillis == at(9) }.values.getValue(FusionVariables.PRECIP_PROBABILITY).value
     assertEquals(timeline.steps.first().probabilityPercent, nine, 0.0)
     assertNotEquals(55.0, nine, 1.0)
     assertEquals(55.0, refined.first { it.timestampMillis == at(13) }.values.getValue(FusionVariables.PRECIP_PROBABILITY).value, 0.0)
-    assertEquals(hours, NextHoursTimelineModel.refine(hours, null))
   }
 
   private companion object {

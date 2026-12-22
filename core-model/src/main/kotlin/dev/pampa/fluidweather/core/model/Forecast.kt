@@ -151,19 +151,38 @@ data class ForecastBundle(
     }
   }
 
-  /** I millimetri caduti nell'ora che comincia a [startMillis], anche da passi di piu' ore. */
+  /**
+   * I millimetri caduti nell'ora che comincia a [startMillis]: di ogni riga la parte che cade in quell'ora, perche' un passo
+   * puo' durare tre ore, o cominciare a meta' della nostra (MET Norway conta le ore UTC, a Delhi l'ora comincia alle :30).
+   * Null se le righe non la coprono tutta.
+   */
   fun rainMmFrom(startMillis: Long): Double? {
-    val mm = rainRowAt(startMillis)?.precipitationMm?.takeIf { it.isFinite() && it >= 0.0 } ?: return null
-    val duration = hourlyPrecipitation?.durationMillis ?: return mm
-    return mm * 3_600_000L / duration
+    if (hourlyPrecipitation?.intervalAt(0L) == null) return at(startMillis)?.precipitationMm?.takeIf { it.isFinite() && it >= 0.0 }
+    var covered = 0L
+    var total = 0.0
+    for (row in hourly) {
+      if (covered >= FUSED_HOUR_MILLIS) break
+      val interval = hourlyPrecipitation.intervalAt(row.timestampMillis) ?: continue
+      val overlap = minOf(interval.endMillis, startMillis + FUSED_HOUR_MILLIS) - maxOf(interval.startMillis, startMillis)
+      if (overlap <= 0) continue
+      val mm = row.precipitationMm?.takeIf { it.isFinite() && it >= 0.0 } ?: return null
+      covered += overlap
+      total += mm * (overlap.toDouble() / (interval.endMillis - interval.startMillis))
+    }
+    return total.takeIf { covered == FUSED_HOUR_MILLIS }
   }
+
+  /** La riga che copre la maggior parte dell'ora che comincia a [startMillis]: per cio' che non si divide. */
+  fun rainRowFrom(startMillis: Long): HourlyPoint? =
+    if (hourlyPrecipitation?.intervalAt(0L) == null) at(startMillis) else rainRowAt(startMillis + FUSED_HOUR_MILLIS / 2)
 
   /**
    * La condizione dell'ora che comincia a [startMillis]: la precipitazione vale per l'intervallo della riga, nuvole e
-   * nebbia per l'istante dell'etichetta. E' la definizione di Open-Meteo; dove i due coincidono non cambia niente.
+   * nebbia per l'istante dell'etichetta. E' la definizione di Open-Meteo; dove i due coincidono non cambia niente. Null se
+   * nessuna riga copre l'ora: la condizione dell'ora vicina non e' la sua.
    */
   fun kindFrom(startMillis: Long): WeatherKind? {
-    val covering = rainRowAt(startMillis)?.kind
+    val covering = (rainRowFrom(startMillis) ?: return null).kind
     val instant = at(startMillis)?.kind
     return if (covering?.isPrecipitation == true || instant == null || instant.isPrecipitation) covering else instant
   }
