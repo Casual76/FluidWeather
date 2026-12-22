@@ -175,6 +175,9 @@ object NotificationChannels {
   }
 }
 
+/** L'id con cui l'engine pubblica ogni messaggio (`FluidNotify.MessageNotificationId`); li distingue l'etichetta. */
+private const val ENGINE_MESSAGE_ID = 0x5F1E
+
 /** Consegna nella tendina di sistema tramite `FluidNotify`. Sa quando NON puo' e lo dice. */
 class SystemNotifier(private val context: Context) {
 
@@ -207,12 +210,27 @@ class SystemNotifier(private val context: Context) {
 
   /** Aggiorna in silenzio una notifica ancora in tendina; chi l'ha gia' chiusa non la rivede. */
   fun refresh(notification: AppNotification) {
-    val tag = "fluid.msg/" + WeatherNotifyChannels.messageId(notification.id)
-    val showing = runCatching {
-      context.getSystemService(NotificationManager::class.java).activeNotifications.any { it.tag == tag }
-    }.getOrDefault(false)
-    if (showing) post(notification)
+    if (isShowing(notification.id)) post(notification)
   }
+
+  fun isShowing(id: Int): Boolean = runCatching {
+    context.getSystemService(NotificationManager::class.java).activeNotifications.any { it.tag == engineTag(id) }
+  }.getOrDefault(false)
+
+  /**
+   * Rimette in tendina senza suonare. L'engine fa tacere solo gli aggiornamenti di cio' che c'e' gia': perche' il suo lo
+   * sia, prima ce ne mettiamo noi una muta, con la stessa identita'.
+   */
+  fun restore(notification: AppNotification): Boolean {
+    if (!canPost()) return false
+    NotificationChannels.ensure(context)
+    val silent = NotificationCompat.Builder(context, notification.channel.id).setSmallIcon(R.drawable.ic_notification)
+      .setContentTitle(notification.title).setContentText(notification.text).setSilent(true).build()
+    runCatching { context.getSystemService(NotificationManager::class.java).notify(engineTag(notification.id), ENGINE_MESSAGE_ID, silent) }
+    return post(notification.copy(onlyAlertOnce = true))
+  }
+
+  private fun engineTag(id: Int) = "fluid.msg/" + WeatherNotifyChannels.messageId(id)
 
   /**
    * L'engine non ha una scadenza per le notifiche: la toglie, o la fa passare alla finestra dopo
