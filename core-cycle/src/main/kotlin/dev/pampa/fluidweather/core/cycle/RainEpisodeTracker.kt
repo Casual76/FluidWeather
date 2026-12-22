@@ -4,15 +4,17 @@ import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.NotificationSettings
+import dev.pampa.fluidweather.core.model.RainLevels
 import dev.pampa.fluidweather.core.model.overlapping
+import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
 import dev.pampa.fluidweather.core.weather.ShortRangeRainStep
 import kotlin.math.roundToInt
 
 /**
  * Esito puro della macchina a stati a isteresi per gli episodi di pioggia (Ondata 2b):
  * - **Ingresso episodio:** probabilita' fusa (radar + barometro + NWP) >= [entryThresholdPercent]
- *   (70% di base, fino a 85% con feedback «Troppo frequente») oppure accumulo/radar >= 0,2 mm/h
- *   entro le prossime 2 ore.
+ *   (70% di base, fino a 85% con feedback «Troppo frequente») oppure intensita' >= [RainLevels.SURE_MM],
+ *   entro le prossime 2 ore: mai per una pioggia che il resto dell'app chiama «possibile».
  * - **Uscita episodio (isteresi):** probabilita' < [EXIT_PROBABILITY_PERCENT] (40%), accumulo
  *   < 0,1 mm/h e `!rainingNow` ininterrottamente per almeno [EXIT_MIN_CLEAR_MILLIS] (20 min) ->
  *   **auto-dismiss** (`shouldAutoDismiss = true`) senza oscillazioni 65% <-> 55%.
@@ -39,7 +41,6 @@ object RainEpisodeTracker {
   const val BIAS_STEP_PERCENT: Double = 5.0
   const val MAX_ENTRY_PROBABILITY_PERCENT: Double = 85.0
   const val EXIT_PROBABILITY_PERCENT: Double = 40.0
-  const val ENTRY_AMOUNT_MM_H: Double = 0.2
   const val EXIT_AMOUNT_MM_H: Double = 0.1
   /** Quanto devono durare le letture asciutte prima di dichiarare finito l'episodio. */
   const val EXIT_MIN_CLEAR_MILLIS: Long = 20 * 60_000L
@@ -62,10 +63,11 @@ object RainEpisodeTracker {
 
     // Unifica la vista a breve termine: se `ShortRangeRainFusion` ha passi (radar+barometro+NWP),
     // ha priorita' sui passi a 15-30 min; altrimenti usa le ore fuse.
+    // Il passo in corso conta da adesso: i passi cominciano ai cinque minuti tondi.
     val candidates: List<Triple<Long, Double, Double>> = if (shortRangeSteps.isNotEmpty()) {
       shortRangeSteps
-        .filter { it.timestampMillis in nowMillis..horizonEnd }
-        .map { Triple(it.timestampMillis, it.probabilityPercent, it.rateMmPerHour?.takeIf { r -> r.isFinite() } ?: 0.0) }
+        .filter { it.timestampMillis in nowMillis - NextHoursTimelineModel.STEP_MINUTES * 60_000L + 1..horizonEnd }
+        .map { Triple(maxOf(it.timestampMillis, nowMillis), it.probabilityPercent, it.rateMmPerHour?.takeIf { r -> r.isFinite() } ?: 0.0) }
     } else {
       fusedHours.overlapping(nowMillis, horizonEnd)
         .mapNotNull { h ->
@@ -90,7 +92,7 @@ object RainEpisodeTracker {
 
     val peakProb = candidates.maxOfOrNull { it.second } ?: 0.0
     val peakMm = candidates.maxOfOrNull { it.third } ?: 0.0
-    val wetCandidates = candidates.filter { (_, pop, mm) -> pop >= entryProb || mm >= ENTRY_AMOUNT_MM_H }
+    val wetCandidates = candidates.filter { (_, pop, mm) -> pop >= entryProb || mm >= RainLevels.SURE_MM }
     val etaStart = wetCandidates.minOfOrNull { it.first }
     val etaEnd = if (wetCandidates.isNotEmpty()) {
       val lastWet = wetCandidates.maxOf { it.first }
@@ -99,7 +101,7 @@ object RainEpisodeTracker {
       null
     }
 
-    val triggersEntry = !rainingNow && (peakProb >= entryProb || peakMm >= ENTRY_AMOUNT_MM_H)
+    val triggersEntry = !rainingNow && (peakProb >= entryProb || peakMm >= RainLevels.SURE_MM)
     val isClearReading = !rainingNow && peakProb < EXIT_PROBABILITY_PERCENT && peakMm < EXIT_AMOUNT_MM_H
 
     return if (!ledger.rainEpisodeActive) {

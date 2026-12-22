@@ -103,6 +103,7 @@ object WeatherBriefFormatter {
     BriefRainHeadline.DRY -> R.string.home_rain_dry
     BriefRainHeadline.CONFLICT -> R.string.home_rain_conflict
     BriefRainHeadline.UNCERTAIN -> R.string.home_rain_uncertain
+    BriefRainHeadline.POSSIBLE -> R.string.home_rain_model_possible
     BriefRainHeadline.UNAVAILABLE -> R.string.home_rain_unavailable
   }
 

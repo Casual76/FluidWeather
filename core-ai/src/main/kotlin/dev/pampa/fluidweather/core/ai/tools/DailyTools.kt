@@ -36,7 +36,7 @@ class DailyForecastTool(private val resolver: WeatherPlaceResolver) : WeatherToo
     val ctx = ctx.atPlace(place, snapshot)
     val days = (args.int("giorni") ?: 7).coerceIn(1, 10)
     val today = Instant.ofEpochMilli(ctx.nowMillis).atZone(ctx.zone).toLocalDate()
-    val summaries = DailyAggregate.of(snapshot.fused.hours, ctx.zone, place.latitude, place.longitude, today, days, snapshot.context?.current)
+    val summaries = DailyAggregate.of(snapshot.hoursAt(ctx.nowMillis), ctx.zone, place.latitude, place.longitude, today, days, snapshot.context?.current)
     if (summaries.isEmpty()) return ToolOutput(ToolPhrases.NO_DATA)
     val u = ctx.units
     val text = ToolText.build {
@@ -116,7 +116,7 @@ class DayDetailTool(private val resolver: WeatherPlaceResolver) : WeatherTool() 
       "dopodomani" -> today.plusDays(2)
       else -> try { LocalDate.parse(raw) } catch (e: DateTimeParseException) { return ToolOutput(ToolFailure.INVALID_DATE.text(ctx)) }
     }
-    val day = DailyAggregate.of(snapshot.fused.hours, ctx.zone, place.latitude, place.longitude, date, 1, snapshot.context?.current).firstOrNull { it.date == date }
+    val day = DailyAggregate.of(snapshot.hoursAt(ctx.nowMillis), ctx.zone, place.latitude, place.longitude, date, 1, snapshot.context?.current).firstOrNull { it.date == date }
       ?: return ToolOutput("nessun dato per il ${TimeFormats.shortDate(date, ctx.locale)}: fuori dall'orizzonte dei servizi")
     val u = ctx.units
     val conditionText = ctx.kindLabel(day.kind)

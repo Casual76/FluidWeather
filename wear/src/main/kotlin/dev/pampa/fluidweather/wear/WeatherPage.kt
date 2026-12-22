@@ -20,7 +20,8 @@ import java.time.format.FormatStyle
 import java.util.Locale
 import kotlin.math.roundToInt
 
-internal const val HourGraceMillis = 30 * 60_000L
+/** Un'ora vale fino alla fine: alle 17:40 la pioggia delle 17 cade ancora. */
+internal const val HourSpanMillis = 3_600_000L
 
 internal enum class LineStyle { Section, Place, Current, Notice, Emphasis, Detail, Forecast, Warning, Body }
 
@@ -216,7 +217,7 @@ private class WeatherText(private val context: Context, private val data: WatchW
     add(WeatherLine("rain", string(R.string.rain), LineStyle.Section))
     if (cast == null || now - cast.atMillis !in 0L until WatchNowcast.VALID_MILLIS) {
       // Le ore qui sotto hanno la loro percentuale: manca solo la stima fresca delle prossime ore.
-      val hourly = location.hours.any { it.timestampMillis >= now - HourGraceMillis && it.rainPercent != null }
+      val hourly = location.hours.any { it.timestampMillis + HourSpanMillis > now && it.rainPercent != null }
       add(WeatherLine("rain-status", string(if (hourly) R.string.no_rain_detail else R.string.no_rain)))
       return
     }
@@ -238,7 +239,7 @@ private class WeatherText(private val context: Context, private val data: WatchW
 
   private fun MutableList<WeatherLine>.forecast(location: WatchLocation) {
     add(WeatherLine("hours", string(R.string.hours), LineStyle.Section))
-    val hours = location.hours.filter { it.timestampMillis >= now - HourGraceMillis }.take(12)
+    val hours = location.hours.filter { it.timestampMillis + HourSpanMillis > now }.take(12)
     if (hours.isEmpty()) add(WeatherLine("hours-status", string(R.string.no_forecast)))
     for (hour in hours) {
       val icon = conditionFor(hour.kind)

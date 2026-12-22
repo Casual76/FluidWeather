@@ -95,7 +95,7 @@ internal fun widgetFamilyEntries(
 
 /**
  * I modelli d'esempio della vetrina quando l'app non ha ancora un'istantanea: asciutto per mezz'ora, poi la pioggia che
- * sale; la pressione che cala di 1,8 hPa in tre ore. Passano dalle stesse funzioni dei widget veri.
+ * arriva; la pressione che cala di 1,8 hPa in tre ore. Passano dalle stesse funzioni dei widget veri.
  */
 internal object WidgetFamilyShowcaseSample {
 
@@ -103,10 +103,9 @@ internal object WidgetFamilyShowcaseSample {
     val minute = (nowMillis / 60_000L) * 60_000L
     val steps = (0..NextHoursTimelineModel.HORIZON_MINUTES step NextHoursTimelineModel.STEP_MINUTES).map { lead ->
       val probability = when {
-        lead < 35 -> 8.0 + lead * 0.2
-        lead < 60 -> 35.0 + (lead - 35) * 2.0
+        lead < 35 -> 10.0
         lead < 95 -> 82.0
-        else -> 60.0 - (lead - 95)
+        else -> 45.0
       }
       ShortRangeRainStep(
         timestampMillis = minute + lead * 60_000L,

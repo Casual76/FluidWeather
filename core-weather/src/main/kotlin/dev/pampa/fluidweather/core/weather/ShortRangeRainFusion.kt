@@ -3,9 +3,12 @@ package dev.pampa.fluidweather.core.weather
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.QuantileBand
+import dev.pampa.fluidweather.core.model.RainLevel
+import dev.pampa.fluidweather.core.model.RainLevels
 import dev.pampa.fluidweather.core.model.WeatherEvidenceType
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.model.hourContaining
+import dev.pampa.fluidweather.core.model.rainLevel
 import dev.pampa.fluidweather.core.weather.radar.EtaEstimator
 import dev.pampa.fluidweather.core.weather.radar.RadarObservations
 import dev.pampa.fluidweather.core.weather.radar.RadarReading
@@ -36,7 +39,16 @@ data class ShortRangeRainStep(
   val evidence: Set<WeatherEvidenceType>,
   /** La condizione dell'ora dei modelli che copre il passo: un'icona di pioggia non sta con «asciutto». */
   val kind: WeatherKind? = null,
-)
+  /** Dove comincia l'ora dei modelli che copre il passo. */
+  val hourMillis: Long? = null,
+  /** Che cosa dicono i modelli da soli di quell'ora. */
+  val modelLevel: RainLevel = RainLevel.UNKNOWN,
+  /** Falso se nessuna fonte ha dato una percentuale: [probabilityPercent] serve solo a disegnare, e non si scrive. */
+  val hasProbability: Boolean = true,
+) {
+  /** Lo stesso livello che avrebbe un'ora con questi numeri. */
+  val level: RainLevel get() = RainLevels.of(probabilityPercent.takeIf { hasProbability }, rateMmPerHour, kind)
+}
 
 /**
  * Fusione deterministica **Advezione Radar – Barometro – NWP** sulle prossime 6 ore:
@@ -138,11 +150,12 @@ object ShortRangeRainFusion {
       val nwpPop = hour?.values?.get(FusionVariables.PRECIP_PROBABILITY)?.value?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0)
       val nwpPrecip = hour?.values?.get(FusionVariables.PRECIPITATION)
       val nwpRate = nwpPrecip?.value?.takeIf { it.isFinite() && it >= 0.0 }
+      // Senza percentuale parlano i millimetri, dalla parte della soglia dove stanno le ore ([RainLevels]).
       val nwpDerivedPop = nwpPop ?: nwpRate?.let { mm ->
         when {
           mm >= 1.0 -> 80.0
-          mm >= 0.2 -> 55.0
-          mm > 0.0 -> 30.0
+          mm >= RainLevels.MEASURABLE_MM -> 65.0
+          mm > 0.0 -> 20.0
           else -> 10.0
         }
       }
@@ -172,6 +185,8 @@ object ShortRangeRainFusion {
           null
         }
         val rate = when {
+          // Dove il radar pesa ormai poco la sua coda non basta a fare una pioggia: «probabile, 17%» non si dice.
+          nwpRate != null && fusedPop < RainLevels.POSSIBLE_PERCENT -> nwpRate
           radarStepRate != null && nwpRate != null -> {
             val rw = radarRawWeight / (radarRawWeight + nwpRawWeight)
             radarStepRate * rw + nwpRate * (1.0 - rw)
@@ -188,6 +203,9 @@ object ShortRangeRainFusion {
           weights = ShortRangeSourceWeights(radar = wRadar, barometer = wBaro, nwp = wNwp),
           evidence = evidence,
           kind = hour?.kind,
+          hourMillis = hour?.timestampMillis,
+          modelLevel = hour?.rainLevel ?: RainLevel.UNKNOWN,
+          hasProbability = nwpPop != null || radarProb != null || baroProb != null,
         )
       }
       lead += safeStep

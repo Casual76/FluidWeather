@@ -47,6 +47,10 @@ segue la regola unica di `DailyAggregate.kindOf`. Il telefono manda i numeri gi�
 non aggiornato. Se manca la stima fresca delle prossime ore ma le ore hanno la percentuale, il polso scrive «Manca solo il
 dettaglio delle prossime 6 ore».
 
+Dal 22/12/2026 `rainPercent` è la percentuale di tutta l'app, con radar e barometro già dentro (`WeatherSnapshot.hoursAt`), e
+la prima ora è quella in corso, che al polso resta finché dura. Le tre percentuali di `nowcast` sono un'altra cosa: il
+giudizio del solo barometro sulle finestre 0–1, 1–3 e 3–6 ore, come nella pagina Nowcast del telefono.
+
 ## Aggiornamento dalla R38
 
 Al primo avvio, anche quello provocato da `MY_PACKAGE_REPLACED`, `WatchPhone.install()` riprende i

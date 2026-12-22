@@ -77,7 +77,7 @@ class ProviderComparisonTool(private val resolver: PlaceResolver) : WeatherTool(
     val variable = VARIABLES[args.str("variabile")?.lowercase()] ?: return "errore: variabile non capita (${VARIABLES.keys.joinToString(", ")})"
     val hours = (args.int("ore") ?: 6).coerceIn(1, 24)
     val end = ctx.nowMillis + hours * 3_600_000L
-    val fused = snapshot.fused.hours.overlapping(ctx.nowMillis, end).sortedBy { it.timestampMillis }
+    val fused = snapshot.hoursAt(ctx.nowMillis).overlapping(ctx.nowMillis, end).sortedBy { it.timestampMillis }
     if (fused.isEmpty()) return ToolPhrases.NO_DATA
     val step = if (fused.size <= 8) 1 else if (fused.size <= 16) 2 else 3
     val u = ctx.units

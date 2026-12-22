@@ -118,13 +118,14 @@ class WatchWeatherComposerTest {
     assertEquals(WatchWeatherCodec.Ok(result), WatchWeatherCodec.decode(json.encodeToByteArray()))
   }
 
-  @Test fun oreOrdinateUnicheConMargineDiMezzOraEGiorniNelFusoDelPosto() {
+  @Test fun oreOrdinateUnicheDallOraInCorsoEGiorniNelFusoDelPosto() {
     val india = ZoneId.of("Asia/Kolkata")
     val first = hours.first().copy(timestampMillis = now - 30 * 60_000L)
     val input = gps.copy(zoneId = india.id, fused = FusedForecast(hours.reversed() + first + first, emptyMap()))
     val location = compose(input).location!!
     assertEquals(india.id, location.zoneId)
-    assertEquals(listOf(first.timestampMillis) + (1..14).map { start + it * hour }, location.hours.map { it.timestampMillis })
+    // Sono le e quaranta: l'ora cominciata alle zero dura ancora venti minuti.
+    assertEquals(listOf(start, first.timestampMillis) + (1..13).map { start + it * hour }, location.hours.map { it.timestampMillis })
     assertEquals(7, location.days.size)
     assertEquals(Instant.ofEpochMilli(now).atZone(india).toLocalDate(), location.days.first().date)
     assertEquals(25.0, location.hours.first().rainPercent)

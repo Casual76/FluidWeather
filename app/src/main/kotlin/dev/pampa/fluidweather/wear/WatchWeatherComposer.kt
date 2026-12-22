@@ -44,7 +44,7 @@ object WatchWeatherComposer {
 
     val zone = WeatherZones.resolve(null, gps?.zoneId ?: gps?.context?.zoneId, deviceZone).zoneId
     val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
-    val hours = gps?.fused?.hours.orEmpty()
+    val hours = gps?.hoursAt(nowMillis).orEmpty()
     val days = DailyAggregate.of(hours, zone, gps?.latitude, gps?.longitude, today, WatchWeather.MAX_DAYS, gps?.context?.current)
     val checked = alerts as? WatchAlerts.Checked
     // Un avviso malformato non deve diventare una conferma di assenza di pericolo.
@@ -72,8 +72,8 @@ object WatchWeatherComposer {
     return result.copy(location = location).limited()
   }
 
-  private fun WeatherSnapshot.upcomingHours(nowMillis: Long): List<WatchHour> = fused.hours.asSequence()
-    .filter { it.timestampMillis >= nowMillis - 30 * 60_000L }
+  /** Dall'ora in corso, fino alla fine: alle 17:40 la pioggia delle 17 cade ancora. */
+  private fun WeatherSnapshot.upcomingHours(nowMillis: Long): List<WatchHour> = hoursAt(nowMillis).overlapping(nowMillis).asSequence()
     .filter { it.value(FusionVariables.TEMPERATURE) != null }
     .distinctBy { it.timestampMillis }.sortedBy { it.timestampMillis }.take(WatchWeather.MAX_HOURS)
     .map {
@@ -102,8 +102,9 @@ object WatchWeatherComposer {
       it.precipitation.place?.isGps == true && it.precipitation.coordinates == GeoPoint(latitude, longitude)
     }
     val current = WeatherGlanceSummary.current(matched, nowMillis)
-    if (current == null && fused.hours.isEmpty()) return null
-    val forecast = WeatherGlanceSummary.forecastHour(fused.hours, nowMillis, zone)
+    val hours = hoursAt(nowMillis)
+    if (current == null && hours.isEmpty()) return null
+    val forecast = WeatherGlanceSummary.forecastHour(hours, nowMillis, zone)
     val hour = fused.nearestHour(nowMillis)?.first
     val temperature = hour?.value(FusionVariables.TEMPERATURE)
     val wind = hour?.value(FusionVariables.WIND_SPEED)
@@ -111,10 +112,10 @@ object WatchWeatherComposer {
     val apparent = if (temperature != null && humidity != null && wind != null) {
       ApparentTemperature.celsius(temperature, humidity, wind).finite()
     } else null
-    val (min, max) = fused.hours.todayRange(nowMillis, zone, context?.current)
+    val (min, max) = hours.todayRange(nowMillis, zone, context?.current)
     return WatchCurrent(
       current?.temperatureC ?: forecast?.value(FusionVariables.TEMPERATURE), apparent,
-      current?.kind ?: WeatherGlanceSummary.forecastKind(fused.hours, nowMillis, zone), night(nowMillis), min.finite(), max.finite(), wind, humidity,
+      current?.kind ?: WeatherGlanceSummary.forecastKind(hours, nowMillis, zone), night(nowMillis), min.finite(), max.finite(), wind, humidity,
       staleAfterMillis = if (current != null && matched != null) WeatherGlanceSummary.currentExpiryMillis(matched) else null,
     )
   }

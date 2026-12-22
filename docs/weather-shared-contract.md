@@ -104,6 +104,8 @@ and 15-minute products have different durations. This document does not change t
 numerical behavior of `rainSoonMm` or `rainLastHourMm`; corrections belong to F2.
 Since 21/12/2026 the interval of an hourly row comes only from `PrecipitationAccumulation.intervalAt`, and fused hours
 always mean "from T to one hour later" (see `weather-current-contract.md`).
+Since 22/12/2026 `WeatherBrief.rainNow` is the title agreed with the hours (`NextHoursRainPolicy.agreed`): when present,
+`WeatherBriefPresentation.headline` returns it, `POSSIBLE` included. The assessment and its evidence stay untouched.
 
 No evidence / location unavailable:
 

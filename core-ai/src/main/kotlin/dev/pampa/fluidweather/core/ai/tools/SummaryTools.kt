@@ -68,7 +68,7 @@ class ComparePlacesTool(private val resolver: WeatherPlaceResolver) : WeatherToo
       val place = resolver.resolve(name, ctx.selected)
       val snapshot = place?.let { resolver.snapshot(it) }
       val hour = snapshot?.fused?.nearestHour(at)?.first?.takeIf { abs(it.timestampMillis - at) <= 90 * 60_000L }
-      Triple(name, place, hour?.withRainOf(snapshot.fused.hours.hourContaining(at)))
+      Triple(name, place, hour?.withRainOf(snapshot.hoursAt(ctx.nowMillis).hourContaining(at)))
     }
     return ToolText.build {
       line("momento", if (offset == 0) "adesso" else "fra $offset ore (${ctx.dayTimeLabel(at)})")

@@ -89,8 +89,22 @@ data class WeatherSnapshot(
    * l'istantanea (anche con «Cancella tutti i dati»). Null finche' non c'e' un'ora passata.
    */
   val dayArchive: DayArchive? = null,
+  /** Che cosa aggiungono radar e barometro di qui: lo scrive [WeatherSnapshotStore.correctRain], in un file suo. */
+  val rain: RainCorrection? = null,
 ) {
   val providersResponding: Int get() = fetches.count { it.ok }
+
+  private val correctedHours: List<FusedHour> by lazy { rain?.applyTo(fused.hours) ?: fused.hours }
+
+  /**
+   * **Le ore di questo posto, per chiunque le mostri o decida qualcosa**: quelle fuse, con la pioggia corretta da radar e
+   * barometro finche' la correzione vale. [fused] resta com'e' uscita dai modelli: serve a chi li giudica.
+   */
+  fun hoursAt(nowMillis: Long): List<FusedHour> = if (rain?.isValidAt(nowMillis) == true) correctedHours else fused.hours
+
+  /** Le prossime due ore a passi, con le stesse percentuali di [hoursAt]. */
+  fun nextHoursAt(nowMillis: Long): NextHoursTimeline? =
+    NextHoursTimelineModel.build(nowMillis, fused.hours, fetchedAtMillis, rain)
 
   fun ageMillis(nowMillis: Long): Long = nowMillis - fetchedAtMillis
 
@@ -547,46 +561,87 @@ class WeatherSnapshotStore(
       val decoded = lock.withLock {
         if (epoch != clearEpoch.get() || !diskReadable) return@withLock null
         generation?.checkCurrent()
-        memory[placeKey] ?: runCatching {
-          WeatherSnapshotCodec.decode(fileFor(placeKey).readText())
-        }.getOrNull()?.takeIf { it.placeKey == placeKey }
+        stored(placeKey)
       }
       // Wait for an in-progress wipe only AFTER disk IO, without holding the store lock.
       suspend fun publish(): WeatherSnapshot? = lock.withLock {
         currentCoroutineContext().ensureActive()
         if (epoch != clearEpoch.get() || !diskReadable) return@withLock null
-        if (decoded != null) memory[placeKey] = decoded
-        decoded
+        // Mentre si leggeva puo' essere arrivato un giro o una correzione della pioggia: vale quello, non la lettura di prima.
+        memory[placeKey] ?: decoded?.also { memory[placeKey] = it }
       }
       if (generation == null) publish() else generation.guard.writeIfUnchanged(generation.observed) { publish() }
     }
   }
 
-  suspend fun write(snapshot: WeatherSnapshot) {
+  /** Mette via il giro e lo rende com'e' adesso nel magazzino: la correzione della pioggia di prima vale anche sul giro nuovo. */
+  suspend fun write(snapshot: WeatherSnapshot): WeatherSnapshot {
+    val encoded = WeatherSnapshotCodec.encode(snapshot)
+    return committing {
+      replace(fileFor(snapshot.placeKey), encoded.toByteArray())
+      snapshot.copy(rain = stored(snapshot.placeKey)?.rain?.takeIf { it.isNear(snapshot) }).also {
+        memory[snapshot.placeKey] = it
+        updatesState.value = updatesState.value + (snapshot.placeKey to snapshot.fetchedAtMillis)
+        changesState.value = changesState.value + (snapshot.placeKey to ++revision)
+      }
+    }
+  }
+
+  /**
+   * **L'unico punto dove la lettura di radar e barometro entra nelle ore** ([WeatherSnapshot.hoursAt]): lo chiamano il ciclo
+   * e la Home, quando ne hanno una nuova per [point]. [change] parte dalla correzione che vale ancora. Rende l'istantanea
+   * aggiornata, o null se il posto non ne ha una.
+   */
+  suspend fun correctRain(placeKey: String, point: GeoPoint, change: (RainCorrection) -> RainCorrection): WeatherSnapshot? = committing {
+    val snapshot = stored(placeKey) ?: return@committing null
+    val previous = snapshot.rain
+    val changed = change(previous?.copy(point = point) ?: RainCorrection(0L, point))
+    if (!changed.isNear(snapshot)) return@committing snapshot
+    val next = changed.takeIf { it.radar != null || it.verdict != null }
+    if (next == previous || next != null && previous != null && next.saysTheSameAs(previous, snapshot.fused.hours)) return@committing snapshot
+    if (next == null) rainFileFor(placeKey).delete() else replace(rainFileFor(placeKey), next.encode())
+    snapshot.copy(rain = next).also {
+      memory[placeKey] = it
+      changesState.value = changesState.value + (placeKey to ++revision)
+    }
+  }
+
+  /** L'istantanea in memoria o sul disco, con la sua correzione. Si chiama col lucchetto in mano. */
+  private fun stored(placeKey: String): WeatherSnapshot? = memory[placeKey] ?: runCatching {
+    WeatherSnapshotCodec.decode(fileFor(placeKey).readText())
+  }.getOrNull()?.takeIf { it.placeKey == placeKey }?.let { snapshot ->
+    val rain = runCatching { RainCorrection.decode(rainFileFor(placeKey).readBytes()) }.getOrNull()
+    snapshot.copy(rain = rain?.takeIf { it.isNear(snapshot) })
+  }
+
+  /** Come per il brief: oltre due chilometri radar e barometro parlano di un altro posto. */
+  private fun RainCorrection.isNear(snapshot: WeatherSnapshot): Boolean =
+    snapshot.distanceKmTo(point.latitude, point.longitude) <= LocalPrecipitationEvaluator.MAX_DISTANCE_KM
+
+  /** Never truncate the last valid file when replacement fails. */
+  private suspend fun replace(target: File, bytes: ByteArray) {
+    directory.mkdirs()
+    val temp = File.createTempFile(target.name, ".tmp", directory)
+    try {
+      temp.writeBytes(bytes)
+      currentCoroutineContext().ensureActive()
+      Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    } finally {
+      temp.delete()
+    }
+  }
+
+  private suspend fun <T> committing(block: suspend () -> T): T {
     val epoch = clearEpoch.get()
     val generation = weatherWipeEpoch(wipeGuard)
-    val encoded = WeatherSnapshotCodec.encode(snapshot)
-    withContext(ioContext) {
-      suspend fun commit() = lock.withLock {
+    return withContext(ioContext) {
+      suspend fun commit(): T = lock.withLock {
         currentCoroutineContext().ensureActive()
         if (epoch != clearEpoch.get()) throw CancellationException("Snapshot store cleared")
         check(diskReadable) { "Snapshot clear failed; refusing to repopulate" }
-        directory.mkdirs()
-        val target = fileFor(snapshot.placeKey)
-        val temp = File.createTempFile(target.name, ".tmp", directory)
-        try {
-          temp.writeText(encoded)
-          currentCoroutineContext().ensureActive()
-          // Never truncate the last valid file when replacement fails.
-          Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-          memory[snapshot.placeKey] = snapshot
-          updatesState.value = updatesState.value + (snapshot.placeKey to snapshot.fetchedAtMillis)
-          changesState.value = changesState.value + (snapshot.placeKey to ++revision)
-        } finally {
-          temp.delete()
-        }
+        block()
       }
-      if (generation == null) commit() else generation.write { commit() }
+      if (generation == null) commit() else generation.write { listOf(commit()) }.single()
     }
   }
 
@@ -608,6 +663,9 @@ class WeatherSnapshotStore(
   }
 
   private fun fileFor(placeKey: String): File = File(directory, "$placeKey.json")
+
+  /** Un file a parte: in sorveglianza la correzione cambia ogni pochi minuti, e l'istantanea pesa centinaia di volte di piu'. */
+  private fun rainFileFor(placeKey: String): File = File(directory, "$placeKey.rain")
 }
 
 /**
@@ -700,6 +758,10 @@ class WeatherSnapshotRefresher(
    */
   suspend fun lastKnown(placeKey: String): WeatherSnapshot? = store.read(placeKey)
 
+  /** Vedi [WeatherSnapshotStore.correctRain]. */
+  suspend fun correctRain(placeKey: String, point: GeoPoint, change: (RainCorrection) -> RainCorrection): WeatherSnapshot? =
+    store.correctRain(placeKey, point, change)
+
   /** L'istantanea se e' abbastanza recente e abbastanza vicina; altrimenti null. */
   suspend fun fresh(
     placeKey: String,
@@ -787,10 +849,9 @@ class WeatherSnapshotRefresher(
           // (E il gancio del registratore non parte: un giro a vuoto non si iscrive.)
           if (!round.producedAnything) throw EmptyRoundException(fresh.fetches)
           // Ondata 2c-4a · Le ore passate di questo giro si aggiungono all'archivio dello stesso posto (ieri contro oggi).
-          val snap = fresh.carryingContextFrom(previous, now).keepingSeenHoursOf(previous, now).copy(
+          val snap = store.write(fresh.carryingContextFrom(previous, now).keepingSeenHoursOf(previous, now).copy(
             dayArchive = DayArchive.carry(previous?.dayArchive, latitude, longitude, round.fused.hours, now),
-          )
-          store.write(snap)
+          ))
           if (register && placeKey == WeatherSnapshot.GPS_KEY) {
             try {
               generation?.checkCurrent()
@@ -843,7 +904,7 @@ class WeatherSnapshotRefresher(
   private fun WeatherSnapshot.keepingSeenHoursOf(previous: WeatherSnapshot?, now: Long): WeatherSnapshot {
     if (previous == null || previous.distanceKmTo(latitude, longitude) > MAX_DISTANCE_KM) return this
     val first = minOf(now, fused.hours.minOfOrNull { it.timestampMillis } ?: now)
-    val seen = previous.fused.hours.filter { it.timestampMillis in fusedHoursStart(now) until first }
+    val seen = previous.fused.hours.filter { it.timestampMillis in fusedHoursStart(now) until first && it.timestampMillis.isWholeHour() }
     return copy(fused = fused.copy(hours = seen + fused.hours), zoneId = zoneId ?: previous.zoneId)
   }
 

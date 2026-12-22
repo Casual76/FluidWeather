@@ -482,8 +482,21 @@ class Ondata2bNotificationsAndBatteryTest {
       ),
       texts,
     )
-    assertTrue(decision.cancelPrecipitationAlert)
-    assertTrue(decision.planned.none { it.notification.id == AlertPolicy.PRECIPITATION_ID })
+    // La fine si dice, sullo stesso id: ritirarlo la farebbe sparire appena suonata.
+    assertEquals(listOf(AlertPolicy.PRECIPITATION_ID), decision.planned.map { it.notification.id })
+    assertFalse(decision.cancelPrecipitationAlert)
+    assertFalse(decision.ledger.rainEpisodeActive)
+    // Senza una fine da dire la notifica dell'inizio si ritira e basta.
+    val silent = AlertPolicy.decide(
+      AlertInputs(
+        noon, zone, NotificationSettings(precipitation = true, nowcastAlert = false, officialAlerts = false),
+        ledger, null, listOf(fusedHour(0, 10.0), fusedHour(1, 5.0)), emptyList(),
+        shortRangeSteps = listOf(step(15, 10.0), step(30, 5.0)),
+      ),
+      texts,
+    )
+    assertTrue(silent.cancelPrecipitationAlert)
+    assertTrue(silent.planned.isEmpty())
   }
 
   @Test

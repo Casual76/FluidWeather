@@ -1,0 +1,100 @@
+package dev.pampa.fluidweather.feature.appwidget
+
+import dev.pampa.fluidweather.core.data.SavedLocationsDao
+import dev.pampa.fluidweather.core.data.SavedLocationsRepository
+import dev.pampa.fluidweather.core.model.*
+import dev.pampa.fluidweather.core.weather.*
+import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
+import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
+import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
+import java.lang.reflect.Proxy
+import java.nio.file.Files
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** I widget leggono la pioggia dall'istantanea, con radar e barometro gia' dentro: lo stesso archivio e gli stessi numeri della Home. */
+class WidgetRainSourceTest {
+
+  private val rome = ZoneId.of("Europe/Rome")
+  private val hour = 3_600_000L
+  private val midnight = LocalDate.of(2026, 7, 10).atStartOfDay(rome).toInstant().toEpochMilli()
+  private val now = midnight + 14 * hour + 20 * 60_000L
+  private val point = GeoPoint(43.8, 11.2)
+
+  /** I modelli: 80% dalle 14 alle 17. La previsione si ferma alle 22 del terzo giorno. */
+  private fun snapshot(): WeatherSnapshot {
+    val hours = (0..70).map { h ->
+      FusedHour(midnight + h * hour, mapOf(
+        FusionVariables.TEMPERATURE to FusedValue(20.0, emptyList()),
+        FusionVariables.PRECIP_PROBABILITY to FusedValue(if (h in 14..16) 80.0 else 5.0, emptyList()),
+        FusionVariables.PRECIPITATION to FusedValue(if (h in 14..16) 0.3 else 0.0, emptyList()),
+      ), WeatherKind.CLOUDY)
+    }
+    val context = ForecastBundle("open-meteo", now, point.latitude, point.longitude, hours.map { HourlyPoint(it.timestampMillis, precipitationMm = 0.0) },
+      minutely = (-4..16).map { MinutePoint(midnight + 14 * hour + it * 900_000L, 0.0, 10.0) }, zoneId = rome.id,
+      hourlyPrecipitation = PrecipitationAccumulation(hour, AccumulationAnchor.PRECEDING), minutelyPrecipitation = PrecipitationAccumulation(900_000L, AccumulationAnchor.PRECEDING))
+    return WeatherSnapshot(WeatherSnapshot.GPS_KEY, point.latitude, point.longitude, now, emptyList(), FusedForecast(hours, emptyMap()), context, zoneId = rome.id)
+  }
+
+  @Test
+  fun `le barre, la frase e la percentuale vengono dalle ore corrette`() = runBlocking {
+    val store = WeatherSnapshotStore(Files.createTempDirectory("widget-pioggia").toFile())
+    store.write(snapshot())
+    val calm = NowcastVerdict(listOf("0-1h", "1-3h", "3-6h").map { WindowVerdict(it, 0.05, 0.05, 0.05, emptyList()) }, AlertLevel.QUIETE)
+    val corrected = store.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withBarometer(now, calm, 24.0) }!!
+    val shown = corrected.hoursAt(now).hourContaining(now)!!.values.getValue(FusionVariables.PRECIP_PROBABILITY).value
+    assertTrue("$shown", shown < 60.0)
+
+    val inputs = readWidgetFamilyInputs(runtime(store), now)
+    val (family, main) = WidgetFamily.models(inputs)
+    val rain = family.rain.getValue(RainBarSpan.NEXT_TWO_HOURS)
+    // Dodici posti, ma un tratto per dato: 14–15, 15–16 e l'inizio delle 16.
+    assertEquals(12, rain.bars.size)
+    assertEquals(3, rain.bars.map { it.block }.distinct().size)
+    assertEquals(shown, rain.bars.first().probabilityPercent, 1e-9)
+    assertTrue(rain.bars.all { it.state == NextHoursState.UNCERTAIN })
+    assertEquals(RainAnswer.MAYBE, family.compactRain.answer)
+    assertEquals(BriefRainHeadline.POSSIBLE, main.headline)
+    assertEquals(corrected.hoursAt(now).rainProbabilityPercent(now), main.rainProbabilityPercent)
+    assertTrue(main.rainProbabilityPercent!! < 80)
+    // Scaduta la correzione, tornano i modelli per tutti.
+    val later = now + RainCorrection.VALID_MILLIS
+    assertEquals(80, AppWidgetModelBuilder.of(inputs.snapshot, "Firenze", null, later, AppWidgetTier.MEDIUM, rome).rainProbabilityPercent)
+    assertEquals(80.0, inputs.snapshot!!.nextHoursAt(later)!!.steps.first().probabilityPercent, 0.0)
+  }
+
+  @Test
+  fun `l'ultimo giorno a cui manca la sera non si mostra`() {
+    val days = AppWidgetModelBuilder.of(snapshot(), "Firenze", null, now, AppWidgetTier.LARGE, rome).days
+    assertEquals(listOf(LocalDate.of(2026, 7, 11)), days.map { it.date })
+    assertEquals(20, days.single().maxC!!.roundToInt())
+  }
+
+  private fun runtime(store: WeatherSnapshotStore): AppWidgetRuntime {
+    val dao = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SavedLocationsDao::class.java)) { _, method, _ ->
+      if (method.name == "all") flowOf(emptyList<Any>()) else error(method.name)
+    } as SavedLocationsDao
+    val briefs = object : CachedWeatherBriefSource {
+      override val cachedInputUpdates = MutableStateFlow(0L)
+      override suspend fun cachedBrief(place: Place, coordinates: GeoPoint?, snapshot: WeatherSnapshot?) =
+        LocalPrecipitationEvaluator().evaluate(place, coordinates, snapshot, null, now)
+    }
+    return Proxy.newProxyInstance(javaClass.classLoader, arrayOf(AppWidgetRuntime::class.java)) { _, method, _ ->
+      when (method.name) {
+        "getSnapshotStore" -> store
+        "getSavedLocations" -> SavedLocationsRepository(dao)
+        "getCachedWeatherBriefs" -> briefs
+        "gpsIsCurrent", "ensureStorageRecovered" -> true
+        "getBarometerAvailable" -> false
+        else -> error(method.name)
+      }
+    } as AppWidgetRuntime
+  }
+}

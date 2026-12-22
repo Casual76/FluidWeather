@@ -241,11 +241,14 @@ class WeatherPageTest {
     assertEquals(now + 8765, nextChange(stale, now + 1))
   }
 
-  @Test fun halfHourGraceMatchesHomeAndExpiresAtTheExactBoundary() {
-    val end = now + 30 * 60_000
-    assertEquals("hour-$now", page(at = end).rows.first { it.key.startsWith("hour-") }.key)
-    assertEquals(end + 1, nextChange(weather, end))
-    assertEquals("hour-${now + 3_600_000}", page(at = end + 1).rows.first { it.key.startsWith("hour-") }.key)
+  /** Alle 17:40 la pioggia delle 17 cade ancora: la riga resta fino alla fine della sua ora. */
+  @Test fun theCurrentHourStaysUntilItEnds() {
+    val end = now + 3_600_000
+    for (at in listOf(now, now + 31 * 60_000, end - 1)) {
+      assertEquals("hour-$now", page(at = at).rows.first { it.key.startsWith("hour-") }.key)
+    }
+    assertEquals(end, nextChange(weather, end - 1))
+    assertEquals("hour-$end", page(at = end).rows.first { it.key.startsWith("hour-") }.key)
   }
 
   @Test fun uppercaseMonthFromDeviceIsLowercasedOnlyInItalian() {

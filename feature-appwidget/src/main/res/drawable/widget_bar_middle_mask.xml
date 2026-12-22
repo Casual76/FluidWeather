@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Un posto in mezzo di una barra della pioggia larga piu' posti: vedi widget_pill_mask. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+  <solid android:color="#FFFFFFFF" />
+</shape>
