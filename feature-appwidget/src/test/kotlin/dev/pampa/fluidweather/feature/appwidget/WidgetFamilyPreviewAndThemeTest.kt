@@ -452,6 +452,26 @@ class WidgetFamilyGlanceContentTest {
     assertTrue(local.descriptions.none { note in it })
   }
 
+  /** Senza la quota del posto il numero puo' sbagliare di decine di hPa: chi lo guarda, o lo ascolta, deve saperlo. */
+  @Test
+  fun `il barometro che non sa la quota lo dice in ogni taglia`() {
+    val app = RuntimeEnvironment.getApplication()
+    val sample = WidgetFamilyShowcaseSample.models("Milano", now)
+    val sensor = sample.barometer.copy(source = PressureSource.SENSOR, stale = false)
+    for (locale in listOf(Locale.ITALIAN, Locale.ENGLISH)) for (unknown in listOf(true, false)) {
+      val context = configured(app, locale, 1f, Configuration.UI_MODE_NIGHT_NO)
+      val note = context.getString(dev.pampa.fluidweather.strings.R.string.widget_baro_source_no_altitude)
+      val short = context.getString(dev.pampa.fluidweather.strings.R.string.widget_baro_no_altitude)
+      val bundle = bundle(app, sample.copy(barometer = sensor.copy(altitudeUnknown = unknown)), surfaces(app, WidgetStyle.SKY))
+      for (size in WidgetFamilySizes.Barometer) {
+        val rendered = check(context, widgets[1], bundle, size, "barometro $locale ${size.width.value}")
+        assertTrue(rendered.violations.joinToString("\n"), rendered.violations.isEmpty())
+        assertEquals("$locale ${size.width.value}: TalkBack", unknown, rendered.descriptions.any { note in it })
+        if (size.width.value >= 220f) assertEquals("$locale ${size.width.value}: in vista", unknown, rendered.texts.any { it.text.toString() in listOf(note, short) })
+      }
+    }
+  }
+
   private fun xOf(root: View, view: View): Int {
     var x = view.left
     var parent = view.parent

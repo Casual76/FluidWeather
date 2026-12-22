@@ -1626,6 +1626,7 @@
   <string name="widget_baro_change">Weather change ahead</string>
   <string name="widget_baro_storm">Stormy air</string>
   <string name="widget_baro_source_sensor">This phone\'s barometer</string>
+  <string name="widget_baro_no_altitude">Altitude unknown</string>
   <string name="widget_baro_source_no_altitude">Barometer, altitude unknown</string>
   <string name="widget_baro_source_providers">From the providers</string>
   <string name="widget_baro_empty">No pressure data</string>

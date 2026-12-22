@@ -25,12 +25,14 @@ import dev.pampa.fluidweather.core.ai.tools.ActionSink
 import dev.pampa.fluidweather.core.ai.tools.BarometerStateTool
 import dev.pampa.fluidweather.core.ai.tools.CalibrationStateTool
 import dev.pampa.fluidweather.core.ai.tools.ToolContext
+import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.core.model.CalibrationOutcome
 import dev.pampa.fluidweather.core.model.CalibrationRecord
 import dev.pampa.fluidweather.core.model.FusedForecast
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.GroundPoint
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.SampleSource
@@ -139,6 +141,30 @@ class CalibrationShownTest {
     assertTrue(state, TimeFormats.dayTime(measured, zone, Locale.ITALIAN) in state.line("quando"))
     val barometer = runBlocking { BarometerStateTool(assistant.resolver).run(JsonObject(emptyMap()), context).text }
     assertTrue(barometer, TimeFormats.dayTime(measured, zone, Locale.ITALIAN) in barometer.line("taratura"))
+  }
+
+  /** Misurata non c'e' niente da dire; presa dal terreno o ignota, chi chiede ad Aria quanto segna il barometro deve saperlo. */
+  @Test fun ariaDiceDaDoveVieneLaQuota() {
+    fun state(latitude: Double): String = runBlocking {
+      graph.pressureRepository.clear()
+      graph.pressureRepository.record((0..80).map {
+        val away = it < 20
+        PressureSample(now - it * 900_000L, if (away) 1_000.0 else 1_007.0, SampleSource.PERIODIC, altitudeMeters = 60.0.takeUnless { away }, latitude = if (away) latitude else 43.8,
+          longitude = 11.2, activity = ActivityKind.STILL, activityConfidence = 85, horizontalAccuracyMeters = 30.0)
+      })
+      val here = ResolvedPlace("Qui", null, 43.8, 11.2, WeatherSnapshot.GPS_KEY, Place.GPS_ID, isSelected = true, isSaved = false, isGps = true)
+      val context = ToolContext({ graph.aiAssistant.dataSources }, { UnitFormatter(app.resources, UnitPreferences.METRIC, Locale.ITALIAN) }, { app.resources },
+        Locale.ITALIAN, ZoneId.systemDefault(), now, here, false, ActionSink.Disabled)
+      BarometerStateTool(graph.aiAssistant.resolver).run(JsonObject(emptyMap()), context).text.lines().firstOrNull { it.startsWith("quota del posto") }.orEmpty()
+    }
+    runBlocking {
+      graph.barometerBaselineStore.clear()
+      graph.barometerBaselineStore.observeAltitude(60.0, 43.8 to 11.2)
+      for ((latitude, elevation) in listOf(43.8 to 15.0, 43.9 to 75.0)) graph.barometerBaselineStore.observeGround(GroundPoint(latitude, 11.2, elevation, 30.0, null, now), now)
+    }
+    assertEquals("", state(43.8))
+    assertTrue(state(43.9), "dal terreno" in state(43.9))
+    assertTrue(state(44.1), "ignota" in state(44.1))
   }
 
   private class Felt : FluidHaptics {

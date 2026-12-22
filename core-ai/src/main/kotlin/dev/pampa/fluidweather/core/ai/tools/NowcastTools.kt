@@ -7,6 +7,7 @@ import dev.antigravity.fluidengine.ai.tools.Args.int
 import dev.antigravity.fluidengine.ai.tools.Args.str
 import dev.pampa.fluidweather.core.model.PressureTrend
 import dev.pampa.fluidweather.core.weather.NowcastSnapshot
+import dev.pampa.fluidweather.nowcast.cleaning.AltitudeSource
 import dev.pampa.fluidweather.strings.featureLabelRes
 import dev.pampa.fluidweather.strings.labelRes
 import dev.pampa.fluidweather.strings.windowLabelRes
@@ -111,7 +112,11 @@ class BarometerStateTool(private val resolver: PlaceResolver) : WeatherTool() {
       if (latest != null) {
         line("livello del mare (filtro di Kalman)", "${u.pressure(latest.levelHpa, 1)} (incertezza ${u.pressureSigma(latest.levelSigmaHpa)})")
         line("tendenza (Kalman)", "${u.pressureRate(latest.trendHpaPerHour)} ± ${u.pressureRate(latest.trendSigmaHpaPerHour)}")
-        if (!cleaning.altitudeKnown) line("quota del posto", "ignota: il livello del mare puo' sbagliare di molto, la tendenza e' buona")
+        when (cleaning.altitudeSource) {
+          AltitudeSource.MEASURED -> Unit
+          AltitudeSource.TERRAIN -> line("quota del posto", "stimata dal terreno: il livello del mare puo' sbagliare di qualche hPa, di piu' ai piani alti")
+          AltitudeSource.UNKNOWN -> line("quota del posto", "ignota: il livello del mare puo' sbagliare di molto, la tendenza e' buona")
+        }
       }
       cleaning?.filtered?.let { filtered ->
         listOf(1, 3, 6, 12).forEach { hours ->
