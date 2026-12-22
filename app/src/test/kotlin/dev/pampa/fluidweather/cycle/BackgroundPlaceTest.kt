@@ -231,6 +231,9 @@ class BackgroundPlaceTest {
     assertTrue(summary.text, "14°" in summary.text)
     assertFalse(summary.text, "21°" in summary.text)
     assertEquals(now + 5 * hour, summary.expiresAtMillis)
+    // Domani si confronta con questa: la massima di oggi a Tokyo, non quella delle ore rimaste a Roma.
+    assertEquals(14.0, ledger.current().lastSummaryMaxTempC!!, 0.0)
+    assertEquals(java.time.Instant.ofEpochMilli(now).atZone(rome).toLocalDate().toEpochDay(), ledger.current().lastSummaryMaxTempDay)
   }
 
   // --- tendina ---
