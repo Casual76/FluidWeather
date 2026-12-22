@@ -20,8 +20,8 @@ import kotlinx.coroutines.flow.retryWhen
 /**
  * Ogni quanto, al piu', il barometro di qui ridisegna i widget che lo leggono: venti minuti. In sorveglianza arriva un
  * campione al minuto, e una raffica di taratura sono seicento campioni in dieci minuti: senza un passo erano fino a 144
- * ridisegni al giorno di cinque widget. Il verdetto che la pioggia rilegge dallo storico vale comunque mezz'ora
- * ([WidgetVerdicts.MAX_AGE_MILLIS]), e la pressione cambia piano.
+ * ridisegni al giorno di cinque widget. La pressione cambia piano, e la pioggia ridisegna da sola quando cambia
+ * l'istantanea.
  */
 internal const val BAROMETER_TICK_MILLIS: Long = 20 * 60_000L
 

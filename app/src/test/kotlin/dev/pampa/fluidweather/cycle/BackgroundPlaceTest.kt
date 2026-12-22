@@ -47,6 +47,7 @@ import dev.pampa.fluidweather.core.model.FusedForecast
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.GeoPoint
 import dev.pampa.fluidweather.core.model.HorizonBucket
 import dev.pampa.fluidweather.core.model.LastFix
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
@@ -83,7 +84,10 @@ import dev.pampa.fluidweather.nowcast.cleaning.CalibrationReferenceSample
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline
 import dev.pampa.fluidweather.nowcast.learning.AnalogPolicy
 import dev.pampa.fluidweather.nowcast.learning.NowcastEngine
+import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.ModelVersions
+import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
+import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
 import dev.pampa.fluidweather.strings.UnitFormatter
 import java.io.File
 import java.io.IOException
@@ -324,6 +328,9 @@ class BackgroundPlaceTest {
     assertTrue(summary.text, "14°" in summary.text)
     assertFalse(summary.text, "21°" in summary.text)
     assertEquals(now + 5 * hour, summary.expiresAtMillis)
+    // Domani si confronta con questa: la massima di oggi a Tokyo, non quella delle ore rimaste a Roma.
+    assertEquals(14.0, ledger.current().lastSummaryMaxTempC!!, 0.0)
+    assertEquals(java.time.Instant.ofEpochMilli(now).atZone(rome).toLocalDate().toEpochDay(), ledger.current().lastSummaryMaxTempDay)
   }
 
   // --- S7: il riepilogo quando manca la rete ---
@@ -591,10 +598,16 @@ class BackgroundPlaceTest {
   private suspend fun fullPhone(): Archives {
     saved("Roma", "Europe/Rome")
     cycle.run(CycleTrigger.SAMPLING_PASS)
+    // Radar e barometro hanno corretto la pioggia di quel posto: il loro file vive quanto la previsione.
+    val store = WeatherSnapshotStore(File(directory, "snapshots"))
+    val key = WeatherSnapshot.keyFor(7)
+    val spot = store.read(key)!!.let { GeoPoint(it.latitude, it.longitude) }
+    val verdict = NowcastVerdict(listOf(WindowVerdict("0-1h", 0.9, 0.9, 0.9, emptyList())), AlertLevel.QUIETE)
+    store.correctRain(key, spot) { it.withBarometer(now, verdict, 24.0) }
     now += 24 * hour
     return Archives().apply { fill(25 * day, 5 * day, hour) }
   }
-  private fun forecasts() = File(directory, "snapshots").listFiles().orEmpty().count { it.extension == "json" }
+  private fun forecasts() = File(directory, "snapshots").listFiles().orEmpty().map { it.extension }.sorted()
   private fun reboot(offFor: Long) { now += offFor; bootedAt = now }
 
   @Test fun unSaltoDellOrologioNonCancellaNienteNemmenoColRiavvioInMezzo() = runBlocking {
@@ -614,7 +627,7 @@ class BackgroundPlaceTest {
       cycle.pruneArchivesIfDue()
       assertEquals("$jump", before - "verdetti", archives.kept() - "verdetti")
       assertTrue("$jump", archives.kept()["verdetti"]!!.containsAll(listOf(25L, 5L, 0L)))
-      assertEquals("$jump", 1, forecasts())
+      assertEquals("$jump", listOf("json", "rain"), forecasts())
     }
   }
 
@@ -625,12 +638,12 @@ class BackgroundPlaceTest {
     now += 30 * hour
     cycle.run(CycleTrigger.SAMPLING_PASS)
     assertEquals("nessuno l'ha confermato: tutto resta", listOf(54L, 34L, 29L), archives.kept()["letture"])
-    assertEquals(1, forecasts())
+    assertEquals(listOf("json", "rain"), forecasts())
 
     proven.heard(now)
     cycle.pruneArchivesIfDue()
     assertEquals(listOf(29L), archives.kept()["letture"])
-    assertEquals("oltre i sette giorni la previsione esce", 0, forecasts())
+    assertEquals("oltre i sette giorni la previsione esce", emptyList<String>(), forecasts())
   }
 
   @Test fun finoAllaPrimaRispostaDiUnServizioNonSiCancella() = runBlocking {

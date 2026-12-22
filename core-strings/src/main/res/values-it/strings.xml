@@ -1523,6 +1523,7 @@
   <string name="next_hours_step_a11y">%1$s, tra %2$d minuti: %3$s</string>
   <string name="next_hours_probability">probabilità %1$s</string>
   <string name="next_hours_rate">%1$s all\'ora</string>
+  <string name="next_hours_total">Totale prossime 2 ore: %1$s</string>
   <string name="next_hours_radar">col radar</string>
   <string name="next_hours_scrubber_a11y">Pioggia, prossime 2 ore</string>
   <string name="next_hours_summary_a11y">%1$s. %2$s</string>
@@ -1544,10 +1545,10 @@
   <string name="celestial_zone_note">Orari nel fuso orario della località (%1$s).</string>
   <!-- Ondata 2c-3 · Famiglia Widget 4.0: «Pioggia prossima ora», «Barometro», «Adesso», «Pioggia sì/no». -->
   <string name="widget_rain_label">Pioggia prossima ora</string>
-  <string name="widget_rain_description">Barre della pioggia ogni 5 o 10 minuti per la prossima ora o le prossime due, con la finestra asciutta. Solo dalla cache dell\'app.</string>
+  <string name="widget_rain_description">Barre della pioggia per la prossima ora o le prossime due, con la finestra asciutta. Solo dalla cache dell\'app.</string>
   <string name="widget_rain_no_data">Nessun dato recente sulla pioggia</string>
-  <string name="widget_rain_brief_only">Dettaglio a 5 minuti non disponibile adesso</string>
-  <string name="widget_rain_bars_a11y">Barre ogni %1$d minuti dalle %2$s alle %3$s</string>
+  <string name="widget_rain_brief_only">Grafico non disponibile adesso</string>
+  <string name="widget_rain_bars_a11y">Barre dalle %1$s alle %2$s</string>
   <string name="widget_rain_preview_summary">Pioggia probabile dalle 14:35</string>
   <string name="widget_rain_preview_age">5 min fa</string>
   <string name="widget_rain_preview_start">14:05</string>

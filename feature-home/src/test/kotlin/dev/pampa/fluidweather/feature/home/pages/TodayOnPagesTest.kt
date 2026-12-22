@@ -1,0 +1,105 @@
+package dev.pampa.fluidweather.feature.home.pages
+
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.foundation.ThemeMode
+import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.pampa.fluidweather.core.model.*
+import dev.pampa.fluidweather.core.ui.HomeWidget
+import dev.pampa.fluidweather.feature.home.HomeUiState
+import dev.pampa.fluidweather.feature.home.WidgetTileContent
+import java.time.Instant
+import java.time.ZoneId
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * «Oggi» e' lo stesso giorno, con gli stessi numeri, in tessere e pagine: il giorno intero dove si parla del giorno, da
+ * adesso in poi dove si elencano le ore.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [32], qualifiers = "it-rIT-w360dp-h2400dp-mdpi")
+class TodayOnPagesTest {
+  @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+  private val hour = 3_600_000L
+  /** Se sta per scattare un'ora nuova si aspetta che cominci: le pagine leggono l'orologio vero. */
+  private val now = (hour - Math.floorMod(System.currentTimeMillis(), hour)).let { if (it < 20_000L) Thread.sleep(it) }.let { System.currentTimeMillis() }
+
+  /** Il fuso in cui adesso sono passate le due del pomeriggio. */
+  private val zone = (-11..12).map { ZoneId.of(if (it > 0) "Etc/GMT-$it" else if (it < 0) "Etc/GMT+${-it}" else "Etc/GMT") }
+    .first { Instant.ofEpochMilli(now).atZone(it).hour == 14 }
+  private val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+  private val midnight = today.atStartOfDay(zone).toInstant().toEpochMilli()
+
+  /** Stamattina alle 9 pioveva al 77%; adesso 33%, stasera 12%. La previsione si ferma dopodomani alle 11. */
+  private val hours = (0..59).map { h ->
+    FusedHour(midnight + h * hour, mapOf(
+      FusionVariables.TEMPERATURE to FusedValue(18.0 + (h % 24) / 2.0, emptyList()),
+      FusionVariables.PRECIP_PROBABILITY to FusedValue(if (h == 9) 77.0 else if (h == 14) 33.0 else 12.0, emptyList()),
+      FusionVariables.PRECIPITATION to FusedValue(if (h == 9) 1.5 else 0.0, emptyList()),
+    ), WeatherKind.CLOUDY)
+  }
+  private val state = HomeUiState(loading = false, fusedHours = hours, dataAtMillis = now, snapshotZoneId = zone.id, latitude = 43.77, longitude = 11.25)
+
+  private fun show(content: @Composable () -> Unit) = compose.setContent {
+    FluidTheme(settings = EngineSettings(themeMode = ThemeMode.DARK), systemBars = false) { Column(Modifier.verticalScroll(rememberScrollState())) { content() } }
+  }
+
+  @Test
+  fun `il giornaliero della Home mette la temperatura attuale dentro la massima di oggi`() {
+    show { WidgetTileContent(HomeWidget.DAILY, state.copy(providerCurrent = ProviderCurrent(now - 60_000L, temperatureC = 34.6))) }
+    compose.onNodeWithTag("daily_row_$today").assertTextContains("35°", substring = true)
+    compose.onNodeWithTag("daily_row_${today.plusDays(1)}").assertTextContains("30°", substring = true)
+  }
+
+  @Test
+  fun `la tessera delle ore comincia da adesso`() {
+    show { WidgetTileContent(HomeWidget.HOURLY, state) }
+    compose.onAllNodesWithText("33%").assertCountEquals(1)
+    compose.onAllNodesWithText("77%").assertCountEquals(0)
+  }
+
+  @Test
+  fun `la pagina dei giorni racconta oggi intero ed elenca le ore da adesso`() {
+    show { DailyPage(state) }
+    val row = compose.onNodeWithText("pioggia 77%", substring = true).assertExists()
+    row.performClick()
+    compose.mainClock.advanceTimeBy(1_000L)
+    compose.onAllNodesWithText("33%").assertCountEquals(1)
+    compose.onAllNodesWithText("77%").assertCountEquals(0)
+  }
+
+  @Test
+  fun `oggi nella pagina della pioggia e' lo stesso oggi della pagina dei giorni`() {
+    show { PrecipitationForecastSamples(state) }
+    // Le prossime sei ore sono un'altra cosa, e hanno il loro nome.
+    compose.onNodeWithTag("precip_forecast_peak").assertTextEquals("33%")
+    compose.onNodeWithTag("precip_day_0").performScrollTo().performClick()
+    compose.onNodeWithTag("precip_forecast_peak").assertTextEquals("77%")
+    // Si apre sulla finestra di adesso, 12–17; il mattino e' una pagina indietro.
+    compose.onNodeWithTag("precip_bar_value_2", useUnmergedTree = true).assertTextEquals("33%")
+    compose.onNodeWithTag("precip_earlier").performClick()
+    compose.onNodeWithTag("precip_bar_value_3", useUnmergedTree = true).assertTextEquals("77%")
+    // L'ultimo giorno, che si ferma alle 11, non c'e' ne' qui ne' nella pagina dei giorni.
+    compose.onNodeWithTag("precip_day_1").assertExists()
+    compose.onNodeWithTag("precip_day_2").assertDoesNotExist()
+  }
+}

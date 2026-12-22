@@ -1,20 +1,19 @@
 package dev.pampa.fluidweather.feature.home
 
-import dev.pampa.fluidweather.core.weather.NextHoursTimeline
-import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
-import dev.pampa.fluidweather.core.weather.RainForecastKind
-import dev.pampa.fluidweather.core.weather.RainForecastPresentation
-
-import dev.pampa.fluidweather.core.weather.ShortRangeRainStep
-import dev.pampa.fluidweather.core.weather.ShortRangeSourceWeights
-import dev.pampa.fluidweather.core.model.WeatherEvidenceType
+import dev.pampa.fluidweather.core.model.*
+import dev.pampa.fluidweather.core.weather.*
+import dev.pampa.fluidweather.core.weather.NextHoursState.DRY
+import dev.pampa.fluidweather.core.weather.NextHoursState.UNCERTAIN
+import dev.pampa.fluidweather.core.weather.NextHoursState.WET
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Ondata 2c-1 · Una verita' sola nel riquadro della pioggia: la timeline «prossime 2 ore» compare solo se il brief ha una
- * previsione e se, nella prima ora (quella del brief), dice la stessa cosa. Altrimenti resta la barra del brief.
+ * Una verita' sola nel riquadro della pioggia: quando c'e' la timeline «prossime 2 ore», il suo primo tratto e il titolo
+ * dicono la stessa cosa su adesso, qualunque cosa vedano le fonti di qui e qualunque cosa dicano le ore.
  */
 class NextHoursPolicyTest {
 
@@ -26,43 +25,75 @@ class NextHoursPolicyTest {
     },
   )!!
 
-  private fun forecast(kind: RainForecastKind) = RainForecastPresentation(
-    kind = kind,
-    knownDurationMillis = 3_600_000L,
-    hasGaps = false,
-    totalAmountMm = null,
-    maximumProbabilityPercent = null,
-    resolutionMillis = null,
-  )
+  private fun brief(state: PrecipitationState, vararg types: WeatherEvidenceType, conflict: Boolean = false): WeatherBrief {
+    val evidence = types.map { WeatherEvidence("fonte", it, precipitationState = state.takeIf { s -> s != PrecipitationState.UNAVAILABLE && s != PrecipitationState.UNCERTAIN }) }
+    val limits = buildSet {
+      if (types.toList() == listOf(WeatherEvidenceType.MODEL)) add(WeatherEvidenceLimit.MODEL_ONLY)
+      if (conflict) add(WeatherEvidenceLimit.CONFLICTING_SIGNALS)
+    }
+    val model = WeatherEvidence("open-meteo", WeatherEvidenceType.MODEL, precipitationState = PrecipitationState.DRY)
+    return WeatherBrief(LocalPrecipitationAssessment(state, now, evidence = evidence, limits = limits), timeline =
+      listOf(PrecipitationPeriod(WeatherInterval(now, now + 3_600_000L), PrecipitationState.DRY, 0.0, 3.0, listOf(model), PrecipitationPeriodRole.FORECAST)))
+  }
+
+  private val model = WeatherEvidenceType.MODEL
+  private val radar = WeatherEvidenceType.RADAR_ESTIMATE
 
   @Test
   fun `senza una previsione del brief la timeline non compare, neanche se sembra tutto asciutto`() {
-    assertNull(HomeRainPresentation.nextHours(forecast(RainForecastKind.NONE), timeline { 5.0 }))
-    assertNull(HomeRainPresentation.nextHours(forecast(RainForecastKind.DRY), null))
+    assertNull(NextHoursRainPolicy.shown(null, now, timeline { 5.0 }))
+    assertNull(NextHoursRainPolicy.shown(brief(PrecipitationState.DRY, model).copy(timeline = emptyList()), now, timeline { 5.0 }))
+    assertNull(NextHoursRainPolicy.shown(brief(PrecipitationState.DRY, model), now, null))
   }
 
   @Test
-  fun `brief asciutto e timeline asciutta nella prima ora vanno d'accordo`() {
-    val dryFirstHour = timeline { if (it < 90) 10.0 else 80.0 }
-    assertSame(dryFirstHour, HomeRainPresentation.nextHours(forecast(RainForecastKind.DRY), dryFirstHour))
+  fun `se il brief e le ore sono d'accordo non si tocca niente`() {
+    val dry = timeline { if (it < 90) 10.0 else 80.0 }
+    assertSame(dry, NextHoursRainPolicy.shown(brief(PrecipitationState.DRY, model), now, dry))
+    val wet = timeline { 80.0 }
+    assertSame(wet, NextHoursRainPolicy.shown(brief(PrecipitationState.WET, model), now, wet))
   }
 
   @Test
-  fun `brief asciutto e pioggia nella prima ora della timeline si contraddicono`() {
-    assertNull(HomeRainPresentation.nextHours(forecast(RainForecastKind.DRY), timeline { if (it < 30) 10.0 else 80.0 }))
+  fun `titolo e primo tratto dicono la stessa cosa in ogni combinazione`() {
+    val briefs = listOf(
+      brief(PrecipitationState.DRY, model), brief(PrecipitationState.WET, model), brief(PrecipitationState.DRY, radar), brief(PrecipitationState.WET, radar),
+      brief(PrecipitationState.DRY, model, radar), brief(PrecipitationState.WET, model, radar), brief(PrecipitationState.UNAVAILABLE),
+      brief(PrecipitationState.UNCERTAIN, model), brief(PrecipitationState.UNCERTAIN, model, radar, conflict = true),
+    )
+    var checked = 0
+    for (b in briefs) for (first in listOf(10.0, 45.0, 80.0)) for (then in listOf(10.0, 45.0, 80.0)) {
+      val shown = NextHoursRainPolicy.shown(b, now, timeline { if (it < 40) first else then })!!
+      val headline = WeatherBriefPresentation.headline(NextHoursRainPolicy.agreed(b, shown))
+      val where = "${b.precipitation.state} ${b.precipitation.evidence.map { it.type }} $first $then: $headline, ${shown.now}, ${shown.outlook}"
+      assertEquals(where, when {
+        headline.isWet -> WET
+        headline.isDry -> DRY
+        else -> UNCERTAIN
+      }, shown.now)
+      assertTrue(where, headline != BriefRainHeadline.UNAVAILABLE && headline != BriefRainHeadline.UNCERTAIN)
+      // La frase su due ore non smentisce adesso.
+      val allowed = when (shown.outlook) {
+        NextHoursOutlook.ALL_DRY -> setOf(DRY)
+        NextHoursOutlook.ALL_WET, NextHoursOutlook.RAIN_NOW -> setOf(WET)
+        NextHoursOutlook.RAIN_LATER -> setOf(DRY, UNCERTAIN)
+        NextHoursOutlook.DRY_WINDOW, NextHoursOutlook.UNCERTAIN -> setOf(DRY, UNCERTAIN, WET)
+      }
+      assertTrue(where, shown.now in allowed)
+      // Le percentuali restano quelle delle ore: si mette d'accordo la parola, non il numero.
+      assertEquals(where, first, shown.steps.first().probabilityPercent, 0.0)
+      checked++
+    }
+    assertEquals(81, checked)
   }
 
   @Test
-  fun `brief con pioggia vuole pioggia nella prima ora della timeline`() {
-    assertNull(HomeRainPresentation.nextHours(forecast(RainForecastKind.WET), timeline { 10.0 }))
-    val wet = timeline { if (it in 20..50) 80.0 else 10.0 }
-    assertSame(wet, HomeRainPresentation.nextHours(forecast(RainForecastKind.WET), wet))
-  }
-
-  @Test
-  fun `brief incerto non sta con una timeline tutta asciutta nella prima ora`() {
-    assertNull(HomeRainPresentation.nextHours(forecast(RainForecastKind.UNCERTAIN), timeline { 10.0 }))
-    val doubtful = timeline { if (it in 10..20) 40.0 else 10.0 }
-    assertSame(doubtful, HomeRainPresentation.nextHours(forecast(RainForecastKind.UNCERTAIN), doubtful))
+  fun `in disaccordo e' possibile, ma la pioggia vista dal radar e' pioggia`() {
+    fun now(b: WeatherBrief, percent: Double) = NextHoursRainPolicy.shown(b, now, timeline { percent })!!.now
+    assertEquals(UNCERTAIN, now(brief(PrecipitationState.DRY, model), 45.0))
+    assertEquals(UNCERTAIN, now(brief(PrecipitationState.DRY, model), 80.0))
+    assertEquals(UNCERTAIN, now(brief(PrecipitationState.WET, model), 15.0))
+    assertEquals(WET, now(brief(PrecipitationState.WET, radar), 15.0))
+    assertEquals(DRY, now(brief(PrecipitationState.UNAVAILABLE), 15.0))
   }
 }

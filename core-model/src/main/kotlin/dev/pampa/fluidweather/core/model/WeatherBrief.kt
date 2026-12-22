@@ -98,6 +98,8 @@ data class WeatherBrief(
   val revision: String = "",
   /** Personal forecast windows, evaluated in the consulted place's zone; empty by default. */
   val routines: List<RoutineWindowAssessment> = emptyList(),
+  /** Il titolo su adesso messo d'accordo con le ore di tutta l'app, da chi le ha; null = quello di [precipitation] da sola. */
+  val rainNow: BriefRainHeadline? = null,
 )
 
 

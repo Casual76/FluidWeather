@@ -41,3 +41,22 @@ val FusedHour.rainLevel: RainLevel
     values[FusionVariables.PRECIPITATION]?.value,
     kind,
   )
+
+/**
+ * Da quando piove, per l'ora [likely] in cui la pioggia e' probabile: l'inizio di tutto il tratto, anche se e' gia' passato.
+ * Null se non si sa.
+ *
+ * Radar e barometro abbassano la percentuale solo per qualche ora. Dove la correzione si attenua i modelli tornano a dire
+ * «probabile», ma li' non comincia niente: quel punto si sposta con l'orologio. L'inizio e' quello dei modelli, piu'
+ * indietro; e se per i modelli piove gia' e i sensori dicono di no, un inizio non c'e'.
+ */
+fun List<FusedHour>.rainStart(likely: FusedHour): Long? {
+  fun FusedHour.lowered() = modelRainLevel == RainLevel.LIKELY && rainLevel != RainLevel.LIKELY
+  var start = likely
+  var before = hourContaining(start.timestampMillis - 1)
+  while (before != null && (before.rainLevel == RainLevel.LIKELY || before.lowered() && before.rainLevel != RainLevel.DRY)) {
+    start = before
+    before = hourContaining(start.timestampMillis - 1)
+  }
+  return start.timestampMillis.takeUnless { start.lowered() && before?.lowered() == true }
+}

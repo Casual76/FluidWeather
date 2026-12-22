@@ -291,9 +291,10 @@ class NotificationLedgerStore(private val context: Context) {
         }?.toMap() ?: emptyMap()
       val rain = this[Keys.RainElsewhere]?.split('\n')?.mapNotNull { line ->
         val parts = line.split('\t')
-        if (parts.size != 6 || parts[0].isBlank()) return@mapNotNull null
+        if (parts.size != 7 || parts[0].isBlank()) return@mapNotNull null
         parts[0] to RainMemory(
           parts[1].toLongOrNull(), parts[2].toLongOrNull(), parts[3] == "true", parts[4].toLongOrNull(), parts[5].toLongOrNull(),
+          parts[6].toLongOrNull(),
         )
       }?.toMap() ?: emptyMap()
       return NotificationLedger(
@@ -303,6 +304,7 @@ class NotificationLedgerStore(private val context: Context) {
         nowcastShownUntilMillis = this[Keys.NowcastShownUntil],
         precipitationOnsetMillis = this[Keys.PrecipOnset],
         precipitationEndMillis = this[Keys.PrecipEnd],
+        rainOpenAtMillis = this[Keys.RainOpenAt],
         officialAlertIds = this[Keys.OfficialIds]?.split('\n')?.filter { it.isNotBlank() } ?: emptyList(),
         summaryEpochDay = this[Keys.SummaryDay],
         lastCycleAtMillis = this[Keys.CycleAt],
@@ -336,6 +338,7 @@ class NotificationLedgerStore(private val context: Context) {
       set(Keys.NowcastShownUntil, ledger.nowcastShownUntilMillis)
       set(Keys.PrecipOnset, ledger.precipitationOnsetMillis)
       set(Keys.PrecipEnd, ledger.precipitationEndMillis)
+      set(Keys.RainOpenAt, ledger.rainOpenAtMillis)
       val cappedIds = ledger.officialAlertIds.takeLast(NotificationLedger.MAX_OFFICIAL_IDS)
       this[Keys.OfficialIds] = cappedIds.joinToString("\n")
       this[Keys.OfficialLineages] = ledger.officialLineages.entries
@@ -361,7 +364,7 @@ class NotificationLedgerStore(private val context: Context) {
       this[Keys.RainElsewhere] = ledger.rainElsewhere.entries.joinToString("\n") { (key, rain) ->
         listOf(
           key, rain.onsetMillis ?: "-", rain.endMillis ?: "-", rain.episodeActive, rain.episodeClearSinceMillis ?: "-",
-          rain.episodeEtaMillis ?: "-",
+          rain.episodeEtaMillis ?: "-", rain.openAtMillis ?: "-",
         ).joinToString("\t")
       }
       this[Keys.RoutineKeys] = ledger.routineNotifiedKeys
@@ -381,6 +384,7 @@ class NotificationLedgerStore(private val context: Context) {
     val NowcastShownUntil = longPreferencesKey("ledger_nowcast_shown_until")
     val PrecipOnset = longPreferencesKey("ledger_precip_onset")
     val PrecipEnd = longPreferencesKey("ledger_precip_end")
+    val RainOpenAt = longPreferencesKey("ledger_rain_open_at")
     val OfficialIds = stringPreferencesKey("ledger_official_ids")
     val OfficialLineages = stringPreferencesKey("ledger_official_lineages")
     val OfficialUnverified = booleanPreferencesKey("ledger_official_unverified")
@@ -398,7 +402,8 @@ class NotificationLedgerStore(private val context: Context) {
     val RainElsewhere = stringPreferencesKey("ledger_rain_elsewhere")
     val RoutineKeys = stringPreferencesKey("ledger_routine_keys")
     val SnoozedUntil = longPreferencesKey("ledger_snoozed_until")
-    val LastSummaryMaxTemp = doublePreferencesKey("ledger_last_summary_max_temp")
+    /** Di tutto il giorno. Le versioni prima salvavano sotto `ledger_last_summary_max_temp` quella delle ore rimaste. */
+    val LastSummaryMaxTemp = doublePreferencesKey("ledger_last_summary_day_max_temp")
     val LastSummaryMaxTempDay = longPreferencesKey("ledger_last_summary_max_temp_day")
     val LastSummaryPlaceKey = stringPreferencesKey("ledger_last_summary_place")
   }

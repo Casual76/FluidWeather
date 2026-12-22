@@ -1523,6 +1523,7 @@
   <string name="next_hours_step_a11y">%1$s, in %2$d minutes: %3$s</string>
   <string name="next_hours_probability">%1$s chance</string>
   <string name="next_hours_rate">%1$s per hour</string>
+  <string name="next_hours_total">Next 2 hours total: %1$s</string>
   <string name="next_hours_radar">radar included</string>
   <string name="next_hours_scrubber_a11y">Rain, next 2 hours</string>
   <string name="next_hours_summary_a11y">%1$s. %2$s</string>
@@ -1544,10 +1545,10 @@
   <string name="celestial_zone_note">Times in the time zone of the place (%1$s).</string>
   <!-- Ondata 2c-3 · Famiglia Widget 4.0: «Pioggia prossima ora», «Barometro», «Adesso», «Pioggia sì/no». -->
   <string name="widget_rain_label">Rain next hour</string>
-  <string name="widget_rain_description">Rain bars every 5 or 10 minutes for the next hour or two, with the dry window. From the app\'s cache only.</string>
+  <string name="widget_rain_description">Rain bars for the next hour or two, with the dry window. From the app\'s cache only.</string>
   <string name="widget_rain_no_data">No recent rain data</string>
-  <string name="widget_rain_brief_only">5-minute detail not available right now</string>
-  <string name="widget_rain_bars_a11y">Bars every %1$d minutes from %2$s to %3$s</string>
+  <string name="widget_rain_brief_only">Chart not available right now</string>
+  <string name="widget_rain_bars_a11y">Bars from %1$s to %2$s</string>
   <string name="widget_rain_preview_summary">Rain likely from 14:35</string>
   <string name="widget_rain_preview_age">5 min ago</string>
   <string name="widget_rain_preview_start">14:05</string>

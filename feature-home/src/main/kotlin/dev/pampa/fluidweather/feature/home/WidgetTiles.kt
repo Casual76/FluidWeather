@@ -267,9 +267,9 @@ private fun HourlyTile(state: HomeUiState) {
       }
     }
   }
-  val hours = remember(state.rainHours, hourStamp) {
+  val hours = remember(state.fusedHours, hourStamp) {
     // Dall'ora in corso: le ore passate di oggi servono a massima e minima, non qui.
-    state.rainHours.overlapping(hourStamp * 1_800_000L)
+    state.fusedHours.overlapping(hourStamp * 1_800_000L)
       .filter { it.values[FusionVariables.TEMPERATURE] != null }
       .take(24)
   }

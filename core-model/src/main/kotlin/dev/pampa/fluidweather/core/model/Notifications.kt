@@ -93,6 +93,8 @@ data class NotificationLedger(
   /** L'inizio e la fine di precipitazione gia' annunciati (ora dell'evento, non dell'avviso). */
   val precipitationOnsetMillis: Long? = null,
   val precipitationEndMillis: Long? = null,
+  /** L'ultimo ciclo che ha visto piovere (o la pioggia probabile), finche' la fine non e' stata detta; null = niente da dire. */
+  val rainOpenAtMillis: Long? = null,
   /** Gli identificativi delle allerte ufficiali gia' notificate, dalla piu' vecchia. */
   val officialAlertIds: List<String> = emptyList(),
   /** Il giorno (epoch day locale) dell'ultimo riepilogo inviato. */
@@ -144,6 +146,7 @@ data class NotificationLedger(
     val rain = rainElsewhere[placeKey] ?: RainMemory()
     val left = RainMemory(
       precipitationOnsetMillis, precipitationEndMillis, rainEpisodeActive, rainEpisodeClearSinceMillis, rainEpisodeEtaMillis,
+      rainOpenAtMillis,
     )
     return copy(
       rainPlaceKey = placeKey,
@@ -151,6 +154,7 @@ data class NotificationLedger(
         .associate { it.key to it.value },
       precipitationOnsetMillis = rain.onsetMillis,
       precipitationEndMillis = rain.endMillis,
+      rainOpenAtMillis = rain.openAtMillis,
       rainEpisodeActive = rain.episodeActive,
       rainEpisodeClearSinceMillis = rain.episodeClearSinceMillis,
       rainEpisodeEtaMillis = rain.episodeEtaMillis,
@@ -174,6 +178,7 @@ data class RainMemory(
   val episodeActive: Boolean = false,
   val episodeClearSinceMillis: Long? = null,
   val episodeEtaMillis: Long? = null,
+  val openAtMillis: Long? = null,
 )
 
 /**

@@ -75,7 +75,7 @@ class ComparePlacesTool(private val resolver: WeatherPlaceResolver) : WeatherToo
       val hour = snapshot?.fused?.nearestHour(at)?.first?.takeIf { abs(it.timestampMillis - at) <= 90 * 60_000L }
       // Lo stesso istante nell'orologio di ogni posto, o perche' il posto non c'e'.
       val note = place?.let { ctx.atPlace(it, snapshot).dayTimeLabel(at) } ?: failure.text(ctx)
-      Triple(place, hour?.withRainOf(snapshot.fused.hours.hourContaining(at)), note)
+      Triple(place, hour?.withRainOf(snapshot.hoursAt(ctx.nowMillis).hourContaining(at)), note)
     }
     return ToolText.build {
       line("momento", if (offset == 0) "adesso" else "fra $offset ore")

@@ -14,6 +14,7 @@ import dev.pampa.fluidweather.strings.WeatherGlanceSummary
 import dev.pampa.fluidweather.strings.WidgetSharedRainFormatter
 import dev.pampa.fluidweather.core.model.rainProbabilityPercent
 import dev.pampa.fluidweather.core.model.todayRange
+import dev.pampa.fluidweather.core.weather.NextHoursRainPolicy
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.core.model.NowcastVerdictRecord
@@ -108,7 +109,8 @@ object AppWidgetModelBuilder {
     val current = WidgetSharedRainFormatter.current(brief, nowMillis)
     // A missing new current block must not erase existing forecast data after an upgrade.
     // This fallback stays explicitly labelled a model forecast in the launcher.
-    val fused = snapshot?.fused?.hours.orEmpty()
+    val fused = snapshot?.hoursAt(nowMillis).orEmpty()
+    val agreed = NextHoursRainPolicy.agreed(brief, NextHoursRainPolicy.shown(brief, nowMillis, snapshot?.nextHoursAt(nowMillis)))
     val forecast = WeatherGlanceSummary.forecastHour(fused, nowMillis, zone)
     val kind = current?.kind ?: WeatherGlanceSummary.forecastKind(fused, nowMillis, zone)
     val range = fused.todayRange(nowMillis, zone, snapshot?.context?.current)
@@ -132,8 +134,8 @@ object AppWidgetModelBuilder {
       verdictProbabilityPercent = verdict?.strongest()?.let { (it.second * 100).toInt() }
         ?.takeIf { tier != AppWidgetTier.SMALL },
       verdictWindow = verdict?.strongest()?.first?.takeIf { tier != AppWidgetTier.SMALL },
-      headline = WidgetSharedRainFormatter.headline(brief, nowMillis),
-      brief = brief,
+      headline = WidgetSharedRainFormatter.headline(agreed, nowMillis),
+      brief = agreed,
       assessedAtMillis = brief?.precipitation?.evaluatedAtMillis ?: nowMillis,
       zone = zone,
       zoneFallback = zoneFallback,
@@ -145,17 +147,17 @@ object AppWidgetModelBuilder {
       rainProbabilityPercent = if (tier == AppWidgetTier.LARGE) {
         null
       } else {
-        snapshot?.fused?.hours?.rainProbabilityPercent(nowMillis)
+        fused.rainProbabilityPercent(nowMillis)
       },
       todayMinC = range.first,
       todayMaxC = range.second,
-      days = if (tier == AppWidgetTier.LARGE) widgetDays(snapshot?.fused?.hours.orEmpty(), nowMillis, zone) else emptyList(),
+      days = if (tier == AppWidgetTier.LARGE) widgetDays(fused, nowMillis, zone) else emptyList(),
       forecastAtMillis = forecast?.timestampMillis,
       usesHourlyForecast = current?.temperatureC == null && forecast?.values?.get(FusionVariables.TEMPERATURE) != null,
       // Le ore si calcolano solo se qualcuno le disegnera': un widget piccolo non deve pagare
       // una lista che non entra da nessuna parte.
       hours = if (tier == AppWidgetTier.LARGE) {
-        stripOf(snapshot?.fused?.hours.orEmpty(), nowMillis, snapshot?.latitude, snapshot?.longitude, zone)
+        stripOf(fused, nowMillis, snapshot?.latitude, snapshot?.longitude, zone)
       } else {
         emptyList()
       },

@@ -324,8 +324,7 @@ fun HomeScreen(
     }
   }
   val loaded = home.state.value.forPlace(selectedPlace.id, nowMillis)
-  val nextHours = rememberNextHoursTimeline(loaded, nowMillis)
-  val state = remember(loaded, nextHours, nowMillis) { loaded.atTime(nowMillis, nextHours) }
+  val state = remember(loaded, nowMillis) { loaded.atTime(nowMillis) }
   val headerWeather = state.headerWeather(nowMillis)
   val haptics = rememberFluidHaptics()
 
@@ -783,7 +782,7 @@ private fun HomeShell(
         visible = officialAlertsOpen && state.officialAlerts.isNotEmpty(),
         alerts = state.officialAlerts,
         unverified = state.officialAlertsUnverified,
-        zone = state.placeZone(),
+        zone = state.placeZone,
         onDetentChange = { detent -> officialAlertsLarge = detent == FluidSheetDetent.Large },
         onDismiss = {
           officialAlertsLarge = false
@@ -993,7 +992,7 @@ private fun HomeGrid(
     }
     if (state.officialAlerts.isNotEmpty() && !state.hasSevereAlert) {
       item(key = OFFICIAL_ALERTS_KEY, span = { GridItemSpan(maxLineSpan) }) {
-        OfficialAlertBanner(alerts = state.officialAlerts, zone = state.placeZone(), onClick = onOpenOfficialAlerts)
+        OfficialAlertBanner(alerts = state.officialAlerts, zone = state.placeZone, onClick = onOpenOfficialAlerts)
       }
     } else if (state.officialAlerts.isEmpty() && state.officialAlertsUnverified) {
       item(key = OFFICIAL_ALERTS_KEY, span = { GridItemSpan(maxLineSpan) }) {

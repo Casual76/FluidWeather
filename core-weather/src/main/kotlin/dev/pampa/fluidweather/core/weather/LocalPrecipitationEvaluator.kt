@@ -180,7 +180,7 @@ class LocalPrecipitationEvaluator {
       val stableRadar = (radar as? RadarSample.Ok)?.let {
         it.copy(reading = it.reading.copy(frameAgeMin = 0, sampledAtMillis = null, notes = emptyList()))
       } ?: radar
-      val stableSnapshot = snapshot?.copy(predictionsRegisteredAtMillis = null)
+      val stableSnapshot = snapshot?.copy(predictionsRegisteredAtMillis = null, rain = null)
       return MessageDigest.getInstance("SHA-256").digest("$place|$coordinates|$stableSnapshot|$stableRadar".toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it.toInt() and 255) }
     }

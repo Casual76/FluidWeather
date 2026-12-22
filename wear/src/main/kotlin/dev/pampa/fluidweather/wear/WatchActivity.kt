@@ -72,7 +72,7 @@ internal fun nextChange(data: WatchWeather?, at: Long): Long {
       consider(it.onsetMillis)
       consider(it.expiresMillis)
     }
-    hours.forEach { consider(it.timestampMillis + HourGraceMillis + 1) }
+    hours.forEach { consider(it.timestampMillis + HourSpanMillis) }
     nowcast?.let {
       consider(it.atMillis)
       consider(it.atMillis + WatchNowcast.VALID_MILLIS)

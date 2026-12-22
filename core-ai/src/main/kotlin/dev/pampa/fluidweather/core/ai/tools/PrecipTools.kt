@@ -21,10 +21,6 @@ import dev.antigravity.fluidengine.ai.tools.ToolCard
 import dev.pampa.fluidweather.core.model.GeoPoint
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.WeatherBrief
-import dev.pampa.fluidweather.core.ai.data.AiDataSources
-import dev.pampa.fluidweather.core.weather.NowcastSnapshot
-import dev.pampa.fluidweather.core.weather.radar.RadarReading
-import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import dev.pampa.fluidweather.core.weather.NextHoursOutlook
 import dev.pampa.fluidweather.core.weather.NextHoursRainPolicy
 import dev.pampa.fluidweather.core.weather.NextHoursState
@@ -54,7 +50,7 @@ class UpcomingPrecipitationTool internal constructor(
 ) : WeatherTool() {
   constructor(resolver: WeatherPlaceResolver) : this(
     resolver = resolver,
-    nextHours = { place, snapshot, ctx -> nextHoursFromCache(place, snapshot, ctx.clock(), NextHoursCache.of(ctx.sources)) },
+    nextHours = { place, snapshot, ctx -> nextHoursFromCache(place, snapshot, ctx.clock(), ctx.sources.weatherBriefService::cachedBrief) },
     sharedFacts = { place, ctx -> sharedWeatherFactsOutcome(place, resolver, ctx) },
   )
 
@@ -143,65 +139,16 @@ class UpcomingPrecipitationTool internal constructor(
 }
 
 /**
- * Ondata 2c-4b · Le letture della timeline «prossime 2 ore», **tutte senza rete**: il brief in cache, il radar in cache
- * ([dev.pampa.fluidweather.core.weather.WeatherBriefService.cachedRadarSample]: e' l'unico accesso al radar che la
- * timeline ha) e il verdetto del barometro. Un'interfaccia sola cosi' la scelta degli ingressi si prova da sola.
+ * Ondata 2c-4b · La timeline «prossime 2 ore» del posto, **senza rete**: quella dell'istantanea ([WeatherSnapshot.nextHoursAt]),
+ * con radar e barometro gia' dentro, passata per la stessa porta della Home e dei widget ([NextHoursRainPolicy.shown]).
+ * Senza istantanea, niente.
  */
-internal interface NextHoursCache {
-  suspend fun brief(place: Place, point: GeoPoint, snapshot: WeatherSnapshot): WeatherBrief?
-  suspend fun radar(point: GeoPoint): RadarSample?
-  fun barometerAvailable(): Boolean
-  suspend fun nowcast(snapshot: WeatherSnapshot, nowMillis: Long, latitude: Double, longitude: Double): NowcastSnapshot?
-
-  companion object {
-    fun of(sources: AiDataSources): NextHoursCache = object : NextHoursCache {
-      override suspend fun brief(place: Place, point: GeoPoint, snapshot: WeatherSnapshot): WeatherBrief =
-        sources.weatherBriefService.cachedBrief(place, point, snapshot)
-
-      override suspend fun radar(point: GeoPoint): RadarSample? = sources.weatherBriefService.cachedRadarSample(point)
-
-      override fun barometerAvailable(): Boolean = sources.barometerAvailable()
-
-      override suspend fun nowcast(snapshot: WeatherSnapshot, nowMillis: Long, latitude: Double, longitude: Double): NowcastSnapshot? =
-        sources.nowcast.evaluate(
-          snapshot = snapshot,
-          nowMillis = nowMillis,
-          calibrationProgress = sources.calibrationController.progress.value?.let { it.completedSeconds to it.totalSeconds },
-          record = false,
-          pointLatitude = latitude,
-          pointLongitude = longitude,
-        )
-    }
-  }
-}
-
-/** Gli ingressi della fusione breve: il radar in cache e, solo dove e' il telefono, il verdetto del barometro. */
-internal data class NextHoursInputs(
-  val radar: RadarReading?,
-  val verdict: NowcastVerdict?,
-  val barometerHistoryHours: Double,
-)
-
-/**
- * Gli ingressi per [place]: il radar sempre e solo dalla cache, al punto del posto; il barometro solo per la posizione del
- * telefono e solo se il telefono ne ha uno (per un altro posto il sensore non c'e', come nella Home).
- */
-internal suspend fun nextHoursInputs(place: ResolvedPlace, snapshot: WeatherSnapshot, nowMillis: Long, cache: NextHoursCache): NextHoursInputs {
-  val radar = (cache.radar(GeoPoint(place.latitude, place.longitude)) as? RadarSample.Ok)?.reading
-  val nowcast = if (place.isGps && cache.barometerAvailable()) {
-    cache.nowcast(snapshot, nowMillis, place.latitude, place.longitude)
-  } else {
-    null
-  }
-  return NextHoursInputs(radar, nowcast?.verdict, nowcast?.historyHours ?: 0.0)
-}
-
-/**
- * Ondata 2c-4b · La timeline «prossime 2 ore» del posto, **senza rete**: le ore fuse dell'istantanea (con la soglia di
- * freschezza delle decisioni) e gli ingressi di [nextHoursInputs]. Si mostra solo se il brief in cache non la contraddice
- * nella prima ora ([NextHoursRainPolicy.shown]): la stessa porta della Home e dei widget. Senza istantanea, niente.
- */
-internal suspend fun nextHoursFromCache(place: ResolvedPlace, snapshot: WeatherSnapshot?, nowMillis: Long, cache: NextHoursCache): NextHoursTimeline? {
+internal suspend fun nextHoursFromCache(
+  place: ResolvedPlace,
+  snapshot: WeatherSnapshot?,
+  nowMillis: Long,
+  cachedBrief: suspend (Place, GeoPoint?, WeatherSnapshot?) -> WeatherBrief,
+): NextHoursTimeline? {
   snapshot ?: return null
   val domain = Place(
     place.placeId ?: PlaceResolver.adHocId(place.latitude, place.longitude),
@@ -211,17 +158,8 @@ internal suspend fun nextHoursFromCache(place: ResolvedPlace, snapshot: WeatherS
     place.longitude,
     place.zoneId,
   )
-  val brief = cache.brief(domain, GeoPoint(place.latitude, place.longitude), snapshot)
-  val inputs = nextHoursInputs(place, snapshot, nowMillis, cache)
-  val timeline = NextHoursTimelineModel.build(
-    nowMillis = nowMillis,
-    fusedHours = snapshot.fused.hours,
-    dataAtMillis = snapshot.fetchedAtMillis,
-    radar = inputs.radar,
-    verdict = inputs.verdict,
-    barometerHistoryHours = inputs.barometerHistoryHours,
-  )
-  return NextHoursRainPolicy.shown(NextHoursRainPolicy.forecast(brief, nowMillis), timeline)
+  val brief = cachedBrief(domain, GeoPoint(place.latitude, place.longitude), snapshot)
+  return NextHoursRainPolicy.shown(brief, nowMillis, snapshot.nextHoursAt(nowMillis))
 }
 
 /** Il riassunto della timeline, con le stesse frasi della Home (`next_hours_*`), negli orari del posto. */
@@ -256,7 +194,8 @@ internal fun ToolContext.nextHoursText(timeline: NextHoursTimeline): String = To
     }
     val rate = step.rateMmPerHour?.takeIf { it >= 0.05 }?.let { " · ${units.precipitation(it)}/h" } ?: ""
     val radar = if (step.radar) " · radar" else ""
-    line("${timeLabel(step.timestampMillis)} · $state · ${step.probabilityPercent.roundToInt()}%$rate$radar")
+    val probability = if (step.hasProbability) " · ${step.probabilityPercent.roundToInt()}%" else ""
+    line("${timeLabel(step.timestampMillis)} · $state$probability$rate$radar")
   }
 }
 

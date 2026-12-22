@@ -123,7 +123,7 @@ internal class HourlyModel(
     ): HourlyModel? {
       val zone = state.placeZone
       fun localDate(millis: Long) = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
-      val hours = state.rainHours.overlapping(nowMillis)
+      val hours = state.fusedHours.overlapping(nowMillis)
       if (hours.isEmpty()) return null
       val next24 = hours.take(24)
       val chartTemps = next24.map { h ->
@@ -362,7 +362,7 @@ internal fun rememberHourlyModel(state: HomeUiState): HourlyModel? {
   // L'ora al passo dell'ora: `System.currentTimeMillis()` in composizione rendeva la chiave
   // sempre nuova, e con lei si rifaceva tutto.
   val hourStamp = remember(state.fusedHours) { System.currentTimeMillis() / 3_600_000L }
-  return remember(state.rainHours, state.providersResponding, units, hourStamp, todayLabel) {
+  return remember(state.fusedHours, state.providersResponding, units, hourStamp, todayLabel) {
     HourlyModel.of(state, hourStamp * 3_600_000L, units, resources, todayLabel)
   }
 }

@@ -144,7 +144,7 @@ class SameDayEverywhereTest {
     assertTrue("$where, riepilogo: ${summary.text}", summary.text.startsWith(app.getString(WeatherKind.THUNDERSTORM.labelRes()!!)))
 
     // La pioggia: la stessa ora ha la stessa percentuale, e le prossime sei ore lo stesso massimo.
-    val hours = home.rainHours.overlapping(now).associate { it.timestampMillis to it.values[FusionVariables.PRECIP_PROBABILITY]?.value }
+    val hours = home.fusedHours.overlapping(now).associate { it.timestampMillis to it.values[FusionVariables.PRECIP_PROBABILITY]?.value }
     watch.hours.filter { it.timestampMillis in hours }.forEach { assertEquals("$where, ${it.timestampMillis}", hours[it.timestampMillis]!!, it.rainPercent!!, 1e-9) }
     assertEquals("$where, pioggia del widget", hours.values.take(RAIN_OUTLOOK_HOURS).maxOf { it!! }.roundToInt(), widget.rainProbabilityPercent)
   }

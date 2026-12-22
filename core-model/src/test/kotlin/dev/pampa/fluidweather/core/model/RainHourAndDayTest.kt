@@ -84,6 +84,17 @@ class RainHourAndDayTest {
     assertEquals((14..16).map { midnight + it * hour }, hours.overlapping(at1440, midnight + 17 * hour).map { it.timestampMillis })
   }
 
+  @Test
+  fun `una riga a cavallo di due ore si divide, non si raddoppia`() {
+    // Meteosource scrive le date nell'ora del posto: a Delhi le sue righe stanno a cavallo delle ore degli altri.
+    val rows = (0..5).map { HourlyPoint(midnight + it * hour, precipitationMm = if (it == 2) 3.0 else 0.0, precipitationProbabilityPercent = 10.0 * it) }
+    val source = bundle(PrecipitationAccumulation(hour, AccumulationAnchor.FOLLOWING), rows)
+    val local = (0..4).map { midnight + it * hour + hour / 2 }
+    assertEquals(listOf(0.0, 1.5, 1.5, 0.0, 0.0), local.map { source.rainMmFrom(it) })
+    assertEquals("la probabilita' e' una riga sola, quella che copre la meta' dell'ora", 20.0, source.rainRowFrom(local[1])!!.precipitationProbabilityPercent!!, 0.0)
+    assertNull("mezz'ora coperta non e' un'ora", source.rainMmFrom(midnight + 5 * hour + hour / 2))
+  }
+
   // ----------------------------------------------------------------------------- le soglie
 
   @Test
@@ -119,6 +130,20 @@ class RainHourAndDayTest {
     val partial = DailyAggregate.of(full.drop(20), rome, null, null, day).single()
     assertNull(partial.maxC)
     assertEquals(WeatherKind.CLEAR, partial.kind)
+  }
+
+  @Test
+  fun `un ultimo giorno a cui manca la sera non si elenca`() {
+    // Il fornitore a dieci giorni si ferma alle 22: di quel giorno non si sa la massima.
+    fun days(hours: Int) = DailyAggregate.of((0 until hours).map { fused(midnight + it * hour) }, rome, null, null, day).map { it.date }
+    assertEquals(listOf(day, day.plusDays(1)), days(48))
+    assertEquals(listOf(day), days(47))
+    assertEquals(listOf(day), days(25))
+    // Oggi invece resta, anche a meta'.
+    assertEquals(listOf(day), days(5))
+    // Un buco a meta' settimana non e' la fine della previsione: il giorno c'e', senza massima.
+    val hole = DailyAggregate.of((0 until 72).filter { it != 30 }.map { fused(midnight + it * hour) }, rome, null, null, day)
+    assertEquals(listOf(false, true, false), hole.map { it.maxC == null })
   }
 
   @Test

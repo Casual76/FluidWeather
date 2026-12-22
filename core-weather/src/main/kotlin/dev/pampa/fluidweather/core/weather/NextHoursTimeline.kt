@@ -1,20 +1,19 @@
 package dev.pampa.fluidweather.core.weather
 
+import dev.pampa.fluidweather.core.model.BriefRainHeadline
 import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.FusedHour
-import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.PrecipitationPeriod
 import dev.pampa.fluidweather.core.model.PrecipitationPeriodRole
 import dev.pampa.fluidweather.core.model.PrecipitationState
 import dev.pampa.fluidweather.core.model.RainLevel
 import dev.pampa.fluidweather.core.model.RainLevels
+import dev.pampa.fluidweather.core.model.rainStart
 import dev.pampa.fluidweather.core.model.WeatherBrief
+import dev.pampa.fluidweather.core.model.WeatherBriefPresentation
 import dev.pampa.fluidweather.core.model.WeatherEvidenceLimit
 import dev.pampa.fluidweather.core.model.WeatherEvidenceType
 import dev.pampa.fluidweather.core.model.WeatherInterval
-import dev.pampa.fluidweather.core.model.WeatherKind
-import dev.pampa.fluidweather.core.weather.radar.RadarReading
-import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 
 // Ondata 2c-3 · Il modello della timeline «prossime 2 ore» vive qui, accanto a ShortRangeRainFusion, e non piu' in
 // feature-home: la Home, il widget «Pioggia prossima ora», il widget «Pioggia sì/no» e il riquadro delle Impostazioni
@@ -32,6 +31,10 @@ data class NextHoursStep(
   val state: NextHoursState,
   /** Vero se il radar ha pesato su questo passo (nelle prime due ore, quando c'e' una lettura usabile). */
   val radar: Boolean,
+  /** Falso se nessuna fonte ha dato una percentuale: allora non si scrive ([ShortRangeRainStep.hasProbability]). */
+  val hasProbability: Boolean = true,
+  /** L'ora dei modelli a cui appartiene il passo. */
+  val hourMillis: Long? = null,
 )
 
 /** Ondata 2c-1 · La finestra asciutta: dal passo [firstIndex] al passo [lastIndex] compresi, cioe' fino a [endMillis]. */
@@ -54,7 +57,7 @@ data class NextHoursTimeline(
   val steps: List<NextHoursStep>,
   val dryWindow: NextHoursWindow?,
   val outlook: NextHoursOutlook,
-  /** Il primo passo con la pioggia probabile, se c'e'. */
+  /** Il primo passo con la pioggia probabile, se comincia li' ([rainStart]); null se non c'e' o se non si sa da quando. */
   val firstWetIndex: Int?,
 ) {
   /** Fin dove arrivano davvero i passi, in minuti da adesso. */
@@ -63,22 +66,21 @@ data class NextHoursTimeline(
   /** Vero se i passi coprono tutte le due ore: solo allora il riassunto puo' dire «per le prossime 2 ore». */
   val coversFullHorizon: Boolean get() = horizonMinutes >= NextHoursTimelineModel.HORIZON_MINUTES
 
-  /** La probabilita' piu' alta dei passi: il numero accanto al grafico. */
-  val peakPercent: Double get() = steps.maxOf { it.probabilityPercent }
+  /** Com'e' adesso: lo dicono il titolo del riquadro, il chip e il primo tratto. */
+  val now: NextHoursState get() = steps.first().state
 
-  /** La risposta in una parola, per il titolo: la stessa dei passi. */
-  val kind: RainForecastKind
-    get() = when {
-      steps.any { it.state == NextHoursState.WET } -> RainForecastKind.WET
-      steps.any { it.state == NextHoursState.UNCERTAIN } -> RainForecastKind.UNCERTAIN
-      else -> RainForecastKind.DRY
-    }
+  /** La probabilita' piu' alta dei passi: il numero accanto al grafico. Null se nessuna fonte ne da' una. */
+  val peakPercent: Double? get() = steps.filter { it.hasProbability }.maxOfOrNull { it.probabilityPercent }
+
+  /** L'acqua di tutto il grafico, dagli stessi passi; null dove manca l'intensita'. */
+  val totalMm: Double?
+    get() = steps.dropLast(1).map { it.rateMmPerHour ?: return null }.sum() * NextHoursTimelineModel.STEP_MINUTES / 60.0
 
   /** I tratti con un valore solo, larghi quanto il dato (vedi [NextHoursTimelineModel.fuse]): sono le barre da disegnare. */
   val blocks: List<IntRange> by lazy {
     val starts = steps.indices.filter { i ->
       i == 0 || steps[i].probabilityPercent != steps[i - 1].probabilityPercent || steps[i].state != steps[i - 1].state ||
-        Math.floorMod(steps[i].timestampMillis, NextHoursTimelineModel.HOUR_MILLIS) == 0L
+        steps[i].hourMillis != steps[i - 1].hourMillis
     }
     starts.mapIndexed { k, start -> start..(starts.getOrElse(k + 1) { steps.size } - 1) }
   }
@@ -96,73 +98,47 @@ object NextHoursTimelineModel {
   const val STEP_MINUTES: Int = 5
   const val HORIZON_MINUTES: Int = 120
 
-  const val HOUR_MILLIS: Long = 3_600_000L
-
   /** Una finestra asciutta piu' corta non basta per uscire: non si evidenzia. */
   const val MIN_DRY_WINDOW_MINUTES: Int = 20
 
   /** Le soglie di tutta l'app ([RainLevels]). */
-  fun state(probabilityPercent: Double, rateMmPerHour: Double? = null, kind: WeatherKind? = null): NextHoursState =
-    when (RainLevels.of(probabilityPercent, rateMmPerHour, kind)) {
-      RainLevel.LIKELY -> NextHoursState.WET
-      RainLevel.DRY -> NextHoursState.DRY
-      RainLevel.POSSIBLE, RainLevel.UNKNOWN -> NextHoursState.UNCERTAIN
-    }
+  fun state(level: RainLevel): NextHoursState = when (level) {
+    RainLevel.LIKELY -> NextHoursState.WET
+    RainLevel.DRY -> NextHoursState.DRY
+    RainLevel.POSSIBLE, RainLevel.UNKNOWN -> NextHoursState.UNCERTAIN
+  }
+
+  /** I passi cominciano ai cinque minuti tondi: cosi' un'ora comincia alle 15:00 e non alle 15:02. */
+  internal fun stepStart(nowMillis: Long): Long = nowMillis - Math.floorMod(nowMillis, STEP_MINUTES * 60_000L)
 
   /**
    * Ondata 2c-3 · Tutta la strada, dalle ore in cache alla timeline, in un posto solo. Le ore dei modelli passano dalla
    * stessa soglia di freschezza delle notifiche ([DataAge.hoursForDecisions]): un giro troppo vecchio non decide la
-   * pioggia dei prossimi minuti. [verdict] e [barometerHistoryHours] valgono solo dove e' il telefono (chi chiama lo sa).
-   * Null se non c'e' niente su cui decidere.
+   * pioggia dei prossimi minuti. Null se non c'e' niente su cui decidere.
    */
-  fun build(
-    nowMillis: Long,
-    fusedHours: List<FusedHour>,
-    dataAtMillis: Long?,
-    radar: RadarReading?,
-    verdict: NowcastVerdict?,
-    barometerHistoryHours: Double,
-  ): NextHoursTimeline? = of(
-    fuse(
-      nowMillis = nowMillis,
-      fusedHours = DataAge.hoursForDecisions(fusedHours, dataAtMillis, nowMillis),
-      radar = radar,
-      verdict = verdict,
-      barometerHistoryHours = barometerHistoryHours,
-    ),
-  )
+  fun build(nowMillis: Long, fusedHours: List<FusedHour>, dataAtMillis: Long?, correction: RainCorrection?): NextHoursTimeline? =
+    of(fuse(nowMillis, DataAge.hoursForDecisions(fusedHours, dataAtMillis, nowMillis), correction))
 
   /**
-   * I passi a breve scadenza per la home: 5 minuti, 2 ore. [fusedHours] sono gia' le ore buone per decidere (le ore di un
-   * giro troppo vecchio non entrano), [radar] la lettura in cache, [verdict] il verdetto del barometro di qui.
-   *
-   * I passi sono ogni 5 minuti ma il dato no: i modelli danno un valore per ora, e dentro l'ora si muovono solo i pesi
-   * delle fonti. Un'ora porta quindi **un valore solo**, il piu' alto; la divide soltanto un cambio visto dal radar.
+   * I passi da cinque minuti da adesso in poi: quelli di radar e barometro ([RainCorrection.steps]) finche' la correzione
+   * vale, e altrimenti le ore dei modelli ([fusedHours], non corrette). Le percentuali sono quelle delle ore di tutta l'app.
    */
   fun fuse(
     nowMillis: Long,
     fusedHours: List<FusedHour>,
-    radar: RadarReading?,
-    verdict: NowcastVerdict?,
-    barometerHistoryHours: Double,
+    correction: RainCorrection?,
+    horizonMinutes: Int = HORIZON_MINUTES,
   ): List<ShortRangeRainStep> {
-    val steps = ShortRangeRainFusion.fuse(
-      nowMillis = nowMillis,
-      fusedHours = fusedHours,
-      radar = radar,
-      verdict = verdict,
-      barometerHistoryHours = barometerHistoryHours,
-      stepMinutes = STEP_MINUTES,
-      horizonMinutes = HORIZON_MINUTES,
-      firstStepMillis = nowMillis - Math.floorMod(nowMillis, STEP_MINUTES * 60_000L),
-    )
-    val turns = radar?.absoluteEta(nowMillis)?.let { listOfNotNull(it.arrivalAtMillis, it.endAtMillis) }.orEmpty()
-    return steps.groupBy { step -> Math.floorDiv(step.timestampMillis, HOUR_MILLIS) to turns.count { it <= step.timestampMillis } }
-      .values.flatMap { span ->
-        val probability = span.maxOf { it.probabilityPercent }
-        val rate = span.mapNotNull { it.rateMmPerHour }.maxOrNull()
-        span.map { it.copy(probabilityPercent = probability, rateMmPerHour = rate) }
-      }
+    val first = stepStart(nowMillis)
+    val models = ShortRangeRainFusion.fuse(nowMillis, fusedHours, stepMinutes = STEP_MINUTES, horizonMinutes = horizonMinutes, firstStepMillis = first)
+    val sensed = correction?.takeIf { it.isValidAt(nowMillis) }?.steps(fusedHours).orEmpty().associateBy { it.timestampMillis }
+    if (sensed.isEmpty()) return models
+    val from = sensed.keys.min()
+    val steps = models.associateBy { it.timestampMillis }
+    return (first..first + horizonMinutes * 60_000L step STEP_MINUTES * 60_000L).mapNotNull { at ->
+      (sensed[maxOf(at, from)] ?: steps[at])
+        ?.copy(timestampMillis = at, leadMinutes = ((at - first) / 60_000L).toInt())
+    }
   }
 
   /**
@@ -183,14 +159,33 @@ object NextHoursTimelineModel {
         leadMinutes = step.leadMinutes,
         probabilityPercent = probability,
         rateMmPerHour = rate,
-        state = state(probability, rate, step.kind),
+        state = state(step.level),
         radar = step.weights.radar > 0.0 && WeatherEvidenceType.RADAR_ESTIMATE in step.evidence,
+        hasProbability = step.hasProbability,
+        hourMillis = step.hourMillis,
       )
       lead += STEP_MINUTES
     }
     if (contiguous.size < 2) return null
-    val window = dryWindow(contiguous)
     val firstWet = contiguous.indexOfFirst { it.state == NextHoursState.WET }.takeIf { it >= 0 }
+    // Dove la correzione si attenua i modelli tornano a dire «probabile», ma li' non comincia niente (vedi [rainStart]).
+    // Dentro la stessa ora invece il cambio l'ha visto il radar.
+    val fading = firstWet != null && firstWet > 0 && contiguous[firstWet - 1].let { before ->
+      before.state == NextHoursState.UNCERTAIN && before.hourMillis != contiguous[firstWet].hourMillis &&
+        byLead.getValue(before.leadMinutes).modelLevel == RainLevel.LIKELY
+    }
+    return timeline(contiguous, firstWet.takeUnless { fading })
+  }
+
+  /** La timeline riletta con altri livelli, dove le fonti di qui non sono d'accordo con le ore. */
+  internal fun restated(timeline: NextHoursTimeline, state: (index: Int, step: NextHoursStep) -> NextHoursState): NextHoursTimeline {
+    val steps = timeline.steps.mapIndexed { i, step -> step.copy(state = state(i, step)) }
+    if (steps == timeline.steps) return timeline
+    return timeline(steps, if (steps.first().state == NextHoursState.WET) 0 else timeline.firstWetIndex.takeIf { it != 0 })
+  }
+
+  private fun timeline(contiguous: List<NextHoursStep>, firstWet: Int?): NextHoursTimeline {
+    val window = dryWindow(contiguous)
     val outlook = when {
       contiguous.all { it.state == NextHoursState.DRY } -> NextHoursOutlook.ALL_DRY
       contiguous.all { it.state == NextHoursState.WET } -> NextHoursOutlook.ALL_WET
@@ -202,19 +197,6 @@ object NextHoursTimelineModel {
       else -> NextHoursOutlook.UNCERTAIN
     }
     return NextHoursTimeline(contiguous, window, outlook, firstWet)
-  }
-
-  /**
-   * Le ore con la probabilita' di [timeline] dove il grafico arriva: chi mostra il grafico e le ore nella stessa schermata
-   * direbbe altrimenti due percentuali per la stessa ora, una con radar e barometro e una senza.
-   */
-  fun refine(hours: List<FusedHour>, timeline: NextHoursTimeline?): List<FusedHour> {
-    val shown = timeline?.steps?.groupBy { Math.floorDiv(it.timestampMillis, HOUR_MILLIS) * HOUR_MILLIS } ?: return hours
-    return hours.map { hour ->
-      val probability = shown[hour.timestampMillis]?.maxOf { it.probabilityPercent } ?: return@map hour
-      val model = hour.values[FusionVariables.PRECIP_PROBABILITY] ?: return@map hour
-      hour.copy(values = hour.values + (FusionVariables.PRECIP_PROBABILITY to model.copy(value = probability)))
-    }
   }
 
   /** La prima finestra asciutta lunga almeno [MIN_DRY_WINDOW_MINUTES]. */
@@ -281,22 +263,49 @@ object NextHoursRainPolicy {
   }
 
   /**
-   * Ondata 2c-1 · Una verita' sola nel riquadro: la timeline «prossime 2 ore» ([NextHoursTimeline], ore fuse piu' radar
-   * in cache) si mostra solo se il brief ha una previsione e se, nella sua prima ora, non lo contraddice. Altrimenti
-   * resta la barra del brief (nella Home) o la frase «nessun dato» (nei widget).
+   * La timeline da mostrare: la stessa di tutta l'app, col primo tratto messo d'accordo con le fonti di adesso ([now]) e i
+   * quarti d'ora in cui il brief vede pioggia mai «asciutti». Da li' vengono titolo, frase, chip e barre, che cosi' non
+   * possono smentirsi. Null se il brief non ha una previsione (dati vecchi, o di un altro posto).
    */
-  fun shown(forecast: RainForecastPresentation, timeline: NextHoursTimeline?): NextHoursTimeline? {
-    if (timeline == null || forecast.kind == RainForecastKind.NONE) return null
-    // La prima ora e' quella che il brief giudica: li' le due letture devono dire la stessa cosa.
-    val firstHour = timeline.steps.filter { it.leadMinutes < 60 }.map { it.state }
-    if (firstHour.isEmpty()) return null
-    val agrees = when (forecast.kind) {
-      RainForecastKind.DRY -> NextHoursState.WET !in firstHour
-      // «Possibile» non contraddice qualche goccia prevista dal brief.
-      RainForecastKind.WET, RainForecastKind.UNCERTAIN -> firstHour.any { it != NextHoursState.DRY }
-      RainForecastKind.NONE -> false
+  fun shown(brief: WeatherBrief?, now: Long, timeline: NextHoursTimeline?): NextHoursTimeline? {
+    if (timeline == null || forecast(brief, now).kind == RainForecastKind.NONE) return null
+    val current = now(brief, timeline.now)
+    val wet = timeline(brief, now).filter { it.period?.state == PrecipitationState.WET }.map { it.interval }
+    return NextHoursTimelineModel.restated(timeline) { i, step ->
+      val state = if (i in timeline.blocks.first()) current else step.state
+      val rain = i > 0 && wet.any { step.timestampMillis >= it.startMillis && step.timestampMillis < it.endMillis }
+      if (state == NextHoursState.DRY && rain) NextHoursState.UNCERTAIN else state
     }
-    return timeline.takeIf { agrees }
+  }
+
+  /**
+   * Com'e' adesso, se cio' che si vede qui (il quarto d'ora del modello, il radar) e le ore di tutta l'app non dicono la stessa
+   * cosa: non e' ne' asciutto ne' pioggia, e' «possibile». La pioggia vista dal radar invece e' pioggia.
+   */
+  fun now(brief: WeatherBrief?, hours: NextHoursState): NextHoursState {
+    val rain = brief?.precipitation ?: return hours
+    val seen = WeatherEvidenceLimit.MODEL_ONLY !in rain.limits &&
+      rain.evidence.any { it.type == WeatherEvidenceType.RADAR_ESTIMATE && it.precipitationState != null }
+    return when (rain.state) {
+      PrecipitationState.UNAVAILABLE -> hours
+      PrecipitationState.UNCERTAIN -> NextHoursState.UNCERTAIN
+      PrecipitationState.WET -> if (seen || hours == NextHoursState.WET) NextHoursState.WET else NextHoursState.UNCERTAIN
+      PrecipitationState.DRY -> if (hours == NextHoursState.DRY) NextHoursState.DRY else NextHoursState.UNCERTAIN
+    }
+  }
+
+  /**
+   * Il brief col titolo del primo tratto di [shown]: resta il suo finche' dicono lo stesso. Titolo, riepilogo, widget e Aria lo
+   * leggono tutti da [WeatherBriefPresentation.headline].
+   */
+  fun agreed(brief: WeatherBrief?, shown: NextHoursTimeline?): WeatherBrief? {
+    val now = shown?.now ?: return brief
+    val own = WeatherBriefPresentation.headline(brief)
+    return brief?.copy(rainNow = when (now) {
+      NextHoursState.WET -> own.takeIf { it.isWet } ?: BriefRainHeadline.MODEL_WET
+      NextHoursState.DRY -> own.takeIf { it.isDry } ?: BriefRainHeadline.MODEL_DRY
+      NextHoursState.UNCERTAIN -> own.takeIf { it == BriefRainHeadline.CONFLICT } ?: BriefRainHeadline.POSSIBLE
+    })
   }
 
   /** Fill holes explicitly; clipped amounts are omitted rather than prorated. */

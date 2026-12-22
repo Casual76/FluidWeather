@@ -1,11 +1,19 @@
 package dev.pampa.fluidweather.core.model
 
-enum class BriefRainHeadline { MODEL_WET, MODEL_DRY, RADAR_WET, RADAR_NO_ECHO, WET, DRY, CONFLICT, UNCERTAIN, UNAVAILABLE }
+enum class BriefRainHeadline {
+  MODEL_WET, MODEL_DRY, RADAR_WET, RADAR_NO_ECHO, WET, DRY, CONFLICT, UNCERTAIN, UNAVAILABLE,
+  /** Ne' asciutto ne' pioggia: le ore stanno in mezzo, o non dicono cio' che dice il quarto d'ora. */
+  POSSIBLE;
+
+  val isWet: Boolean get() = this == MODEL_WET || this == RADAR_WET || this == WET
+  val isDry: Boolean get() = this == MODEL_DRY || this == RADAR_NO_ECHO || this == DRY
+}
 data class BriefRainTransition(val arrival: Boolean, val startMillis: Long, val endMillis: Long)
 
 /** Existing F3 policy, shared with summaries/chat without depending on a UI module. */
 object WeatherBriefPresentation {
   fun headline(brief: WeatherBrief?): BriefRainHeadline {
+    brief?.rainNow?.let { return it }
     val rain = brief?.precipitation ?: return BriefRainHeadline.UNAVAILABLE
     if (rain.state == PrecipitationState.UNAVAILABLE) return BriefRainHeadline.UNAVAILABLE
     if (WeatherEvidenceLimit.CONFLICTING_SIGNALS in rain.limits) return BriefRainHeadline.CONFLICT

@@ -89,7 +89,7 @@ class NowTool internal constructor(
     val dew = hour.value(FusionVariables.DEW_POINT)
     val feelsLike = if (t != null && rh != null && wind != null) ApparentTemperature.celsius(t, rh, wind) else null
     // Pioggia, condizione, raffiche e UV valgono per l'ora in corso, le altre variabili per l'istante piu' vicino.
-    val rainHour = snapshot.fused.hours.hourContaining(ctx.nowMillis)
+    val rainHour = snapshot.hoursAt(ctx.nowMillis).hourContaining(ctx.nowMillis)
     val rainProb = rainHour?.value(FusionVariables.PRECIP_PROBABILITY)
     val conditionText = ctx.kindLabel(rainHour?.kind)
     val text = ToolText.build {
@@ -169,7 +169,7 @@ class HourlyForecastTool(private val resolver: WeatherPlaceResolver) : WeatherTo
     val extra = args.list("variabili").mapNotNull { VARIABLES[it] }
     val start = ctx.nowMillis + from * 3_600_000L
     val end = ctx.nowMillis + to * 3_600_000L
-    val hours = snapshot.fused.hours.overlapping(start, end).sortedBy { it.timestampMillis }
+    val hours = snapshot.hoursAt(ctx.nowMillis).overlapping(start, end).sortedBy { it.timestampMillis }
     if (hours.isEmpty()) return ToolOutput("nessuna ora fusa nell'intervallo (orizzonte dei servizi: ${(snapshot.fused.hours.maxOfOrNull { it.timestampMillis }?.let { (it - ctx.nowMillis) / 3_600_000 } ?: 0)} h)")
     val step = when {
       hours.size <= 24 -> 1

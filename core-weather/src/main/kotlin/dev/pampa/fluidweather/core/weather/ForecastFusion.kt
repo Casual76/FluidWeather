@@ -7,7 +7,6 @@ import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.HorizonBucket
-import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.model.WeightedQuantiles
 import dev.pampa.fluidweather.core.model.WetBulbTemperature
 import dev.pampa.fluidweather.core.model.fusedHoursStart
@@ -59,8 +58,8 @@ class ForecastFusion(private val scoreboard: ProviderScoreboard) {
       }
     }
 
-    // Una riga sola per ogni ora, l'intera se c'e': accanto alle altre un fornitore con le ore a mezz'ora (Meteosource in
-    // India) farebbe contare due volte la pioggia.
+    // Una riga per ora: due fornitori con le etichette a mezz'ora l'uno dall'altro farebbero una giornata di quarantotto ore,
+    // col doppio della pioggia.
     val timeline = bundles.flatMap { bundle -> bundle.hourly.map { it.timestampMillis } }
       .filter { it >= fusedHoursStart(nowMillis) }
       .sorted()
@@ -71,9 +70,6 @@ class ForecastFusion(private val scoreboard: ProviderScoreboard) {
     val hours = timeline.map { timestamp ->
       val bucket = HorizonBucket.of(((timestamp - nowMillis) / 3_600_000L).toInt().coerceAtLeast(0))
       val values = mutableMapOf<String, FusedValue>()
-      var kind: WeatherKind? = null
-      var kindWeight = -1.0
-
       for (variable in FusionVariables.all) {
         val weights = weightTable.getValue(bucket).getValue(variable)
         val rawContributions = bundles.mapNotNull { bundle ->
@@ -113,30 +109,17 @@ class ForecastFusion(private val scoreboard: ProviderScoreboard) {
         }
       }
 
-      // Condizione e direzione del vento non si mediano: parla il provider col peso maggiore.
-      var windDirection: Double? = null
-      var windWeight = -1.0
-      for (bundle in bundles) {
-        if (onlyProviderId != null && bundle.providerId != onlyProviderId) continue
-        val weight = weightTable.getValue(bucket)
-          .getValue(FusionVariables.PRECIPITATION)[bundle.providerId]?.weight ?: 0.0
-        val bundleKind = bundle.kindFrom(timestamp)
-        if (bundleKind != null && weight > kindWeight) {
-          kindWeight = weight
-          kind = bundleKind
-        }
-        val direction = bundle.at(timestamp)?.windDirectionDeg
-        if (direction != null && weight > windWeight) {
-          windWeight = weight
-          windDirection = direction
-        }
-      }
+      // Condizione e direzione del vento non si mediano: parla il provider col peso maggiore. Come per i numeri, dove
+      // quello scelto non arriva (le ore gia' passate) tocca agli altri.
+      val weights = weightTable.getValue(bucket).getValue(FusionVariables.PRECIPITATION)
+      val ranked = bundles.sortedByDescending { weights[it.providerId]?.weight ?: 0.0 }
+        .sortedByDescending { it.providerId == onlyProviderId }
 
       FusedHour(
         timestampMillis = timestamp,
         values = values,
-        kind = kind,
-        windDirectionDeg = windDirection,
+        kind = ranked.firstNotNullOfOrNull { it.kindFrom(timestamp) } ?: ranked.firstNotNullOfOrNull { it.at(timestamp)?.kind },
+        windDirectionDeg = ranked.firstNotNullOfOrNull { it.at(timestamp)?.windDirectionDeg },
       )
     }.filter { it.values.isNotEmpty() }
 
@@ -148,17 +131,17 @@ class ForecastFusion(private val scoreboard: ProviderScoreboard) {
 
   /**
    * Legge la variabile [variable] per l'ora che comincia a [timestampMillis]. Pioggia e probabilita' vengono dalla riga
-   * che copre quell'ora ([ForecastBundle.rainRowAt]), i millimetri gia' riportati a un'ora: cosi' una fonte che etichetta
+   * che copre quell'ora ([ForecastBundle.rainRowFrom]), i millimetri gia' riportati a un'ora: cosi' una fonte che etichetta
    * per inizio e una per fine intervallo, o un passo di 3 ore (OpenWeatherMap), dicono la stessa cosa sulla stessa ora.
    * Raffica massima e UV medio di Open-Meteo sono anch'essi dell'ora prima dell'etichetta («preceding hour» nella sua
    * documentazione); gli altri fornitori non lo dicono e restano all'istante.
    */
   private fun valueFor(bundle: ForecastBundle, timestampMillis: Long, variable: String): Double? = when (variable) {
     FusionVariables.PRECIPITATION -> bundle.rainMmFrom(timestampMillis)
-    FusionVariables.PRECIP_PROBABILITY -> bundle.rainRowAt(timestampMillis)?.precipitationProbabilityPercent
+    FusionVariables.PRECIP_PROBABILITY -> bundle.rainRowFrom(timestampMillis)?.precipitationProbabilityPercent
     FusionVariables.WIND_GUST, FusionVariables.UV_INDEX -> {
       val precedingHour = bundle.providerId.startsWith(ProviderRegistry.OPEN_METEO)
-      (if (precedingHour) bundle.rainRowAt(timestampMillis) else bundle.at(timestampMillis))?.let { FusionVariables.of(it, variable) }
+      (if (precedingHour) bundle.rainRowFrom(timestampMillis) else bundle.at(timestampMillis))?.let { FusionVariables.of(it, variable) }
     }
     FusionVariables.WET_BULB -> bundle.at(timestampMillis)?.let { point ->
       point.wetBulbTemperatureC?.takeIf { it.isFinite() } ?: point.temperatureC?.let { t ->
