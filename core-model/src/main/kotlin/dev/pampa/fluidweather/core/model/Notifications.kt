@@ -1,5 +1,8 @@
 package dev.pampa.fluidweather.core.model
 
+import java.time.Instant
+import java.time.ZoneId
+
 /**
  * I quattro canali Android del piano (§1, "Notifiche"), coi loro default. Gli id sono stabili:
  * Android li usa per ricordare le scelte dell'utente nelle impostazioni di sistema, e cambiarli
@@ -150,28 +153,73 @@ data class NotificationLedger(
     val known = rainPlaceKey ?: lastCyclePlaceKey?.takeIf { it != NO_PLACE } ?: placeKey
     val here = samePlace(known, placeKey)
     val back = rainElsewhere.keys.lastOrNull { samePlace(it, placeKey) }
-    val left = RainMemory(
-      precipitationOnsetMillis, precipitationEndMillis, rainEpisodeActive, rainEpisodeClearSinceMillis, rainEpisodeEtaMillis,
-      rainOpenAtMillis, seenAtMillis = rainSeenAtMillis ?: lastCycleAtMillis, endSaid = rainEndSaid,
-    )
-    val rain = (if (here) left else back?.let(rainElsewhere::get) ?: RainMemory()).stillOpenAt(nowMillis)
-    return copy(
+    val left = rain.copy(seenAtMillis = rainSeenAtMillis ?: lastCycleAtMillis)
+    return with((if (here) left else back?.let(rainElsewhere::get) ?: RainMemory()).stillOpenAt(nowMillis)).copy(
       rainPlaceKey = placeKey,
       rainElsewhere = if (here) rainElsewhere else {
         (rainElsewhere - setOfNotNull(back, known) + (known to left)).entries.toList().takeLast(MAX_RAIN_PLACES).associate { it.key to it.value }
       },
-      precipitationOnsetMillis = rain.onsetMillis,
-      precipitationEndMillis = rain.endMillis,
-      rainOpenAtMillis = rain.openAtMillis,
-      rainEndSaid = rain.endSaid,
-      rainSeenAtMillis = rain.seenAtMillis,
-      rainEpisodeActive = rain.episodeActive,
-      rainEpisodeClearSinceMillis = rain.episodeClearSinceMillis,
-      rainEpisodeEtaMillis = rain.episodeEtaMillis,
+    )
+  }
+
+  private val rain: RainMemory
+    get() = RainMemory(
+      precipitationOnsetMillis, precipitationEndMillis, rainEpisodeActive, rainEpisodeClearSinceMillis, rainEpisodeEtaMillis,
+      rainOpenAtMillis, rainSeenAtMillis, rainEndSaid,
+    )
+
+  private fun with(rain: RainMemory) = copy(
+    precipitationOnsetMillis = rain.onsetMillis,
+    precipitationEndMillis = rain.endMillis,
+    rainOpenAtMillis = rain.openAtMillis,
+    rainEndSaid = rain.endSaid,
+    rainSeenAtMillis = rain.seenAtMillis,
+    rainEpisodeActive = rain.episodeActive,
+    rainEpisodeClearSinceMillis = rain.episodeClearSinceMillis,
+    rainEpisodeEtaMillis = rain.episodeEtaMillis,
+  )
+
+  /**
+   * Cio' che il registro ricorda «di domani» e' di quando il telefono era avanti: adesso non e' successo, e fino a quel giorno
+   * zittirebbe gli avvisi. Le allerte ufficiali restano, le loro date sono dei servizi; [nowcastAlertActive] pure, l'avviso e'
+   * ancora in tendina.
+   */
+  fun asOf(nowMillis: Long, zone: ZoneId): NotificationLedger {
+    val epochDay = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate().toEpochDay()
+    fun Long?.within(aheadMillis: Long) = this?.takeIf { it <= nowMillis + aheadMillis + DataAge.CLOCK_SKEW_MILLIS }
+    fun RainMemory.known(): RainMemory {
+      val eta = episodeEtaMillis.within(RAIN_AHEAD_MILLIS)
+      val end = endMillis.within(RAIN_END_AHEAD_MILLIS)
+      return RainMemory(
+        onsetMillis.within(RAIN_AHEAD_MILLIS), end, episodeActive && (episodeEtaMillis == null || eta != null),
+        episodeClearSinceMillis.within(0L), eta, openAtMillis.within(0L), seenAtMillis.within(0L), endSaid && (endMillis == null || end != null),
+      )
+    }
+    val alertAt = nowcastAlertAtMillis.within(0L)
+    return with(rain.known()).copy(
+      rainElsewhere = rainElsewhere.mapValues { it.value.known() },
+      nowcastAlertAtMillis = alertAt,
+      nowcastAlertProbability = nowcastAlertProbability.takeIf { alertAt != null },
+      nowcastShownUntilMillis = nowcastShownUntilMillis.within(NOWCAST_AHEAD_MILLIS),
+      summaryEpochDay = summaryEpochDay?.takeIf { it <= epochDay },
+      ordinarySentEpochDay = ordinarySentEpochDay?.takeIf { it <= epochDay },
+      lastSummaryMaxTempDay = lastSummaryMaxTempDay?.takeIf { it <= epochDay },
+      lastCycleAtMillis = lastCycleAtMillis.within(0L),
+      routineNotifiedKeys = routineNotifiedKeys.filter { it.substringAfterLast('@').toLongOrNull().within(RAIN_AHEAD_MILLIS) != null },
+      snoozedUntilMillis = snoozedUntilMillis.within(SNOOZE_MILLIS),
     )
   }
 
   companion object {
+    /** Con quanto anticipo al massimo si parla di una pioggia o di un momento, e quanto dura un avviso del barometro. */
+    private const val RAIN_AHEAD_MILLIS = 2 * 3_600_000L
+    /** La fine gia' detta si segue mentre slitta, fin dove guarda la previsione della pioggia. */
+    private const val RAIN_END_AHEAD_MILLIS = 6 * 3_600_000L
+    private const val NOWCAST_AHEAD_MILLIS = 6 * 3_600_000L
+
+    /** «Posticipa». */
+    const val SNOOZE_MILLIS = 30 * 60_000L
+
     /** Oltre questi identificativi si dimenticano i piu' vecchi: le allerte scadono comunque. */
     const val MAX_OFFICIAL_IDS = 60
     const val MAX_ROUTINE_KEYS = 40

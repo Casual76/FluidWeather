@@ -129,7 +129,7 @@ class BarometerStateTool(private val resolver: PlaceResolver) : WeatherTool() {
         line("marea atmosferica", "S1 ${u.pressureDeltaValue(tide.s1AmplitudeHpa)} / S2 ${u.pressureDeltaValue(tide.s2AmplitudeHpa)} ${u.pressureSymbol()}, adesso ${u.pressureDelta(tide.tideAtLatestHpa)}")
       }
       nowcast.calibration?.let { calibration ->
-        line("taratura", "bias ${u.pressureDelta(calibration.biasHpa)}, fiducia ${(calibration.confidence * 100).roundToInt()}%, ${calibration.sampleCount} campioni, il ${ctx.dayTimeLabel(calibration.calibratedAtMillis)}")
+        line("taratura", "bias ${u.pressureDelta(calibration.biasHpa)}, fiducia ${(calibration.confidence * 100).roundToInt()}%, ${calibration.sampleCount} campioni, il ${ctx.dayTimeLabel(calibration.shownAtMillis)}")
       } ?: line("taratura", "non fatta")
       cleaning?.rejectionCounts()?.takeIf { it.isNotEmpty() }?.let { counts ->
         line("campioni scartati", counts.entries.joinToString(", ") { "${ctx.string(it.key.labelRes())}: ${it.value}" })

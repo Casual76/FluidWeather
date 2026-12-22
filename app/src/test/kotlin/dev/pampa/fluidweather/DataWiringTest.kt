@@ -1,9 +1,11 @@
 package dev.pampa.fluidweather
 
 import android.app.Application
+import android.content.Intent
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
+import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.antigravity.fluidengine.foundation.FluidConditions
@@ -24,10 +26,12 @@ import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.NotificationSettings
 import dev.pampa.fluidweather.core.model.PendingCalibrationBurst
 import dev.pampa.fluidweather.core.model.PendingPrediction
+import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.RainBoardIds
 import dev.pampa.fluidweather.core.model.RainEventPending
 import dev.pampa.fluidweather.core.model.SampleSource
+import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.weather.ProviderRegistry
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.weather.radar.RadarSample
@@ -36,6 +40,7 @@ import java.io.File
 import java.io.IOException
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
@@ -48,6 +53,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -137,8 +143,32 @@ class DataWiringTest {
     assertEquals(listOf(now - hour), runBlocking { graph.pressureRepository.samplesSince(0L).map { it.timestampMillis } })
   }
 
+  /**
+   * WorkManager non fa partire un lavoro periodico prima dell'ora che si e' segnato: dopo una passata col telefono avanti di un
+   * anno, il barometro resterebbe fermo un anno anche ad app chiusa. Il cambio dell'ora lo fa ripartire da capo.
+   */
+  @Test @Config(application = FluidWeatherApp::class)
+  fun quandoLOraCambiaIlCampionamentoRiparteDaCapo() {
+    val app = ApplicationProvider.getApplicationContext<FluidWeatherApp>()
+    graph = app.graph
+    WorkManagerTestInitHelper.initializeTestWorkManager(app)
+    fun armed() = WorkManager.getInstance(app).getWorkInfosForUniqueWork("pressure-sampling").get().filter { !it.state.isFinished }.map { it.id }
+    fun told(action: String, done: () -> Boolean) {
+      app.sendBroadcast(Intent(action).setPackage(app.packageName))
+      val until = System.currentTimeMillis() + 10_000L
+      while (!done() && System.currentTimeMillis() < until) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+        Thread.sleep(20)
+      }
+    }
+    told(Intent.ACTION_BOOT_COMPLETED) { armed().isNotEmpty() }
+    val before = armed().single()
+    told(Intent.ACTION_TIME_CHANGED) { armed().any { it != before } }
+    assertTrue(armed().single() != before)
+  }
+
   /** Un servizio solo per tutta l'app, che dice l'ora che vuole [service]. */
-  private inner class Service(var time: Long) : EngineHttp() {
+  private open inner class Service(var time: Long) : EngineHttp() {
     override suspend fun get(url: String, headers: Map<String, String>, ifNoneMatch: String?, ifModifiedSince: String?): EngineHttpResponse {
       val body = when {
         "api.open-meteo.com/v1/forecast" in url && "models=" !in url -> {
@@ -209,5 +239,71 @@ class DataWiringTest {
     assertTrue(abs(graph.radarDependencies().serviceNow()!! - (now - 3 * hour)) < 60_000L)
     val sample = graph.radarSampler.sample(43.8, 11.2) as RadarSample.Unavailable
     assertFalse("i fotogrammi sono appena usciti: ${sample.reason}", "20 minuti" in sample.reason)
+  }
+
+  /**
+   * P2-2 · Le intestazioni vere di api.met.no per Roma il 22/12/2026: `Date` di adesso e accanto `Age: 1724`. E un altro servizio
+   * sbaglia proprio l'ora: nessuno dei due deve invecchiare un radar appena uscito.
+   */
+  @Test fun leOreDegliAltriServiziNonInvecchianoIlRadar() = runBlocking {
+    val wrong = object : Service(now) {
+      override suspend fun get(url: String, headers: Map<String, String>, ifNoneMatch: String?, ifModifiedSince: String?): EngineHttpResponse {
+        val answer = super.get(url, headers, ifNoneMatch, ifModifiedSince)
+        fun with(name: String, value: String) = EngineHttpResponse(200, answer.headers + (name to listOf(value)), answer.body, null, null, false)
+        return when {
+          "met.no" in url -> with("Age", "1724")
+          "open-meteo" in url -> with("Date", DateTimeFormatter.RFC_1123_DATE_TIME.format(Instant.ofEpochMilli(now + 40 * 60_000L).atOffset(ZoneOffset.UTC)))
+          else -> answer
+        }
+      }
+    }
+    graph = AppGraph(ApplicationProvider.getApplicationContext(), null, wrong)
+    assertNotNull(graph.rainViewerClient.frames())
+    graph.weatherRepository.fetchAll(41.892, 12.511)
+    assertTrue(abs(graph.radarDependencies().serviceNow()!! - now) < 60_000L)
+    val sample = graph.radarSampler.sample(41.892, 12.511) as RadarSample.Unavailable
+    assertFalse(sample.reason, "20 minuti" in sample.reason)
+  }
+
+  /** P3-10 · Col telefono avanti di un giorno il giro porta la data di domani: si giudicherebbe con la pioggia di un altro giorno. */
+  @Test fun colTelefonoAvantiIlGiroNonSiIscriveAllaClassificaDellaPioggia() = runBlocking {
+    val service = object : Service(now) {
+      override suspend fun get(url: String, headers: Map<String, String>, ifNoneMatch: String?, ifModifiedSince: String?): EngineHttpResponse {
+        val answer = super.get(url, headers, ifNoneMatch, ifModifiedSince)
+        return EngineHttpResponse(200, answer.headers, answer.body!!.replace("\"temperature_2m\"", "\"precipitation_probability\""), null, null, false)
+      }
+    }
+    var phone = now + day
+    graph = AppGraph(ApplicationProvider.getApplicationContext(), null, service) { phone }
+    graph.rainEventStore.clear()
+    suspend fun round() { graph.snapshotRefresher.refresh(WeatherSnapshot.GPS_KEY, 43.8, 11.2, registerPredictions = true) }
+    round()
+    assertEquals(0, graph.rainEventStore.pendingCount())
+    phone = now
+    round()
+    assertTrue(graph.rainEventStore.pendingCount() > 0)
+  }
+
+  /** P3-5 · Il ritardo della sveglia non e' un nuovo tentativo: lo e' solo il lavoro che riparte. */
+  @Test @Config(application = SummaryApplication::class)
+  fun ilRiepilogoSceltoNelSilenzioEsceAlPrimoScattoENonAiSuccessivi() = runBlocking {
+    val app = ApplicationProvider.getApplicationContext<SummaryApplication>()
+    graph = app.graph
+    val hours = (-12..30).map { FusedHour(now / hour * hour + it * hour, mapOf(FusionVariables.TEMPERATURE to FusedValue(15.0, emptyList())), WeatherKind.CLOUDY) }
+    graph.weatherSnapshotStore.write(WeatherSnapshot(WeatherSnapshot.keyFor(7), 45.46, 9.19, now, emptyList(), FusedForecast(hours, emptyMap()), null))
+    graph.savedLocationsRepository.save(Place(7, "Milano", null, 45.46, 9.19, "Europe/Rome"))
+    // Silenzio tutto il giorno, e un'ora scelta che non e' questa.
+    val local = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault())
+    graph.notificationSettingsStore.replace(NotificationSettings(precipitation = false, dailySummary = true, quietHoursEnabled = true,
+      quietStartHour = local.hour, quietEndHour = local.plusHours(2).hour, summaryHour = local.minusHours(1).hour, summaryMinute = 0))
+    graph.appVisibility.set(true)
+    suspend fun wake(attempt: Int): ListenableWorker.Result {
+      graph.notificationLedgerStore.update { NotificationLedger() }
+      return TestListenableWorkerBuilder<DailySummaryWorker>(app).setRunAttemptCount(attempt).build().doWork()
+    }
+    assertEquals(ListenableWorker.Result.retry(), wake(attempt = 1))
+    assertNull(graph.notificationLedgerStore.current().summaryEpochDay)
+    assertEquals(ListenableWorker.Result.success(), wake(attempt = 0))
+    assertNotNull(graph.notificationLedgerStore.current().summaryEpochDay)
   }
 }

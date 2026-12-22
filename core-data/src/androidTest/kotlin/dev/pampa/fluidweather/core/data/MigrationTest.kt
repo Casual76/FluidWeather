@@ -227,7 +227,7 @@ class MigrationTest {
       assertNull(pendenti[0].latitude)
       assertNull(pendenti[0].longitude)
 
-      assertEquals(3, database.pressureDao().samplesSince(0).size)
+      assertEquals(3, database.pressureDao().samplesSince(0, Long.MAX_VALUE).size)
       assertEquals(1, database.verificationDao().verificationsFor("rain_event_1_3", "SHORT").size)
     } finally {
       database.close()

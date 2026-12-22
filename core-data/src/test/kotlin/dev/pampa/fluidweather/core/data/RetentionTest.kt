@@ -25,13 +25,17 @@ class RetentionTest {
     var tagliatoPrimaDi: Long? = null
     val pezzi = mutableListOf<Int>()
     override suspend fun insertAll(samples: List<PressureSampleEntity>) = Unit
-    override suspend fun samplesSince(sinceMillis: Long): List<PressureSampleEntity> = emptyList()
-    override suspend fun halfHourlyStationarySamplesSince(sinceMillis: Long): List<PressureSampleEntity> = emptyList()
-    override fun latest(limit: Int): Flow<List<PressureSampleEntity>> = flowOf(emptyList())
+    override suspend fun samplesSince(sinceMillis: Long, untilMillis: Long): List<PressureSampleEntity> = emptyList()
+    override suspend fun halfHourlyStationarySamplesSince(sinceMillis: Long, untilMillis: Long): List<PressureSampleEntity> = emptyList()
+    override fun changes(): Flow<Long?> = flowOf(null)
+    override suspend fun latest(limit: Int, untilMillis: Long): List<PressureSampleEntity> = emptyList()
     override fun count(): Flow<Long> = flowOf(0L)
-    override suspend fun averageHourlyPressureSince(sinceMillis: Long): Double? = null
+    override suspend fun averageHourlyPressureSince(sinceMillis: Long, untilMillis: Long): Double? = null
     override suspend fun oldestTimestamp(): Long? = null
-    override suspend fun newestTimestamp(): Long? = null
+    override suspend fun newestTimestamp(untilMillis: Long): Long? = null
+    override suspend fun redate(bootCount: Int, bootedAtMillis: Long, toleranceMillis: Long): Int = 0
+    override suspend fun bootsAfter(untilMillis: Long): List<Int> = emptyList()
+    override suspend fun bootedAt(bootCount: Int, untilMillis: Long): Long? = null
     override suspend fun samplesOfBurst(burstId: String): List<PressureSampleEntity> = emptyList()
     override suspend fun samplesWithAltitude(south: Double, north: Double, west: Double, east: Double, limit: Int): List<PressureSampleEntity> = emptyList()
     override suspend fun deleteOlderThan(beforeMillis: Long) {

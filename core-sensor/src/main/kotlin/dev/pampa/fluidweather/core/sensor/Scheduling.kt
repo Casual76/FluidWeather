@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -33,7 +34,7 @@ class SamplingScheduler(
   private val settingsStore: SamplingSettingsStore,
 ) {
 
-  suspend fun applyCurrentMode() = apply(settingsStore.current().mode)
+  suspend fun applyCurrentMode(restart: Boolean = false) = apply(settingsStore.current().mode, restart)
 
   /**
    * [restart] = true rimette in coda il lavoro periodico da capo invece di aggiornarlo.
@@ -149,8 +150,9 @@ object MaximaAlarm {
     if (!canSchedule(context)) return
     val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     alarmManager.setExactAndAllowWhileIdle(
-      AlarmManager.RTC_WAKEUP,
-      System.currentTimeMillis() + minutes * 60_000L,
+      // Dal tempo passato, non dall'ora: rimessa indietro l'ora, la passata dopo sarebbe «fra un anno».
+      AlarmManager.ELAPSED_REALTIME_WAKEUP,
+      SystemClock.elapsedRealtime() + minutes * 60_000L,
       pendingIntent(context),
     )
   }
@@ -204,7 +206,11 @@ class MaximaAlarmReceiver : BroadcastReceiver() {
   }
 }
 
-/** WorkManager sopravvive al riavvio da solo; la catena di allarmi esatti no (ne' a un aggiornamento dell'app). */
+/**
+ * WorkManager sopravvive al riavvio da solo; la catena di allarmi esatti no (ne' a un aggiornamento dell'app). E all'ora
+ * cambiata non sopravvive nemmeno lui: conta la prossima passata da quella di prima, e dopo un giro col telefono avanti di un
+ * anno la aspetterebbe un anno. Si riparte da capo.
+ */
 class BootReceiver : BroadcastReceiver() {
 
   override fun onReceive(context: Context, intent: Intent) {
@@ -215,7 +221,7 @@ class BootReceiver : BroadcastReceiver() {
       try {
         if (!runtime.ensureStorageRecovered()) return@launch
         try {
-          runtime.samplingScheduler.applyCurrentMode()
+          runtime.samplingScheduler.applyCurrentMode(restart = intent.action == Intent.ACTION_TIME_CHANGED)
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (failure: Exception) {
@@ -232,6 +238,7 @@ class BootReceiver : BroadcastReceiver() {
 
     fun isRearmAction(action: String?): Boolean = action == Intent.ACTION_BOOT_COMPLETED ||
       action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+      action == Intent.ACTION_TIME_CHANGED ||
       action == ACTION_EXACT_ALARM_CHANGED
   }
 }

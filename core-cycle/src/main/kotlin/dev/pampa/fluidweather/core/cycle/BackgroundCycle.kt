@@ -211,6 +211,8 @@ class BackgroundCycle(
   private val texts: NotificationTexts,
   /** L'ora con cui gli archivi scadono; null = non si sa, e non si cancella niente. */
   private val expiryNow: () -> Long?,
+  /** Rimette al loro posto le letture del barometro prese con l'ora sbagliata ([PressureRepository.redate]). */
+  private val redateReadings: suspend () -> Unit = {},
   private val clock: () -> Long = System::currentTimeMillis,
   private val zone: () -> ZoneId = { ZoneId.systemDefault() },
   /**
@@ -262,9 +264,12 @@ class BackgroundCycle(
   val gpsUpdates: SharedFlow<GpsCycle> = completed
   val running: Boolean get() = mutex.isLocked
 
-  /** Con gpsOnly il chiamante usa direttamente l'esito, senza un secondo segnale sul bus. */
-  suspend fun run(trigger: CycleTrigger, gpsOnly: Boolean = false): CycleOutcome = mutex.withLock {
-    runLocked(trigger, gpsOnly)
+  /**
+   * Con gpsOnly il chiamante usa direttamente l'esito, senza un secondo segnale sul bus. [retry]: e' un nuovo tentativo di chi
+   * l'ha gia' chiesto, non l'ora scelta dall'utente.
+   */
+  suspend fun run(trigger: CycleTrigger, gpsOnly: Boolean = false, retry: Boolean = false): CycleOutcome = mutex.withLock {
+    runLocked(trigger, gpsOnly, retry)
   }
 
   /** Durante l'attesa può essere finito proprio il giro che serviva al polso. */
@@ -272,10 +277,10 @@ class BackgroundCycle(
     reuse() ?: runLocked(CycleTrigger.MANUAL, gpsOnly = true).gps
   }
 
-  private suspend fun runLocked(trigger: CycleTrigger, gpsOnly: Boolean): CycleOutcome =
+  private suspend fun runLocked(trigger: CycleTrigger, gpsOnly: Boolean, retry: Boolean = false): CycleOutcome =
     try {
       withWeatherWipeEpoch(wipeGuard) { epoch ->
-        val outcome = runInEpoch(trigger, epoch, gpsOnly)
+        val outcome = runInEpoch(trigger, epoch, gpsOnly, retry)
         epoch?.checkCurrent()
         outcome.gps?.let {
           rememberGps(it)
@@ -289,7 +294,7 @@ class BackgroundCycle(
       CycleOutcome(texts.cycleNoPosition(), null, null, emptyList())
     }
 
-  private suspend fun runInEpoch(trigger: CycleTrigger, epoch: WeatherWipeEpoch?, gpsOnly: Boolean): CycleOutcome {
+  private suspend fun runInEpoch(trigger: CycleTrigger, epoch: WeatherWipeEpoch?, gpsOnly: Boolean, retry: Boolean): CycleOutcome {
     val now = clock()
     epoch?.checkCurrent()
     val point = resolvePoint(now, epoch, gpsOnly, asked = trigger == CycleTrigger.MANUAL)
@@ -339,6 +344,8 @@ class BackgroundCycle(
       } ?: cached
     }
     epoch?.checkCurrent()
+    // Dopo la rete, che dice che ore sono davvero, e prima del verdetto, che quelle letture altrimenti non le vede.
+    if (here) redateIfNeeded(epoch)
 
     // 2) Il verdetto locale (stadi 1-5) dal caso d'uso condiviso con la home (fase 19): barometro
     // pulito + contesto dell'opinione piu' completa; lo storico dei verdetti si scrive qui.
@@ -566,10 +573,9 @@ class BackgroundCycle(
           yesterdayMaxTempC = yesterdayMax,
           current = snapshot?.context?.current,
         )
-        // L'ora l'ha scelta l'utente, e vale anche in fascia silenziosa. Un nuovo tentativo no: aspetta che finisca.
-        val local = Instant.ofEpochMilli(now).atZone(zone())
-        val chosen = local.toLocalDate().atTime(settings.summaryHour, settings.summaryMinute).atZone(zone()).toInstant().toEpochMilli()
-        val disturbs = settings.isQuietHour(local.hour) && now - chosen > SUMMARY_ON_TIME_MILLIS
+        // L'ora l'ha scelta l'utente, e vale anche in fascia silenziosa e se il telefono la sveglia tardi. Un nuovo
+        // tentativo no: aspetta che la fascia finisca.
+        val disturbs = retry && settings.isQuietHour(Instant.ofEpochMilli(now).atZone(zone()).hour)
         summaryMissing = summary == null || disturbs
         if (summary != null && !disturbs) {
           val enriched = enrichDailySummaryWithAria(summary, now, morningAriaEnricher)
@@ -631,6 +637,17 @@ class BackgroundCycle(
     return outcome
   }
 
+  private suspend fun redateIfNeeded(epoch: WeatherWipeEpoch?) {
+    try {
+      if (!pressureRepository.hasFutureSamples()) return
+      if (epoch != null) epoch.write { redateReadings() } else redateReadings()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      // Si riprova al prossimo giro: intanto quelle letture non le guarda nessuno.
+    }
+  }
+
   private val pruning = Mutex()
 
   /**
@@ -653,6 +670,8 @@ class BackgroundCycle(
         suspend fun <T : Any> guarded(block: suspend () -> T): T = if (epoch != null) epoch.write { block() } else block()
         // Ognuno toglie un pezzo e dice quante righe erano; chi fa tutto in una volta dice zero.
         val archives = listOf<suspend () -> Int>(
+          // Prima si rimettono a posto le date: una lettura di oggi presa col telefono indietro di un anno non e' vecchia.
+          { guarded { redateReadings() }; 0 },
           { guarded { pressureRepository.prune(now) } },
           { guarded { verificationStore.prune(now) } },
           { guarded { nowcastHistory.prune(now) }; 0 },
@@ -848,9 +867,6 @@ class BackgroundCycle(
     /** Un'istantanea piu' vecchia di cosi' non si mostra nemmeno come ripiego. */
 
     private const val LOCATION_TIMEOUT_MILLIS = 15_000L
-
-    /** Quanto puo' ritardare il primo scatto del riepilogo per un telefono che dorme: oltre, e' un nuovo tentativo. */
-    private const val SUMMARY_ON_TIME_MILLIS = 15 * 60_000L
 
     /**
      * Il tetto del lavoro di [afterCycle]: sono fino a otto richieste del giudice e due della

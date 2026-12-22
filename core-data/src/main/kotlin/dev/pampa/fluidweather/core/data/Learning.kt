@@ -21,6 +21,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.NowcastIssueRecord
 import dev.pampa.fluidweather.core.model.NowcastOutcomeRecord
 import dev.pampa.fluidweather.core.model.PlattMapRecord
@@ -67,11 +68,11 @@ interface LearningDao {
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertOutcome(outcome: NowcastOutcomeEntity)
 
-  @Query("SELECT * FROM nowcast_issues WHERE issuedAtMillis >= :sinceMillis ORDER BY issuedAtMillis ASC")
-  suspend fun issuesSince(sinceMillis: Long): List<NowcastIssueEntity>
+  @Query("SELECT * FROM nowcast_issues WHERE issuedAtMillis BETWEEN :sinceMillis AND :untilMillis ORDER BY issuedAtMillis ASC")
+  suspend fun issuesSince(sinceMillis: Long, untilMillis: Long): List<NowcastIssueEntity>
 
-  @Query("SELECT * FROM nowcast_outcomes WHERE issuedAtMillis >= :sinceMillis")
-  suspend fun outcomesSince(sinceMillis: Long): List<NowcastOutcomeEntity>
+  @Query("SELECT * FROM nowcast_outcomes WHERE issuedAtMillis BETWEEN :sinceMillis AND :untilMillis")
+  suspend fun outcomesSince(sinceMillis: Long, untilMillis: Long): List<NowcastOutcomeEntity>
 
   @Query("SELECT COUNT(*) FROM nowcast_outcomes")
   suspend fun outcomeCount(): Int
@@ -83,8 +84,11 @@ interface LearningDao {
   suspend fun pruneOutcomes(beforeMillis: Long)
 }
 
-/** L'archivio da cui il telefono impara: verdetti iscritti, esiti, e il loro incrocio. */
-class LearningRepository(private val dao: LearningDao) {
+/**
+ * L'archivio da cui il telefono impara: verdetti iscritti, esiti, e il loro incrocio. Si impara dalle righe fino ad adesso
+ * ([DataAge.CLOCK_SKEW_MILLIS]); chi esporta passa [Long.MAX_VALUE] e le ha tutte.
+ */
+class LearningRepository(private val dao: LearningDao, private val clock: () -> Long = System::currentTimeMillis) {
 
   suspend fun recordIssue(record: NowcastIssueRecord) {
     dao.insertIssue(
@@ -105,8 +109,10 @@ class LearningRepository(private val dao: LearningDao) {
     dao.insertOutcome(NowcastOutcomeEntity(record.issuedAtMillis, record.window, record.rained))
   }
 
-  suspend fun issuesSince(sinceMillis: Long): List<NowcastIssueRecord> =
-    dao.issuesSince(sinceMillis).map { entity ->
+  private fun until() = clock() + DataAge.CLOCK_SKEW_MILLIS
+
+  suspend fun issuesSince(sinceMillis: Long, untilMillis: Long = until()): List<NowcastIssueRecord> =
+    dao.issuesSince(sinceMillis, untilMillis).map { entity ->
       NowcastIssueRecord(
         issuedAtMillis = entity.issuedAtMillis,
         features = entity.features.split(',').map { it.toDoubleOrNull() ?: Double.NaN },
@@ -119,8 +125,8 @@ class LearningRepository(private val dao: LearningDao) {
       )
     }
 
-  suspend fun outcomesSince(sinceMillis: Long): List<NowcastOutcomeRecord> =
-    dao.outcomesSince(sinceMillis).map { NowcastOutcomeRecord(it.issuedAtMillis, it.window, it.rained) }
+  suspend fun outcomesSince(sinceMillis: Long, untilMillis: Long = until()): List<NowcastOutcomeRecord> =
+    dao.outcomesSince(sinceMillis, untilMillis).map { NowcastOutcomeRecord(it.issuedAtMillis, it.window, it.rained) }
 
   suspend fun outcomeCount(): Int = dao.outcomeCount()
 

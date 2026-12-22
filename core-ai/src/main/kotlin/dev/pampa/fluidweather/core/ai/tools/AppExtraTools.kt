@@ -372,7 +372,7 @@ class CalibrationStateTool internal constructor(
       line("taratura", "fatta")
       line("scarto corretto", String.format(Locale.ROOT, "%+.2f hPa", record.biasHpa))
       line("affidabilita'", "${(record.confidence * 100).roundToInt()}%")
-      line("quando", TimeFormats.dayTime(record.measuredAtMillis ?: record.calibratedAtMillis, ctx.zone, ctx.locale))
+      line("quando", TimeFormats.dayTime(record.shownAtMillis, ctx.zone, ctx.locale))
       line("letture usate", record.sampleCount)
       record.altitudeMeters?.let { line("quota stimata", "${it.roundToInt()} m") }
       if (record.segmentCount > 1) {

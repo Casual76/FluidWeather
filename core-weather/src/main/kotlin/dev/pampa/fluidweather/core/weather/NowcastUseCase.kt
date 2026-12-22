@@ -473,7 +473,7 @@ class NowcastUseCase(
     nowMillis: Long,
     epoch: WeatherWipeEpoch?,
   ): Double? {
-    val fresh = baseline?.normalHpa?.takeIf { nowMillis - baseline.normalUpdatedAtMillis < NORMAL_REFRESH_MILLIS }
+    val fresh = baseline?.normalHpa?.takeIf { nowMillis - baseline.normalUpdatedAtMillis in 0L until NORMAL_REFRESH_MILLIS }
     if (fresh != null) return fresh
 
     val oldest = pressureRepository.oldestSampleMillis() ?: return baseline?.normalHpa
@@ -637,7 +637,7 @@ class NowcastUseCase(
   }
 
   private fun fresh(nowMillis: Long): LearningState? =
-    learningCache?.takeIf { nowMillis - it.first < learningCacheMillis }?.second
+    learningCache?.takeIf { nowMillis - it.first in 0L until learningCacheMillis }?.second
 
   fun invalidateLearning() {
     learningCache = null

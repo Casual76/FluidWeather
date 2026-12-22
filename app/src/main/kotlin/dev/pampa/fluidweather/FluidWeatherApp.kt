@@ -24,6 +24,7 @@ import dev.pampa.fluidweather.core.cycle.RainFollowSnapshot
 import dev.pampa.fluidweather.core.cycle.RainFollowStage
 import dev.pampa.fluidweather.core.cycle.WeatherNotifyChannels
 import dev.pampa.fluidweather.core.data.LatestActivityStore
+import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.sensor.CalibrationController
 import dev.pampa.fluidweather.core.sensor.SamplingEngine
 import dev.pampa.fluidweather.core.sensor.SamplingHealth
@@ -284,7 +285,7 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
             runCatching { FluidNotify.get(this).cancel(messageId) }
             graph.applicationScope.launch(Dispatchers.IO) {
               val observed = graph.wipeGuard.snapshotGeneration()
-              val snoozeUntil = System.currentTimeMillis() + 30 * 60_000L
+              val snoozeUntil = System.currentTimeMillis() + NotificationLedger.SNOOZE_MILLIS
               runCatching {
                 graph.wipeGuard.writeIfUnchanged(observed) {
                   graph.notificationLedgerStore.update { it.copy(snoozedUntilMillis = snoozeUntil) }

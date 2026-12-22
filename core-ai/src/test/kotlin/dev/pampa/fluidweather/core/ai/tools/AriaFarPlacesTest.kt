@@ -225,6 +225,66 @@ class AriaFarPlacesTest {
     assertTrue(asked.toString(), asked.size <= 1)
   }
 
+  /**
+   * La prima risposta vera del servizio il 22/12/2026. Con una preposizione davanti non trova niente, e il nome senza l'articolo
+   * e' quasi sempre un altro posto.
+   */
+  private val live = mapOf(
+    "Milano" to "Milano", "mare" to "Mare", "campagna" to "Campagna", "montagna" to "Montagna", "porto" to "Porto",
+    "aquila" to "Aquila", "l'aquila" to "L'Aquila", "The Hague" to "L'Aia", "hague" to "Hague", "aia" to "Aia", "l'aia" to "L'Aia",
+    "il cairo" to "Il Cairo", "cairo" to "Cairo", "la spezia" to "La Spezia", "spezia" to "La Spezia", "canea" to "Canea",
+    "Marittima" to "Marittima Alta", "rome" to "Rome", "Rome city" to "Rome City", "Mexico City" to "Mexico City", "mexico" to "Mexico",
+  )
+
+  /** Che cosa e' salvato, che cosa si chiede, il posto giusto; «salvato» se e' quello dell'utente, null se non si trova. */
+  private fun places(vararg cases: Triple<String?, String, String?>) = runTest {
+    val found = cases.map { (saved, asked, _) ->
+      val resolver = searchingResolver(listOfNotNull(saved?.let { saved(1, it, null) })) { live.entries.firstOrNull { known -> known.key.equals(it, true) }?.value }
+      asked to resolver.resolve(asked, null)?.let { it.name + if (it.isSaved) " salvato" else "" }
+    }
+    assertEquals(cases.map { it.second to it.third }, found)
+  }
+
+  @Test fun `la frase intera, prima fra i posti salvati`() = places(
+    Triple("Casa al mare", "al mare", "Casa al mare salvato"),
+    Triple("Casa in campagna", "in campagna", "Casa in campagna salvato"),
+    Triple("Casa in montagna", "in montagna", "Casa in montagna salvato"),
+    Triple("L'Aquila", "all'Aquila", "L'Aquila salvato"),
+    Triple("L'Aquila", "aquila", "L'Aquila salvato"),
+    Triple("Milano Marittima", "a Marittima", "Milano Marittima salvato"),
+    Triple("Milano Marittima", "Milano", "Milano"),
+  )
+
+  @Test fun `poi la ricerca della frase intera, e il nome spoglio per ultimo`() = places(
+    Triple("Roma", "The Hague", "L'Aia"),
+    Triple(null, "in The Hague", "L'Aia"),
+    Triple(null, "all'Aquila", "L'Aquila"),
+    Triple(null, "all'Aia", "L'Aia"),
+    Triple(null, "al Cairo", "Il Cairo"),
+    Triple(null, "alla Spezia", "La Spezia"),
+    Triple(null, "al porto", "Porto"),
+    // Il servizio non la conosce: meglio dirlo che dare Canea, in Angola.
+    Triple(null, "La Canea", null),
+    Triple(null, "Rome city centre", "Rome"),
+    Triple(null, "Mexico City center", "Mexico City"),
+  )
+
+  /** Trovata la frase intera, anche con un altro nome, non si chiede altro alla rete. */
+  @Test fun `un nome in un'altra lingua si cerca una volta sola`() = runTest {
+    for (text in listOf("The Hague" to "L'Aia", "Al Qahirah" to "Il Cairo")) {
+      val asked = mutableListOf<String>()
+      assertEquals(text.second, searchingResolver(emptyList(), asked) { text.second }.resolve(text.first, null)?.name)
+      assertEquals("$asked", 1, asked.size)
+    }
+  }
+
+  @Test fun `senza rete un pezzo del nome basta a trovare il posto salvato`() = runTest {
+    val offline = searchingResolver(listOf(saved(1, "Milano Marittima", null), saved(2, "Casa al mare", null))) { throw IOException("senza rete") }
+    for ((asked, place) in listOf("Marittima" to 1L, "a Marittima" to 1L, "al mare" to 2L, "mare" to 2L)) {
+      assertEquals(asked, place, offline.resolve(asked, null)?.placeId)
+    }
+  }
+
   // ── Senza rete ─────────────────────────────────────────────────────────────────────────────────────────
 
   @Test fun `senza rete si dice che manca la rete, non che il posto non esiste`() = runTest {

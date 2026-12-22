@@ -95,23 +95,36 @@ class PlaceResolver(private val sources: AiDataSources) : WeatherPlaceResolver {
     if (text.isEmpty() || text.lowercase() in HERE_WORDS) return selected ?: selected()
     val places = sources.savedLocations.places.first()
     val selectedId = sources.selectedPlaceStore.current()
-    val names = namesIn(text)
-    names.firstNotNullOfOrNull { savedNamed(it, places) }?.let { return resolvePlace(it, isSelected = it.id == selectedId) }
+    val names = namesIn(text, BEFORE_NAME)
+    val asked = names.first()
+    // «Al mare» e' la «Casa al mare» salvata: una frase che comincia cosi' non e' il nome di un altro posto.
+    val saved = names.firstNotNullOfOrNull { savedNamed(it, places) }
+      ?: if (asked.firstOrNull() in PREPOSITIONS) savedContaining(asked, places) else null
+    if (saved != null) return resolvePlace(saved, isSelected = saved.id == selectedId)
     // «Casa», «il mio ufficio»: posti dell'utente. Se non li ha salvati la ricerca ne troverebbe altri, a Casablanca o in
     // California: vale solo un nome uguale per intero («My Tho»).
     val home = names.last().singleOrNull() in HOME
-    val own = home || names.first().any { it in OWN_WORDS }
-    var nearest: Place? = null
-    val exact = (if (home) emptyList() else if (own) names.take(1) else names).firstNotNullOfOrNull { name ->
-      val result = search(if (name == names.first()) text else name.joinToString(" "), limit = 1).firstOrNull()
-      nearest = nearest ?: result.takeUnless { own }
-      result?.takeIf { words(it.name) == name }
+    val own = home || asked.any { it in OWN_WORDS }
+    var found: Place? = null
+    var exact = false
+    val failure = try {
+      for (name in if (home) emptyList() else if (own) listOf(asked) else namesIn(text, PREPOSITIONS.keys)) {
+        val result = search(if (name == asked) text else spell(name), limit = 1).firstOrNull() ?: continue
+        exact = words(result.name) == name
+        if (exact || (!own && found == null)) found = result
+        // Per la frase intera vale anche un nome diverso: «The Hague» e' L'Aia, non la Hague del Dakota.
+        if (exact || name == asked) break
+      }
+      null
+    } catch (failed: PlaceSearchException) {
+      failed
     }
     // «Marittima» e' la Milano Marittima salvata, ma «Milano» no: se la ricerca trova proprio quel nome, vale lei.
-    if (exact == null) {
+    if (!exact) {
       names.firstNotNullOfOrNull { savedContaining(it, places) }?.let { return resolvePlace(it, isSelected = it.id == selectedId) }
     }
-    val found = exact ?: nearest ?: return null
+    if (failure != null) throw failure
+    found ?: return null
     return ResolvedPlace(
       name = found.name,
       region = found.region,
@@ -247,33 +260,50 @@ class PlaceResolver(private val sources: AiDataSources) : WeatherPlaceResolver {
 
     private val HOME = setOf("casa", "home")
     private val OWN_WORDS = setOf("mio", "mia", "my")
-    private val BEFORE_NAME = OWN_WORDS + setOf(
-      "a", "ad", "al", "allo", "alla", "all", "in", "nel", "nella", "di", "da", "il", "lo", "la", "l", "at", "the", "to",
+    private val ARTICLES = setOf("il", "lo", "la", "l", "the")
+
+    /** Le preposizioni, con l'articolo che portano dentro: «all'Aquila» e' L'Aquila. */
+    private val PREPOSITIONS = mapOf(
+      "a" to null, "ad" to null, "in" to null, "di" to null, "da" to null, "at" to null, "to" to null,
+      "al" to "il", "allo" to "lo", "alla" to "la", "all" to "l", "nel" to "il", "nella" to "la",
     )
+    private val BEFORE_NAME = OWN_WORDS + ARTICLES + PREPOSITIONS.keys
     private val AFTER_NAME = setOf("mio", "mia", "centro", "citta", "centre", "center", "downtown")
+
+    /** Con la minuscola: «Rome city centre» e' Roma, «Mexico City center» e' Citta' del Messico. */
+    private val CITY_CENTRE = Regex("\\bcity cent(re|er)\\b")
 
     /**
      * I nomi che una frase puo' voler dire, dal piu' intero al piu' spoglio: «a Milano centro» e' anche «Milano». Si tolgono
-     * solo parole di contorno all'inizio e alla fine, mai un pezzo di nome: «Milano Marittima» resta com'e'.
+     * solo parole di contorno, alla fine e all'inizio ([before]), mai un pezzo di nome: «Milano Marittima» resta com'e'. Per
+     * chi cerca nel mondo anche l'articolo e' un pezzo di nome: senza, «La Canea» e' un paese dell'Angola.
      */
-    private fun namesIn(text: String): List<List<String>> {
+    private fun namesIn(text: String, before: Set<String>): List<List<String>> {
       val asked = words(text)
-      val before = asked.takeWhile { it in BEFORE_NAME }.size
-      val after = asked.takeLastWhile { it in AFTER_NAME }.size
-      return (0..before).flatMap { from -> (0..after).map { from to it } }
-        .sortedBy { (from, last) -> from + last }
-        .map { (from, last) -> asked.drop(from).dropLast(last) }
+      val place = words(text.replace(CITY_CENTRE, " ")).dropLastWhile { it in AFTER_NAME }
+      val shorter = place.indices.takeWhile { place[it] in before }.flatMap { at ->
+        val rest = place.drop(at + 1)
+        listOfNotNull(PREPOSITIONS[place[at]]?.let { article -> listOf(article) + rest }, rest)
+      }
+      return (listOf(asked, place) + shorter).distinct()
         .filter { name -> name.any { it !in BEFORE_NAME && it !in AFTER_NAME } }
         .ifEmpty { listOf(asked) }
     }
 
-    /** L'unico posto salvato che si chiama proprio cosi', anche detto con la sua regione («Milano, Lombardia»). */
-    private fun savedNamed(asked: List<String>, places: List<Place>): Place? =
-      places.filter { place ->
-        val name = words(place.name)
+    private fun spell(name: List<String>): String = name.joinToString(" ").replace(Regex("^l "), "l'")
+
+    /**
+     * L'unico posto salvato che si chiama proprio cosi', anche detto con la sua regione («Milano, Lombardia») o senza il suo
+     * articolo.
+     */
+    private fun savedNamed(asked: List<String>, places: List<Place>): Place? {
+      fun named(nameOf: (Place) -> List<String>) = places.filter { place ->
+        val name = nameOf(place)
         !place.isGps && name.isNotEmpty() && asked.take(name.size) == name &&
           words(place.region.orEmpty()).containsAll(asked.drop(name.size))
       }.singleOrNull()
+      return named { words(it.name) } ?: named { words(it.name).dropWhile { word -> word in ARTICLES } }
+    }
 
     /** L'unico posto salvato che ha nel nome, a parole intere e di seguito, quello che e' stato chiesto. */
     private fun savedContaining(asked: List<String>, places: List<Place>): Place? =

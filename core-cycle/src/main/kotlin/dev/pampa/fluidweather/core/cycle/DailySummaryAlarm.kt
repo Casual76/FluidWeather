@@ -127,7 +127,7 @@ class DailySummaryWorker(
       zone = ZoneId.systemDefault(),
       runAttemptCount = runAttemptCount,
       ensureRecovered = { runtime.ensureStorageRecovered() },
-      runSummary = { summaryMissing = runtime.backgroundCycle.run(CycleTrigger.DAILY_SUMMARY).summaryMissing },
+      runSummary = { summaryMissing = runtime.backgroundCycle.run(CycleTrigger.DAILY_SUMMARY, retry = runAttemptCount > 0).summaryMissing },
       summaryMissing = { summaryMissing },
       reschedule = { runtime.rescheduleDailySummary() },
       rescheduleStorageFree = {

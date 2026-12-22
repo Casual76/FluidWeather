@@ -127,7 +127,7 @@ internal class WeatherStore(
   suspend fun pull(client: () -> DataClient = { Wearable.getDataClient(context) }) {
     val pending = FluidWearSync(FluidWearRole.Watch, FluidWearMemoryStore())
     val token = synchronized(this) {
-      statuses.get(STATUS_KEY)?.let(pending.statuses::put)
+      statuses.get(STATUS_KEY)?.takeUnless { it.isTomorrow() }?.let(pending.statuses::put)
       ++revision
     }
     try {
@@ -161,6 +161,9 @@ internal class WeatherStore(
     (payload?.let { WatchWeatherCodec.decode(it.encodeToByteArray()) } as? WatchWeatherCodec.Ok)
       ?.value?.takeIf { it.generatedAtMillis == updatedAtMillis }
 
+  /** Mandato col telefono avanti: per il confronto delle ore vincerebbe su ogni altro fino a quel giorno. */
+  private fun FluidWearStatus.isTomorrow() = updatedAtMillis > clock() + CLOCK_SKEW_MILLIS
+
   /** Con null è un ritiro. Dice se è una novità rispetto a una lettura già in corso. */
   private fun applyStatus(status: FluidWearStatus?): Boolean {
     if (status == null) {
@@ -168,6 +171,10 @@ internal class WeatherStore(
       return true
     }
     val next = status.decodeWeather() ?: return false
+    if (statuses.get(STATUS_KEY)?.isTomorrow() == true && !status.isTomorrow()) {
+      eraseFiles()
+      statuses = load()
+    }
     if (!statuses.put(status)) return false
     current.value = next
     redraw()
@@ -215,5 +222,6 @@ internal class WeatherStore(
 
   private companion object {
     const val STATUSES = "stati.fws"
+    const val CLOCK_SKEW_MILLIS = 5 * 60_000L
   }
 }

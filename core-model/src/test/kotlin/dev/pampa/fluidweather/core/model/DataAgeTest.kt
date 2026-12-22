@@ -53,7 +53,15 @@ class DataAgeTest {
     // L'orologio del telefono si sposta (fuso, rete, mano dell'utente): senza il taglio a zero
     // la testata scriverebbe "aggiornato fra due ore".
     assertEquals(0L, DataAge.ageMillis(adesso + 2 * 3_600_000L, adesso))
-    assertEquals(DataFreshness.FRESH, DataAge.of(adesso + 2 * 3_600_000L, adesso))
+    assertEquals(DataFreshness.FRESH, DataAge.of(adesso + DataAge.CLOCK_SKEW_MILLIS, adesso))
+  }
+
+  @Test
+  fun `un dato di domani non e' fresco, e non ci si decide niente`() {
+    // L'ha scaricato il telefono quando era avanti di un anno: rimessa l'ora, "appena aggiornato" durerebbe un anno.
+    val domani = adesso + DataAge.CLOCK_SKEW_MILLIS + 1
+    assertEquals(DataFreshness.VERY_STALE, DataAge.of(domani, adesso))
+    assertEquals(emptyList<FusedHour>(), DataAge.hoursForDecisions(listOf(FusedHour(adesso, emptyMap(), null)), domani, adesso))
   }
 
   @Test

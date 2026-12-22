@@ -48,23 +48,29 @@ class ClockJumpTest {
     }
   }
 
-  private fun heardFrom(vararg headers: Pair<String, String>): List<Long> {
-    val heard = mutableListOf<Long>()
+  private fun heardFrom(vararg headers: Pair<String, String>): List<Pair<String, Long>> {
+    val heard = mutableListOf<Pair<String, Long>>()
     val http = Dated(headers.associate { (name, value) -> name to listOf(value) })
     runTest {
-      val provider = ProviderHttp(http, UrlCache(temporary.newFolder(), { phone }), { phone }, conditionalRequests = true, onServiceTime = { heard += it })
+      val provider = ProviderHttp(http, UrlCache(temporary.newFolder(), { phone }), { phone }, conditionalRequests = true, onServiceTime = { host, millis -> heard += host to millis })
       // La seconda viene dalla cache: non dice che ore sono.
-      repeat(2) { provider.readText("https://servizio", HOUR) }
+      repeat(2) { provider.readText("https://servizio/previsioni?luogo=1", HOUR) }
     }
     assertEquals(1, http.calls)
     return heard
   }
 
-  @Test fun `ogni risposta dice che ore sono per il servizio, contando il tempo passato in cache per strada`() {
-    assertEquals(listOf(MIDNIGHT), heardFrom("Date" to "Tue, 01 Sep 2026 00:00:00 GMT"))
-    assertEquals(listOf(MIDNIGHT + 90_000L), heardFrom("Date" to "Tue, 01 Sep 2026 00:00:00 GMT", "Age" to "90"))
-    assertEquals(emptyList<Long>(), heardFrom())
-    assertEquals(emptyList<Long>(), heardFrom("Date" to "ieri"))
+  @Test fun `una risposta fresca dice che ore sono per il suo servizio`() {
+    val fresh = listOf("servizio" to MIDNIGHT)
+    assertEquals(fresh, heardFrom("Date" to "Tue, 01 Sep 2026 00:00:00 GMT"))
+    assertEquals(fresh, heardFrom("Date" to "Tue, 01 Sep 2026 00:00:00 GMT", "Age" to "0"))
+    assertEquals(emptyList<Any>(), heardFrom())
+    assertEquals(emptyList<Any>(), heardFrom("Date" to "ieri"))
+  }
+
+  /** MET Norway manda `Date` di adesso e `Age` di mezz'ora: sommarli dava un'ora avanti fino a trentuno minuti. */
+  @Test fun `una copia tenuta per strada non dice che ore sono`() {
+    assertEquals(emptyList<Any>(), heardFrom("Date" to "Tue, 01 Sep 2026 00:00:00 GMT", "Age" to "1860"))
   }
 
   // --- Le cartelle ---

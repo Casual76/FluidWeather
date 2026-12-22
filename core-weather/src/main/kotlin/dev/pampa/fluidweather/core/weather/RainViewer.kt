@@ -129,7 +129,8 @@ class RainViewerClient(private val http: ProviderHttp) {
   }
 
   companion object {
-    const val MAPS_URL = "https://api.rainviewer.com/public/weather-maps.json"
+    const val MAPS_HOST = "api.rainviewer.com"
+    const val MAPS_URL = "https://$MAPS_HOST/public/weather-maps.json"
     const val FRAMES_TTL_MILLIS = 5 * 60_000L
     const val ATTRIBUTION = "Radar © RainViewer"
   }

@@ -112,6 +112,9 @@ class LiveUpdateModelsTest {
     assertTrue(SurveillanceSnooze.isSnoozedUntil(untilMillis = 10_000L, nowMillis = 9_999L))
     assertFalse(SurveillanceSnooze.isSnoozedUntil(untilMillis = 10_000L, nowMillis = 10_000L))
     assertFalse(SurveillanceSnooze.isSnoozedUntil(untilMillis = 0L, nowMillis = 10_000L))
+    // Fermata col telefono avanti di un anno: rimessa l'ora, la sorveglianza non resta zitta fino ad allora.
+    assertTrue(SurveillanceSnooze.isSnoozedUntil(SurveillanceSnooze.DEFAULT_DURATION_MILLIS, nowMillis = 0L))
+    assertFalse(SurveillanceSnooze.isSnoozedUntil(365L * 24 * 3_600_000L, nowMillis = 0L))
   }
 
   @Test
@@ -119,6 +122,7 @@ class LiveUpdateModelsTest {
     assertTrue(BootReceiver.isRearmAction(Intent.ACTION_BOOT_COMPLETED))
     assertTrue(BootReceiver.isRearmAction(Intent.ACTION_MY_PACKAGE_REPLACED))
     assertTrue(BootReceiver.isRearmAction("android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"))
+    assertTrue(BootReceiver.isRearmAction(Intent.ACTION_TIME_CHANGED))
     assertFalse(BootReceiver.isRearmAction(Intent.ACTION_TIMEZONE_CHANGED))
     assertFalse(BootReceiver.isRearmAction(null))
   }

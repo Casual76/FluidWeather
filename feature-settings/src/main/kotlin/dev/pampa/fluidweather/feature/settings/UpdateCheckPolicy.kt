@@ -31,7 +31,7 @@ internal class UpdateCheckPolicy(
 
   /** Vero se, tornando in primo piano adesso, e' ora di guardare di nuovo il manifest. */
   fun shouldCheck(nowMillis: Long): Boolean =
-    lastAttemptMillis?.let { nowMillis - it >= recheckAfterMillis } ?: true
+    lastAttemptMillis?.let { nowMillis - it !in 0 until recheckAfterMillis } ?: true
 
   fun markAttempt(nowMillis: Long) {
     lastAttemptMillis = nowMillis

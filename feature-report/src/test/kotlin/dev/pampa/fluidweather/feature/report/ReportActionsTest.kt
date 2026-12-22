@@ -96,8 +96,9 @@ class ReportActionsTest {
       rows.value += observation.copy(id = id)
       return id
     }
-    override fun recent(limit: Int): Flow<List<ObservationEntity>> = rows.map { it.takeLast(limit).reversed() }
-    override suspend fun since(sinceMillis: Long) = rows.value.filter { it.timestampMillis >= sinceMillis }
+    override fun changes(): Flow<Long?> = rows.map { null }
+    override suspend fun recent(limit: Int, untilMillis: Long) = rows.value.takeLast(limit).reversed()
+    override suspend fun since(sinceMillis: Long, untilMillis: Long) = rows.value.filter { it.timestampMillis in sinceMillis..untilMillis }
     override suspend fun delete(id: Long) { write(); rows.value = rows.value.filterNot { it.id == id } }
     override suspend fun deleteAll() { rows.value = emptyList() }
     override suspend fun maxId() = rows.value.maxOfOrNull { it.id } ?: 0L
@@ -401,6 +402,57 @@ class ReportActionsTest {
     press(GlassActionTags.Secondary)
     advance(1_500)
     assertEquals("e «Annulla» toglie proprio quella", 0, dao.rows.value.size)
+  }
+
+  /** P2-4 · Ruotare in qualunque momento dell'invio: la riga e' una, e il foglio nuovo lo dice invece di richiederla. */
+  @Test fun turningThePhoneWhileSendingNeverSendsTwice() {
+    var onScreen by mutableStateOf(true)
+    scene(setContent = { sheet ->
+      compose.setContent {
+        val holder = rememberSaveableStateHolder()
+        if (onScreen) holder.SaveableStateProvider("sheet", sheet)
+      }
+    })
+    // Appena premuto, a riga scritta con l'onda in partenza, a meta' onda.
+    for ((sent, after) in listOf(0L, 64L, 400L).withIndex()) {
+      pickRain()
+      press(GlassActionTags.Primary)
+      advance(after)
+      onScreen = false
+      advance(100)
+      onScreen = true
+      advance(1_500)
+      assertTrue("dopo $after ms", reads(R.string.report_thanks))
+      assertEquals("dopo $after ms", sent + 1, dao.rows.value.size)
+      // Il tasto principale adesso e' «Un'altra»: non ne manda una seconda.
+      press(GlassActionTags.Primary)
+      advance(1_500)
+      assertEquals(sent + 1, dao.rows.value.size)
+      assertTrue(!reads(R.string.report_thanks))
+    }
+  }
+
+  /** Il foglio rifatto mentre la scrittura non riesce: lo dice lui, e tiene la scelta. */
+  @Test fun aFailureAfterATurnIsStillTold() {
+    var onScreen by mutableStateOf(true)
+    scene(setContent = { sheet ->
+      compose.setContent {
+        val holder = rememberSaveableStateHolder()
+        if (onScreen) holder.SaveableStateProvider("sheet", sheet)
+      }
+    })
+    pickRain()
+    dao.broken = true
+    press(GlassActionTags.Primary)
+    onScreen = false
+    advance(100)
+    onScreen = true
+    advance(1_500)
+    assertTrue(reads(R.string.report_failed))
+    dao.broken = false
+    press(GlassActionTags.Primary)
+    advance(3_000)
+    assertEquals(listOf(ObservedCondition.RAIN.name), dao.rows.value.map { it.condition })
   }
 
   @Test fun sendingSplitsTheButtonAndUndoingBringsItBack() {
