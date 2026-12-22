@@ -399,7 +399,6 @@ class HomeVisualPolishUiTest {
           Column(Modifier.width(360.dp)) {
             HomeWeatherHero(state, header, rememberLazyGridState(), collapse)
             CompactHeader(
-              locationName = state.locationName,
               temperatureC = header.temperatureC,
               gridState = rememberLazyGridState(1),
               collapse = collapse,
@@ -415,7 +414,7 @@ class HomeVisualPolishUiTest {
     }
 
     compose.onNodeWithText("Bologna").assertIsDisplayed()
-    compose.onNodeWithText("Bologna  ·  18°", useUnmergedTree = true).assertIsDisplayed()
+    compose.onNodeWithText("18°  ·  " + RuntimeEnvironment.getApplication().getString(R.string.kind_thunderstorm), useUnmergedTree = true).assertIsDisplayed()
     assertNotNull(compose.onNodeWithContentDescription("18°").assertIsDisplayed())
   }
 }
