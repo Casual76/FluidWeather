@@ -181,7 +181,7 @@ class CalibrationShownTest {
     }
     await("i tasti") { shown(app.getString(R.string.data_export_csv)) }
     compose.onAllNodesWithText(app.getString(R.string.data_export))[0].performSemanticsAction(SemanticsActions.OnClick)
-    await("quante letture") { shown("(2 letture)") }
+    await("quante letture") { shown("Letture: 2.") }
   }
 
   @Test fun laPaginaDeiDatiDiceCheCosaSiRitrovaSuUnTelefonoNuovo() {

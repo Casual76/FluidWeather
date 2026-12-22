@@ -152,7 +152,8 @@ class PhoneClockJumpTest {
     return linkedMapOf(
       "letture delle ultime 24 ore" to seen.samples.map { it.timestampMillis.ago() },
       "pressione" to listOf(seen.latestRawPressureHpa.short(), latest.timestampMillis.ago(), latest.levelHpa.short(), latest.trendHpaPerHour.short()),
-      "verdetto" to seen.verdict!!.let { v -> v.level to v.windows.map { it.window to it.probability.short(2) } },
+      "verdetto" to seen.verdict!!.let { v -> v.level to v.windows.map { it.window } },
+      "probabilita'" to seen.verdict!!.windows.map { it.probability },
       "contesto" to (seen.tier to seen.normalHpa.short()),
       "barometro pronto" to (ready.stage to ready.samplingBlocked),
       "campionamento" to (health.silent to health.lastSampleAtMillis.ago()),
@@ -180,6 +181,10 @@ class PhoneClockJumpTest {
     ShadowSystemClock.advanceBy(Duration.ofMillis(start + 2 * day - now))
     now = start + 2 * day
     val jumped = live(jump = 365 * day)
-    for ((what, expected) in calm) assertEquals(what, expected, jumped[what])
+    for ((what, expected) in calm) {
+      if (what != "probabilita'") { assertEquals(what, expected, jumped[what]); continue }
+      // Il sole di due giorni dopo le sposta di qualche decimillesimo: arrotondate, a volte cambiano cifra.
+      (expected as List<*>).zip(jumped[what] as List<*>).forEach { (a, b) -> assertEquals(what, a as Double, b as Double, 0.005) }
+    }
   }
 }

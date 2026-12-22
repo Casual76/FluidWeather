@@ -418,7 +418,7 @@ class DataWiringTest {
     val locations = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
     locations.allProviders.forEach { shadowOf(locations).setProviderEnabled(it, false) }
     graph.lastFixStore.record(LastFix(43.8, 11.2, System.currentTimeMillis() - 5 * 60_000L))
-    graph.pressureRepository.record(List(5) { reading(now - it * hour).copy(altitudeMeters = 60.0, latitude = 43.8, longitude = 11.2, activity = ActivityKind.STILL) })
+    graph.pressureRepository.record(List(5) { reading(now - it * hour).copy(altitudeMeters = 60.0, verticalAccuracyMeters = 8.0, latitude = 43.8, longitude = 11.2, activity = ActivityKind.STILL) })
     assertEquals(60.0, graph.locationProvider.routineFix(Movement(stillSinceMillis = now - day))!!.altitudeMeters!!, 0.0)
   }
 
