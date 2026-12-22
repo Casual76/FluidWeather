@@ -46,6 +46,7 @@ import dev.pampa.fluidweather.core.ui.SkyState
 import dev.pampa.fluidweather.wear.contract.WatchSeverity
 import dev.pampa.fluidweather.wear.contract.WatchWeather
 import java.io.File
+import java.time.ZoneId
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -375,7 +376,7 @@ class WatchScreenTest {
       val canvas = androidx.compose.ui.graphics.Canvas(phone.asImageBitmap())
       CanvasDrawScope().draw(Density(1.5f), LayoutDirection.Ltr, canvas, Size(540f, 1170f)) {
         SkyFrame.draw(this, SkyState(if (night) DayPhase.NIGHT else DayPhase.DAY, kind, null),
-          now - (if (night) 14 else 2) * 3_600_000L, SceneQuality.FULL, moon = moon)
+          now - (if (night) 14 else 2) * 3_600_000L, SceneQuality.FULL, ZoneId.systemDefault(), moon = moon)
       }
       save("telefono-$name", phone)
     }

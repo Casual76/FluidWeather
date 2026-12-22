@@ -970,7 +970,7 @@ internal fun isNightAt(
   timestampMillis: Long,
   latitude: Double?,
   longitude: Double?,
-  zone: ZoneId = ZoneId.systemDefault(),
+  zone: ZoneId,
 ): Boolean {
   if (latitude != null && longitude != null) {
     return SolarEphemeris.phaseAt(timestampMillis, latitude, longitude) == DayPhase.NIGHT

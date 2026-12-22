@@ -79,6 +79,7 @@ class LiveSkyCanvasFallbackTest {
         modifier = Modifier.fillMaxSize(),
         running = false,
         liveSky = true,
+        zone = zone,
         preview = moment,
       )
     }

@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.feature.home.pages
 
+import dev.pampa.fluidweather.strings.TimeFormats
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -46,17 +47,17 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
     PageNote(stringResource(R.string.common_waiting_providers))
     return
   }
-  val zone = java.time.ZoneId.systemDefault()
+  val zone = state.placeZone
   val sampleLabel = stringResource(R.string.accessibility_model_sample,
     dev.pampa.fluidweather.strings.accessibilitySampleTime(current.timestampMillis, zone,
       androidx.compose.ui.platform.LocalConfiguration.current.locales[0]))
   PageNote(stringResource(R.string.quality_forecast_valid,
-    dev.pampa.fluidweather.strings.TimeFormats.dayTime(current.timestampMillis, zone)))
+    TimeFormats.dayTime(current.timestampMillis, zone)))
   val next24 = detailForecastWindow(state.fusedHours, now)
   // Curva ed etichette si costruiscono INSIEME (vedi `curvePoints`): con le etichette prese da
   // tutte le ore e i valori filtrati, un'ora mancante ai provider spostava le etichette su ore
   // che la curva non contiene.
-  fun curve(variable: String) = curvePoints(next24, variable)
+  fun curve(variable: String) = curvePoints(next24, variable, zone)
   fun timestamps(variable: String) = curveSamples(next24, variable).map { it.first }
   fun value(variable: String): Double? = current.values[variable]?.value?.takeIf { it.isFinite() }
   // Raffica massima e UV medio sono dell'ora intera: vale quella in corso, non l'istante piu' vicino.
@@ -90,7 +91,7 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
   val (windCurve, windLabels) = curve(FusionVariables.WIND_SPEED)
   if (windCurve.size >= 2) {
     Spacer(Modifier.height(6.dp))
-    CurveWithLabels(units.windSeries(windCurve), windLabels, PageBlue, " " + units.windSymbol(), height = 70.dp,
+    CurveWithLabels(units.windSeries(windCurve), windLabels, PageBlue, zone, " " + units.windSymbol(), height = 70.dp,
       timestamps = timestamps(FusionVariables.WIND_SPEED), maxGapMillis = 90 * 60_000L)
   }
 
@@ -125,7 +126,7 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
   }
   val (humidityCurve, humidityLabels) = curve(FusionVariables.HUMIDITY)
   if (humidityCurve.size >= 2) {
-    CurveWithLabels(humidityCurve, humidityLabels, PageBlue, "%", height = 70.dp,
+    CurveWithLabels(humidityCurve, humidityLabels, PageBlue, zone, "%", height = 70.dp,
       timestamps = timestamps(FusionVariables.HUMIDITY), maxGapMillis = 90 * 60_000L)
   }
 
@@ -156,13 +157,13 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
   }
   val uvPeak = remainingUvPeak(next24, now, zone)
   if (uvPeak != null) {
-    StatRow(stringResource(R.string.quality_uv_available_peak), fmt0(uvPeak.second), stringResource(R.string.quality_uv_from_now, fmtTime(uvPeak.first), uvLabel(uvPeak.second)))
+    StatRow(stringResource(R.string.quality_uv_available_peak), fmt0(uvPeak.second), stringResource(R.string.quality_uv_from_now, TimeFormats.time(uvPeak.first, zone), uvLabel(uvPeak.second)))
   }
   val uvSamples = supportedUvSamples(next24)
   val uvCurve = uvSamples.map { it.second }
-  val uvLabels = timeLabels(uvSamples.map { it.first })
+  val uvLabels = timeLabels(uvSamples.map { it.first }, zone)
   if (uvCurve.size >= 2) {
-    CurveWithLabels(uvCurve, uvLabels, PageAmber, "", height = 60.dp,
+    CurveWithLabels(uvCurve, uvLabels, PageAmber, zone, "", height = 60.dp,
       timestamps = uvSamples.map { it.first }, maxGapMillis = 90 * 60_000L)
   }
 
@@ -176,7 +177,7 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
   )
   val (visibilityCurve, visibilityLabels) = curve(FusionVariables.VISIBILITY)
   if (visibilityCurve.size >= 2) {
-    CurveWithLabels(units.distanceSeries(visibilityCurve.map { it / 1000 }), visibilityLabels, PageBlue, " " + units.distanceSymbol(), height = 60.dp,
+    CurveWithLabels(units.distanceSeries(visibilityCurve.map { it / 1000 }), visibilityLabels, PageBlue, zone, " " + units.distanceSymbol(), height = 60.dp,
       timestamps = timestamps(FusionVariables.VISIBILITY), maxGapMillis = 90 * 60_000L)
   }
 
@@ -191,7 +192,7 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
   }
   val (pressureCurve, pressureLabels) = curve(FusionVariables.PRESSURE_MSL)
   if (pressureCurve.size >= 2) {
-    CurveWithLabels(units.pressureSeries(pressureCurve), pressureLabels, PageAmber, " " + units.pressureSymbol(), height = 70.dp, decimals = units.pressureChartDecimals() + 1,
+    CurveWithLabels(units.pressureSeries(pressureCurve), pressureLabels, PageAmber, zone, " " + units.pressureSymbol(), height = 70.dp, decimals = units.pressureChartDecimals() + 1,
       timestamps = timestamps(FusionVariables.PRESSURE_MSL), maxGapMillis = 90 * 60_000L)
   }
   PageDisclosure {
@@ -200,7 +201,7 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
     val sources = current.values.values.flatMap { it.contributions }.map { it.providerId }.distinct()
     if (sources.isNotEmpty()) PageNote(sources.joinToString(" · "))
     PageNote(stringResource(R.string.quality_downloaded,
-      state.dataAtMillis?.let { dev.pampa.fluidweather.strings.TimeFormats.dayTime(it, zone) }
+      state.dataAtMillis?.let { TimeFormats.dayTime(it, zone) }
         ?: stringResource(R.string.quality_time_unknown)))
     PageSection(stringResource(R.string.common_wind))
     PageNote(stringResource(R.string.details_wind_note))

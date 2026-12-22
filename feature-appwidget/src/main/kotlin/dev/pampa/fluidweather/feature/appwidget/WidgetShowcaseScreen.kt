@@ -100,7 +100,7 @@ internal object WidgetShowcaseSample {
   fun models(
     cityName: String,
     nowMillis: Long,
-    zone: ZoneId = ZoneId.systemDefault(),
+    zone: ZoneId,
   ): Map<AppWidgetTier, AppWidgetModel> {
     val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
     val phase = SkyScene.phaseOf(45.46, 9.19, nowMillis, zone)
@@ -298,7 +298,7 @@ fun WidgetShowcaseScreen(
 
   val resolvedData = remember(showcaseData, fallbackCity) {
     showcaseData ?: ShowcaseSnapshotData(
-      models = WidgetShowcaseSample.models(fallbackCity, System.currentTimeMillis()),
+      models = WidgetShowcaseSample.models(fallbackCity, System.currentTimeMillis(), ZoneId.systemDefault()),
       nowMillis = System.currentTimeMillis(),
       zone = ZoneId.systemDefault(),
     )
@@ -500,6 +500,7 @@ fun WidgetShowcaseScreen(
             quality = SceneQuality.REDUCED,
             modifier = Modifier.fillMaxSize(),
             running = true,
+            zone = resolvedData.zone,
           )
         },
       )

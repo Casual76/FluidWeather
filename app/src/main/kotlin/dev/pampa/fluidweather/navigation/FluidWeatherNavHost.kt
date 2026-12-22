@@ -872,8 +872,8 @@ private fun rememberHomeAriaPageProvider(
   }
   val sunLine = ctx.sunTimesToday?.let { sun ->
     val parts = listOfNotNull(
-      sun.sunriseMillis?.let { "${stringResource(R.string.sun_rise)} ${TimeFormats.time(it)}" },
-      sun.sunsetMillis?.let { "${stringResource(R.string.sun_set)} ${TimeFormats.time(it)}" },
+      sun.sunriseMillis?.let { "${stringResource(R.string.sun_rise)} ${TimeFormats.time(it, ctx.zone)}" },
+      sun.sunsetMillis?.let { "${stringResource(R.string.sun_set)} ${TimeFormats.time(it, ctx.zone)}" },
     )
     parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
   }
@@ -923,7 +923,7 @@ private fun rememberHomeAriaPageProvider(
           airQualityLine = airLine,
           sunLine = sunLine,
           activeSheetTitle = activeSheetTitle,
-          dataAgeLine = dataAgeLabel(resources, ctx.dataAtMillis, now),
+          dataAgeLine = dataAgeLabel(resources, ctx.dataAtMillis, now, ctx.zone),
           pageAddress = address,
         ),
       )

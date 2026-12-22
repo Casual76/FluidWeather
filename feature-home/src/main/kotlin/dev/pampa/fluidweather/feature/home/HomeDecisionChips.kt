@@ -176,7 +176,7 @@ object HomeDecisionChips {
   fun evaluate(
     state: HomeUiState,
     nowMillis: Long,
-    zone: ZoneId = ZoneId.systemDefault(),
+    zone: ZoneId,
   ): List<DecisionChipSpec> {
     val chips = mutableListOf<DecisionChipSpec>()
     val usableHours = if (state.dataAtMillis != null) {
@@ -317,7 +317,7 @@ object HomeDecisionChips {
 internal fun HomeDecisionChipRow(
   chips: List<DecisionChipSpec>,
   onOpenWidget: (HomeWidget) -> Unit,
-  zone: ZoneId = ZoneId.systemDefault(),
+  zone: ZoneId,
   modifier: Modifier = Modifier,
 ) {
   if (chips.isEmpty()) return

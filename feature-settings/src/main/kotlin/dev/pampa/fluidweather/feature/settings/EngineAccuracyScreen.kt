@@ -81,6 +81,7 @@ import dev.pampa.fluidweather.core.ui.rememberLocationAccess
 import dev.pampa.fluidweather.core.ui.remedy
 import dev.pampa.fluidweather.core.weather.NowcastUseCase
 import dev.pampa.fluidweather.strings.TimeFormats
+import java.time.ZoneId
 
 /** Tutto quello che la categoria "Motore e accuratezza" tocca. */
 class EngineAccuracyDependencies(
@@ -478,4 +479,4 @@ private fun fmt2(value: Double) = String.format(Locale.ROOT, "%.2f", value)
 
 private fun fmt0(value: Double) = String.format(Locale.getDefault(), "%.0f", value)
 
-private fun fmtDayTime(millis: Long): String = TimeFormats.dayTime(millis)
+private fun fmtDayTime(millis: Long): String = TimeFormats.dayTime(millis, ZoneId.systemDefault())

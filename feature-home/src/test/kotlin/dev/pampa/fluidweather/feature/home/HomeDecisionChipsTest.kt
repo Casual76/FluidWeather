@@ -158,6 +158,7 @@ class HomeDecisionChipsTest {
       samples = samples,
       maxGapMillis = 30 * 60_000L,
       maxSlots = 12,
+      zone = zone,
       labelOf = { ts, _ -> "${(ts - noon) / 60_000L}m" },
     )
     assertNotNull(series)
@@ -184,6 +185,7 @@ class HomeDecisionChipsTest {
         samples = regularSamples,
         maxGapMillis = c.maxGapMin * 60_000L,
         maxSlots = c.maxSlots,
+        zone = zone,
         labelOf = { ts, _ -> "${(ts - noon) / 60_000L}m" },
       )
       assertNotNull(c.name, built)

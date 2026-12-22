@@ -145,7 +145,7 @@ private fun HomeLabCard(page: HomeLabPage, model: HomeLabModel, selected: Boolea
     } ?: listOf(stringResource(if (value == LabValue.Unavailable) R.string.lab_unavailable else R.string.lab_card_loading))
     // L'età dei dati, come nel resto della Home, quando è vecchia: le tre schede che leggono la previsione.
     val age = if (page != HomeLabPage.DIARY && value is LabValue.Ready) {
-      dataAgeLabel(LocalContext.current.resources, model.dataAtMillis, model.nowMillis)
+      dataAgeLabel(LocalContext.current.resources, model.dataAtMillis, model.nowMillis, model.zone)
     } else {
       null
     }

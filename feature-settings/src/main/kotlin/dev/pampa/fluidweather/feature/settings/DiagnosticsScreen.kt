@@ -81,6 +81,7 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.ZoneId
 
 private val DiagHealthActiveColor = Color(0xFF2E9A57)
 private val DiagHealthPausedColor = Color(0xFFD9822B)
@@ -256,7 +257,7 @@ fun DiagnosticsScreen(deps: DiagnosticsDependencies, onBack: () -> Unit, onOpenH
             report?.lastSampleAtMillis == null -> stringResource(R.string.diag_health_never)
             else -> stringResource(R.string.diag_samples_desc)
           },
-          meta = report?.lastSampleAtMillis?.let { TimeFormats.dayTime(it) } ?: "—",
+          meta = report?.lastSampleAtMillis?.let { TimeFormats.dayTime(it, ZoneId.systemDefault()) } ?: "—",
         )
         FluidListDivider()
         // Il pezzo che mancava per leggere il baco dei due Samsung (2026-09-26): lo scheduler
@@ -602,7 +603,7 @@ private fun SampleRow(sample: PressureSample) {
         append(" · ${sample.activity.name.lowercase()}")
       }
     },
-    meta = TimeFormats.timeWithSeconds(sample.timestampMillis),
+    meta = TimeFormats.timeWithSeconds(sample.timestampMillis, ZoneId.systemDefault()),
   )
 }
 
@@ -646,7 +647,7 @@ private fun LocationDiagnostics(deps: DiagnosticsDependencies) {
         else -> places.firstOrNull { WeatherSnapshot.keyFor(it.id) == key }
           ?.let { stringResource(R.string.diag_cycle_place_saved, it.name) } ?: "—"
       },
-      meta = ledger.lastCycleAtMillis?.let { TimeFormats.dayTime(it) } ?: "—",
+      meta = ledger.lastCycleAtMillis?.let { TimeFormats.dayTime(it, ZoneId.systemDefault()) } ?: "—",
     )
   }
 }
@@ -657,6 +658,6 @@ private fun ago(atMillis: Long): String {
   return when {
     minutes < 120 -> stringResource(R.string.diag_minutes_ago, minutes)
     minutes < 48 * 60 -> stringResource(R.string.diag_hours_ago, minutes / 60)
-    else -> TimeFormats.dayTime(atMillis)
+    else -> TimeFormats.dayTime(atMillis, ZoneId.systemDefault())
   }
 }

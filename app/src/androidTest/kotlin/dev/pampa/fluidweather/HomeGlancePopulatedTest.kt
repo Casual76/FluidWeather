@@ -81,7 +81,7 @@ class HomeGlancePopulatedTest(private val language: String, private val width: I
                   dev.pampa.fluidweather.core.ui.SkyState(DayPhase.NIGHT, WeatherKind.PARTLY_CLOUDY, 30.0,
                     precipitation = state, assessmentKnown = true),
                   dev.pampa.fluidweather.core.ui.SceneQuality.STATIC,
-                  Modifier.fillMaxSize().glassBackdropSource(backdrop), running = false)
+                  Modifier.fillMaxSize().glassBackdropSource(backdrop), running = false, zone = zone)
                 if (sheet) {
                   HomeSummarySheet(true, brief, "Roma", WeatherSummaryGateway {
                     calls++; WeatherSummaryResult(it.contextKey, WeatherSummaryStatus.READY, listOf("routine_0", "current"))

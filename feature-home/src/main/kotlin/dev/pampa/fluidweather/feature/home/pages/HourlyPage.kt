@@ -1,5 +1,7 @@
 package dev.pampa.fluidweather.feature.home.pages
 
+import dev.pampa.fluidweather.strings.TimeFormats
+import java.time.Instant
 import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -67,7 +69,7 @@ import java.util.Locale
  * Una riga oraria **gia' scritta**: qui non c'e' niente da calcolare, solo da disporre.
  *
  * Prima ogni riga formattava per conto suo — orario, temperatura, probabilita', millimetri, vento,
- * punto cardinale — e ogni `fmtHour` costruiva un `DateTimeFormatter` nuovo passando per ICU. Con
+ * punto cardinale — e ogni ora scritta costruiva un `DateTimeFormatter` nuovo passando per ICU. Con
  * 246 righe erano 246 formattatori e 246 letture di risorse per ogni composizione della pagina.
  */
 internal class HourlyRow(
@@ -119,6 +121,8 @@ internal class HourlyModel(
       resources: Resources,
       todayLabel: String,
     ): HourlyModel? {
+      val zone = state.placeZone
+      fun localDate(millis: Long) = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
       val hours = state.rainHours.overlapping(nowMillis)
       if (hours.isEmpty()) return null
       val next24 = hours.take(24)
@@ -127,7 +131,7 @@ internal class HourlyModel(
           ?.takeIf { it.isFinite() }
           ?.let { UnitMath.temperature(it, units.units.temperature).toFloat() }
       }
-      val chartLabels = next24.map { fmtHour(it.timestampMillis) }
+      val chartLabels = next24.map { TimeFormats.hour(it.timestampMillis, zone) }
       val temperatureUnit = units.units.temperature
       val precipitationUnit = units.units.precipitation
       // FW-08: le fasce dai dati che la fusione ha gia' (Ondata 2a); dove non ci sono, un buco e non una fascia inventata.
@@ -157,9 +161,9 @@ internal class HourlyModel(
               val direction = hour.windDirectionDeg
               HourlyRow(
                 timestampMillis = hour.timestampMillis,
-                hour = fmtHour(hour.timestampMillis),
+                hour = TimeFormats.hour(hour.timestampMillis, zone),
                 kind = hour.kind,
-                night = isNightAt(hour.timestampMillis, state.latitude, state.longitude, celestialZone(state)),
+                night = isNightAt(hour.timestampMillis, state.latitude, state.longitude, zone),
                 temperature = value(FusionVariables.TEMPERATURE)?.let { units.degrees(it) } ?: "—",
                 probability = precipitationProbability(pop),
                 precipitation = precipitationSampleValue(mm, units),

@@ -46,7 +46,7 @@ class AppWidgetSharedBriefTest {
     val snapshot = WeatherSnapshot(WeatherSnapshot.keyFor(place.id), point.latitude, point.longitude,
       now, emptyList(), FusedForecast(listOf(FusedHour(now + 60_000,
         mapOf(FusionVariables.TEMPERATURE to FusedValue(35.0, emptyList())), WeatherKind.RAIN)), emptyMap()), null)
-    val m = AppWidgetModelBuilder.of(snapshot, place.name, null, now, AppWidgetTier.LARGE)
+    val m = AppWidgetModelBuilder.of(snapshot, place.name, null, now, AppWidgetTier.LARGE, ZoneId.of("Europe/Rome"))
     assertEquals(35.0, m.temperatureC!!, 0.0)
     assertEquals(WeatherKind.RAIN, m.kind)
     assertTrue(m.usesHourlyForecast)

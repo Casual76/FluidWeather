@@ -68,7 +68,7 @@ object SkyScene {
     latitude: Double?,
     longitude: Double?,
     nowMillis: Long,
-    zone: ZoneId = ZoneId.systemDefault(),
+    zone: ZoneId,
     /** La fotografia della luna, caricata da chi ha le risorse. */
     moon: ImageBitmap? = null,
     atmosphere: dev.pampa.fluidweather.core.ui.SkyAtmosphere? = null,
@@ -120,7 +120,7 @@ object SkyScene {
    * si ripiega sull'orologio locale — grossolano ma mai spento, la stessa scelta che fa la home
    * quando non ha ancora una posizione.
    */
-  fun phaseOf(latitude: Double?, longitude: Double?, nowMillis: Long, zone: ZoneId = ZoneId.systemDefault()): DayPhase {
+  fun phaseOf(latitude: Double?, longitude: Double?, nowMillis: Long, zone: ZoneId): DayPhase {
     if (latitude != null && longitude != null) return SolarEphemeris.phaseAt(nowMillis, latitude, longitude)
     return when (Instant.ofEpochMilli(nowMillis).atZone(zone).hour) {
       in 6..7 -> DayPhase.DAWN

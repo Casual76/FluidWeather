@@ -82,6 +82,7 @@ import dev.pampa.fluidweather.strings.rainRowLabelRes
 import androidx.compose.ui.res.stringResource
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.strings.TimeFormats
+import java.time.ZoneId
 
 /** Tutto quello che il Benchmark tocca; lo costruisce :app dal suo grafo. */
 class BenchmarkDependencies(
@@ -535,8 +536,8 @@ internal fun fmtMae(variable: String, mae: Double): String {
   }
 }
 
-private fun fmtDay(millis: Long): String = TimeFormats.shortDate(millis)
+private fun fmtDay(millis: Long): String = TimeFormats.shortDate(millis, ZoneId.systemDefault())
 
-private fun fmtTime(millis: Long): String = TimeFormats.time(millis)
+private fun fmtTime(millis: Long): String = TimeFormats.time(millis, ZoneId.systemDefault())
 
 private fun fmtEpochDay(epochDay: Long): String = TimeFormats.shortDate(LocalDate.ofEpochDay(epochDay))

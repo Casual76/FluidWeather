@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.strings
 import android.content.res.Resources
 import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.DataFreshness
+import java.time.ZoneId
 
 /**
  * La riga che dice quanto sono vecchi i dati dei provider, o null quando non c'e' niente da dire.
@@ -26,6 +27,7 @@ fun dataAgeLabel(
   resources: Resources,
   dataAtMillis: Long?,
   nowMillis: Long,
+  zone: ZoneId,
   loading: Boolean = false,
 ): String? {
   if (loading && dataAtMillis == null) return null
@@ -44,8 +46,8 @@ fun dataAgeLabel(
     }
     DataFreshness.VERY_STALE -> {
       val at = dataAtMillis ?: return null
-      val sameDay = TimeFormats.shortDate(at) == TimeFormats.shortDate(nowMillis)
-      val moment = if (sameDay) TimeFormats.time(at) else TimeFormats.dayTime(at)
+      val sameDay = TimeFormats.shortDate(at, zone) == TimeFormats.shortDate(nowMillis, zone)
+      val moment = if (sameDay) TimeFormats.time(at, zone) else TimeFormats.dayTime(at, zone)
       resources.getString(R.string.home_age_at, moment)
     }
   }

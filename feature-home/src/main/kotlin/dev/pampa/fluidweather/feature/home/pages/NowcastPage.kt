@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.feature.home.pages
 
+import dev.pampa.fluidweather.strings.TimeFormats
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -157,7 +158,8 @@ fun NowcastPage(state: HomeUiState) {
       PageSection(stringResource(R.string.nowcast_clean_signal))
       CurveWithLabels(
         values = units.pressureSeries(cleaning.filtered.map { it.levelHpa }),
-        labels = timeLabels(cleaning.filtered.map { it.timestampMillis }),
+        labels = timeLabels(cleaning.filtered.map { it.timestampMillis }, state.placeZone),
+        zone = state.placeZone,
         timestamps = cleaning.filtered.map { it.timestampMillis },
         color = PageBlue,
         unit = " " + units.pressureSymbol(),
@@ -188,7 +190,8 @@ fun NowcastPage(state: HomeUiState) {
     if (history.size >= 2) {
       CurveWithLabels(
         values = history.map { it.probability13 * 100 },
-        labels = timeLabels(history.map { it.timestampMillis }),
+        labels = timeLabels(history.map { it.timestampMillis }, state.placeZone),
+        zone = state.placeZone,
         timestamps = history.map { it.timestampMillis }, maxGapMillis = 3 * 3_600_000L,
         color = PageAmber,
         unit = "%",
@@ -216,8 +219,8 @@ fun NowcastPage(state: HomeUiState) {
           .height(60.dp),
       )
       Row(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween) {
-        Text(fmtTime(observed.first().first), style = MaterialTheme.typography.labelSmall, color = Faint)
-        Text(fmtTime(observed.last().first), style = MaterialTheme.typography.labelSmall, color = Faint)
+        Text(TimeFormats.time(observed.first().first, state.placeZone), style = MaterialTheme.typography.labelSmall, color = Faint)
+        Text(TimeFormats.time(observed.last().first, state.placeZone), style = MaterialTheme.typography.labelSmall, color = Faint)
       }
       StatRow(stringResource(R.string.nowcast_rain_observed), units.precipitation(observed.sumOf { it.second }), pluralStringResource(R.plurals.nowcast_last_hours, observed.size, observed.size))
       PageNote(

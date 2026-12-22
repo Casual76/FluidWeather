@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.feature.home.pages
 
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -41,7 +42,7 @@ class CurvePointsTest {
 
   @Test
   fun `con tutte le ore i punti sono tutti`() {
-    val (valori, etichette) = curvePoints(ore(1.0, 2.0, 3.0, 4.0), VARIABILE)
+    val (valori, etichette) = curvePoints(ore(1.0, 2.0, 3.0, 4.0), VARIABILE, UTC)
 
     assertEquals(listOf(1.0, 2.0, 3.0, 4.0), valori)
     assertEquals(3, etichette.size)
@@ -51,8 +52,8 @@ class CurvePointsTest {
   fun `un'ora senza la variabile non sposta le etichette`() {
     // La variabile manca nell'ultima ora: l'ultima etichetta deve essere quella della penultima,
     // non quella di un'ora che nella curva non c'e'.
-    val piene = curvePoints(ore(1.0, 2.0, 3.0), VARIABILE)
-    val bucata = curvePoints(ore(1.0, 2.0, 3.0, null), VARIABILE)
+    val piene = curvePoints(ore(1.0, 2.0, 3.0), VARIABILE, UTC)
+    val bucata = curvePoints(ore(1.0, 2.0, 3.0, null), VARIABILE, UTC)
 
     assertEquals(piene.first, bucata.first)
     assertEquals(piene.second, bucata.second)
@@ -62,7 +63,7 @@ class CurvePointsTest {
   fun `il buco in mezzo cambia la mediana insieme ai valori`() {
     // Cinque ore, la terza vuota: restano quattro valori e la mediana e' la terza ORA TENUTA
     // (indice 1 su 4 -> 4/2 = 2, cioe' la quarta ora reale), non la terza ora del calendario.
-    val (valori, etichette) = curvePoints(ore(10.0, 11.0, null, 13.0, 14.0), VARIABILE)
+    val (valori, etichette) = curvePoints(ore(10.0, 11.0, null, 13.0, 14.0), VARIABILE, UTC)
 
     assertEquals(listOf(10.0, 11.0, 13.0, 14.0), valori)
     assertEquals(3, etichette.size)
@@ -75,13 +76,14 @@ class CurvePointsTest {
         FusedHour(4 * hourMillis, mapOf(VARIABILE to FusedValue(14.0, emptyList())), null),
       ),
       VARIABILE,
+      UTC,
     )
     assertEquals(soloTenuti.second, etichette)
   }
 
   @Test
   fun `niente variabile, niente curva`() {
-    val (valori, etichette) = curvePoints(ore(null, null), VARIABILE)
+    val (valori, etichette) = curvePoints(ore(null, null), VARIABILE, UTC)
 
     assertTrue(valori.isEmpty())
     assertTrue(etichette.isEmpty())
@@ -89,13 +91,24 @@ class CurvePointsTest {
 
   @Test
   fun `una sola ora non ha una mediana da sbagliare`() {
-    val (valori, etichette) = curvePoints(ore(7.0), VARIABILE)
+    val (valori, etichette) = curvePoints(ore(7.0), VARIABILE, UTC)
 
     assertEquals(listOf(7.0), valori)
     assertEquals(1, etichette.size)
   }
 
+  @Test
+  fun `le etichette sono nell'ora del posto, mezz'ora compresa`() {
+    // H7 · Mezzanotte UTC e' le 9 a Tokyo e le 5:30 a Delhi, dovunque stia il telefono.
+    val (_, tokyo) = curvePoints(ore(1.0), VARIABILE, ZoneId.of("Asia/Tokyo"))
+    val (_, delhi) = curvePoints(ore(1.0), VARIABILE, ZoneId.of("Asia/Kolkata"))
+
+    assertTrue("Tokyo: $tokyo", tokyo.single().contains("9"))
+    assertTrue("Delhi: $delhi", delhi.single().contains("5:30"))
+  }
+
   private companion object {
+    val UTC: ZoneId = ZoneId.of("UTC")
     const val VARIABILE = "temperature_2m"
   }
 }

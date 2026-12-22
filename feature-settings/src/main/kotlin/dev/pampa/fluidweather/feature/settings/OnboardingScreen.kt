@@ -117,6 +117,7 @@ import dev.pampa.fluidweather.core.ui.rememberLocationAccess
 import dev.pampa.fluidweather.core.ui.deviceGlassTier
 import dev.pampa.fluidweather.core.ui.toSceneQuality
 import java.time.LocalTime
+import java.time.ZoneId
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -207,6 +208,7 @@ fun OnboardingScreen(
         state = SkyState(phase, WeatherKind.PARTLY_CLOUDY, 35.0),
         quality = remember(glassTier) { glassTier.toSceneQuality() },
         liveSky = true,
+        zone = ZoneId.systemDefault(),
         modifier = Modifier
           .fillMaxSize()
           .glassBackdropSource(skyBackdrop),

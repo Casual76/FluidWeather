@@ -42,6 +42,7 @@ import dev.pampa.fluidweather.core.model.ProviderCurrent
 import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.model.SunTimes
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.model.ResolvedWeatherZone
 import dev.pampa.fluidweather.core.model.WeatherZones
 import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.nearestHour
@@ -69,7 +70,6 @@ import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
-import java.util.Locale
 import dev.pampa.fluidweather.core.model.GeoPoint
 import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.WeatherBrief
@@ -218,8 +218,11 @@ data class HomeUiState(
   val nextHours: NextHoursTimeline? = null,
 ) {
   /** Il fuso del posto in scena, uno per tutta la Home: «oggi» e gli orari sono i suoi, non quelli del telefono. */
-  val placeZone: ZoneId
-    get() = WeatherZones.resolve(weatherBrief?.precipitation?.place?.zoneId, snapshotZoneId, ZoneId.systemDefault()).zoneId
+  val placeZone: ZoneId get() = resolvedZone.zoneId
+
+  /** [placeZone] e da dove si sa: se il posto non lo dice si usa quello del telefono, e lo si scrive. */
+  val resolvedZone: ResolvedWeatherZone
+    get() = WeatherZones.resolve(weatherBrief?.precipitation?.place?.zoneId, snapshotZoneId, ZoneId.systemDefault())
 
   /** Le ore da mostrare accanto al riquadro della pioggia, con le sue stesse percentuali dove arriva. */
   val rainHours: List<FusedHour> by lazy { NextHoursTimelineModel.refine(fusedHours, nextHours) }
@@ -248,8 +251,7 @@ fun HomeUiState.detailsApparentC(nowMillis: Long): Double? {
 internal data class HomeHeaderWeather(val temperatureC: Double?, val kind: WeatherKind?)
 
 /** Gli orari di cio' che si dice di un posto sono nel suo fuso. */
-internal fun HomeUiState.placeZone(): ZoneId =
-  WeatherZones.resolve(weatherBrief?.precipitation?.place?.zoneId, snapshotZoneId, ZoneId.systemDefault()).zoneId
+internal fun HomeUiState.placeZone(): ZoneId = placeZone
 
 /** Arancione o rossa: la barra sale subito sotto la testata. */
 internal val HomeUiState.hasSevereAlert: Boolean get() = officialAlerts.any { it.isSafetyCritical }
@@ -442,15 +444,13 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
         if (snapshot != null && snapshot !== known) value = value.applySnapshot(snapshot, now, deps)
 
         // Sole: oggi e ieri, per il "piu' corto/lungo di ieri" del widget.
-        val zone = ZoneId.systemDefault()
-        val todayStartUtc = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-          .atStartOfDay(ZoneId.of("UTC")).toInstant().toEpochMilli()
-        val sunToday = SunTimes.forDay(todayStartUtc, latitude, longitude)
-        val sunYesterday = SunTimes.forDay(todayStartUtc - 86_400_000L, latitude, longitude)
+        val zone = WeatherZones.resolve(place.zoneId, snapshot?.zoneId, ZoneId.systemDefault()).zoneId
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val sunToday = SunTimes.forDay(today, zone, latitude, longitude)
         value = value.copy(
           sunTimesToday = sunToday,
-          dayLengthTodayMillis = sunToday.lengthMillis(),
-          dayLengthYesterdayMillis = sunYesterday.lengthMillis(),
+          dayLengthTodayMillis = sunToday.lengthMillis,
+          dayLengthYesterdayMillis = SunTimes.forDay(today.minusDays(1), zone, latitude, longitude).lengthMillis,
         )
 
         // Il verdetto locale (stadi 1-5) dal caso d'uso condiviso col ciclo in background (fase 19):
@@ -735,12 +735,6 @@ fun HomeUiState.withSnapshot(snapshot: WeatherSnapshot, nowMillis: Long): HomeUi
  */
 internal val HomeUiState.providerPressureNoteRes: Int
   get() = if (sensorAvailable) R.string.tile_barometer_here_only else R.string.tile_no_barometer_device
-
-private fun SunTimes.Times.lengthMillis(): Long? {
-  val rise = sunriseMillis ?: return null
-  val set = sunsetMillis ?: return null
-  return (set - rise).takeIf { it > 0 }
-}
 
 // Niente piu' tetto di 90 minuti, e la stessa ora per il valore e per il tipo.
 //

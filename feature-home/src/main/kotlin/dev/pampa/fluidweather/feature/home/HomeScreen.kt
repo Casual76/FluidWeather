@@ -204,6 +204,8 @@ data class HomeAriaContext(
   val sunTimesToday: SunTimes.Times?,
   val activeWidget: HomeWidget?,
   val dataAtMillis: Long?,
+  /** Il fuso del posto: Aria legge gli stessi orari della Home. */
+  val zone: ZoneId,
 )
 
 internal fun HomeUiState.ariaContext(
@@ -225,6 +227,7 @@ internal fun HomeUiState.ariaContext(
   sunTimesToday = sunTimesToday,
   activeWidget = activeWidget,
   dataAtMillis = dataAtMillis,
+  zone = placeZone,
 )
 
 /**
@@ -1282,7 +1285,7 @@ internal fun HomeWeatherHero(
         }
       }
     }
-    val age = dataAgeLabel(LocalContext.current.resources, state.dataAtMillis, nowMillis, state.loading)
+    val age = dataAgeLabel(LocalContext.current.resources, state.dataAtMillis, nowMillis, state.placeZone, state.loading)
     if (age != null) {
       Text(
         text = age,

@@ -31,8 +31,9 @@ class AppWidgetModelTest {
   private val ora = 3_600_000L
 
   /** L'inizio di oggi: massima e minima ci sono solo se le ore coprono tutto il giorno. */
-  private val mezzanotte = java.time.Instant.ofEpochMilli(adesso).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-    .atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+  private val zona = java.time.ZoneId.systemDefault()
+  private val mezzanotte = java.time.Instant.ofEpochMilli(adesso).atZone(zona).toLocalDate()
+    .atStartOfDay(zona).toInstant().toEpochMilli()
 
   private fun ore(count: Int, from: Long = adesso) = (0 until count).map { h ->
     FusedHour(
@@ -86,7 +87,7 @@ class AppWidgetModelTest {
 
   @Test
   fun `la piccola non calcola quello che non disegnera'`() {
-    val model = AppWidgetModelBuilder.of(istantanea(), null, verdetto(), adesso, AppWidgetTier.SMALL)
+    val model = AppWidgetModelBuilder.of(istantanea(), null, verdetto(), adesso, AppWidgetTier.SMALL, zona)
 
     assertTrue("la piccola non ha spazio per le ore", model.hours.isEmpty())
     assertNull("ne' per il verdetto", model.verdictLevel)
@@ -96,7 +97,7 @@ class AppWidgetModelTest {
 
   @Test
   fun `la media porta il verdetto ma non la striscia`() {
-    val model = AppWidgetModelBuilder.of(istantanea(), null, verdetto(), adesso, AppWidgetTier.MEDIUM)
+    val model = AppWidgetModelBuilder.of(istantanea(), null, verdetto(), adesso, AppWidgetTier.MEDIUM, zona)
 
     assertEquals(AlertLevel.ALLERTA, model.verdictLevel)
     assertEquals(70, model.verdictProbabilityPercent)
@@ -106,7 +107,7 @@ class AppWidgetModelTest {
 
   @Test
   fun `la grande porta sei ore, tutte future`() {
-    val model = AppWidgetModelBuilder.of(istantanea(), null, verdetto(), adesso, AppWidgetTier.LARGE)
+    val model = AppWidgetModelBuilder.of(istantanea(), null, verdetto(), adesso, AppWidgetTier.LARGE, zona)
 
     assertEquals(AppWidgetModelBuilder.STRIP_HOURS, model.hours.size)
     assertTrue("un'ora passata nella striscia", model.hours.all { it.timestampMillis > adesso })
@@ -115,7 +116,7 @@ class AppWidgetModelTest {
   @Test
   fun `legacy cache retains temperature as explicitly qualified hourly forecast`() {
     // The legacy forecast is still useful, but the model must expose its forecast qualification.
-    val model = AppWidgetModelBuilder.of(istantanea(), null, null, adesso, AppWidgetTier.MEDIUM)
+    val model = AppWidgetModelBuilder.of(istantanea(), null, null, adesso, AppWidgetTier.MEDIUM, zona)
 
     assertEquals(19.0, model.temperatureC!!, 0.0)
     assertTrue(model.usesHourlyForecast)
@@ -125,7 +126,7 @@ class AppWidgetModelTest {
   fun `un'istantanea di nove ore fa e' molto vecchia, ma si mostra`() {
     val vecchia = istantanea(fetchedAtMillis = adesso - 9 * ora)
 
-    val model = AppWidgetModelBuilder.of(vecchia, null, null, adesso, AppWidgetTier.MEDIUM)
+    val model = AppWidgetModelBuilder.of(vecchia, null, null, adesso, AppWidgetTier.MEDIUM, zona)
 
     assertEquals(DataFreshness.VERY_STALE, model.freshness)
     assertEquals(19.0, model.temperatureC!!, 0.0)
@@ -135,7 +136,7 @@ class AppWidgetModelTest {
 
   @Test
   fun `senza istantanea il widget lo dice`() {
-    val model = AppWidgetModelBuilder.of(null, null, null, adesso, AppWidgetTier.LARGE)
+    val model = AppWidgetModelBuilder.of(null, null, null, adesso, AppWidgetTier.LARGE, zona)
 
     assertTrue(model.isEmpty)
     assertEquals(DataFreshness.NONE, model.freshness)
@@ -147,7 +148,7 @@ class AppWidgetModelTest {
     // Lo storico salva il livello come stringa: una versione futura potrebbe scriverne uno nuovo.
     val strano = verdetto().copy(level = "TEMPESTA_DI_RANE")
 
-    val model = AppWidgetModelBuilder.of(istantanea(), null, strano, adesso, AppWidgetTier.MEDIUM)
+    val model = AppWidgetModelBuilder.of(istantanea(), null, strano, adesso, AppWidgetTier.MEDIUM, zona)
 
     assertNull(model.verdictLevel)
   }
@@ -156,7 +157,7 @@ class AppWidgetModelTest {
   fun `un verdetto a probabilita' zero non dice niente`() {
     val muto = verdetto().copy(probability01 = 0.0, probability13 = 0.0, probability36 = 0.0)
 
-    val model = AppWidgetModelBuilder.of(istantanea(), null, muto, adesso, AppWidgetTier.MEDIUM)
+    val model = AppWidgetModelBuilder.of(istantanea(), null, muto, adesso, AppWidgetTier.MEDIUM, zona)
 
     assertNull(model.verdictProbabilityPercent)
     assertNull(model.verdictWindow)
@@ -168,7 +169,7 @@ class AppWidgetModelTest {
   fun `le taglie compatte portano massima, minima e pioggia`() {
     // Lo spazio che restava in fondo: e' la richiesta dell'utente dopo aver visto la 1.2.0.
     listOf(AppWidgetTier.SMALL, AppWidgetTier.MEDIUM).forEach { tier ->
-      val model = AppWidgetModelBuilder.of(istantanea(hours = ore(24, mezzanotte)), null, null, adesso, tier)
+      val model = AppWidgetModelBuilder.of(istantanea(hours = ore(24, mezzanotte)), null, null, adesso, tier, zona)
 
       assertNotNull("$tier senza massima", model.maxC)
       assertNotNull("$tier senza minima", model.minC)
@@ -177,7 +178,7 @@ class AppWidgetModelTest {
 
   @Test
   fun `la grande non li porta, sotto ci sono gia' le ore`() {
-    val model = AppWidgetModelBuilder.of(istantanea(), null, null, adesso, AppWidgetTier.LARGE)
+    val model = AppWidgetModelBuilder.of(istantanea(), null, null, adesso, AppWidgetTier.LARGE, zona)
 
     assertNull(model.maxC)
     assertNull(model.minC)
@@ -199,7 +200,7 @@ class AppWidgetModelTest {
       )
     }
 
-    val model = AppWidgetModelBuilder.of(istantanea(hours = oggi + domani), null, null, adesso, AppWidgetTier.SMALL)
+    val model = AppWidgetModelBuilder.of(istantanea(hours = oggi + domani), null, null, adesso, AppWidgetTier.SMALL, zona)
 
     assertTrue("la massima di domani e' finita in quella di oggi", model.maxC!! < 30.0)
   }
@@ -216,7 +217,7 @@ class AppWidgetModelTest {
       )
     }
 
-    val model = AppWidgetModelBuilder.of(istantanea(hours = hours), null, null, adesso, AppWidgetTier.SMALL)
+    val model = AppWidgetModelBuilder.of(istantanea(hours = hours), null, null, adesso, AppWidgetTier.SMALL, zona)
 
     assertEquals(80, model.rainProbabilityPercent)
   }
@@ -229,7 +230,7 @@ class AppWidgetModelTest {
       FusedHour(adesso + ora, mapOf(FusionVariables.PRECIP_PROBABILITY to FusedValue(10.0, emptyList())), null),
     )
 
-    val model = AppWidgetModelBuilder.of(istantanea(hours = hours), null, null, adesso, AppWidgetTier.SMALL)
+    val model = AppWidgetModelBuilder.of(istantanea(hours = hours), null, null, adesso, AppWidgetTier.SMALL, zona)
 
     assertEquals(10, model.rainProbabilityPercent)
   }
@@ -237,7 +238,7 @@ class AppWidgetModelTest {
   @Test
   fun `senza probabilita' non si inventa uno zero`() {
     // Zero vuol dire "non pioggera'"; assente vuol dire "non lo so". Non sono la stessa cosa.
-    val model = AppWidgetModelBuilder.of(istantanea(), null, null, adesso, AppWidgetTier.SMALL)
+    val model = AppWidgetModelBuilder.of(istantanea(), null, null, adesso, AppWidgetTier.SMALL, zona)
 
     assertNull(model.rainProbabilityPercent)
   }
@@ -262,7 +263,7 @@ class AppWidgetModelTest {
 
   @Test
   fun `l'eta' del widget usa la stessa scala della home`() {
-    val model = AppWidgetModelBuilder.of(istantanea(adesso - 2 * ora), null, null, adesso, AppWidgetTier.MEDIUM)
+    val model = AppWidgetModelBuilder.of(istantanea(adesso - 2 * ora), null, null, adesso, AppWidgetTier.MEDIUM, zona)
 
     assertEquals(DataAge.of(adesso - 2 * ora, adesso), model.freshness)
   }

@@ -158,7 +158,7 @@ class HomeLabModel internal constructor() {
     inputs: LabInputs,
     nowMillis: Long,
     sources: LabSources,
-    deviceZone: ZoneId = ZoneId.systemDefault(),
+    deviceZone: ZoneId,
   ) {
     val resolved = WeatherZones.resolve(null, inputs.snapshotZoneId, deviceZone)
     val zone = resolved.zoneId
@@ -253,7 +253,7 @@ internal fun rememberHomeLabModel(state: HomeUiState, deps: HomeDependencies, pa
         model.forget(current.pages)
         if (current.pages.isEmpty()) return@collectLatest
         while (true) {
-          model.update(current, System.currentTimeMillis(), sources)
+          model.update(current, System.currentTimeMillis(), sources, ZoneId.systemDefault())
           delay(LAB_CLOCK_MILLIS)
         }
       }

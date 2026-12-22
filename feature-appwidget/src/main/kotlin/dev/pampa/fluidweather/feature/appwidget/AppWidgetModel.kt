@@ -101,7 +101,7 @@ object AppWidgetModelBuilder {
     verdict: NowcastVerdictRecord?,
     nowMillis: Long,
     tier: AppWidgetTier,
-    zone: ZoneId = ZoneId.systemDefault(),
+    zone: ZoneId,
     brief: WeatherBrief? = null,
     zoneFallback: Boolean = true,
   ): AppWidgetModel {
