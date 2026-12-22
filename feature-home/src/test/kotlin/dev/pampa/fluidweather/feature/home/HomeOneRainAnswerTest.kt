@@ -19,6 +19,13 @@ import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.model.*
 import dev.pampa.fluidweather.core.ui.HomeWidget
 import dev.pampa.fluidweather.core.weather.*
+import dev.pampa.fluidweather.core.weather.radar.Eta
+import dev.pampa.fluidweather.core.weather.radar.GeographicCoverage
+import dev.pampa.fluidweather.core.weather.radar.Motion
+import dev.pampa.fluidweather.core.weather.radar.NearestEcho
+import dev.pampa.fluidweather.core.weather.radar.RadarReading
+import dev.pampa.fluidweather.core.weather.radar.RadarSample
+import dev.pampa.fluidweather.core.weather.radar.RadarTrend
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
@@ -193,6 +200,27 @@ class HomeOneRainAnswerTest {
     val summary = box(home, now)[1]!!
     assertTrue(summary, summary.startsWith(string(R.string.next_hours_wet_until, TimeFormats.time(at(15), ZoneId.systemDefault()))))
     assertEquals(DecisionChipSpec.DryWindow(at(15), at(21)), HomeDecisionChips.evaluate(home, now, rome).last())
+  }
+
+  @Test
+  fun `l'arrivo visto dal radar si dice una volta, con l'ora del grafico`() {
+    val now = at(14, 5)
+    val moving = Motion(30.0, 270.0, 90.0, 4, 20.0, agreement = true, atSearchEdge = false, dxPxPer10Min = 1.0, dyPxPer10Min = 0.0)
+    val reading = RadarReading(frameTimeMillis = now - 5 * 60_000L, frameAgeMin = 5, boxKm = 30, atPointDbz = 0, nearest = NearestEcho(20.0, 270, 38), searchedKm = 30.0,
+      areaRainingPct = 20, maxDbz = 40, trend = RadarTrend.STEADY, trendDbzPer10Min = 0.0, motion = moving, eta = Eta(arrivesInMin = 40, expectedDbz = 38, endsInMin = null, horizonMin = 60),
+      nowcastAtPoint = emptyList(), coverage = 1.0, confidence = 0.9, notes = emptyList(), geographicCoverage = GeographicCoverage.SUPPORTED, sampledAtMillis = now, complete = true)
+    val spot = GeoPoint(44.49, 11.34)
+    val bundle = ForecastBundle(ProviderRegistry.OPEN_METEO, now, spot.latitude, spot.longitude, emptyList(), zoneId = rome.id,
+      minutely = (-4..12).map { MinutePoint(at(14) + it * 900_000L, 0.0) }, minutelyPrecipitation = PrecipitationAccumulation(900_000L, AccumulationAnchor.PRECEDING))
+    val snapshot = WeatherSnapshot("place-7", spot.latitude, spot.longitude, now, emptyList(), FusedForecast((0..30).map { fused(at(it)) }, emptyMap()), bundle, zoneId = rome.id,
+      rain = RainCorrection(now, spot).withRadar(now, reading))
+    val brief = LocalPrecipitationEvaluator().evaluate(Place(7L, "Bologna", null, spot.latitude, spot.longitude, rome.id), spot, snapshot, RadarSample.Ok(reading), now)
+    assertEquals(at(14, 40), brief.precipitation.arrivalAtMillis)
+    val home = HomeUiState(loading = false, weatherBrief = brief).withSnapshot(snapshot, now).atTime(now)
+    val summary = box(home, now)[1]!!
+    assertTrue(summary, summary.startsWith(string(R.string.next_hours_rain_later, "14:40")))
+    compose.onNodeWithTag("home_rain_transition").assertDoesNotExist()
+    assertEquals(DecisionChipSpec.UmbrellaFrom(at(14, 40)), HomeDecisionChips.evaluate(home, now, rome).first())
   }
 
   @Test

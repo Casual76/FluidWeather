@@ -598,8 +598,10 @@ class WeatherSnapshotStore(
   suspend fun correctRain(placeKey: String, point: GeoPoint, change: (RainCorrection) -> RainCorrection): WeatherSnapshot? = committing {
     val snapshot = stored(placeKey) ?: return@committing null
     val previous = snapshot.rain
-    val changed = change(previous?.copy(point = point) ?: RainCorrection(0L, point))
-    if (!changed.isNear(snapshot)) return@committing snapshot
+    val held = previous?.copy(point = point) ?: RainCorrection(0L, point)
+    val changed = change(held)
+    // Un giro che non ha letto niente non conferma niente.
+    if (changed == held || !changed.isNear(snapshot)) return@committing snapshot
     val next = (if (previous == null) changed else changed.after(previous, snapshot.fused.hours))
       .takeIf { it.radar != null || it.verdict != null || it.past.isNotEmpty() }
     if (next == previous) return@committing snapshot

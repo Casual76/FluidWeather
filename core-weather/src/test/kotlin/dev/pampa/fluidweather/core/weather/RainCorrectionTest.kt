@@ -261,6 +261,10 @@ class RainCorrectionTest {
     val expired = now + RainCorrection.VERDICT_VALID_MILLIS + minute
     assertEquals(rainy, first.hoursAt(expired))
     assertEquals(first.hoursAt(now), same.hoursAt(expired).map { it })
+    // Un giro senza letture (una localita' salvata, senza radar) non allunga niente.
+    val idle = store.revisions.value
+    assertEquals(same, store.correctRain(WeatherSnapshot.GPS_KEY, point) { it })
+    assertEquals(idle, store.revisions.value)
     // Se cambia davvero si riscrive.
     val rain = store.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withBarometer(now + 7 * minute, verdict(0.95), 24.0) }!!
     assertNotEquals(first.hoursAt(now), rain.hoursAt(now + 7 * minute))
