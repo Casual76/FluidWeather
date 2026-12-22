@@ -82,8 +82,8 @@ object Celestial {
     days: CelestialDays?,
   ): CelestialBody? {
     if (latitude == null || longitude == null) return fromClock(nowMillis, zone)
-    val sunElevation = SolarEphemeris.elevationDegrees(nowMillis, latitude, longitude)
-    if (sunElevation > SUN_VISIBLE_ABOVE_DEG) {
+    if (sunUp(nowMillis, latitude, longitude, zone)) {
+      val sunElevation = SolarEphemeris.elevationDegrees(nowMillis, latitude, longitude)
       val times = SunTimes.around(nowMillis, latitude, longitude)
       return CelestialBody(
         kind = CelestialBody.Kind.SUN,
@@ -110,6 +110,11 @@ object Celestial {
     )
   }
 
+  /** Vero finche' il cielo disegna il sole: un'icona messa su quel cielo deve dire la stessa cosa. */
+  fun sunUp(nowMillis: Long, latitude: Double?, longitude: Double?, zone: ZoneId): Boolean =
+    if (latitude == null || longitude == null) Instant.ofEpochMilli(nowMillis).atZone(zone).hour in 7..18
+    else SolarEphemeris.elevationDegrees(nowMillis, latitude, longitude) > SUN_VISIBLE_ABOVE_DEG
+
   /**
    * Senza coordinate: l'orologio.
    *
@@ -119,7 +124,7 @@ object Celestial {
    */
   private fun fromClock(nowMillis: Long, zone: ZoneId): CelestialBody {
     val hour = Instant.ofEpochMilli(nowMillis).atZone(zone).hour
-    val day = hour in 7..18
+    val day = sunUp(nowMillis, null, null, zone)
     // Quanto si e' avanti nell'arco, da 0 (appena sorto) a 1 (sta per tramontare).
     return approximate(day, if (day) (hour - 7) / 11.0 else ((hour + 5) % 24) / 12.0)
   }

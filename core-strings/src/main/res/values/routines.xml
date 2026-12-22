@@ -2,7 +2,7 @@
     <string name="routines_title">Your moments</string>
     <string name="routines_description">Weather for your usual days and times, in the place you consult.</string>
     <string name="routines_add">Add a moment</string>
-    <string name="routines_edit">Edit moments</string>
+    <string name="routines_edit">Edit</string>
     <string name="routines_empty">No moments saved yet.</string>
     <string name="routines_name">Name</string>
     <string name="routines_days">Starting days</string>
@@ -16,7 +16,7 @@
     <string name="routines_invalid">Enter a name, at least one day, and two different times.</string>
     <string name="routines_error">Could not save this change. Your draft is still here. Try again.</string>
     <string name="routines_read_error">Could not read saved moments. Try reopening this page.</string>
-    <string name="routines_more">Show all moments (%1$d)</string>
+    <string name="routines_more">Show all (%1$d)</string>
     <string name="routines_less">Show fewer</string>
     <string name="routines_details">Forecast sources and intervals</string>
     <string name="routines_model_wet">Model forecast: rain indicated</string>

@@ -2,11 +2,13 @@ package dev.pampa.fluidweather.feature.home
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -18,9 +20,11 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.fluidengine.ui.fluid.*
 import dev.antigravity.fluidengine.ui.fluid.icons.Add
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
-import dev.antigravity.fluidengine.ui.fluid.icons.Schedule
+import dev.antigravity.fluidengine.ui.fluid.icons.Edit
+import dev.antigravity.fluidengine.ui.fluid.icons.Star
 import dev.pampa.fluidweather.core.model.RoutineWindowAssessment
 import dev.pampa.fluidweather.core.ui.GlassTile
+import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.strings.*
 import dev.pampa.fluidweather.strings.R
 import kotlinx.coroutines.delay
@@ -39,36 +43,54 @@ fun HomeRoutineWindows(assessments: List<RoutineWindowAssessment>, readFailed: B
       while (true) { now = System.currentTimeMillis(); delay(1_000) }
     }
   }
-  Column(Modifier.fillMaxWidth().testTag("home_routine_windows"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    if (readFailed) GlassTile { Text(stringResource(R.string.routines_read_error), color = MaterialTheme.colorScheme.error) }
-    if (!readFailed && assessments.isNotEmpty()) {
-      SkyHeading(stringResource(R.string.routines_title))
-      (if (expanded) assessments else assessments.take(2)).forEach { assessment ->
-        key(assessment.occurrence.routine.id) {
-          GlassTile {
+  if (!readFailed && assessments.isEmpty()) {
+    RoutineAction(
+      text = stringResource(R.string.routines_add), icon = FluidIcons.Add, sizing = FluidButtonSizing.Flexible, onClick = onOpenRoutines,
+      modifier = Modifier.testTag("home_routines_action"),
+    )
+    return
+  }
+  GlassTile(Modifier.testTag("home_routine_windows")) {
+    TileTitle(stringResource(R.string.routines_title), FluidIcons.Star, WeatherColors.SunSoft, opens = false)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      if (readFailed) {
+        Text(stringResource(R.string.routines_read_error), color = MaterialTheme.colorScheme.error)
+      } else {
+        (if (expanded) assessments else assessments.take(2)).forEachIndexed { index, assessment ->
+          key(assessment.occurrence.routine.id) {
+            if (index > 0) FluidHairline()
             HomeMomentContent(assessment, now, WeatherGlanceSummary.routineUsable(assessment, now))
           }
         }
       }
-      if (assessments.size > 2) RoutineAction(
-        text = stringResource(if (expanded) R.string.routines_less else R.string.routines_more, assessments.size),
-        onClick = { expanded = !expanded },
-      )
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+      ) {
+        RoutineAction(
+          text = stringResource(R.string.routines_edit), icon = FluidIcons.Edit, sizing = FluidButtonSizing.Fitted, onClick = onOpenRoutines,
+          modifier = Modifier.testTag("home_routines_action"),
+        )
+        // Accanto al vetro, il tasto piano del riquadro della pioggia: bianco, perche' sta su una tessera.
+        if (!readFailed && assessments.size > 2) MaterialTheme(MaterialTheme.colorScheme.copy(primary = MaterialTheme.colorScheme.onSurface)) {
+          FluidButton(
+            text = stringResource(if (expanded) R.string.routines_less else R.string.routines_more, assessments.size),
+            style = FluidButtonStyle.Plain,
+            grip = FluidPressGrip.YieldsToScroll,
+            onClick = { expanded = !expanded },
+            modifier = Modifier.heightIn(min = 48.dp),
+          )
+        }
+      }
     }
-    val emptyRoutines = !readFailed && assessments.isEmpty()
-    RoutineAction(
-      text = stringResource(if (emptyRoutines) R.string.routines_add else R.string.routines_edit),
-      icon = if (emptyRoutines) FluidIcons.Add else FluidIcons.Schedule,
-      onClick = onOpenRoutines,
-      modifier = Modifier.testTag("home_routines_action"),
-    )
   }
 }
 
-/** Un tasto sotto i momenti: di vetro, perche' sta sul cielo e li' un testo colorato non si legge. */
+/** Il tasto dei momenti, di vetro: largo quanto la Home quando e' solo sul cielo, piccolo dentro la tessera. */
 @Composable
-private fun RoutineAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null) {
-  val leading: (@Composable () -> Unit)? = icon?.let { { FluidIcon(it, contentDescription = null, size = 18.dp) } }
+private fun RoutineAction(text: String, icon: ImageVector, sizing: FluidButtonSizing, onClick: () -> Unit, modifier: Modifier = Modifier) {
+  val leading = @Composable { FluidIcon(icon, contentDescription = null, size = 18.dp) }
   val canvas = LocalFluidCanvasBackdrop.current
   if (canvas != null) {
     CompositionLocalProvider(LocalFluidSurfaceSide provides true) {
@@ -77,7 +99,8 @@ private fun RoutineAction(text: String, onClick: () -> Unit, modifier: Modifier 
         onClick = onClick,
         backdrop = canvas,
         shape = RoutineActionShape,
-        sizing = FluidButtonSizing.Flexible,
+        size = if (sizing == FluidButtonSizing.Fitted) FluidGlassSize.Compact else FluidGlassSize.Regular,
+        sizing = sizing,
         grip = FluidPressGrip.YieldsToScroll,
         leading = leading,
         modifier = modifier,
@@ -87,7 +110,7 @@ private fun RoutineAction(text: String, onClick: () -> Unit, modifier: Modifier 
     FluidButton(
       text = text,
       style = FluidButtonStyle.Tinted,
-      fillWidth = true,
+      fillWidth = sizing == FluidButtonSizing.Flexible,
       grip = FluidPressGrip.YieldsToScroll,
       leading = leading,
       onClick = onClick,
