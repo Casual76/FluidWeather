@@ -238,7 +238,9 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
   // Ogni fix che legge lo ricorda: in background il fix nuovo non sempre arriva, e l'ultimo recente
   // dice ancora dov'e' il telefono (vedi PointResolver).
   val locationProvider = LocationProvider(
-    context, lastFixStore, wipeGuard = wipeGuard, altitudeNear = if (barometer.isAvailable) pressureRepository::altitudeNear else null,
+    context, lastFixStore, wipeGuard = wipeGuard,
+    altitudeNear = if (barometer.isAvailable) pressureRepository::altitudeNear else null,
+    groundNear = { latitude, longitude -> barometerBaselineStore.current().grounds.any { it.isPrecise && it.isNear(latitude, longitude) } },
   )
   private val surveillanceController = SurveillanceController(context)
 

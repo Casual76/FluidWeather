@@ -102,9 +102,13 @@ interface PressureDao {
   @Query("SELECT MAX(timestampMillis) FROM pressure_samples")
   suspend fun newestTimestamp(): Long?
 
-  /** I campioni piu' recenti con la quota dentro un riquadro, senza quelli presi in viaggio. */
+  /**
+   * I campioni piu' recenti a quota misurata dentro un riquadro, senza quelli presi in viaggio. La misura del GPS porta il
+   * suo errore (oltre 25 metri nemmeno la pulizia del segnale se ne fida); una quota copiata da un altro campione no, e
+   * copiarla ancora la porterebbe di paese in paese.
+   */
   @Query(
-    "SELECT * FROM pressure_samples WHERE altitudeMeters IS NOT NULL " +
+    "SELECT * FROM pressure_samples WHERE altitudeMeters IS NOT NULL AND verticalAccuracyMeters <= 25 " +
       "AND latitude BETWEEN :south AND :north AND longitude BETWEEN :west AND :east " +
       "AND NOT (activity IN ('IN_VEHICLE', 'ON_BICYCLE') AND COALESCE(activityConfidence, 0) >= 50) " +
       "ORDER BY timestampMillis DESC LIMIT :limit",

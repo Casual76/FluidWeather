@@ -57,7 +57,6 @@ class PressureRepository(private val dao: PressureDao) {
     val north = radiusMeters / METERS_PER_DEGREE
     val east = north / cos(Math.toRadians(latitude)).coerceAtLeast(0.01)
     val altitudes = dao.samplesWithAltitude(latitude - north, latitude + north, longitude - east, longitude + east, ALTITUDE_SAMPLES)
-      .filter { (it.verticalAccuracyMeters ?: 0.0) <= MAX_VERTICAL_ERROR_METERS }
       .mapNotNull { it.altitudeMeters }.sorted()
     if (altitudes.isEmpty()) return null
     val spread = altitudes[altitudes.size * 9 / 10] - altitudes[altitudes.size / 10]
@@ -85,8 +84,6 @@ class PressureRepository(private val dao: PressureDao) {
 
     private const val METERS_PER_DEGREE = 111_195.0
     private const val ALTITUDE_SAMPLES = 300
-    /** Oltre, la pulizia del segnale non si fida della quota: qui nemmeno. */
-    private const val MAX_VERTICAL_ERROR_METERS = 25.0
   }
 
   private fun PressureSample.toEntity() = PressureSampleEntity(
