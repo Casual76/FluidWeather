@@ -210,6 +210,16 @@ class OnboardingFlowTest {
     assertTrue("$texts", texts.none { "barometer" in it.lowercase() })
   }
 
+  /** E la pagina della posizione non la motiva con la quota e la riduzione al mare. */
+  @Test fun withoutABarometerTheAltitudeIsNotMentioned() {
+    scene(barometer = false)
+    onwards(withSide = false)
+    val texts = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true)
+      .fetchSemanticsNodes().flatMap { it.config[SemanticsProperties.Text] }.map { it.text }
+    assertTrue("$texts", texts.any { label(R.string.onb_location_text_no_barometer) in it })
+    assertTrue("$texts", texts.none { "altitude" in it || "sea-level" in it })
+  }
+
   /**
    * Tutto il primo avvio, leggendo ogni pagina fino ai tasti: nessun testo salta e i tasti non mancano
    * mai. [inPage]: la finestra e' cosi' bassa che i tasti scorrono col testo, dalla prima pagina all'ultima. Quando la disposizione si sceglieva pagina per pagina, a ogni passaggio il testo saltava di 80-180 dp.

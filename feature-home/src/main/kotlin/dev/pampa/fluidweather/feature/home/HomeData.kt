@@ -74,6 +74,7 @@ import java.time.ZoneId
 import java.util.Locale
 import dev.pampa.fluidweather.core.model.GeoPoint
 import dev.pampa.fluidweather.core.model.OfficialAlert
+import dev.pampa.fluidweather.core.model.OfficialAlertSource
 import dev.pampa.fluidweather.core.model.WeatherBrief
 import dev.pampa.fluidweather.core.data.RoutineWindowStore
 import kotlinx.coroutines.flow.combine
@@ -207,6 +208,8 @@ data class HomeUiState(
   val officialAlerts: List<OfficialAlert> = emptyList(),
   /** L'ultimo controllo non ha potuto dire niente del posto: il silenzio non vuol dire «nessuna allerta». */
   val officialAlertsUnverified: Boolean = false,
+  /** Il servizio del paese; null se non c'e' o se il paese non si sa. */
+  val officialAlertsSource: OfficialAlertSource? = null,
   /** Radar e barometro di qui, dall'istantanea: li applica [atTime]. */
   val rain: RainCorrection? = null,
   /** Ondata 2c-4a · Le ore passate dei giorni scorsi, dello stesso posto (dall'istantanea): ieri contro oggi, benessere. */
@@ -227,7 +230,7 @@ data class HomeUiState(
 internal fun HomeUiState.withOfficialAlerts(found: CapResolution, nowMillis: Long): HomeUiState {
   val unverified = found.coverage == AlertCoverage.UNKNOWN
   val alerts = if (unverified && found.active.isEmpty()) officialAlerts else found.active
-  return copy(officialAlerts = alerts.filter { it.isActive(nowMillis) }, officialAlertsUnverified = unverified)
+  return copy(officialAlerts = alerts.filter { it.isActive(nowMillis) }, officialAlertsUnverified = unverified, officialAlertsSource = found.source)
 }
 
 /**

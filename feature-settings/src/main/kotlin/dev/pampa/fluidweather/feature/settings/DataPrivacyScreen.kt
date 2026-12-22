@@ -84,6 +84,10 @@ class DataPrivacyDependencies(
   val onOpenAppDiagnostics: (() -> Unit)? = null,
 )
 
+/** «Consenti sempre» esiste da Android 10: prima la posizione concessa vale gia' ad app chiusa. */
+internal fun locationWhenClosed(sdk: Int): Int =
+  if (sdk >= Build.VERSION_CODES.Q) R.string.data_privacy_location else R.string.data_privacy_location_old_android
+
 /**
  * Dati e privacy (fase 15): cosa sta sul telefono (e che NIENTE sta altrove), l'esportazione
  * in CSV dell'archivio barometrico (il formato che il banco di prova rigioca), dei giudizi della
@@ -218,9 +222,7 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
         }
       }
       item {
-        // «Consenti sempre» esiste da Android 10: prima la posizione concessa vale gia' ad app chiusa.
-        val whenClosed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) R.string.data_privacy_location else R.string.data_privacy_location_old_android
-        FluidSectionFootnote(text = stringResource(R.string.data_privacy_note, stringResource(whenClosed)))
+        FluidSectionFootnote(text = stringResource(R.string.data_privacy_note, stringResource(locationWhenClosed(Build.VERSION.SDK_INT))))
       }
       item {
         FluidSectionFootnote(text = stringResource(R.string.data_watch_note))

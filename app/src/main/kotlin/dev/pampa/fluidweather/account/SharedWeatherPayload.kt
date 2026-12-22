@@ -54,6 +54,9 @@ internal data class SharedWeatherPayload(
   val summary: String? = null,
   val precipPct: Int? = null,
   val alertSeverity: String? = null,
+  /** Fonte ed emissione dell'allerta in [summary]: i termini di MeteoAlarm le chiedono in ogni ridistribuzione. */
+  val alertSource: String? = null,
+  val alertSentMillis: Long? = null,
 ) {
 
   fun encode(): String {
@@ -79,6 +82,8 @@ internal data class SharedWeatherPayload(
       cleanSummary?.let { put("summary", it) }
       precipPct?.let { put("precipPct", it.coerceIn(0, 100)) }
       cleanSeverity?.let { put("alertSeverity", it) }
+      alertSource?.let { sanitizeText(it, MAX_SOURCE_CHARS) }?.takeIf { it.isNotEmpty() }?.let { put("alertSource", it) }
+      alertSentMillis?.let { put("alertSent", it) }
     }.toString()
   }
 
@@ -88,6 +93,7 @@ internal data class SharedWeatherPayload(
     private const val MAX_PLACE_CHARS: Int = 80
     private const val MAX_SUMMARY_CHARS: Int = 240
     private const val MAX_SEVERITY_CHARS: Int = 24
+    private const val MAX_SOURCE_CHARS: Int = 60
     internal const val MAX_FUTURE_SKEW_MILLIS: Long = 24L * 60 * 60 * 1000L
     private val LINE_WHITESPACE = Regex("[\\r\\n\\t]+")
     private val CONTROL_AND_FORMAT = Regex("[\\p{Cc}\\p{Cf}]")
@@ -150,6 +156,8 @@ internal data class SharedWeatherPayload(
         summary = summary,
         precipPct = precipPct,
         alertSeverity = severity,
+        alertSource = obj.str("alertSource")?.let { sanitizeText(it, MAX_SOURCE_CHARS) }?.takeIf { it.isNotEmpty() },
+        alertSentMillis = obj.long("alertSent")?.takeIf { it in 1L..maxAllowedAt },
       )
     }
 
@@ -204,6 +212,8 @@ internal data class SharedWeatherPayload(
           ?.takeIf { it.isNotEmpty() },
         precipPct = pop,
         alertSeverity = leadAlert?.severity?.let { sanitizeText(it, MAX_SEVERITY_CHARS) },
+        alertSource = leadAlert?.source?.label,
+        alertSentMillis = leadAlert?.sentMillis,
       )
     }
 

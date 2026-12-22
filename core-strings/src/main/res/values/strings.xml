@@ -795,6 +795,7 @@
   <string name="onb_granted">Granted</string>
   <string name="onb_later">Later</string>
   <string name="onb_location_text">Location serves the sky (which colors the screen), the providers (which cover your point), the sea-level reduction (GPS altitude is worth whole hPa) and the radar pins. It stays on the phone: services receive coordinates rounded to a hundred metres.</string>
+  <string name="onb_location_text_no_barometer">Location serves the sky (which colors the screen), the providers (which cover your point) and the radar pins. It stays on the phone: services receive coordinates rounded to a hundred metres.</string>
   <string name="onb_use_precise">Use precise</string>
   <string name="onb_approximate_ok">This is fine</string>
   <string name="onb_location_approximate_text">You chose approximate location: that is enough for the weather. Precise location also gives the altitude, which makes the barometer more accurate.</string>

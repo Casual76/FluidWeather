@@ -144,10 +144,11 @@ class OfficialAlertsHomeTest {
   }
 
   @Test fun siMandaAlServizioDelPosto() {
-    assertEquals("meteoalarm.org", officialAlertsSite(43.8, 11.2))
-    assertEquals("weather.gov", officialAlertsSite(40.7, -74.0))
-    assertNull(officialAlertsSite(35.7, 139.7))
-    assertNull(officialAlertsSite(null, null))
+    val italy = HomeUiState().withOfficialAlerts(CapResolution(emptyList(), source = OfficialAlertSource.METEOALARM), now)
+    assertEquals("meteoalarm.org", officialAlertsSite(italy.officialAlertsSource))
+    assertEquals("weather.gov", officialAlertsSite(OfficialAlertSource.NWS))
+    // Senza geocoder il paese non si sa: Toronto non e' su weather.gov, ne' Il Cairo su meteoalarm.org.
+    assertNull(officialAlertsSite(italy.withOfficialAlerts(CapResolution(emptyList()), now).officialAlertsSource))
   }
 
   // --- quando comincia, da dove viene, quando e' stata emessa ---
@@ -179,7 +180,7 @@ class OfficialAlertsHomeTest {
         val host = rememberFluidGlassModalHostState()
         Box(Modifier.fillMaxSize()) {
           CompositionLocalProvider(LocalFluidCanvasBackdrop provides backdrop, LocalFluidGlassModalHostState provides host) {
-            OfficialAlertsSheet(visible = true, alerts = listOf(future), zone = zone, unverified = unverified, onDetentChange = {}, onDismiss = {})
+            OfficialAlertsSheet(visible = true, state = HomeUiState(officialAlerts = listOf(future), officialAlertsUnverified = unverified, snapshotZoneId = zone.id), onDetentChange = {}, onDismiss = {})
             FluidGlassModalHost(state = host, backdrop = backdrop)
           }
         }

@@ -795,6 +795,7 @@
   <string name="onb_granted">Concesso</string>
   <string name="onb_later">Più tardi</string>
   <string name="onb_location_text">La posizione serve al cielo (che colora lo schermo), ai provider (che coprono il tuo punto), alla riduzione al livello del mare (la quota GPS vale hPa interi) e ai pin del radar. Resta sul telefono: ai servizi arrivano coordinate arrotondate a cento metri.</string>
+  <string name="onb_location_text_no_barometer">La posizione serve al cielo (che colora lo schermo), ai provider (che coprono il tuo punto) e ai pin del radar. Resta sul telefono: ai servizi arrivano coordinate arrotondate a cento metri.</string>
   <string name="onb_use_precise">Usa quella precisa</string>
   <string name="onb_approximate_ok">Va bene così</string>
   <string name="onb_location_approximate_text">Hai scelto la posizione approssimativa: per il meteo basta. Quella precisa dà anche la quota, che rende più giusta la pressione del barometro.</string>
