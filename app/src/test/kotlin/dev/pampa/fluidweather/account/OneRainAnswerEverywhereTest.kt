@@ -139,6 +139,10 @@ class OneRainAnswerEverywhereTest {
       graph.lastFixStore.record(LastFix(point.latitude, point.longitude, started))
       graph.weatherSnapshotStore.write(snapshot(started))
     }
+    // Una finestra personale nella prossima ora: per i modelli prenderebbe l'80%.
+    val started0 = started - Math.floorMod(started, hour)
+    val window = RoutineWindow(id = "w", name = "Palestra", start = time(started0 + hour), end = time(started0 + 2 * hour), daysOfWeek = java.time.DayOfWeek.entries.toSet())
+    runBlocking { graph.routineWindowStore.replaceAll(listOf(window)) }
     val outcome = runBlocking { graph.backgroundCycle.run(CycleTrigger.DAILY_SUMMARY) }
     val loaded = home { it.verdict != null && it.rain != null }
     val widgetBrief = runBlocking { app.cachedWeatherBriefs.cachedBrief(Place.gps(), point, app.snapshotStore.read(WeatherSnapshot.GPS_KEY)) }
@@ -165,6 +169,10 @@ class OneRainAnswerEverywhereTest {
     val summary = outcome.delivered.single { it.channel == NotificationChannelKind.DAILY_SUMMARY }
     val todayMax = state.fusedHours.overlapping(now).filter { dayOf(it.timestampMillis) == dayOf(now) }.maxOf { pops.getValue(it.timestampMillis) }
     if (todayMax >= RainLevels.POSSIBLE_PERCENT) assertTrue("${summary.text} senza $todayMax", "${todayMax.roundToInt()}%" in summary.text)
+
+    // Per l'app la pioggia e' solo possibile: nessun avviso la da' per certa, ne' per tutti ne' per la finestra.
+    assertTrue("$pops", (0..2).all { shown(it) < RainLevels.LIKELY_PERCENT })
+    assertEquals(listOf(summary), outcome.delivered)
 
     // Widget, dallo stesso archivio che legge il sistema: percentuale e titolo.
     val stored = runBlocking { app.snapshotStore.read(WeatherSnapshot.GPS_KEY) }
@@ -194,11 +202,20 @@ class OneRainAnswerEverywhereTest {
     assertEquals(shown(0).roundToInt(), SharedWeatherPayload.fromHomeState(state, Place.gps(), "Firenze", null, now).precipPct)
 
     // Finestre personali e chip.
-    val window = RoutineWindow(id = "w", name = "Palestra", start = time(current + hour), end = time(current + 2 * hour), daysOfWeek = java.time.DayOfWeek.entries.toSet())
     val routine = RoutineWindowEvaluator().evaluate(listOf(window), Place.gps(), point, outcome.snapshot!!, now, rome).single()
-    routine.maxProbabilityPercent?.let { assertEquals(shown(1), it, 0.0) }
+    assertEquals(shown(1), routine.maxProbabilityPercent!!, 0.0)
     val chips = HomeDecisionChips.evaluate(state, now, rome)
     chips.filterIsInstance<DecisionChipSpec.UmbrellaFrom>().forEach { assertEquals("$chips", current + hour, it.atMillis) }
+  }
+
+  @Test
+  fun `anche se misura solo la Home, i suoi numeri sono quelli di tutti`() {
+    val started = System.currentTimeMillis()
+    runBlocking { graph.weatherSnapshotStore.write(snapshot(started)) }
+    val state = home { it.verdict != null && it.rain != null }.let { it.atTime(System.currentTimeMillis()) }
+    val stored = runBlocking { app.snapshotStore.read(WeatherSnapshot.GPS_KEY) }!!.hoursAt(System.currentTimeMillis())
+    assertEquals(state.fusedHours, stored)
+    assertTrue(stored != models(started))
   }
 
   @Test
