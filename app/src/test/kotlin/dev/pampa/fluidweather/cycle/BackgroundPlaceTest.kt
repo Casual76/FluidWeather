@@ -714,8 +714,10 @@ class BackgroundPlaceTest {
   private val notifications = app.getSystemService(NotificationManager::class.java)
   private val alarms = app.getSystemService(AlarmManager::class.java)
   private fun shown() = shadowOf(Looper.getMainLooper()).idle().let { notifications.activeNotifications.map { it.tag }.filter { "fw-" in it.orEmpty() } }
-  /** Fra quanto scatta la sveglia che toglie l'avviso, al minuto: conta il tempo che passa, che il quadrante non tocca. */
-  private fun endsIn() = shadowOf(alarms).scheduledAlarms.map { (it.triggerAtMs - SystemClock.elapsedRealtime() + 30_000L) / 60_000L * 60_000L }
+  /** Fra quanto scatta la sveglia che toglie l'avviso, al minuto, se nessuno tocca piu' l'ora. */
+  private fun endsIn() = shadowOf(alarms).scheduledAlarms.map {
+    (it.triggerAtMs - (if (it.type == AlarmManager.RTC) phone else SystemClock.elapsedRealtime()) + 30_000L) / 60_000L * 60_000L
+  }
   private fun rain(expires: Long?, text: String = "Inizia verso le 13.") =
     AppNotification(NotificationChannelKind.PRECIPITATION, 200, "Pioggia in arrivo", text, expiresAtMillis = expires)
 
@@ -800,6 +802,33 @@ class BackgroundPlaceTest {
     shadowOf(Looper.getMainLooper()).idle()
     assertEquals(listOf(8 * hour), endsIn())
     assertFalse(ledger.current().officialAlertsUnverified)
+  }
+
+  /**
+   * Arrivata col telefono avanti di un giorno e poi rimesso a posto, un'allerta di un giorno e mezzo resta in tendina fino alla fine
+   * che ha scritto chi l'ha emessa. Un avviso nostro invece dura il tempo che gli si era dato.
+   */
+  @Test fun unAllertaArrivataColTelefonoSbagliatoRestaFinoAllaSuaFine() = runBlocking {
+    for ((jump, lasts) in listOf(24 * hour to 36, 3 * hour to 12, -3 * hour to 12, 0L to 12)) {
+      now += 48 * hour
+      ledger.update { NotificationLedger() }
+      notifications.cancelAll()
+      inTuscany()
+      skew = jump
+      lastFix.record(LastFix(43.8, 11.2, phone))
+      feed = atom(entry("a$jump", "Yellow", -4, lasts))
+      // Nello stesso secondo l'engine metterebbe gli avvisi in fila.
+      shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+      assertEquals("$jump", 1, cycle.run(CycleTrigger.SAMPLING_PASS).delivered.size)
+      assertEquals(1, shown().size)
+      skew = 0L
+      assertEquals("$jump", listOf(lasts * hour), endsIn())
+      SystemNotifier(app).cancel(shadowOf(shadowOf(alarms).scheduledAlarms.single().operation).savedIntent.getIntExtra("notification_id", 0))
+    }
+    skew = 24 * hour
+    SystemNotifier(app) { phone }.post(rain(phone + 2 * hour))
+    skew = 0L
+    assertEquals(listOf(2 * hour), endsIn())
   }
 
   /** Con l'app davanti l'avviso e' un banner, ma quello gia' in tendina non deve restare al livello di prima. */
