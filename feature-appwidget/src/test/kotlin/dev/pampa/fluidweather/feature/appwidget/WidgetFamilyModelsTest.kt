@@ -24,7 +24,6 @@ import dev.pampa.fluidweather.core.model.FusedForecast
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
-import dev.pampa.fluidweather.core.model.NowcastVerdictRecord
 import dev.pampa.fluidweather.core.model.WeatherEvidenceType
 import dev.pampa.fluidweather.core.weather.LocalPrecipitationEvaluator
 import dev.pampa.fluidweather.core.weather.NextHoursOutlook
@@ -392,23 +391,7 @@ class WidgetFamilyModelsTest {
     assertTrue(BarometerWidgetModels.of(true, null, emptyList(), null, now).isEmpty)
   }
 
-  // --------------------------------------------------------------------------------- verdetto e adesso
-
-  private fun record(minutesAgo: Int, variant: String = NowcastVerdictRecord.VARIANT_INDEPENDENT, level: String = "SORVEGLIANZA") =
-    NowcastVerdictRecord(now - minutesAgo * 60_000L, 0.62, 0.41, 0.2, level, variant)
-
-  @Test
-  fun `il verdetto si rilegge dallo storico solo se recente e indipendente`() {
-    val verdict = WidgetVerdicts.of(record(10), now)
-    assertNotNull(verdict)
-    assertEquals(0.62, verdict!!.forWindow("0-1h")!!.probability, 1e-9)
-    assertEquals(0.41, verdict.forWindow("1-3h")!!.probability, 1e-9)
-    assertEquals(0.2, verdict.forWindow("3-6h")!!.probability, 1e-9)
-    assertNull(WidgetVerdicts.of(record(31), now))
-    assertNull(WidgetVerdicts.of(record(5, variant = "dip"), now))
-    assertNull(WidgetVerdicts.of(record(5, level = "BOH"), now))
-    assertNull(WidgetVerdicts.of(null, now))
-  }
+  // --------------------------------------------------------------------------------- adesso
 
   @Test
   fun `il widget Adesso dichiara i dati vecchi e la previsione al posto dell'osservazione`() {
@@ -443,7 +426,6 @@ class WidgetFamilyModelsTest {
       placeName = "Firenze",
       placeId = 7L,
       snapshot = snapshot,
-      verdictRecord = record(5),
       cleaning = cleaning(filtered(5, 1030.0)),
       barometerApplies = false,
     )
@@ -551,28 +533,36 @@ class WidgetFamilyModelsTest {
 
   @Test
   fun `con un brief vero che vede la pioggia fra 23 minuti widget e riquadro non dicono «niente pioggia»`() {
-    // Le ore dei modelli dicono asciutto (10%), il brief prevede pioggia dal quarto delle 12:30: la timeline si nasconde (la
-    // Home mostra la barra del brief) e la risposta viene dalla previsione del brief, non dallo stato di adesso.
+    // Le ore dei modelli dicono asciutto (10%), il brief prevede pioggia dal quarto delle 12:30: da li' e' «possibile», come
+    // nella Home, e la risposta non e' ne' un si' ne' un no.
     val inputs = evaluated(currentMm = 0.0, quarters = listOf(0.0, 0.0, 1.0, 1.0), fusedProbability = 10.0)
     val rainAt = (evalNow / quarter) * quarter + 2 * quarter
     assertEquals(RainForecastHint(RainForecastKind.WET, rainAt, (evalNow / quarter) * quarter + 4 * quarter), RainForecastHint.of(inputs.brief, evalNow))
     val models = WidgetFamily.models(inputs).first
-    assertEquals(RainAnswer.YES, models.compactRain.answer)
-    assertEquals(rainAt, models.compactRain.atMillis)
+    assertEquals(RainAnswer.MAYBE, models.compactRain.answer)
     val rain = models.rain.getValue(RainBarSpan.NEXT_HOUR)
-    assertFalse(rain.available)
-    assertEquals(WidgetLine(R.string.next_hours_rain_later, listOf(rainAt)), rain.line)
+    assertEquals(WidgetLine(R.string.next_hours_dry_window, listOf((evalNow / 300_000L) * 300_000L, rainAt)), rain.line)
+    assertEquals(NextHoursState.UNCERTAIN, rain.bars.first { it.timestampMillis >= rainAt }.state)
+    // Senza le ore dei modelli parla il brief da solo.
+    val alone = WidgetFamily.models(evaluated(currentMm = 0.0, quarters = listOf(0.0, 0.0, 1.0, 1.0), fusedProbability = null)).first
+    assertEquals(RainAnswer.YES, alone.compactRain.answer)
+    assertEquals(rainAt, alone.compactRain.atMillis)
+    assertEquals(WidgetLine(R.string.next_hours_rain_later, listOf(rainAt)), alone.rain.getValue(RainBarSpan.NEXT_HOUR).line)
   }
 
   @Test
   fun `con un brief vero che piove adesso e piu' tardi la risposta e' «adesso»`() {
-    val inputs = evaluated(currentMm = 1.0, quarters = listOf(1.0, 0.0, 1.0, 1.0), fusedProbability = 10.0)
+    val inputs = evaluated(currentMm = 1.0, quarters = listOf(1.0, 0.0, 1.0, 1.0), fusedProbability = null)
     val models = WidgetFamily.models(inputs).first
     assertEquals(RainAnswer.YES, models.compactRain.answer)
     assertNull(models.compactRain.atMillis)
     assertEquals(WidgetLine(R.string.next_hours_rain_now), models.compactRain.line)
     val rain = models.rain.getValue(RainBarSpan.NEXT_HOUR)
     assertTrue("${rain.headline}", rain.headline in setOf(BriefRainHeadline.WET, BriefRainHeadline.MODEL_WET, BriefRainHeadline.RADAR_WET))
+    // Con le ore d'accordo la risposta e' la stessa; se danno asciutto (10%) nessuno dice «piove adesso» sopra «10%».
+    fun with(percent: Double) = WidgetFamily.models(evaluated(currentMm = 1.0, quarters = listOf(1.0, 0.0, 1.0, 1.0), fusedProbability = percent)).first.compactRain
+    assertEquals(RainAnswer.YES to null, with(80.0).let { it.answer to it.atMillis })
+    assertEquals(RainAnswer.MAYBE, with(10.0).answer)
   }
 
   @Test

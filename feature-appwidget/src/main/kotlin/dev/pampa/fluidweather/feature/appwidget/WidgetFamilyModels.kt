@@ -6,7 +6,6 @@ import dev.pampa.fluidweather.core.model.BriefRainHeadline
 import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusionVariables
-import dev.pampa.fluidweather.core.model.NowcastVerdictRecord
 import dev.pampa.fluidweather.core.model.PrecipitationState
 import dev.pampa.fluidweather.core.model.WeatherBrief
 import dev.pampa.fluidweather.core.ui.HomeWidget
@@ -18,10 +17,6 @@ import dev.pampa.fluidweather.core.weather.NextHoursOutlook
 import dev.pampa.fluidweather.core.weather.NextHoursState
 import dev.pampa.fluidweather.core.weather.NextHoursTimeline
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
-import dev.pampa.fluidweather.nowcast.truth.RainWindows
-import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
-import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
-import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
 import dev.pampa.fluidweather.strings.R
 import kotlin.math.abs
 
@@ -88,9 +83,9 @@ internal fun familyTapTarget(widget: FamilyWidget): HomeWidget? = when (widget) 
 }
 
 /**
- * L'ampiezza delle barre della pioggia: l'ora a passi di 5 minuti o le 2 ore a passi di 10. Dodici barre in tutti e due
- * i casi, ognuna per i suoi minuti (`[lead, lead + barMinutes)`): quante ne stanno in una cella senza diventare fili, e
- * divisibili in due gruppi da sei, perche' un contenitore di Glance 1.1.1 tiene al piu' dieci figli.
+ * L'ampiezza del grafico della pioggia: l'ora o le 2 ore. Dodici posti in tutti e due i casi, ognuno per i suoi minuti
+ * (`[lead, lead + barMinutes)`), divisibili in due gruppi da sei, perche' un contenitore di Glance 1.1.1 tiene al piu'
+ * dieci figli.
  */
 enum class RainBarSpan(val horizonMinutes: Int, val barMinutes: Int) {
   NEXT_HOUR(60, 5),
@@ -104,7 +99,10 @@ enum class RainBarSpan(val horizonMinutes: Int, val barMinutes: Int) {
   }
 }
 
-/** Una barra: il passo piu' piovoso dentro i suoi minuti, e se tutta la barra sta nella finestra asciutta. */
+/**
+ * Un dodicesimo del grafico: il passo piu' piovoso dentro i suoi minuti, e se sta tutto nella finestra asciutta. Quelli dello
+ * stesso tratto ([NextHoursTimeline.blocks]) si toccano e fanno **una barra sola**, larga quanto il dato, come nella Home.
+ */
 data class RainBar(
   val leadMinutes: Int,
   val timestampMillis: Long,
@@ -112,6 +110,8 @@ data class RainBar(
   val rateMmPerHour: Double?,
   val state: NextHoursState,
   val inDryWindow: Boolean,
+  /** Il tratto a cui appartiene. */
+  val block: Int = leadMinutes,
 ) {
   /** L'altezza (0..1) e' la probabilita', con un minimo: un passo asciutto e' un segno basso, non un buco. */
   val heightFraction: Float
@@ -237,6 +237,7 @@ object RainWidgetModels {
         rateMmPerHour = indices.mapNotNull { timeline.steps[it].rateMmPerHour }.maxOrNull(),
         state = step.state,
         inDryWindow = window != null && indices.all { it in window },
+        block = timeline.blocks.indexOfFirst { worst in it },
       )
       lead += span.barMinutes
     }
@@ -383,7 +384,8 @@ object RainWidgetModels {
       Triple(RainAnswer.YES, null, WidgetLine(0, headline = headline))
     BriefRainHeadline.DRY, BriefRainHeadline.MODEL_DRY, BriefRainHeadline.RADAR_NO_ECHO ->
       Triple(RainAnswer.NO, null, WidgetLine(R.string.widget_rain_not_now))
-    BriefRainHeadline.UNCERTAIN, BriefRainHeadline.CONFLICT -> Triple(RainAnswer.MAYBE, null, WidgetLine(0, headline = headline))
+    BriefRainHeadline.UNCERTAIN, BriefRainHeadline.CONFLICT, BriefRainHeadline.POSSIBLE ->
+      Triple(RainAnswer.MAYBE, null, WidgetLine(0, headline = headline))
     BriefRainHeadline.UNAVAILABLE -> Triple(RainAnswer.UNKNOWN, null, WidgetLine(R.string.widget_rain_unknown))
   }
 }
@@ -486,28 +488,5 @@ object BarometerWidgetModels {
       ageMinutes = age,
       stale = age == null || age * 60_000L >= DataAge.STALE_AFTER_MILLIS,
     )
-  }
-}
-
-/**
- * Il verdetto del barometro per la fusione dei widget, dall'ultimo salvato nello storico. Il widget non fa girare il
- * modello: rilegge quello che il ciclo ha scritto, e solo se e' recente (mezz'ora) e indipendente. Le bande non sono
- * nello storico: la probabilita' fa da banda, e la fusione non le usa.
- */
-object WidgetVerdicts {
-  const val MAX_AGE_MILLIS: Long = 30 * 60_000L
-
-  fun of(record: NowcastVerdictRecord?, nowMillis: Long): NowcastVerdict? {
-    if (record == null || record.variant != NowcastVerdictRecord.VARIANT_INDEPENDENT) return null
-    if (nowMillis - record.timestampMillis !in 0..MAX_AGE_MILLIS) return null
-    val level = AlertLevel.entries.firstOrNull { it.name == record.level } ?: return null
-    fun window(label: String, p: Double) = p.takeIf { it.isFinite() }?.coerceIn(0.0, 1.0)
-      ?.let { WindowVerdict(label, it, it, it, emptyList()) }
-    val windows = listOfNotNull(
-      window(RainWindows.ZERO_ONE.label, record.probability01),
-      window(RainWindows.ONE_THREE.label, record.probability13),
-      window(RainWindows.THREE_SIX.label, record.probability36),
-    )
-    return NowcastVerdict(windows, level).takeIf { windows.isNotEmpty() }
   }
 }

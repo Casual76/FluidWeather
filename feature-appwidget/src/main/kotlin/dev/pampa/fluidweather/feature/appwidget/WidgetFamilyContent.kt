@@ -332,7 +332,6 @@ internal fun RainNextHourContent(bundle: WidgetFamilyBundle, layoutSize: DpSize 
       add(
         resources.getString(
           R.string.widget_rain_bars_a11y,
-          span.barMinutes,
           TimeFormats.time(model.bars.first().timestampMillis, zone, locale),
           TimeFormats.time(model.bars.last().timestampMillis + span.barMinutes * 60_000L, zone, locale),
         ),
@@ -391,8 +390,9 @@ internal fun RainNextHourContent(bundle: WidgetFamilyBundle, layoutSize: DpSize 
 }
 
 /**
- * Dodici posti in due gruppi da sei: ogni contenitore di Glance resta sotto i suoi dieci figli, e le barre hanno tutte la
- * stessa larghezza. Se la timeline finisce prima, i posti che mancano restano vuoti: l'asse e' il tempo, non i dati.
+ * Dodici posti in due gruppi da sei: ogni contenitore di Glance resta sotto i suoi dieci figli, e Glance sa dividere la riga
+ * solo in parti uguali. I posti dello stesso tratto si toccano e fanno una barra sola. Se la timeline finisce prima, i posti
+ * che mancano restano vuoti: l'asse e' il tempo, non i dati.
  */
 @Composable
 private fun RainBars(model: RainWidgetModel, ink: FamilyInk, trackDp: Float) {
@@ -400,9 +400,10 @@ private fun RainBars(model: RainWidgetModel, ink: FamilyInk, trackDp: Float) {
     List((RainWidgetModels.BAR_COUNT - model.bars.size).coerceAtLeast(0)) { null }
   val half = RainWidgetModels.BAR_COUNT / 2
   Row(GlanceModifier.fillMaxWidth().height(trackDp.dp)) {
-    listOf(slots.take(half), slots.drop(half)).forEach { group ->
+    listOf(0 until half, half until slots.size).forEach { group ->
       Row(GlanceModifier.defaultWeight().fillMaxHeight()) {
-        group.forEach { bar ->
+        group.forEach { index ->
+          val bar = slots[index]
           if (bar == null) {
             Spacer(GlanceModifier.defaultWeight().fillMaxHeight())
             return@forEach
@@ -412,10 +413,18 @@ private fun RainBars(model: RainWidgetModel, ink: FamilyInk, trackDp: Float) {
               .then(if (bar.inDryWindow) GlanceModifier.background(ink.band) else GlanceModifier),
             verticalAlignment = Alignment.Vertical.Bottom,
           ) {
-            Box(GlanceModifier.fillMaxWidth().height((trackDp * bar.heightFraction).coerceAtLeast(2f).dp).padding(horizontal = 1.5.dp)) {
+            val first = slots.getOrNull(index - 1)?.block != bar.block
+            val last = slots.getOrNull(index + 1)?.block != bar.block
+            Box(GlanceModifier.fillMaxWidth().height((trackDp * bar.heightFraction).coerceAtLeast(2f).dp)
+              .padding(start = if (first) 1.5.dp else 0.dp, end = if (last) 1.5.dp else 0.dp)) {
               // La maschera arrotondata tinta: gli angoli restano anche su Android 8-11, dove cornerRadius non c'e'.
               Image(
-                provider = ImageProvider(WidgetR.drawable.widget_pill_mask),
+                provider = ImageProvider(when {
+                  first && last -> WidgetR.drawable.widget_pill_mask
+                  first -> WidgetR.drawable.widget_bar_start_mask
+                  last -> WidgetR.drawable.widget_bar_end_mask
+                  else -> WidgetR.drawable.widget_bar_middle_mask
+                }),
                 contentDescription = null,
                 contentScale = ContentScale.FillBounds,
                 colorFilter = ColorFilter.tint(if (bar.state == NextHoursState.WET) ink.wetBar else ink.softBar),
