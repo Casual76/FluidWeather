@@ -373,19 +373,22 @@ class BackgroundPlaceTest {
     assertTrue(cycle.run(CycleTrigger.DAILY_SUMMARY).summaryMissing)
     online = true
     now += hour
-    val late = cycle.run(CycleTrigger.DAILY_SUMMARY)
+    val late = cycle.run(CycleTrigger.DAILY_SUMMARY, retry = true)
     assertTrue("alle 22 si tace", late.delivered.summaries().isEmpty())
     assertTrue("ma si aspetta", late.summaryMissing)
 
-    // Scelto alle 6:30, dentro la fascia: lo vuole a quell'ora. In ritardo, invece, aspetta le 7.
+    // Scelto alle 6:30, dentro la fascia: lo vuole a quell'ora, anche se la sveglia suona venti minuti dopo (e' cosi' che
+    // Android sveglia un telefono che dorme). Un nuovo tentativo, invece, aspetta le 7.
     settings.replace(NotificationSettings(precipitation = false, dailySummary = true, quietHoursEnabled = true, summaryHour = 6, summaryMinute = 30))
     val chosen = LocalDate.parse("2026-06-16").atTime(6, 30).atZone(rome).toInstant().toEpochMilli()
-    now = chosen + 20 * 60_000L
-    assertTrue(cycle.run(CycleTrigger.DAILY_SUMMARY).delivered.summaries().isEmpty())
+    now = chosen + 5 * 60_000L
+    assertTrue(cycle.run(CycleTrigger.DAILY_SUMMARY, retry = true).delivered.summaries().isEmpty())
     now = chosen + 40 * 60_000L
-    assertEquals(1, cycle.run(CycleTrigger.DAILY_SUMMARY).delivered.summaries().size)
-    now = chosen + day + 5 * 60_000L
-    assertEquals(1, cycle.run(CycleTrigger.DAILY_SUMMARY).delivered.summaries().size)
+    assertEquals(1, cycle.run(CycleTrigger.DAILY_SUMMARY, retry = true).delivered.summaries().size)
+    for ((days, lateMinutes) in listOf(1 to 5, 2 to 20)) {
+      now = chosen + days * day + lateMinutes * 60_000L
+      assertEquals("$lateMinutes minuti dopo", 1, cycle.run(CycleTrigger.DAILY_SUMMARY).delivered.summaries().size)
+    }
   }
 
   /** I dati li ha scaricati il telefono, a Roma: «dati delle 19» alle tre del pomeriggio sembrerebbero del futuro. */

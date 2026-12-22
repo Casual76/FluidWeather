@@ -24,10 +24,12 @@ import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.NotificationSettings
 import dev.pampa.fluidweather.core.model.PendingCalibrationBurst
 import dev.pampa.fluidweather.core.model.PendingPrediction
+import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.RainBoardIds
 import dev.pampa.fluidweather.core.model.RainEventPending
 import dev.pampa.fluidweather.core.model.SampleSource
+import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.weather.ProviderRegistry
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.weather.radar.RadarSample
@@ -36,6 +38,7 @@ import java.io.File
 import java.io.IOException
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
@@ -48,6 +51,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -233,5 +237,28 @@ class DataWiringTest {
     assertTrue(abs(graph.radarDependencies().serviceNow()!! - now) < 60_000L)
     val sample = graph.radarSampler.sample(41.892, 12.511) as RadarSample.Unavailable
     assertFalse(sample.reason, "20 minuti" in sample.reason)
+  }
+
+  /** P3-5 · Il ritardo della sveglia non e' un nuovo tentativo: lo e' solo il lavoro che riparte. */
+  @Test @Config(application = SummaryApplication::class)
+  fun ilRiepilogoSceltoNelSilenzioEsceAlPrimoScattoENonAiSuccessivi() = runBlocking {
+    val app = ApplicationProvider.getApplicationContext<SummaryApplication>()
+    graph = app.graph
+    val hours = (-12..30).map { FusedHour(now / hour * hour + it * hour, mapOf(FusionVariables.TEMPERATURE to FusedValue(15.0, emptyList())), WeatherKind.CLOUDY) }
+    graph.weatherSnapshotStore.write(WeatherSnapshot(WeatherSnapshot.keyFor(7), 45.46, 9.19, now, emptyList(), FusedForecast(hours, emptyMap()), null))
+    graph.savedLocationsRepository.save(Place(7, "Milano", null, 45.46, 9.19, "Europe/Rome"))
+    // Silenzio tutto il giorno, e un'ora scelta che non e' questa.
+    val local = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault())
+    graph.notificationSettingsStore.replace(NotificationSettings(precipitation = false, dailySummary = true, quietHoursEnabled = true,
+      quietStartHour = local.hour, quietEndHour = local.plusHours(2).hour, summaryHour = local.minusHours(1).hour, summaryMinute = 0))
+    graph.appVisibility.set(true)
+    suspend fun wake(attempt: Int): ListenableWorker.Result {
+      graph.notificationLedgerStore.update { NotificationLedger() }
+      return TestListenableWorkerBuilder<DailySummaryWorker>(app).setRunAttemptCount(attempt).build().doWork()
+    }
+    assertEquals(ListenableWorker.Result.retry(), wake(attempt = 1))
+    assertNull(graph.notificationLedgerStore.current().summaryEpochDay)
+    assertEquals(ListenableWorker.Result.success(), wake(attempt = 0))
+    assertNotNull(graph.notificationLedgerStore.current().summaryEpochDay)
   }
 }

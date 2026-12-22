@@ -259,9 +259,12 @@ class BackgroundCycle(
   val gpsUpdates: SharedFlow<GpsCycle> = completed
   val running: Boolean get() = mutex.isLocked
 
-  /** Con gpsOnly il chiamante usa direttamente l'esito, senza un secondo segnale sul bus. */
-  suspend fun run(trigger: CycleTrigger, gpsOnly: Boolean = false): CycleOutcome = mutex.withLock {
-    runLocked(trigger, gpsOnly)
+  /**
+   * Con gpsOnly il chiamante usa direttamente l'esito, senza un secondo segnale sul bus. [retry]: e' un nuovo tentativo di chi
+   * l'ha gia' chiesto, non l'ora scelta dall'utente.
+   */
+  suspend fun run(trigger: CycleTrigger, gpsOnly: Boolean = false, retry: Boolean = false): CycleOutcome = mutex.withLock {
+    runLocked(trigger, gpsOnly, retry)
   }
 
   /** Durante l'attesa può essere finito proprio il giro che serviva al polso. */
@@ -269,10 +272,10 @@ class BackgroundCycle(
     reuse() ?: runLocked(CycleTrigger.MANUAL, gpsOnly = true).gps
   }
 
-  private suspend fun runLocked(trigger: CycleTrigger, gpsOnly: Boolean): CycleOutcome =
+  private suspend fun runLocked(trigger: CycleTrigger, gpsOnly: Boolean, retry: Boolean = false): CycleOutcome =
     try {
       withWeatherWipeEpoch(wipeGuard) { epoch ->
-        val outcome = runInEpoch(trigger, epoch, gpsOnly)
+        val outcome = runInEpoch(trigger, epoch, gpsOnly, retry)
         epoch?.checkCurrent()
         outcome.gps?.let {
           rememberGps(it)
@@ -286,7 +289,7 @@ class BackgroundCycle(
       CycleOutcome(texts.cycleNoPosition(), null, null, emptyList())
     }
 
-  private suspend fun runInEpoch(trigger: CycleTrigger, epoch: WeatherWipeEpoch?, gpsOnly: Boolean): CycleOutcome {
+  private suspend fun runInEpoch(trigger: CycleTrigger, epoch: WeatherWipeEpoch?, gpsOnly: Boolean, retry: Boolean): CycleOutcome {
     val now = clock()
     epoch?.checkCurrent()
     val point = resolvePoint(now, epoch, gpsOnly, asked = trigger == CycleTrigger.MANUAL)
@@ -561,10 +564,9 @@ class BackgroundCycle(
           yesterdayMaxTempC = yesterdayMax,
           current = snapshot?.context?.current,
         )
-        // L'ora l'ha scelta l'utente, e vale anche in fascia silenziosa. Un nuovo tentativo no: aspetta che finisca.
-        val local = Instant.ofEpochMilli(now).atZone(zone())
-        val chosen = local.toLocalDate().atTime(settings.summaryHour, settings.summaryMinute).atZone(zone()).toInstant().toEpochMilli()
-        val disturbs = settings.isQuietHour(local.hour) && now - chosen > SUMMARY_ON_TIME_MILLIS
+        // L'ora l'ha scelta l'utente, e vale anche in fascia silenziosa e se il telefono la sveglia tardi. Un nuovo
+        // tentativo no: aspetta che la fascia finisca.
+        val disturbs = retry && settings.isQuietHour(Instant.ofEpochMilli(now).atZone(zone()).hour)
         summaryMissing = summary == null || disturbs
         if (summary != null && !disturbs) {
           val enriched = enrichDailySummaryWithAria(summary, now, morningAriaEnricher)
@@ -852,9 +854,6 @@ class BackgroundCycle(
     /** Un'istantanea piu' vecchia di cosi' non si mostra nemmeno come ripiego. */
 
     private const val LOCATION_TIMEOUT_MILLIS = 15_000L
-
-    /** Quanto puo' ritardare il primo scatto del riepilogo per un telefono che dorme: oltre, e' un nuovo tentativo. */
-    private const val SUMMARY_ON_TIME_MILLIS = 15 * 60_000L
 
     /**
      * Il tetto del lavoro di [afterCycle]: sono fino a otto richieste del giudice e due della
