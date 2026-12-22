@@ -1,7 +1,10 @@
 package dev.pampa.fluidweather.core.weather
 
 import dev.antigravity.fluidengine.net.EngineHttp
+import dev.antigravity.fluidengine.net.EngineHttpResponse
 import dev.pampa.fluidweather.core.data.DataWipeGuard
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
@@ -32,6 +35,8 @@ class ProviderHttp(
   private val cache: UrlCache,
   private val clock: () -> Long = System::currentTimeMillis,
   private val wipeGuard: DataWipeGuard? = null,
+  /** L'ora scritta in ogni risposta: non dipende dal quadrante del telefono. */
+  private val onServiceTime: (Long) -> Unit = {},
   /**
    * FW-10 (R36): usa `EngineHttp.get` con `If-None-Match` / `If-Modified-Since` e gestisce
    * `304 Not Modified` senza riscaricare il corpo. Abilitato in produzione (`AppGraph`), spento
@@ -40,7 +45,7 @@ class ProviderHttp(
    */
   private val conditionalRequests: Boolean = false,
 ) {
-  constructor(http: EngineHttp, cache: UrlCache, clock: () -> Long) : this(http, cache, clock, null, false)
+  constructor(http: EngineHttp, cache: UrlCache, clock: () -> Long) : this(http, cache, clock, null)
 
   suspend fun readText(url: String, maxAgeMillis: Long, headers: Map<String, String> = emptyMap()): String =
     readTextTimed(url, maxAgeMillis, headers).value
@@ -62,7 +67,8 @@ class ProviderHttp(
     val epoch = weatherWipeEpoch(wipeGuard)
     epoch?.checkCurrent()
     val cachedEntry = if (useCache) cache.readEntry(url) else null
-    if (cachedEntry != null && clock() - cachedEntry.writtenAtMillis <= maxAgeMillis) {
+    // Una risposta "scaricata domani" viene da quando il telefono era avanti: non e' fresca, resterebbe fresca per sempre.
+    if (cachedEntry != null && clock() - cachedEntry.writtenAtMillis in -WeatherSnapshotRefresher.CLOCK_SKEW_MILLIS..maxAgeMillis) {
       currentCoroutineContext().ensureActive()
       epoch?.checkCurrent()
       return Downloaded(cachedEntry.text, cachedEntry.writtenAtMillis)
@@ -74,6 +80,7 @@ class ProviderHttp(
         ifNoneMatch = cachedEntry?.etag,
         ifModifiedSince = cachedEntry?.lastModified,
       )
+      response.serviceTimeMillis()?.let(onServiceTime)
       currentCoroutineContext().ensureActive()
       epoch?.checkCurrent()
       if (response.notModified && cachedEntry != null) {
@@ -110,6 +117,12 @@ class ProviderHttp(
     return Downloaded(Json.parseToJsonElement(text.value), text.downloadedAtMillis)
   }
 }
+
+/** `Date` e' di quando la risposta e' nata; se e' rimasta in una cache per strada, `Age` dice da quanti secondi. */
+private fun EngineHttpResponse.serviceTimeMillis(): Long? = runCatching {
+  val born = ZonedDateTime.parse(headers["Date"]!!.first(), DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli()
+  born + (headers["Age"]?.firstOrNull()?.toLongOrNull() ?: 0L) * 1_000L
+}.getOrNull()
 
 // --- Navigazione JSON senza modelli: ogni campo mancante e' una decisione esplicita. ---
 

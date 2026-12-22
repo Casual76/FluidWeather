@@ -435,7 +435,7 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
             verdictHistory = value.verdictHistory, readiness = value.readiness)
           briefSnapshot = null
         }
-        val snapshotCandidate = if (canRefresh && (cached == null || cached.ageMillis(now) > cadenceMillis)) {
+        val snapshotCandidate = if (canRefresh && (cached == null || cached.ageMillis(now) !in -WeatherSnapshotRefresher.CLOCK_SKEW_MILLIS..cadenceMillis)) {
           homeCatching { deps.snapshotRefresher.refresh(key, latitude, longitude, registerPredictions = registerHere) }.getOrNull()
             ?: cached
         } else {

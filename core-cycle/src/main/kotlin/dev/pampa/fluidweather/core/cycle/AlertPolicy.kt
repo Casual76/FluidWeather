@@ -551,7 +551,7 @@ object AlertPolicy {
           val lastAt = inputs.ledger.nowcastAlertAtMillis
           val lastProbability = inputs.ledger.nowcastAlertProbability ?: 0.0
           val due = lastAt == null ||
-            inputs.nowMillis - lastAt >= NOWCAST_REPEAT_MILLIS ||
+            inputs.nowMillis - lastAt !in 0 until NOWCAST_REPEAT_MILLIS ||
             strongest.probability >= lastProbability + NOWCAST_ESCALATION
           if (due) {
             val slotDay = if (sameRoundOnsetCoversHorizon) {

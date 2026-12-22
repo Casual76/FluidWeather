@@ -157,7 +157,11 @@ class SnapshotAndAlertsTest {
     val store = WeatherSnapshotStore(directory)
     val hours = (1L..100L).map { ArchivedHour(now - it * hour, 20.0, 0.0) }
     store.write(snapshot().copy(dayArchive = DayArchive(43.832, 11.199, hours)))
-    store.write(snapshot().copy(placeKey = "place-7", fetchedAtMillis = now - DataAge.SHOWABLE_AGE_MILLIS - 1))
+    val old = DataAge.SHOWABLE_AGE_MILLIS + 1
+    fun oldFused() = snapshot().fused.let { fused -> fused.copy(hours = fused.hours.map { it.copy(timestampMillis = it.timestampMillis - old) }) }
+    store.write(snapshot().copy(placeKey = "place-7", fetchedAtMillis = now - old, fused = oldFused()))
+    // La data dice sette giorni fa, ma le ore cominciano adesso: era il telefono indietro, la previsione e' di oggi.
+    store.write(snapshot().copy(placeKey = "place-8", fetchedAtMillis = now - old))
     val seen = store.updates.value
 
     store.prune(now)
@@ -165,6 +169,7 @@ class SnapshotAndAlertsTest {
     assertEquals(72, kept.read(WeatherSnapshot.GPS_KEY)!!.dayArchive!!.hours.size)
     assertEquals("la previsione resta com'era", snapshot().fused, kept.read(WeatherSnapshot.GPS_KEY)!!.fused)
     assertNull(kept.read("place-7"))
+    assertNotNull(kept.read("place-8"))
     assertEquals(seen, store.updates.value)
 
     // Quattro giorni dopo, senza un solo giro nuovo, dell'archivio non resta niente.

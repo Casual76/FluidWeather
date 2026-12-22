@@ -29,8 +29,11 @@ data class CachedEntry(
  */
 class UrlCache(
   private val directory: File,
-  private val clock: () -> Long = System::currentTimeMillis,
+  private val clock: () -> Long,
+  /** L'ora con cui le risposte vecchie escono dalla cartella; null = non si sa, restano. */
+  private val expiryNow: () -> Long?,
 ) {
+  constructor(directory: File, clock: () -> Long = System::currentTimeMillis) : this(directory, clock, clock)
 
   fun read(url: String, maxAgeMillis: Long): String? = readTimed(url, maxAgeMillis)?.text
 
@@ -43,7 +46,7 @@ class UrlCache(
    */
   fun readTimed(url: String, maxAgeMillis: Long): CachedText? {
     val entry = readEntry(url) ?: return null
-    if (clock() - entry.writtenAtMillis > maxAgeMillis) return null
+    if (clock() - entry.writtenAtMillis !in -WeatherSnapshotRefresher.CLOCK_SKEW_MILLIS..maxAgeMillis) return null
     return CachedText(entry.text, entry.writtenAtMillis)
   }
 
@@ -166,6 +169,7 @@ class UrlCache(
     val last = sweptAt.get()
     if ((last != Long.MIN_VALUE && now - last in 0 until SWEEP_INTERVAL_MILLIS) || !sweptAt.compareAndSet(last, now)) return
     val wallClock = System.currentTimeMillis()
+    val expired = expiryNow()?.let { it - MAX_AGE_MILLIS } ?: Long.MIN_VALUE
     val files = directory.listFiles().orEmpty()
     val (partials, entries) = files.partition { it.name.endsWith(PARTIAL_SUFFIX) }
     partials.filter { wallClock - it.lastModified() > STALE_PARTIAL_MILLIS }.forEach { it.delete() }
@@ -174,7 +178,7 @@ class UrlCache(
     var bytes = bodies.sumOf { it.third }
     var swept = 0
     for ((file, writtenAt, length) in bodies) {
-      if (swept >= MAX_SWEPT_FILES || (now - writtenAt <= MAX_AGE_MILLIS && bytes <= MAX_BYTES)) break
+      if (swept >= MAX_SWEPT_FILES || (writtenAt >= expired && bytes <= MAX_BYTES)) break
       file.delete()
       File(directory, "${file.nameWithoutExtension}.meta").delete()
       bytes -= length

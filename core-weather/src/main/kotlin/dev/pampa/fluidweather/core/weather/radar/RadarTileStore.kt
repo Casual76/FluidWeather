@@ -54,6 +54,8 @@ class RadarTileStore(
   private val decoder: TileDecoder = BitmapTileDecoder,
   private val clock: () -> Long = System::currentTimeMillis,
   private val wipeGuard: DataWipeGuard? = null,
+  /** L'ora con cui le tile vecchie escono dalla cartella; null = non si sa, restano. */
+  private val expiryNow: () -> Long? = clock,
 ) : TileSource {
   constructor(directory: File, http: EngineHttp, decoder: TileDecoder, clock: () -> Long) :
     this(directory, http, decoder, clock, null)
@@ -98,10 +100,10 @@ class RadarTileStore(
     val coverage = "/v2/coverage/" in url
     val cached = transaction(epoch) {
       directory.mkdirs()
-      if (coverage && file.exists() && clock() - file.lastModified() > 86_400_000L) {
+      if (coverage && file.exists() && expiryNow()?.let { it - file.lastModified() > 86_400_000L } == true) {
         file.delete(); metadata.delete()
       }
-      if (empty.exists() && clock() - empty.lastModified() > 300_000L) empty.delete()
+      if (empty.exists() && clock() - empty.lastModified() !in 0..300_000L) empty.delete()
       when {
         empty.exists() -> Cached.Empty
         !file.exists() || file.length() == 0L -> Cached.Missing
@@ -115,7 +117,7 @@ class RadarTileStore(
         return transaction(epoch) {
           if (raster != null) TileResult.Ok(raster, cached.downloadedAt) else {
             file.delete(); metadata.delete()
-            if (coverage) empty.writeText("")
+            if (coverage) mark(empty)
             TileResult.Missing
           }
         }
@@ -135,9 +137,9 @@ class RadarTileStore(
       currentCoroutineContext().ensureActive()
       if (failure != null) return transaction(epoch) {
         if ("404" in failure.message.orEmpty()) {
-          empty.writeText(""); TileResult.Empty
+          mark(empty); TileResult.Empty
         } else {
-          if (coverage) empty.writeText("")
+          if (coverage) mark(empty)
           TileResult.Missing
         }
       }
@@ -145,7 +147,7 @@ class RadarTileStore(
       val raster = decode(transfer.readBytes())
       return transaction(epoch) {
         if (raster == null) {
-          if (coverage) empty.writeText("")
+          if (coverage) mark(empty)
           TileResult.Missing
         } else {
           Files.move(transfer.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
@@ -162,6 +164,11 @@ class RadarTileStore(
         } }
       }
     }
+  }
+
+  private fun mark(empty: File) {
+    empty.writeText("")
+    empty.setLastModified(clock())
   }
 
   private fun decode(png: ByteArray): Raster? = try { decoder.decode(png) }
@@ -189,8 +196,7 @@ class RadarTileStore(
   /** Via le tile piu' vecchie di [maxAgeMillis] e, se sono ancora troppe, le meno recenti. */
   fun prune(maxAgeMillis: Long = 3 * 3_600_000L, maxFiles: Int = 300) = synchronized(filesLock) {
     val files = directory.listFiles()?.toList() ?: return@synchronized
-    val now = clock()
-    files.filter { now - it.lastModified() > maxAgeMillis }.forEach { it.delete() }
+    expiryNow()?.let { now -> files.filter { now - it.lastModified() > maxAgeMillis }.forEach { it.delete() } }
     val remaining = directory.listFiles()?.sortedByDescending { it.lastModified() } ?: return@synchronized
     remaining.drop(maxFiles).forEach { it.delete() }
   }

@@ -25,6 +25,7 @@ import dev.pampa.fluidweather.core.data.FluidWeatherDatabase
 import dev.pampa.fluidweather.core.data.LastFixStore
 import dev.pampa.fluidweather.core.data.LatestActivity
 import dev.pampa.fluidweather.core.data.LatestActivityStore
+import dev.pampa.fluidweather.core.data.LearningDao
 import dev.pampa.fluidweather.core.data.LearningRepository
 import dev.pampa.fluidweather.core.data.LearningStore
 import dev.pampa.fluidweather.core.data.NotificationLedgerStore
@@ -32,27 +33,39 @@ import dev.pampa.fluidweather.core.data.NotificationSettingsStore
 import dev.pampa.fluidweather.core.data.NowcastHistoryStore
 import dev.pampa.fluidweather.core.data.PRUNE_CHUNK_ROWS
 import dev.pampa.fluidweather.core.data.PressureRepository
+import dev.pampa.fluidweather.core.data.ProvenClock
 import dev.pampa.fluidweather.core.data.RoomRainEventStore
 import dev.pampa.fluidweather.core.data.RoomVerificationStore
 import dev.pampa.fluidweather.core.data.SamplingSettingsStore
 import dev.pampa.fluidweather.core.data.SavedLocationsRepository
 import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.core.model.AppNotification
+import dev.pampa.fluidweather.core.model.CalibrationRecord
+import dev.pampa.fluidweather.core.model.ForecastVerification
 import dev.pampa.fluidweather.core.model.ForecastBundle
 import dev.pampa.fluidweather.core.model.FusedForecast
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.HorizonBucket
 import dev.pampa.fluidweather.core.model.LastFix
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.NotificationSettings
+import dev.pampa.fluidweather.core.model.NowcastIssueRecord
+import dev.pampa.fluidweather.core.model.NowcastOutcomeRecord
 import dev.pampa.fluidweather.core.model.NowcastVerdictRecord
+import dev.pampa.fluidweather.core.model.PendingCalibrationBurst
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.PressureSample
+import dev.pampa.fluidweather.core.model.RainBoardIds
+import dev.pampa.fluidweather.core.model.RainEventPending
+import dev.pampa.fluidweather.core.model.RainEventVerification
 import dev.pampa.fluidweather.core.model.SampleSource
 import dev.pampa.fluidweather.core.model.UnitPreferences
+import dev.pampa.fluidweather.core.model.VerificationSemantics
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.sensor.CalibrationController
 import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.weather.NowcastUseCase
 import dev.pampa.fluidweather.core.weather.OfficialAlertsClient
@@ -65,16 +78,25 @@ import dev.pampa.fluidweather.core.weather.WeatherRound
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotRefresher
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotStore
+import dev.pampa.fluidweather.idleSamplingEngine
+import dev.pampa.fluidweather.nowcast.cleaning.CalibrationReferenceSample
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline
 import dev.pampa.fluidweather.nowcast.learning.AnalogPolicy
 import dev.pampa.fluidweather.nowcast.learning.NowcastEngine
+import dev.pampa.fluidweather.nowcast.verdict.ModelVersions
 import dev.pampa.fluidweather.strings.UnitFormatter
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -98,6 +120,12 @@ class BackgroundPlaceTest {
 
   /** 2026-06-15 12:00 a Roma, 19:00 a Tokyo. */
   private var now = 1_781_517_600_000L
+  /** Di quanto sbaglia l'orologio del telefono, e quando e' stato acceso. */
+  private var skew = 0L
+  private var bootedAt = now - 100 * hour
+  private val phone get() = now + skew
+  private val proven by lazy { ProvenClock(app, clock = { phone }, uptime = { now - bootedAt }) }
+
   private val directory = Files.createTempDirectory("ciclo").toFile()
   private lateinit var db: FluidWeatherDatabase
   private val lastFix = LastFixStore(app)
@@ -121,6 +149,7 @@ class BackgroundPlaceTest {
             FusionVariables.TEMPERATURE to FusedValue(10.0 + it, emptyList()),
             FusionVariables.PRECIP_PROBABILITY to FusedValue(if (wet) 90.0 else 5.0, emptyList()),
             FusionVariables.PRECIPITATION to FusedValue(if (wet) 2.0 else 0.0, emptyList()),
+            FusionVariables.PRESSURE_MSL to FusedValue(1013.0, emptyList()),
           ),
           if (wet) WeatherKind.RAIN else WeatherKind.CLOUDY,
         )
@@ -151,52 +180,56 @@ class BackgroundPlaceTest {
       ledger.update { NotificationLedger() }
       settings.replace(NotificationSettings(dailyOrdinaryBudget = 0))
     }
-    cycle = BackgroundCycle(
-      locationProvider = LocationProvider(app, lastFix, clock = { now }, request = { name -> asked += name; null }),
-      savedLocations = places,
-      refresher = WeatherSnapshotRefresher(rounds, WeatherSnapshotStore(File(directory, "snapshots")), clock = { now }),
+    proven.heard(now)
+    cycle = cycleOver()
+  }
+
+  private fun cycleOver(learning: LearningDao = db.learningDao()) = BackgroundCycle(
+    locationProvider = LocationProvider(app, lastFix, clock = { now }, request = { name -> asked += name; null }),
+    savedLocations = places,
+    refresher = WeatherSnapshotRefresher(rounds, WeatherSnapshotStore(File(directory, "snapshots")), clock = { phone }, expiryNow = proven::expiryNow),
+    pressureRepository = PressureRepository(db.pressureDao()),
+    cleaningPipeline = CleaningPipeline(),
+    calibrationStore = CalibrationStore(app),
+    learningRepository = LearningRepository(learning),
+    samplingSettings = SamplingSettingsStore(app),
+    notificationSettings = settings,
+    ledgerStore = ledger,
+    nowcastHistory = NowcastHistoryStore(db.nowcastHistoryDao()),
+    verificationStore = RoomVerificationStore(db.verificationDao()),
+    nowcastUseCase = NowcastUseCase(
       pressureRepository = PressureRepository(db.pressureDao()),
       cleaningPipeline = CleaningPipeline(),
       calibrationStore = CalibrationStore(app),
       learningRepository = LearningRepository(db.learningDao()),
-      samplingSettings = SamplingSettingsStore(app),
-      notificationSettings = settings,
-      ledgerStore = ledger,
+      learningStore = LearningStore(app),
       nowcastHistory = NowcastHistoryStore(db.nowcastHistoryDao()),
-      verificationStore = RoomVerificationStore(db.verificationDao()),
-      nowcastUseCase = NowcastUseCase(
-        pressureRepository = PressureRepository(db.pressureDao()),
-        cleaningPipeline = CleaningPipeline(),
-        calibrationStore = CalibrationStore(app),
-        learningRepository = LearningRepository(db.learningDao()),
-        learningStore = LearningStore(app),
-        nowcastHistory = NowcastHistoryStore(db.nowcastHistoryDao()),
-        baselineStore = BarometerBaselineStore(app),
-        engine = NowcastEngine.trained(analogPolicy = AnalogPolicy.OFF),
-        sensorAvailable = { false },
+      baselineStore = BarometerBaselineStore(app),
+      engine = NowcastEngine.trained(analogPolicy = AnalogPolicy.OFF),
+      sensorAvailable = { false },
+    ),
+    lastFixStore = lastFix,
+    latestActivityStore = activity,
+    rainEventStore = RoomRainEventStore(db.rainEventDao()),
+    officialAlerts = OfficialAlertsClient(
+      ProviderHttp(
+        object : EngineHttp() {
+          override suspend fun readText(url: String, headers: Map<String, String>): String = feed ?: throw java.io.IOException("senza rete")
+        },
+        UrlCache(File(directory, "cache"), clock = { now }), { now },
       ),
-      lastFixStore = lastFix,
-      latestActivityStore = activity,
-      rainEventStore = RoomRainEventStore(db.rainEventDao()),
-      officialAlerts = OfficialAlertsClient(
-        ProviderHttp(
-          object : EngineHttp() {
-            override suspend fun readText(url: String, headers: Map<String, String>): String = feed ?: throw java.io.IOException("senza rete")
-          },
-          UrlCache(File(directory, "cache"), clock = { now }), { now },
-        ),
-        { now },
-      ),
-      placeContext = PlaceContextResolver { _, _, locale -> geocoder(locale) },
-      notifier = SystemNotifier(app),
-      inAppAlerts = InAppAlertBus(),
-      // In primo piano la consegna e' il banner: niente tendina di mezzo.
-      appVisibility = visibility.apply { set(true) },
-      texts = ResourceNotificationTexts(app) { UnitFormatter(app.resources, UnitPreferences.forCountry("IT")) },
-      clock = { now },
-      zone = { rome },
-    )
-  }
+      { now },
+    ),
+    placeContext = PlaceContextResolver { _, _, locale -> geocoder(locale) },
+    notifier = SystemNotifier(app),
+    inAppAlerts = InAppAlertBus(),
+    // In primo piano la consegna e' il banner: niente tendina di mezzo.
+    appVisibility = visibility.apply { set(true) },
+    texts = ResourceNotificationTexts(app) { UnitFormatter(app.resources, UnitPreferences.forCountry("IT")) },
+    expiryNow = proven::expiryNow,
+    clock = { phone },
+    zone = { rome },
+  )
 
   @After fun close() = db.close()
 
@@ -324,6 +357,93 @@ class BackgroundPlaceTest {
     assertFalse(cycle.run(CycleTrigger.DAILY_SUMMARY).summaryMissing)
   }
 
+  /** Scelto alle 21 e silenzio dalle 22: alle 21 esce, un nuovo tentativo in piena notte no. */
+  @Test fun ilRiepilogoRiprovatoRispettaLaFasciaSilenziosa() = runBlocking {
+    saved("Roma", "Europe/Rome")
+    settings.replace(NotificationSettings(precipitation = false, dailySummary = true, quietHoursEnabled = true, summaryHour = 21, summaryMinute = 0))
+    now = LocalDate.parse("2026-06-15").atTime(21, 0).atZone(rome).toInstant().toEpochMilli()
+    online = false
+    assertTrue(cycle.run(CycleTrigger.DAILY_SUMMARY).summaryMissing)
+    online = true
+    now += hour
+    val late = cycle.run(CycleTrigger.DAILY_SUMMARY)
+    assertTrue("alle 22 si tace", late.delivered.summaries().isEmpty())
+    assertTrue("ma si aspetta", late.summaryMissing)
+
+    // Scelto alle 6:30, dentro la fascia: lo vuole a quell'ora. In ritardo, invece, aspetta le 7.
+    settings.replace(NotificationSettings(precipitation = false, dailySummary = true, quietHoursEnabled = true, summaryHour = 6, summaryMinute = 30))
+    val chosen = LocalDate.parse("2026-06-16").atTime(6, 30).atZone(rome).toInstant().toEpochMilli()
+    now = chosen + 20 * 60_000L
+    assertTrue(cycle.run(CycleTrigger.DAILY_SUMMARY).delivered.summaries().isEmpty())
+    now = chosen + 40 * 60_000L
+    assertEquals(1, cycle.run(CycleTrigger.DAILY_SUMMARY).delivered.summaries().size)
+    now = chosen + day + 5 * 60_000L
+    assertEquals(1, cycle.run(CycleTrigger.DAILY_SUMMARY).delivered.summaries().size)
+  }
+
+  /** I dati li ha scaricati il telefono, a Roma: «dati delle 19» alle tre del pomeriggio sembrerebbero del futuro. */
+  @Test fun lOraDeiDatiNelRiepilogoDiTokyoEQuellaDelTelefono() = runBlocking {
+    saved("Tokyo", "Asia/Tokyo")
+    settings.replace(NotificationSettings(precipitation = false, dailySummary = true))
+    cycle.run(CycleTrigger.SAMPLING_PASS)
+    online = false
+    now += 3 * hour
+    val text = cycle.run(CycleTrigger.DAILY_SUMMARY).delivered.summaries().single().bigText!!
+    assertTrue(text, "Dati delle 12:00" in text)
+  }
+
+  // --- B1: la ritaratura senza rete, con un giro in mezzo ---
+
+  /** La raffica nuova finita dieci minuti fa senza rete, la taratura di sei mesi fa e un barometro che misura da due giorni. */
+  private suspend fun retuneOffline(measuredAt: Long?) {
+    allow(true)
+    lastFix.record(LastFix(43.8, 11.2, now))
+    tuning.clear()
+    tuning.save(CalibrationRecord(biasHpa = 3.0, confidence = 0.5, calibratedAtMillis = now - 180 * day, sampleCount = 600,
+      localMslHpa = 1016.0, referenceMslHpa = 1013.0, altitudeMeters = 0.0, segmentCount = 1, spreadHpa = 0.1, measuredAtMillis = measuredAt))
+    pressure.record((0..(48 * 6)).map {
+      PressureSample(now - it * 10 * 60_000L, 1016.0, SampleSource.PERIODIC, altitudeMeters = 0.0, latitude = 43.8, longitude = 11.2)
+    })
+    pressure.record((0 until 600).map {
+      PressureSample(now - 20 * 60_000L + it * 1_000L, 1018.0, SampleSource.CALIBRATION, "nuova", altitudeMeters = 0.0,
+        latitude = 43.8, longitude = 11.2, activity = ActivityKind.STILL, activityConfidence = 90)
+    })
+    tuning.setPendingBurst(PendingCalibrationBurst("nuova", now - 20 * 60_000L, now - 10 * 60_000L))
+  }
+
+  private val tuning = CalibrationStore(app)
+  private fun retry() = runBlocking {
+    CalibrationController(app, idleSamplingEngine(), pressure, tuning, reference = { null }, scope = CoroutineScope(Dispatchers.Unconfined)) { _, at ->
+      CalibrationReferenceSample(at, 1013.0, 15.0, 43.8, 11.2)
+    }.retryPendingEstimate()
+  }
+
+  @Test fun unGiroConLaReteNonFaButtareLaRitaratura() = runBlocking {
+    // La seconda e' di chi ha tarato con una versione di prima: una data sola, che ogni ritocco riscrive.
+    for (measuredAt in listOf(now - 180 * day, null)) {
+      retuneOffline(measuredAt)
+      cycle.run(CycleTrigger.SAMPLING_PASS)
+      val touched = tuning.current()!!
+      assertEquals("il giro ha ritoccato la taratura vecchia", now, touched.calibratedAtMillis)
+      assertEquals(measuredAt, touched.measuredAtMillis)
+      assertTrue("la raffica nuova vince", retry())
+      assertEquals(5.0, tuning.current()!!.biasHpa, 0.2)
+      assertNull(tuning.pendingBurst.first())
+      now += 2 * hour
+    }
+  }
+
+  @Test fun dopoUnaTaraturaPiuNuovaUnGiroNonRiportaInVitaLaRafficaVecchia() = runBlocking {
+    retuneOffline(measuredAt = now - 60_000L)
+    cycle.run(CycleTrigger.SAMPLING_PASS)
+    assertFalse(retry())
+    assertNull(tuning.pendingBurst.first())
+    assertEquals(3.0, tuning.current()!!.biasHpa, 0.2)
+    // Tarato quando il telefono segnava l'anno prossimo: quella data non batte nessuna raffica.
+    retuneOffline(measuredAt = System.currentTimeMillis() + 365 * day)
+    assertTrue(retry())
+  }
+
   // --- C2: la pulizia degli archivi ---
 
   private val day = 24 * hour
@@ -388,6 +508,140 @@ class BackgroundPlaceTest {
     now += 8 * day
     cycle.pruneArchivesIfDue()
     assertTrue(files().toString(), files().isEmpty())
+  }
+
+  /** Tutti gli archivi, uno per uno: le righe vecchie escono e quelle recenti restano. */
+  private inner class Archives {
+    val verdicts = NowcastHistoryStore(db.nowcastHistoryDao())
+    val checks = RoomVerificationStore(db.verificationDao())
+    val learning = LearningRepository(db.learningDao())
+    val rain = RoomRainEventStore(db.rainEventDao())
+
+    suspend fun fill(vararg ages: Long) {
+      pressure.record(readings(*ages))
+      for (age in ages) {
+        val at = now - age
+        verdicts.record(NowcastVerdictRecord(at, 0.1, 0.1, 0.1, "QUIETE"))
+        checks.addVerifications(listOf(check(at)))
+        learning.recordIssue(NowcastIssueRecord(at, List(20) { 0.0 }, 0.1, 0.1, 0.1, ModelVersions.TAG, "FRESH", at))
+        learning.recordOutcome(NowcastOutcomeRecord(at, "0-1h", false))
+        rain.settle(listOf(RainEventVerification(waiting(at), false, 0.0, 3, "pannello", at)))
+      }
+      rain.addPending(listOf(waiting(now - hour)))
+    }
+
+    fun check(at: Long) = ForecastVerification("open-meteo", FusionVariables.TEMPERATURE, HorizonBucket.entries.first(), 1.0, at,
+      VerificationSemantics.of(FusionVariables.TEMPERATURE))
+    private fun waiting(at: Long) =
+      RainEventPending("gps", 43.8, 11.2, at, RainBoardIds.BAROMETER, "0-1h", at, 0.4, ModelVersions.TAG, "FRESH")
+
+    suspend fun kept(): Map<String, List<Long>> {
+      fun List<Long>.days() = map { (now - it) / day }.sortedDescending()
+      return mapOf(
+        "letture" to pressure.samplesSince(0L).map { it.timestampMillis }.days(),
+        "verdetti" to verdicts.since(0L).map { it.timestampMillis }.days(),
+        "verifiche" to checks.allVerifications(0L).map { it.verifiedAtMillis }.days(),
+        "apprendimento" to learning.issuesSince(0L).map { it.issuedAtMillis }.days(),
+        "esiti" to learning.outcomesSince(0L).map { it.issuedAtMillis }.days(),
+        "pioggia" to rain.allVerifications().map { it.prediction.issuedAtMillis }.days(),
+        "pioggia in attesa" to rain.pendingIssuedBefore(Long.MAX_VALUE).map { it.issuedAtMillis }.days(),
+      )
+    }
+  }
+
+  @Test fun ogniArchivioPerdeIlSuoVecchioENientAltro() = runBlocking {
+    val archives = Archives()
+    archives.fill(800 * day, 200 * day, 70 * day, 20 * day, day)
+    cycle.pruneArchivesIfDue()
+    assertEquals(
+      mapOf(
+        "letture" to listOf(20L, 1L), "verdetti" to listOf(20L, 1L), "verifiche" to listOf(70L, 20L, 1L),
+        "apprendimento" to listOf(200L, 70L, 20L, 1L), "esiti" to listOf(200L, 70L, 20L, 1L),
+        "pioggia" to listOf(70L, 20L, 1L), "pioggia in attesa" to listOf(0L),
+      ),
+      archives.kept(),
+    )
+  }
+
+  /** Le righe da togliere stanno davanti: cercarle in fondo, con migliaia di recenti dietro, non ne trova nessuna. */
+  @Test fun leVerificheVecchieSiTrovanoAncheSottoMigliaiaDiRecenti() = runBlocking {
+    val archives = Archives()
+    archives.checks.addVerifications(List(10) { archives.check(now - 200 * day) } + List(PRUNE_CHUNK_ROWS) { archives.check(now - day) })
+    cycle.pruneArchivesIfDue()
+    assertEquals(PRUNE_CHUNK_ROWS, archives.checks.allVerifications(0L).size)
+  }
+
+  /** Il tempo finisce a meta': la data non si scrive, e il giro dopo riprende invece di aspettare domani. */
+  @Test fun unaPuliziaInterrottaDalTempoRiprendeAlGiroDopo() = runTest {
+    val archives = Archives()
+    archives.fill(800 * day, day)
+    val real = db.learningDao()
+    val stuck = cycleOver(object : LearningDao by real {
+      override suspend fun pruneIssues(beforeMillis: Long) { awaitCancellation() }
+    })
+    stuck.pruneArchivesIfDue()
+    assertNull(ledger.current().archivesPrunedAtMillis)
+    runBlocking { cycle.pruneArchivesIfDue() }
+    assertEquals(listOf(1L), archives.kept()["apprendimento"])
+    assertEquals(now, ledger.current().archivesPrunedAtMillis)
+  }
+
+  // --- L'orologio che salta ---
+
+  private suspend fun fullPhone(): Archives {
+    saved("Roma", "Europe/Rome")
+    cycle.run(CycleTrigger.SAMPLING_PASS)
+    now += 24 * hour
+    return Archives().apply { fill(25 * day, 5 * day, hour) }
+  }
+  private fun forecasts() = File(directory, "snapshots").listFiles().orEmpty().count { it.extension == "json" }
+  private fun reboot(offFor: Long) { now += offFor; bootedAt = now }
+
+  @Test fun unSaltoDellOrologioNonCancellaNienteNemmenoColRiavvioInMezzo() = runBlocking {
+    val archives = fullPhone()
+    val before = archives.kept()
+    for (jump in listOf(365 * day, -365 * day)) {
+      skew = jump
+      online = false
+      cycle.pruneArchivesIfDue()
+      reboot(offFor = 60_000L)
+      cycle.pruneArchivesIfDue()
+      // Con la rete il servizio dice l'ora vera, e il ciclo gira davvero.
+      online = true
+      proven.heard(now)
+      cycle.run(CycleTrigger.SAMPLING_PASS)
+      skew = 0L
+      cycle.pruneArchivesIfDue()
+      assertEquals("$jump", before - "verdetti", archives.kept() - "verdetti")
+      assertTrue("$jump", archives.kept()["verdetti"]!!.containsAll(listOf(25L, 5L, 0L)))
+      assertEquals("$jump", 1, forecasts())
+    }
+  }
+
+  @Test fun spentoPerSettimaneLaPuliziaRiparteAppenaUnServizioConfermaLOra() = runBlocking {
+    val archives = fullPhone()
+    reboot(offFor = 28 * day)
+    online = false
+    now += 30 * hour
+    cycle.run(CycleTrigger.SAMPLING_PASS)
+    assertEquals("nessuno l'ha confermato: tutto resta", listOf(54L, 34L, 29L), archives.kept()["letture"])
+    assertEquals(1, forecasts())
+
+    proven.heard(now)
+    cycle.pruneArchivesIfDue()
+    assertEquals(listOf(29L), archives.kept()["letture"])
+    assertEquals("oltre i sette giorni la previsione esce", 0, forecasts())
+  }
+
+  @Test fun finoAllaPrimaRispostaDiUnServizioNonSiCancella() = runBlocking {
+    app.getSharedPreferences("proven_clock", Context.MODE_PRIVATE).edit().clear().commit()
+    pressure.record(readings(400 * day, hour))
+    cycle.pruneArchivesIfDue()
+    assertEquals(listOf(400L, 0L), ages())
+    assertNull(ledger.current().archivesPrunedAtMillis)
+    proven.heard(now)
+    cycle.pruneArchivesIfDue()
+    assertEquals(listOf(0L), ages())
   }
 
   // --- tendina ---

@@ -205,6 +205,8 @@ class BackgroundCycle(
   private val inAppAlerts: InAppAlertBus,
   private val appVisibility: AppVisibility,
   private val texts: NotificationTexts,
+  /** L'ora con cui gli archivi scadono; null = non si sa, e non si cancella niente. */
+  private val expiryNow: () -> Long?,
   private val clock: () -> Long = System::currentTimeMillis,
   private val zone: () -> ZoneId = { ZoneId.systemDefault() },
   /**
@@ -623,12 +625,14 @@ class BackgroundCycle(
    * Chi ha l'app da mesi puo' avere milioni di righe da togliere: si va a pezzi, ognuno per conto suo sotto il guardiano
    * delle cancellazioni (tenerlo per tutta la pulizia fermerebbe anche la Home), e dopo [PRUNE_BUDGET_MILLIS] si smette. La
    * data si scrive solo quando si arriva in fondo, quindi il giro dopo riprende da dov'era.
+   *
+   * L'ora e' quella provata ([expiryNow]), non quella del telefono: chi sposta la data avanti non perde niente.
    */
   suspend fun pruneArchivesIfDue() {
     if (!pruning.tryLock()) return
     try {
       withWeatherWipeEpoch(wipeGuard) { epoch ->
-        val now = clock()
+        val now = expiryNow() ?: return@withWeatherWipeEpoch
         val last = ledgerStore.current().archivesPrunedAtMillis
         if (last != null && now - last in 0 until PRUNE_INTERVAL_MILLIS) return@withWeatherWipeEpoch
         suspend fun <T : Any> guarded(block: suspend () -> T): T = if (epoch != null) epoch.write { block() } else block()

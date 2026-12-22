@@ -68,6 +68,7 @@ import dev.pampa.fluidweather.core.data.BarometerBaselineStore
 import dev.pampa.fluidweather.core.data.CalibrationStore
 import dev.pampa.fluidweather.core.data.FusionSettingsStore
 import dev.pampa.fluidweather.core.data.HomeLayoutStore
+import dev.pampa.fluidweather.core.data.ProvenClock
 import dev.pampa.fluidweather.core.data.ProviderKeysStore
 import dev.pampa.fluidweather.core.data.RoomVerificationStore
 import dev.pampa.fluidweather.core.data.SamplingSettingsStore
@@ -141,7 +142,7 @@ import dev.pampa.fluidweather.feature.settings.UpdateDependencies
  * La DI dell'app, a mano: un grafo costruito una volta nell'Application. Niente framework —
  * ogni dipendenza si legge, si segue e si sostituisce con un costruttore.
  */
-class AppGraph internal constructor(context: Context, watchTransport: WatchPayloadTransport?) {
+class AppGraph internal constructor(context: Context, watchTransport: WatchPayloadTransport?, http: EngineHttp? = null) {
   constructor(context: Context) : this(context, null)
 
   private val appContext: Context = context.applicationContext
@@ -186,6 +187,9 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
 
   /** Barriera di durabilita' SQLite (sovrascrivibile nei test di fault injection sul checkpoint). */
   internal var databaseSyncAction: () -> Unit = { database.syncToDiskStrict() }
+
+  /** L'ora per tutto cio' che scade: quella del telefono puo' saltare, e cancellare per un salto non si rimedia. */
+  val provenClock = ProvenClock(context)
 
   val pressureRepository = PressureRepository(database.pressureDao())
   val nowcastHistoryStore = NowcastHistoryStore(database.nowcastHistoryDao())
@@ -237,7 +241,7 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
 
   // Un solo EngineHttp per tutta l'app, con lo User-Agent descrittivo che MET Norway pretende
   // e gli altri apprezzano: lo usano i provider (fase 6), l'updater e la config remota (fase 18).
-  private val engineHttp = EngineHttp(userAgent = Release.userAgent)
+  private val engineHttp = http ?: EngineHttp(userAgent = Release.userAgent)
 
   // Il rilascio (fase 18): l'aggiornamento in-app e la meta' remota dell'engine leggono lo
   // stesso manifest.json del Pampa Store; il canale seguito e' una scelta dell'utente.
@@ -262,10 +266,11 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
   val providerKeysStore = ProviderKeysStore(context)
   private val providerHttp = ProviderHttp(
     http = engineHttp,
-    cache = UrlCache(File(context.cacheDir, "providers")),
+    cache = UrlCache(File(context.cacheDir, "providers"), System::currentTimeMillis, provenClock::expiryNow),
     wipeGuard = wipeGuard,
     // FW-10 (R36): richieste HTTP condizionali con ETag/If-Modified-Since e gestione 304 Not Modified.
     conditionalRequests = true,
+    onServiceTime = provenClock::heard,
   )
   val weatherRepository = WeatherRepository(
     clients = buildWeatherClients(providerHttp),
@@ -278,7 +283,9 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
 
   // Radar (fase 12): i fotogrammi RainViewer e il "adesso" dei pin in una chiamata sola.
   val rainViewerClient = RainViewerClient(providerHttp)
-  val radarTiles = RadarTileStore(File(appContext.cacheDir, "radar-tiles"), engineHttp, wipeGuard = wipeGuard)
+  val radarTiles = RadarTileStore(
+    File(appContext.cacheDir, "radar-tiles"), engineHttp, wipeGuard = wipeGuard, expiryNow = provenClock::expiryNow,
+  )
   val radarSampler = RadarSampler(
     frames = { rainViewerClient.frames() },
     tiles = radarTiles,
@@ -300,7 +307,7 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
   val fusionCoordinator = FusionCoordinator(
     repository = weatherRepository,
     // La pioggia non passa piu' di qui: la iscrive il registratore dei giri e la giudica il pannello.
-    verifier = ForecastVerifier(store = verificationStore, wipeGuard = wipeGuard),
+    verifier = ForecastVerifier(store = verificationStore, clock = provenClock::expiryNow, wipeGuard = wipeGuard),
     fusion = ForecastFusion(
       ProviderScoreboard(
         store = verificationStore,
@@ -366,6 +373,7 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     onBarometerOutcome = { roundId, window, rained ->
       learningRepository.recordOutcome(NowcastOutcomeRecord(roundId, window, rained))
     },
+    clock = provenClock::expiryNow,
     wipeGuard = wipeGuard,
   )
 
@@ -450,6 +458,7 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     store = weatherSnapshotStore,
     onGpsRoundRegistered = { round -> localRoundRegistrar.register(round) },
     wipeGuard = wipeGuard,
+    expiryNow = provenClock::expiryNow,
   )
 
   /** Giudizio e climatologia della pioggia, al piu' una volta l'ora: dal ciclo e all'apertura dell'app. */
@@ -509,6 +518,7 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     inAppAlerts = inAppAlerts,
     appVisibility = appVisibility,
     texts = notificationTexts,
+    expiryNow = provenClock::expiryNow,
     // Solo un risparmio: con tutto spento non si sveglia un giro che aspetterebbe dieci timeout.
     networkLikelyAvailable = { networkLikelyAvailable(appContext) },
     afterCycle = { rainTruthMaintenance.runIfDue() },
