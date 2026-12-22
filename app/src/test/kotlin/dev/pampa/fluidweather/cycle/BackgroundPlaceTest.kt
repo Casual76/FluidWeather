@@ -355,7 +355,7 @@ class BackgroundPlaceTest {
     assertEquals(listOf("Temporale in arrivo"), cycle.run(CycleTrigger.MANUAL).delivered.map { it.title })
   }
 
-  /** Detta la fine per le 13, la previsione si allunga fino a sera: l'avviso se ne va, «Segui la pioggia» no. */
+  /** Detta la fine per le 13, la previsione si allunga: prima l'avviso si corregge, poi se ne va. «Segui la pioggia» no. */
   @Test fun laFineRitirataEsceDallaTendinaENonChiudeSeguiLaPioggia() = runBlocking {
     shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
     allow(true)
@@ -369,7 +369,13 @@ class BackgroundPlaceTest {
     lastFix.record(LastFix(43.80, 11.20, now))
     follow.start(RainFollowSnapshot(RainFollowStage.RAINING, null, 0.5f))
     assertEquals(listOf("Dovrebbe smettere verso le 13:00."), followed.run(CycleTrigger.MANUAL).delivered.map { it.text })
-    assertEquals(1, shown().size)
+    fun tray() = shown().let { notifications.activeNotifications.filter { "fw-" in it.tag.orEmpty() }.map { it.notification.extras.getCharSequence("android.text").toString() } }
+    assertEquals(listOf("Dovrebbe smettere verso le 13:00."), tray())
+
+    now += 15 * 60_000L
+    until += hour
+    assertTrue(followed.run(CycleTrigger.MANUAL).delivered.isEmpty())
+    assertEquals(listOf("Dovrebbe smettere verso le 14:00."), tray())
 
     now += 15 * 60_000L
     until = now + 10 * hour
