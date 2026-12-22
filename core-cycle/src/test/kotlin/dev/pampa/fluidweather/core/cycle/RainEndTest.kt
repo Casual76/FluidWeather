@@ -252,11 +252,32 @@ class RainEndTest {
     val known = Tray()
     rounds(noon + 7 * minute, noon + 4 * hour, 15, tray = known, rain = { barometer(if (k++ % 2 == 0) 0.02 else 0.9)(it) }) { day("..LL......") }
     assertEquals("${known.sounds}", 1, known.sounds.count { "arrivo" in it || "possibile" in it })
+    // Passata la notte in silenzio, un temporale che dura da ore non «arriva» piu'.
+    val night = Tray()
+    rounds(noon + 35 * minute, noon + 9 * hour, 15, quietless.copy(quietHoursEnabled = true, quietStartHour = 13, quietEndHour = 20), tray = night, rain = barometer(0.05)) { day("..mTTTTTTTTT....") }
+    assertEquals("${night.sounds}", 1, night.sounds.size)
     // Finiti gli avvisi del giorno non suona, ma in tendina c'e' scritto.
     val spent = Tray()
     rounds(noon + 35 * minute, noon + 125 * minute, 15, quietless.copy(dailyOrdinaryBudget = 1), tray = spent, rain = barometer(0.05)) { day("..mTTT.....") }
     assertEquals("${spent.sounds}", 1, spent.sounds.size)
     assertTrue("${spent.seen}", "Temporale in arrivo" in spent.at(noon + 120 * minute)!!)
+  }
+
+  @Test
+  fun `se dopo la fine detta arriva un temporale la tendina resta sua, e anche lui ha la sua fine`() {
+    // Il barometro la fa possibile; per un giro tace, e' probabile e si dice la fine delle 15; poi alle 14:20 il temporale.
+    fun wavering(now: Long) = if (now in noon + 120 * minute..noon + 130 * minute) null else barometer(0.05)(now)
+    val after = Tray()
+    rounds(noon + 35 * minute, noon + 9 * hour, 15, tray = after, rain = ::wavering) { day("..m.TT......") }
+    assertEquals(listOf("Pioviggine possibile", "Pioviggine in esaurimento", "Temporale in arrivo", "Temporale in esaurimento"), after.sounds.map { it.drop(6).substringBefore(" ·") })
+    assertTrue("${after.seen}", "Temporale in arrivo" in after.at(noon + 200 * minute)!!)
+    assertEquals(emptyList<String>(), after.clashes)
+    // E se comincia proprio quando doveva smettere, la fine detta non vale piu': la sua si dice.
+    val instead = Tray()
+    rounds(noon + 35 * minute, noon + 9 * hour, 15, tray = instead, rain = ::wavering) { if (it < noon + 132 * minute) day("..m.........") else day("..mTTT......") }
+    assertEquals(listOf("Pioviggine possibile", "Pioviggine in esaurimento", "Temporale in arrivo", "Temporale in esaurimento"), instead.sounds.map { it.drop(6).substringBefore(" ·") })
+    assertTrue("${instead.sounds}", instead.sounds.last().endsWith("Dovrebbe smettere verso le 18:00."))
+    assertEquals(emptyList<String>(), instead.clashes)
   }
 
   @Test

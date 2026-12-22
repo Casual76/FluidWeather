@@ -71,6 +71,9 @@ sealed interface LedgerMutation {
     override fun apply(ledger: NotificationLedger): NotificationLedger = incrementOrdinary(
       ledger.copy(
         precipitationOnsetMillis = atMillis,
+        // La fine detta vale se viene prima di quest'inizio; altrimenti non era la fine, e quella di questa pioggia resta da dire.
+        precipitationEndMillis = ledger.precipitationEndMillis?.takeUnless { ledger.rainEndSaid && it >= atMillis },
+        rainEndSaid = ledger.rainEndSaid && ledger.precipitationEndMillis?.let { it < atMillis } == true,
         nowcastAlertActive = if (clearNowcastActive) false else ledger.nowcastAlertActive,
         rainEpisodeActive = if (markEpisodeActive) true else ledger.rainEpisodeActive,
         rainEpisodeClearSinceMillis = if (markEpisodeActive) null else ledger.rainEpisodeClearSinceMillis,

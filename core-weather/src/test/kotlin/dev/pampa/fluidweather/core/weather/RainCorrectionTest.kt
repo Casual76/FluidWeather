@@ -459,6 +459,8 @@ class RainCorrectionTest {
       assertEquals(where, state, seen.nextHoursAt(now)!!.now)
     }
     // Quarantacinque minuti visti a 42 dBZ, non un'ora intera ne' zero; e l'ora finita se li tiene.
+    // Una lettura nuova, diversa, riscrive tutto: l'ora finita no.
+    store.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withBarometer(at(16, 20), verdict(0.9), 24.0) }
     val evening = store.read(WeatherSnapshot.GPS_KEY)!!
     val hourly = radar(at(14), 42).let { dev.pampa.fluidweather.core.weather.radar.RadarObservations.millimetresPerHour(it.atPointDbz) }
     val fallen = evening.today(at(20)).precipitationMm
@@ -466,6 +468,13 @@ class RainCorrectionTest {
     assertEquals(fallen, evening.hoursAt(at(20)).first { it.timestampMillis == at(14) }.values.getValue(FusionVariables.PRECIPITATION).value, 1e-9)
     assertEquals("e resta dopo un riavvio", fallen, RainCorrection.decode(evening.rain!!.encode())!!.applyTo(dry, at(20)).let {
       DailyAggregate.of(it, rome, null, null, LocalDate.of(2026, 7, 10), 1).single().precipitationMm }, 1e-9)
+    // Quella che doveva arrivare e non e' arrivata non e' caduta.
+    val never = WeatherSnapshotStore(Files.createTempDirectory("istantanee").toFile()).also { it.write(snapshot(at(13), dry)) }
+    val moving = Motion(30.0, 270.0, 90.0, 4, 20.0, agreement = true, atSearchEdge = false, dxPxPer10Min = 1.0, dyPxPer10Min = 0.0)
+    never.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withRadar(at(14, 5), radar(at(14, 5), 0, eta = Eta(arrivesInMin = 15, expectedDbz = 42, endsInMin = null, horizonMin = 60), motion = moving)) }
+    assertTrue(never.read(WeatherSnapshot.GPS_KEY)!!.nextHoursAt(at(14, 5))!!.steps.any { it.state != NextHoursState.DRY })
+    never.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withRadar(at(14, 35), radar(at(14, 35), 0)) }
+    assertEquals(0.0, never.read(WeatherSnapshot.GPS_KEY)!!.today(at(14, 35)).precipitationMm, 0.05)
   }
 
   @Test
@@ -607,5 +616,10 @@ class RainCorrectionTest {
       daysOfWeek = java.time.DayOfWeek.entries.toSet())
     val assessment = RoutineWindowEvaluator().evaluate(listOf(window), Place.gps(), point, snapshot, now, rome).single()
     assertEquals(snapshot.hoursAt(now).pop(15)!!, assessment.maxProbabilityPercent!!, 0.0)
+    // E il livello, da cui si decide l'avviso: qui il barometro lo fa possibile, senza e' probabile, coi dati vecchi non si sa.
+    assertEquals(RainLevel.POSSIBLE, assessment.rainLevel)
+    fun level(s: WeatherSnapshot, at: Long) = RoutineWindowEvaluator().evaluate(listOf(window), Place.gps(), point, s, at, rome).single().rainLevel
+    assertEquals(RainLevel.LIKELY, level(snapshot.copy(rain = null), now))
+    assertEquals(RainLevel.UNKNOWN, level(snapshot.copy(rain = null, context = bundle.copy(fetchedAtMillis = now - 2 * hour)), now))
   }
 }

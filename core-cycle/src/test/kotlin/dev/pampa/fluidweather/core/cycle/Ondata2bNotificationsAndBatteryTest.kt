@@ -579,6 +579,8 @@ class Ondata2bNotificationsAndBatteryTest {
     assertEquals(RainFollowStage.CLEARING to 10, stage(follow(outlook(0 to 80.0, 10 to 10.0), rainOpen = true, active = true)))
     // Sfuma: per lo schermo e' ancora «possibile» e l'avviso dice «dovrebbe smettere». Non e' passata.
     assertEquals(RainFollowStage.CLEARING to null, stage(follow(outlook(0 to 30.0, 53 to 5.0), rainOpen = true)))
+    assertEquals("un'altra piu' tardi non cambia quella di adesso", RainFollowStage.CLEARING to null, stage(follow(outlook(0 to 30.0, 53 to 5.0, 110 to 80.0), rainOpen = true)))
+    assertEquals("possibile adesso: non e' finita", RainFollowStage.CLEARING to null, stage(follow(outlook(0 to 45.0))))
     assertEquals(RainFollowStage.APPROACHING to 60, stage(follow(outlook(0 to 5.0, 60 to 80.0))))
     // Il barometro contrario la fa «possibile» sullo schermo: in arrivo si', con un conto alla rovescia inventato no.
     assertEquals(RainFollowStage.APPROACHING to null, stage(follow(RainOutlook(noon, listOf(RainStretch(noon, noon + 3_600_000L, RainLevel.POSSIBLE, RainLevel.LIKELY, 40.0))))))
