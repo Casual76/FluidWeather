@@ -159,7 +159,6 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
   // ricomposizione di un cambio account (senza aspettare LaunchedEffect).
   var backupFeedback by remember { mutableStateOf<Pair<String?, String>?>(null) }
   var pendingRestore by remember { mutableStateOf<BackupRestoreRequest?>(null) }
-  var confirmWipe by remember { mutableStateOf(false) }
   val sweep = rememberFluidSweepController()
   val backupBusy = backupBusyAccountKey != null && backupBusyAccountKey == currentAccountKey
   val syncBusy = syncBusyAccountKey != null && syncBusyAccountKey == currentAccountKey
@@ -472,17 +471,7 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
       }
 
       item { FluidSectionHeader(title = stringResource(R.string.data_delete)) }
-      item {
-        FluidListGroup {
-          FluidListRow(
-            title = stringResource(R.string.data_delete_all),
-            subtitle = stringResource(R.string.data_delete_all_desc),
-            badge = {
-              FluidButton(text = stringResource(R.string.data_delete), style = FluidButtonStyle.Destructive, onClick = { confirmWipe = true })
-            },
-          )
-        }
-      }
+      item { DeleteAllData(wipeAll = deps.wipeAll, onFinished = { epoch++ }) }
     }
   }
 
@@ -527,24 +516,55 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
       ),
     )
   }
+}
 
-  if (confirmWipe) {
+private enum class DeleteStep { IDLE, ASK, RUNNING, FAILED }
+
+/** «Cancella tutti i dati»: la conferma prima, e se qualcosa resta sul telefono lo si dice invece di tacere. */
+@Composable
+internal fun DeleteAllData(wipeAll: suspend () -> Unit, onFinished: () -> Unit) {
+  val scope = rememberCoroutineScope()
+  var step by remember { mutableStateOf(DeleteStep.IDLE) }
+  fun delete() {
+    step = DeleteStep.RUNNING
+    scope.launch {
+      step = try {
+        wipeAll()
+        DeleteStep.IDLE
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        DeleteStep.FAILED
+      }
+      onFinished()
+    }
+  }
+  FluidListGroup {
+    FluidListRow(
+      title = stringResource(R.string.data_delete_all),
+      subtitle = stringResource(R.string.data_delete_all_desc),
+      badge = {
+        FluidButton(
+          text = stringResource(R.string.data_delete),
+          style = FluidButtonStyle.Destructive,
+          enabled = step != DeleteStep.RUNNING,
+          onClick = { step = DeleteStep.ASK },
+        )
+      },
+    )
+  }
+  if (step == DeleteStep.ASK || step == DeleteStep.FAILED) {
+    val failed = step == DeleteStep.FAILED
     FluidAlert(
-      onDismissRequest = { confirmWipe = false },
-      title = stringResource(R.string.data_delete_confirm),
-      message = stringResource(R.string.data_delete_confirm_desc),
+      onDismissRequest = { step = DeleteStep.IDLE },
+      title = stringResource(if (failed) R.string.data_delete_failed else R.string.data_delete_confirm),
+      message = stringResource(if (failed) R.string.data_delete_failed_desc else R.string.data_delete_confirm_desc),
       actions = listOf(
-        FluidAlertAction(stringResource(R.string.common_cancel), onClick = { confirmWipe = false }),
+        FluidAlertAction(stringResource(if (failed) R.string.common_close else R.string.common_cancel), onClick = { step = DeleteStep.IDLE }),
         FluidAlertAction(
-          stringResource(R.string.data_delete),
+          stringResource(if (failed) R.string.common_retry else R.string.data_delete),
           emphasis = FluidAlertAction.Emphasis.Destructive,
-          onClick = {
-            confirmWipe = false
-            scope.launch {
-              runCatching { deps.wipeAll() }
-              epoch++
-            }
-          },
+          onClick = ::delete,
         ),
       ),
     )

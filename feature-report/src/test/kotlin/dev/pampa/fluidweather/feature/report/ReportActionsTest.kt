@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.feature.report
 
 import android.Manifest
+import android.database.sqlite.SQLiteFullException
 import android.location.Location
 import android.location.LocationManager
 import android.os.Looper
@@ -14,7 +15,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -81,15 +87,18 @@ class ReportActionsTest {
 
   private class FakeDao : ObservationDao {
     val rows = MutableStateFlow(emptyList<ObservationEntity>())
+    var broken = false
     private var next = 1L
+    private fun write() { if (broken) throw SQLiteFullException() }
     override suspend fun insert(observation: ObservationEntity): Long {
+      write()
       val id = next++
       rows.value += observation.copy(id = id)
       return id
     }
     override fun recent(limit: Int): Flow<List<ObservationEntity>> = rows.map { it.takeLast(limit).reversed() }
     override suspend fun since(sinceMillis: Long) = rows.value.filter { it.timestampMillis >= sinceMillis }
-    override suspend fun delete(id: Long) { rows.value = rows.value.filterNot { it.id == id } }
+    override suspend fun delete(id: Long) { write(); rows.value = rows.value.filterNot { it.id == id } }
     override suspend fun deleteAll() { rows.value = emptyList() }
     override suspend fun maxId() = rows.value.maxOfOrNull { it.id } ?: 0L
     override suspend fun deleteByIds(ids: Collection<Long>) { rows.value = rows.value.filterNot { it.id in ids } }
@@ -130,13 +139,16 @@ class ReportActionsTest {
   }
 
   /** [inSheet]: dentro il foglio vero, che lascia meno posto. [earlier]: osservazioni gia' in archivio. */
-  private fun scene(reduced: Boolean = false, fontScale: Float = 1f, inSheet: Boolean = false, earlier: Int = 0) {
+  private fun scene(
+    reduced: Boolean = false, fontScale: Float = 1f, inSheet: Boolean = false, earlier: Int = 0,
+    setContent: (@Composable () -> Unit) -> Unit = { compose.setContent(it) },
+  ) {
     dao.rows.value = List(earlier) {
       ObservationEntity(1_000L + it, 1_700_000_000_000L + it, ObservedCondition.CLEAR.name, null, null, null)
     }
     compose.mainClock.autoAdvance = false
     val context = RuntimeEnvironment.getApplication()
-    compose.setContent {
+    setContent {
       FluidTheme(settings = EngineSettings(themeMode = ThemeMode.DARK, reducedMotion = reduced), systemBars = false) {
         val backdrop = rememberGlassBackdrop()
         CompositionLocalProvider(
@@ -330,6 +342,66 @@ class ReportActionsTest {
 
   // Il contenitore e non il tasto: il tasto si stringe anche solo perche' lo si preme.
   private fun width() = compose.onNodeWithTag(ReportActionsTag).fetchSemanticsNode().boundsInRoot.width
+
+  private fun reads(id: Int) = compose.onAllNodesWithText(text(id)).fetchSemanticsNodes().isNotEmpty()
+
+  /** Grafica 26 · Se la scrittura non riesce il foglio lo dice, tiene la scelta, e lo stesso tasto riprova. */
+  @Test fun aReportThatWasNotSavedSaysSoAndTheSameButtonTriesAgain() {
+    scene()
+    pickRain()
+    dao.broken = true
+    press(GlassActionTags.Primary)
+    advance(1_000)
+    assertTrue(reads(R.string.report_failed))
+    assertTrue(reads(R.string.common_retry))
+    assertEquals(0, dao.rows.value.size)
+    dao.broken = false
+    press(GlassActionTags.Primary)
+    advance(3_000)
+    assertEquals(listOf(ObservedCondition.RAIN.name), dao.rows.value.map { it.condition })
+    assertTrue("nessun errore vecchio", !reads(R.string.report_failed) && reads(R.string.report_thanks))
+  }
+
+  @Test fun anUndoThatFailedKeepsTheReportOnScreen() {
+    scene()
+    pickRain()
+    press(GlassActionTags.Primary)
+    advance(3_000)
+    dao.broken = true
+    press(GlassActionTags.Secondary)
+    advance(1_000)
+    assertTrue(reads(R.string.report_undo_failed))
+    assertEquals("la segnalazione c'e' ancora, e il foglio la mostra", 1, dao.rows.value.size)
+    compose.onNodeWithTag(GlassActionTags.Secondary).assertIsDisplayed()
+    dao.broken = false
+    press(GlassActionTags.Secondary)
+    advance(1_500)
+    assertEquals(0, dao.rows.value.size)
+  }
+
+  /** Dopo una rotazione la conferma resta: senza, il foglio chiederebbe da capo e la stessa pioggia si manderebbe due volte. */
+  @Test fun theConfirmationSurvivesARotation() {
+    var onScreen by mutableStateOf(true)
+    scene(setContent = { sheet ->
+      compose.setContent {
+        val holder = rememberSaveableStateHolder()
+        if (onScreen) holder.SaveableStateProvider("sheet", sheet)
+      }
+    })
+    pickRain()
+    press(GlassActionTags.Primary)
+    advance(3_000)
+    // Tutto si smonta, e torna solo quello che si e' salvato.
+    onScreen = false
+    advance(100)
+    assertTrue(!reads(R.string.report_thanks))
+    onScreen = true
+    advance(1_500)
+    assertTrue(reads(R.string.report_thanks))
+    press(GlassActionTags.Secondary)
+    advance(1_500)
+    assertEquals("e «Annulla» toglie proprio quella", 0, dao.rows.value.size)
+  }
 
   @Test fun sendingSplitsTheButtonAndUndoingBringsItBack() {
     val context = RuntimeEnvironment.getApplication()

@@ -28,6 +28,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -95,13 +97,14 @@ import dev.pampa.fluidweather.core.ui.shrinksOutOfSight
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.TimeFormats
 import dev.pampa.fluidweather.strings.labelRes
-import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.ZoneId
 
 /** Tutto quello che la segnalazione tocca; lo costruisce :app dal suo grafo. */
 class ReportDependencies(
@@ -132,10 +135,29 @@ private data class ReportPlace(
  * liquido 4.0 dal basso con onda `FluidSweep` all'invio.
  */
 /** Tiene traccia della sessione d'apertura senza fotogramma vuoto ne' doppia animazione. */
-private class ReportSession {
-  var wasOpen: Boolean = false
-  var id: Int = 0
+private class ReportSession(var wasOpen: Boolean = false, var id: Int = 0) {
+  companion object {
+    val Saver = listSaver<ReportSession, Any>(
+      save = { listOf(it.wasOpen, it.id) },
+      restore = { ReportSession(it[0] as Boolean, it[1] as Int) },
+    )
+  }
 }
+
+/** La segnalazione appena mandata resta sullo schermo anche dopo una rotazione: senza, il foglio richiederebbe da capo. */
+private val SentSaver = listSaver<Observation?, Any?>(
+  save = { sent -> sent?.let { listOf(it.id, it.timestampMillis, it.condition, it.latitude, it.longitude, it.placeName) }.orEmpty() },
+  restore = { saved ->
+    if (saved.isEmpty()) null else Observation(
+      id = saved[0] as Long,
+      timestampMillis = saved[1] as Long,
+      condition = saved[2] as ObservedCondition,
+      latitude = saved[3] as Double?,
+      longitude = saved[4] as Double?,
+      placeName = saved[5] as String?,
+    )
+  },
+)
 
 @Composable
 fun ReportSheet(
@@ -144,7 +166,7 @@ fun ReportSheet(
   onDismiss: () -> Unit,
   onDetentChange: (FluidSheetDetent) -> Unit = {},
 ) {
-  val session = remember { ReportSession() }
+  val session = rememberSaveable(saver = ReportSession.Saver) { ReportSession() }
   if (open && !session.wasOpen) session.id++
   session.wasOpen = open
   BlackSheet(
@@ -167,7 +189,9 @@ internal fun ReportContent(deps: ReportDependencies) {
   val scope = rememberCoroutineScope()
   val sweep = rememberFluidSweepController()
   val recent by deps.observations.recent(5).collectAsState(initial = emptyList())
-  val place by produceState<ReportPlace?>(initialValue = null) {
+  var placeAttempt by remember { mutableIntStateOf(0) }
+  val place by produceState<ReportPlace?>(initialValue = null, placeAttempt) {
+    value = null
     val gen = deps.observations.snapshotWipeGeneration()
     val permitted = deps.locationProvider.hasPermission()
     // L'osservazione vale come verita' del posto: una posizione di ore fa e' un altro posto.
@@ -180,27 +204,36 @@ internal fun ReportContent(deps: ReportDependencies) {
     val name = here?.let { reverseGeocode(context, it.latitude, it.longitude) }
     if (name != null) value = value?.copy(name = name)
   }
-  var selected by remember { mutableStateOf<ObservedCondition?>(null) }
-  var sent by remember { mutableStateOf<Observation?>(null) }
+  var selected by rememberSaveable { mutableStateOf<ObservedCondition?>(null) }
+  var sent by rememberSaveable(stateSaver = SentSaver) { mutableStateOf<Observation?>(null) }
   var submitting by remember { mutableStateOf(false) }
+  // La scrittura che non e' riuscita, detta sotto il tasto che la ripete.
+  var failure by remember { mutableStateOf<Int?>(null) }
   val haptics = rememberFluidHaptics()
 
   fun submit() {
     if (submitting) return
     val condition = selected ?: return
     submitting = true
+    failure = null
     scope.launch {
       // Si aspetta la posizione (dieci secondi al massimo): senza, l'osservazione non serve a verificare niente.
       val here = snapshotFlow { place }.filterNotNull().first()
       val gen = here.wipeGeneration ?: deps.observations.snapshotWipeGeneration()
-      val recorded = deps.observations.recordIfUnchanged(
-        condition = condition,
-        timestampMillis = System.currentTimeMillis(),
-        latitude = here.latitude,
-        longitude = here.longitude,
-        placeName = place?.name,
-        expectedWipeGeneration = gen,
-      )
+      val recorded = try {
+        deps.observations.recordIfUnchanged(
+          condition = condition,
+          timestampMillis = System.currentTimeMillis(),
+          latitude = here.latitude,
+          longitude = here.longitude,
+          placeName = place?.name,
+          expectedWipeGeneration = gen,
+        )
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        null
+      }
       if (recorded != null) {
         // Il tasto resta in scena durante il micro-affondo e il lancio dell'onda: il passaggio alla
         // conferma scatta a meta' onda (`onMidpoint`), anche con reducedMotion.
@@ -216,6 +249,25 @@ internal fun ReportContent(deps: ReportDependencies) {
         haptics.play(FluidHapticEvent.Confirm)
       } else {
         submitting = false
+        failure = R.string.report_failed
+        // Se nel frattempo i dati sono stati cancellati, la posizione letta prima non vale piu': il prossimo tentativo la rilegge.
+        placeAttempt++
+        haptics.play(FluidHapticEvent.Error)
+      }
+    }
+  }
+
+  fun undo(observation: Observation) {
+    scope.launch {
+      try {
+        deps.observations.delete(observation.id)
+        failure = null
+        sent = null
+        selected = null
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        failure = R.string.report_undo_failed
         haptics.play(FluidHapticEvent.Error)
       }
     }
@@ -301,7 +353,12 @@ internal fun ReportContent(deps: ReportDependencies) {
                   condition = condition,
                   selected = condition == selected,
                   visible = index < revealed,
-                  onClick = { if (!submitting) selected = condition },
+                  onClick = {
+                    if (!submitting) {
+                      selected = condition
+                      failure = null
+                    }
+                  },
                   modifier = Modifier.weight(1f),
                 )
               }
@@ -320,32 +377,30 @@ internal fun ReportContent(deps: ReportDependencies) {
         FluidGlassContainer(Modifier.fillMaxWidth().fluidSweepOrigin(sweep, key = SubmitOriginKey).testTag(ReportActionsTag)) {
           GlassActionRow(
             primary = if (done != null) {
-              GlassAction(stringResource(R.string.report_another)) { sent = null; selected = null }
+              GlassAction(stringResource(R.string.report_another)) { sent = null; selected = null; failure = null }
             } else {
               GlassAction(
-                label = selected?.let { stringResource(R.string.report_submit, stringResource(it.labelRes())) }
-                  ?: stringResource(R.string.report_pick),
+                label = when {
+                  failure != null -> stringResource(R.string.common_retry)
+                  else -> selected?.let { stringResource(R.string.report_submit, stringResource(it.labelRes())) }
+                    ?: stringResource(R.string.report_pick)
+                },
                 enabled = selected != null,
                 loading = submitting,
                 onClick = ::submit,
               )
             },
-            secondary = done?.let { observation ->
-              GlassAction(stringResource(R.string.report_undo)) {
-                scope.launch {
-                  deps.observations.delete(observation.id)
-                  sent = null
-                  selected = null
-                }
-              }
-            },
+            secondary = done?.let { observation -> GlassAction(stringResource(R.string.report_undo)) { undo(observation) } },
             grip = FluidPressGrip.YieldsToScroll,
             modifier = Modifier.fillMaxWidth(),
           )
         }
         // Fa parte della conferma anche se sta sotto i tasti: TalkBack lo dice dopo di lei.
-        Box(Modifier.semantics(mergeDescendants = true) { if (done != null) liveRegion = LiveRegionMode.Polite }) {
-          BlackSheetNote(
+        val failed = failure
+        Box(Modifier.semantics(mergeDescendants = true) { if (done != null || failed != null) liveRegion = LiveRegionMode.Polite }) {
+          if (failed != null) {
+            Text(stringResource(failed), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+          } else BlackSheetNote(
             stringResource(
               when {
                 done == null -> R.string.report_present_only
@@ -450,9 +505,9 @@ internal fun conditionIcon(condition: ObservedCondition): ImageVector = when (co
   ObservedCondition.HAIL -> FluidIcons.Hail
 }
 
-private fun fmtTime(millis: Long): String = TimeFormats.time(millis)
+private fun fmtTime(millis: Long): String = TimeFormats.time(millis, ZoneId.systemDefault())
 
-private fun fmtDayTime(millis: Long): String = TimeFormats.dayTime(millis)
+private fun fmtDayTime(millis: Long): String = TimeFormats.dayTime(millis, ZoneId.systemDefault())
 
 private suspend fun reverseGeocode(context: Context, latitude: Double, longitude: Double): String? =
   withContext(Dispatchers.IO) { runCatching { PhoneGeocoder.placeName(context, latitude, longitude) }.getOrNull() }

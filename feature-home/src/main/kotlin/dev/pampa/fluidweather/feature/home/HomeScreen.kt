@@ -792,7 +792,7 @@ private fun HomeShell(
         origin = { pillBounds },
         places = places,
         selectedId = selectedPlace.id,
-        deps = deps,
+        search = { deps.geocodingClient.search(it) },
         sharedPlaces = sharedPlaces,
         onDismiss = { locationOpen = false },
         onSelect = { place -> deps.selectedPlaceStore.select(place.id) },

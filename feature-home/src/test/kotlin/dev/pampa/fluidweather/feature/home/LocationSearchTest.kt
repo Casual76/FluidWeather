@@ -1,0 +1,99 @@
+package dev.pampa.fluidweather.feature.home
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.pampa.fluidweather.core.model.Place
+import dev.pampa.fluidweather.strings.R
+import java.net.UnknownHostException
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/** H6, grafica 25 · Niente trovato, niente rete e servizio che non risponde sono tre cose diverse, e lo si dice. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h800dp-xhdpi")
+class LocationSearchTest {
+  @get:Rule val compose = createComposeRule()
+
+  private val asked = mutableListOf<String>()
+  private var answer: () -> List<Place> = { emptyList() }
+
+  private fun scene() {
+    compose.mainClock.autoAdvance = false
+    compose.setContent {
+      FluidTheme(settings = EngineSettings(), systemBars = false) {
+        LocationPaneContent(
+          places = listOf(Place.gps()), selectedId = Place.GPS_ID, search = { asked += it; answer() },
+          sharedPlaces = HomeSharedPlacesSlot(), onDismiss = {}, onSelect = {}, onSaveAndSelect = { _, _ -> }, onRemove = {},
+        )
+      }
+    }
+    settle()
+  }
+
+  private fun settle() {
+    compose.mainClock.advanceTimeBy(1_000)
+    compose.waitForIdle()
+  }
+
+  private fun type(text: String) {
+    compose.onNode(hasSetTextAction()).performTextReplacement(text)
+    settle()
+  }
+
+  private fun text(id: Int) = RuntimeEnvironment.getApplication().getString(id)
+  private fun reads(id: Int) = compose.onAllNodesWithText(text(id)).fetchSemanticsNodes().isNotEmpty()
+
+  @Test fun `un nome che non esiste lo dice, e non offre di riprovare`() {
+    scene()
+    type("Xyzzy")
+    compose.onNodeWithText(text(R.string.loc_search_empty)).assertIsDisplayed()
+    assertTrue(!reads(R.string.common_retry))
+    // Chi corregge il nome non trova piu' il messaggio di prima.
+    answer = { listOf(Place(1L, "Firenze", "Toscana", 43.77, 11.25)) }
+    type("Firenze")
+    assertTrue(!reads(R.string.loc_search_empty))
+    compose.onNodeWithText("Toscana").assertIsDisplayed()
+  }
+
+  @Test fun `senza rete lo dice e un tocco riprova la stessa ricerca`() {
+    scene()
+    answer = { throw UnknownHostException() }
+    type("Firenze")
+    compose.onNodeWithText(text(R.string.loc_search_offline)).assertIsDisplayed()
+    answer = { listOf(Place(1L, "Firenze", "Toscana", 43.77, 11.25)) }
+    compose.onNodeWithText(text(R.string.loc_search_offline)).performClick()
+    settle()
+    assertEquals(listOf("Firenze", "Firenze"), asked)
+    assertTrue(!reads(R.string.loc_search_offline))
+    compose.onNodeWithText("Toscana").assertIsDisplayed()
+  }
+
+  @Test fun `se il servizio non risponde non da' la colpa alla connessione`() {
+    scene()
+    answer = { throw IllegalStateException("HTTP 503") }
+    type("Firenze")
+    compose.onNodeWithText(text(R.string.loc_search_failed)).assertIsDisplayed()
+    assertTrue(reads(R.string.common_retry))
+    assertTrue(!reads(R.string.loc_search_offline) && !reads(R.string.loc_search_empty))
+  }
+
+  @Test fun `una lettera sola non cerca e non dice niente`() {
+    scene()
+    type("F")
+    assertTrue(asked.isEmpty())
+    assertTrue(!reads(R.string.loc_search_empty))
+  }
+}

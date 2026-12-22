@@ -255,7 +255,9 @@
   <string name="data_delete_all">Cancella tutti i dati</string>
   <string name="data_delete_all_desc">Letture, verifiche, storico, osservazioni, taratura, istantanee, ultima posizione. Le impostazioni restano.</string>
   <string name="data_delete_confirm">Cancellare tutto?</string>
-  <string name="data_delete_confirm_desc">Mesi di storia barometrica non si ricostruiscono: il motore riparte da zero, taratura compresa.</string>
+  <string name="data_delete_confirm_desc">La storia del barometro non si ricostruisce: il motore riparte da zero, taratura compresa.</string>
+  <string name="data_delete_failed">Cancellazione non completata</string>
+  <string name="data_delete_failed_desc">Una parte dei dati è ancora su questo telefono. Riprova.</string>
   <string name="data_export">Esporta</string>
   <string name="data_export_csv">Archivio barometrico in CSV</string>
   <string name="data_export_csv_desc">Una riga per lettura, UTC, nella cartella Download: è ciò che il banco di prova rigioca.</string>
@@ -640,7 +642,10 @@
   <string name="level_watch">Sorveglianza</string>
   <string name="loc_results">Risultati</string>
   <string name="loc_saved">Le tue località</string>
+  <string name="loc_search_empty">Nessuna località con questo nome.</string>
+  <string name="loc_search_failed">Il servizio di ricerca non risponde.</string>
   <string name="loc_search_hint">Cerca una città…</string>
+  <string name="loc_search_offline">Ricerca non riuscita: controlla la connessione.</string>
   <string name="loc_searching">Cerco…</string>
   <string name="loc_title">Località</string>
   <string name="mae_points">%1$s pt</string>
@@ -965,6 +970,7 @@
   <string name="reject_vehicle">In veicolo (auto, bici, aereo)</string>
   <string name="report_another">Un\'altra</string>
   <string name="report_done">Segnalato</string>
+  <string name="report_failed">Segnalazione non salvata.</string>
   <string name="report_locating">Cerco la posizione…</string>
   <string name="report_no_position">Senza posizione (permesso assente): l\'osservazione vale solo per l\'archivio.</string>
   <string name="report_no_fix">Posizione non trovata: l\'osservazione vale solo per l\'archivio.</string>
@@ -979,6 +985,7 @@
   <string name="report_thanks">Grazie. La tua osservazione vale come verità per la verifica di quest\'ora: i provider e il barometro verranno giudicati anche su quello che hai visto tu.</string>
   <string name="report_title">Segnala osservazione</string>
   <string name="report_undo">Ho sbagliato, annulla</string>
+  <string name="report_undo_failed">Non annullata: la segnalazione è ancora salvata. Riprova.</string>
   <string name="sample_source_calibration">taratura</string>
   <string name="sample_source_continuous">continuo</string>
   <string name="sample_source_manual">raffica manuale</string>
