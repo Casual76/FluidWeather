@@ -97,12 +97,20 @@ data class RadarFrames(
  */
 class RainViewerClient(private val http: ProviderHttp) {
 
-  suspend fun frames(): RadarFrames? {
-    val response = try { http.readJsonTimed(MAPS_URL, FRAMES_TTL_MILLIS) }
-      catch (cancelled: CancellationException) { throw cancelled }
-      catch (_: Exception) { return null }
+  /** Come [framesOrThrow], per chi deve solo sapere se ci sono. */
+  suspend fun frames(): RadarFrames? = try {
+    framesOrThrow()
+  } catch (cancelled: CancellationException) {
+    throw cancelled
+  } catch (_: Exception) {
+    null
+  }
+
+  /** I fotogrammi, o l'errore vero: chi li mostra deve poter dire se manca la rete o se e' il servizio a non rispondere. */
+  suspend fun framesOrThrow(): RadarFrames {
+    val response = http.readJsonTimed(MAPS_URL, FRAMES_TTL_MILLIS)
     val root = response.value
-    val host = root["host"].string() ?: return null
+    val host = root["host"].string() ?: error("RainViewer: risposta senza host")
     val radar = root["radar"]
     fun frames(name: String): List<RadarFrame> = radar[name].asArray().mapNotNull { frame ->
       val seconds = frame["time"].double()?.toLong() ?: return@mapNotNull null
@@ -110,7 +118,7 @@ class RainViewerClient(private val http: ProviderHttp) {
       RadarFrame(seconds * 1_000, path)
     }
     val past = frames("past")
-    if (past.isEmpty()) return null
+    if (past.isEmpty()) error("RainViewer: nessun fotogramma")
     return RadarFrames(
       host = host,
       generatedMillis = (root["generated"].double()?.toLong() ?: 0L) * 1_000,

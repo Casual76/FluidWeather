@@ -5,6 +5,7 @@ import org.robolectric.Shadows.shadowOf
 import dev.antigravity.fluidengine.ui.glass.backdrop.FluidGlassDiagnostics
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassContainerDiagnostics
 import java.time.Duration
+import java.time.ZoneId
 import android.os.Looper
 import android.graphics.PointF
 import androidx.compose.foundation.layout.Box
@@ -15,12 +16,17 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.IntState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -30,15 +36,21 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.map.FluidMapLoadFailure
@@ -52,7 +64,11 @@ import dev.pampa.fluidweather.core.weather.RadarFrame
 import dev.pampa.fluidweather.core.weather.RadarFrames
 import dev.pampa.fluidweather.core.weather.RainViewerClient
 import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.strings.TimeFormats
 import dev.pampa.fluidweather.strings.labelRes
+import java.net.UnknownHostException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -154,16 +170,20 @@ class RadarScreenUiTest {
     probeSample: dev.pampa.fluidweather.core.weather.radar.RadarSample =
       dev.pampa.fluidweather.core.weather.radar.RadarSample.Unavailable(""),
     timelineProfile: List<Float?> = emptyList(),
+    // I fotogrammi finti sono appena arrivati.
+    nowMillis: () -> Long = { sampleFrames().generatedMillis },
+    loadFrames: suspend () -> RadarFrames? = { frames },
   ): RadarDataSource = RadarDataSource(
     places = places,
     selectedId = selectedId,
     owmKey = owmKey,
     hasLocationPermission = { hasLocationPermission },
     locationSnapshot = { locationSnapshot },
-    loadFrames = { frames },
+    loadFrames = loadFrames,
     loadPointWeather = { pointWeather },
     probePoint = { _, _ -> probeSample },
     loadTimelineProfile = { _, _, _ -> timelineProfile },
+    nowMillis = nowMillis,
   )
 
   private fun settle(ms: Long = 300L) {
@@ -180,17 +200,20 @@ class RadarScreenUiTest {
     layoutDirection: LayoutDirection = LayoutDirection.Ltr,
     viewportWidth: Dp? = null,
     viewportHeight: Dp? = null,
+    lifecycleOwner: LifecycleOwner? = null,
+    setContent: (@Composable () -> Unit) -> Unit = { compose.setContent(it) },
     onBack: () -> Unit = {},
   ) {
     val engineSettings = EngineSettings(themeMode = themeMode, textScale = textScale)
     compose.mainClock.autoAdvance = false
-    compose.setContent {
+    setContent {
       val baseDensity = LocalDensity.current
       CompositionLocalProvider(
         LocalWeatherEngineSettings provides engineSettings,
         LocalRadarMapRenderer provides renderer,
         LocalDensity provides Density(baseDensity.density, fontScale),
         LocalLayoutDirection provides layoutDirection,
+        LocalLifecycleOwner provides (lifecycleOwner ?: LocalLifecycleOwner.current),
       ) {
         FluidTheme(settings = engineSettings, systemBars = false) {
           val boxModifier = if (viewportWidth != null && viewportHeight != null) {
@@ -290,6 +313,154 @@ class RadarScreenUiTest {
     mountRadar(renderer = rendererLoading, dataSource = makeDataSource(frames = null))
     compose.onNodeWithTag(RadarTags.PlayPause).assertIsNotEnabled()
     compose.onNodeWithTag(RadarTags.TimeLabel).assertIsDisplayed()
+  }
+
+  // --- R1, grafica 22 · Attesa, errore, rete assente, fotogrammi vecchi ---
+
+  private fun string(id: Int, vararg args: Any) = RuntimeEnvironment.getApplication().getString(id, *args)
+  private fun label() = compose.onNodeWithTag(RadarTags.TimeLabel)
+  private fun trouble() = compose.onNodeWithTag(RadarTags.Trouble)
+
+  private class ScreenOwner : LifecycleOwner {
+    val registry = LifecycleRegistry(this)
+    override val lifecycle: Lifecycle get() = registry
+  }
+
+  @Test
+  fun mentreAspettaLoDiceENonParlaDiErrori() {
+    mountRadar(FakeRadarMapRenderer(), makeDataSource(loadFrames = { awaitCancellation() }))
+    settle(20_000L)
+    label().assert(hasText(string(R.string.radar_loading)))
+    trouble().assertDoesNotExist()
+    compose.onNodeWithTag(RadarTags.PlayPause).assertIsNotEnabled()
+  }
+
+  @Test
+  fun senzaReteLoDiceERiprovaCaricaSubito() {
+    var online = false
+    val answer = CompletableDeferred<RadarFrames>()
+    mountRadar(FakeRadarMapRenderer(), makeDataSource(loadFrames = { if (online) answer.await() else throw UnknownHostException() }))
+    trouble().assertIsDisplayed().assert(hasText(string(R.string.radar_trouble_network), substring = true))
+    trouble().assert(hasText(string(R.string.radar_unavailable), substring = true))
+    label().assert(hasText(string(R.string.radar_frame_unavailable_short)))
+
+    online = true
+    settle(500L)
+    compose.onNodeWithTag(RadarTags.Retry).performClick()
+    settle()
+    label().assert(hasText(string(R.string.radar_loading)))
+    compose.onNodeWithTag(RadarTags.Retry).assertIsNotEnabled()
+
+    answer.complete(sampleFrames())
+    settle()
+    settle(1_000L)
+    trouble().assertDoesNotExist()
+    compose.onNodeWithTag(RadarTags.PlayPause).assertIsEnabled()
+  }
+
+  @Test
+  fun seIlServizioNonRispondeNonDaLaColpaAllaConnessione() {
+    mountRadar(FakeRadarMapRenderer(), makeDataSource(loadFrames = { throw IllegalStateException("HTTP 503") }))
+    trouble().assert(hasText(string(R.string.radar_trouble_service), substring = true))
+    trouble().assert(!hasText(string(R.string.radar_trouble_network), substring = true))
+  }
+
+  @Test
+  fun dopoUnErroreCiRiprovaDaSoloOgniMinuto() {
+    var calls = 0
+    mountRadar(FakeRadarMapRenderer(), makeDataSource(loadFrames = { if (++calls < 3) throw UnknownHostException() else sampleFrames() }))
+    repeat(5) { settle(30_000L) }
+    assertEquals("due errori, poi l'elenco: da li' in poi ogni cinque minuti", 3, calls)
+    trouble().assertDoesNotExist()
+  }
+
+  @Test
+  fun iFotogrammiSiRinnovanoMentreRestaApertoEQuandoSiTorna() {
+    var calls = 0
+    val owner = ScreenOwner()
+    compose.runOnUiThread { owner.registry.currentState = Lifecycle.State.RESUMED }
+    mountRadar(FakeRadarMapRenderer(), makeDataSource(loadFrames = { calls++; sampleFrames() }), lifecycleOwner = owner)
+    assertEquals(1, calls)
+    repeat(11) { settle(30_000L) }
+    assertEquals("dopo cinque minuti", 2, calls)
+    compose.runOnUiThread { owner.registry.currentState = Lifecycle.State.CREATED }
+    repeat(40) { settle(30_000L) }
+    assertEquals("nascosto non chiede niente", 2, calls)
+    compose.runOnUiThread { owner.registry.currentState = Lifecycle.State.RESUMED }
+    settle()
+    assertEquals("al ritorno subito", 3, calls)
+  }
+
+  @Test
+  fun unRadarFermoNonSiChiamaAdessoEDiceDaQuando() {
+    val last = sampleFrames().past.last().timeMillis
+    var now = last + 19 * 60_000L
+    var list = sampleFrames()
+    mountRadar(FakeRadarMapRenderer(), makeDataSource(nowMillis = { now }, loadFrames = { list }))
+    compose.onNodeWithTag(RadarTags.PlayPause).performClick()
+    settle()
+    trouble().assertDoesNotExist()
+    label().assert(hasText(string(R.string.radar_now)))
+
+    // La schermata resta aperta e i fotogrammi non arrivano piu'.
+    now = last + 3 * 3_600_000L
+    settle(61_000L)
+    trouble().assertIsDisplayed().assert(hasText(string(R.string.radar_stale, TimeFormats.time(last, ZoneId.systemDefault())), substring = true))
+    label().assert(!hasText(string(R.string.radar_now)))
+    label().assert(hasText("3 h", substring = true))
+
+    // Arriva un elenco nuovo: la pausa resta, il presente e' quello nuovo e la nota se ne va.
+    list = sampleFrames().let { old -> old.copy(past = old.past.map { RadarFrame(it.timeMillis + 3 * 3_600_000L, it.path + "b") }) }
+    settle(500L)
+    compose.onNodeWithTag(RadarTags.Retry).performClick()
+    settle()
+    settle(1_000L)
+    trouble().assertDoesNotExist()
+    label().assert(hasText(string(R.string.radar_now)))
+  }
+
+  // --- R2 · La rotazione ---
+
+  @Test
+  fun laRotazioneNonPerdeIstantePausaPostoELivello() {
+    val renderer = FakeRadarMapRenderer()
+    val firenze = Place(id = 10L, name = "Firenze", region = "Toscana", latitude = 43.77, longitude = 11.25)
+    val source = makeDataSource(places = MutableStateFlow(listOf(Place.gps(), firenze)), selectedId = MutableStateFlow(10L),
+      owmKey = MutableStateFlow("test-owm-key"))
+    var onScreen by mutableStateOf(true)
+    mountRadar(renderer, source, setContent = { radar ->
+      compose.setContent {
+        val holder = rememberSaveableStateHolder()
+        if (onScreen) holder.SaveableStateProvider("radar", radar)
+      }
+    })
+    // Come una rotazione: tutto si smonta, e torna solo quello che si e' salvato.
+    fun rotate() {
+      onScreen = false
+      settle()
+      renderer.scenes.clear()
+      onScreen = true
+      settle()
+      settle(1_000L)
+    }
+    compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress)).performSemanticsAction(SemanticsActions.SetProgress) { it(1f) }
+    settle(1_000L)
+    assertEquals(1, renderer.lastScene!!.frameIndex)
+    val flights = renderer.controller.flyCalls.size
+
+    rotate()
+    val withFrames = renderer.scenes.filter { it.frames != null }
+    assertTrue(withFrames.isNotEmpty())
+    assertEquals("mai un altro fotogramma, nemmeno per un attimo", setOf(1), withFrames.map { it.frameIndex }.toSet())
+    assertFalse("resta in pausa", renderer.lastScene!!.playing)
+    assertEquals("la mappa non torna da sola sul posto", flights, renderer.controller.flyCalls.size)
+
+    compose.onNodeWithTag(RadarTags.LayersButton).performClick()
+    settle()
+    compose.onNodeWithTag(RadarTags.layerOption(RadarLayer.TEMPERATURE)).performClick()
+    settle(600L)
+    rotate()
+    assertTrue(renderer.lastScene!!.owmTemplate!!.contains("temp_new"))
   }
 
   @Test
@@ -666,12 +837,15 @@ class RadarScreenUiTest {
       val renderer = FakeRadarMapRenderer()
       val owmKey = MutableStateFlow<String?>("test-owm-key")
       val sample = sampleFrames()
-      mountRadar(renderer = renderer, dataSource = makeDataSource(frames = sample, owmKey = owmKey))
+      var now = sample.generatedMillis
+      mountRadar(renderer = renderer, dataSource = makeDataSource(frames = sample, owmKey = owmKey, nowMillis = { now }))
+      fun journey() = FluidGlassContainerDiagnostics.lastJourney
+      val born = mutableSetOf<Any?>()
       fun frames(ms: Long) = repeat((ms / 16).toInt()) {
         compose.mainClock.advanceTimeBy(16)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+        journey().filter { it.change == "BornFromNeighbour" }.mapTo(born) { it.toId }
       }
-      fun journey() = FluidGlassContainerDiagnostics.lastJourney
       frames(1_200)
       assertEquals(
         "in basso a riposo solo la legenda e la barra del tempo: fonti e contenuto della barra non sono pezzi",
@@ -704,6 +878,19 @@ class RadarScreenUiTest {
       frames(64)
       assertTrue("${journey()}", journey().any { it.toId == RadarGlass.Note && it.change == "BornFromNeighbour" })
       frames(1_200)
+
+      // «Riprova» e il suo perche' nascono dai vetri accanto e ci rientrano (D-13).
+      now = sample.past.last().timeMillis + 3 * 3_600_000L
+      compose.mainClock.advanceTimeBy(53_000)
+      frames(4_000)
+      compose.onNodeWithTag(RadarTags.Retry).assertIsDisplayed()
+      assertTrue("$born", born.containsAll(setOf(RadarGlass.Trouble, RadarGlass.Retry)))
+      now = sample.past.last().timeMillis
+      compose.onNodeWithTag(RadarTags.Retry).performClick()
+      frames(64)
+      assertTrue("${journey()}", journey().any { it.fromId == RadarGlass.Retry && it.change == "MergeIntoNeighbour" })
+      frames(1_200)
+      compose.onNodeWithTag(RadarTags.Retry).assertDoesNotExist()
 
       compose.onNodeWithTag(RadarTags.LayersButton).performClick()
       frames(1_200)

@@ -745,6 +745,86 @@ class RadarTilePacingTest {
     assertTrue("sveglia: ${sim.playback.wakeInMillis(sim.now)}", sim.playback.wakeInMillis(sim.now) >= RadarFramePacer.BEAT_MILLIS)
   }
 
+  // --- L'elenco che si rinnova e la rotazione ---
+
+  /** L'elenco di dieci minuti dopo: esce il piu' vecchio, entra uno nuovo. */
+  private fun later(steps: Int = 1, count: Int = 13): RadarFrames = RadarFrames(
+    host = "https://tilecache.rainviewer.com",
+    generatedMillis = base + (steps + count - 1) * 600_000L,
+    past = (steps until steps + count).map { RadarFrame(base + it * 600_000L, "/v2/radar/f$it") },
+    nowcast = emptyList(),
+  )
+
+  @Test
+  fun `un elenco rinnovato lascia l'istante che si guarda e la pausa`() {
+    val sim = Sim(rainViewer(), firenze(phone))
+    sim.runUntil(15_000L)
+    sim.pause()
+    sim.scrub(9)
+    sim.runUntil(sim.now + 2_000L)
+    sim.playback.load(later(), sim.now)
+    assertEquals("lo stesso istante, un posto piu' in la'", 8, sim.playback.selected)
+    assertEquals(8, sim.playback.shown)
+    assertFalse("resta in pausa", sim.playback.playing)
+    // Guardava il piu' vecchio, appena uscito: resta sul piu' vecchio rimasto, non salta al presente.
+    sim.scrub(0)
+    sim.runUntil(sim.now + 2_000L)
+    sim.playback.load(later(2), sim.now)
+    assertEquals(0, sim.playback.selected)
+  }
+
+  @Test
+  fun `chi segue il presente passa a quello nuovo, e intanto la mappa tiene il fotogramma che ha`() {
+    val sim = Sim(rainViewer(), firenze(phone))
+    sim.runUntil(1_000L)
+    sim.pause()
+    sim.playback.load(later(), sim.now)
+    assertEquals("il presente nuovo", 12, sim.playback.selected)
+    assertEquals("la mappa non resta vuota", 11, sim.playback.shown)
+    sim.runUntil(sim.now + 5_000L)
+    assertEquals(12, sim.playback.shown)
+  }
+
+  @Test
+  fun `dopo la rotazione si riparte dall'istante e dalla pausa di prima, anche se l'elenco arriva dopo`() {
+    val ledger = RadarTileLedger()
+    val back = RadarPlayback(RadarFramePacer(ledger), resumeAt = base + 5 * 600_000L, resumePlaying = false)
+    assertEquals("finche' l'elenco non c'e' l'istante non si perde", base + 5 * 600_000L, back.watchedMillis)
+    assertEquals(5, back.openingIndex(rainViewer()))
+    back.load(rainViewer(), 0L)
+    assertEquals(5, back.shown)
+    assertFalse(back.playing)
+    // Un istante ormai fuori dall'elenco: il presente.
+    val lost = RadarPlayback(RadarFramePacer(ledger), resumeAt = base - 3 * 3_600_000L, resumePlaying = true)
+    lost.load(rainViewer(), 0L)
+    assertEquals(12, lost.shown)
+    assertTrue(lost.playing)
+  }
+
+  @Test
+  fun `un fotogramma con una tessera persa si richiede anche se resta nell'elenco nuovo`() {
+    val sim = Sim(rainViewer(), firenze(phone))
+    sim.runUntil(15_000L)
+    val broken = sim.mounted().first { it != sim.playback.shown }
+    sim.playback.failed(RadarRasterLayers.frameLayerId(rainViewer().all[broken], sim.pacer.generation(broken)), sim.now)
+    sim.playback.load(later(), sim.now)
+    assertFalse("le sue tessere non contano piu' come arrivate", sim.pacer.isReady(broken - 1, sim.now))
+    assertEquals("e lo strato ha un altro nome", 1, sim.pacer.generation(broken - 1))
+  }
+
+  @Test
+  fun `un'ora di radar aperto con l'elenco che si rinnova resta nel budget`() {
+    val sim = Sim(rainViewer(), firenze(tablet))
+    for (step in 1..6) {
+      sim.runUntil(step * 10 * 60_000L)
+      sim.playback.load(later(step), sim.now)
+    }
+    sim.runUntil(65 * 60_000L)
+    assertTrue("a ritmo: ${sim.busiestPacedMinute()}", sim.busiestPacedMinute() <= RadarTileService.RAINVIEWER.budgetPerMinute)
+    assertTrue("in tutto: ${sim.busiestMinute()}", sim.busiestMinute() <= RadarTileService.RAINVIEWER.ceilingPerMinute)
+    assertTrue("la riproduzione continua", sim.steps.any { it.first > 61 * 60_000L })
+  }
+
   // --- OpenWeatherMap ---
 
   @Test

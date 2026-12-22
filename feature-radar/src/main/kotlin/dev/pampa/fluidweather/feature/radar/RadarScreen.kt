@@ -41,11 +41,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
@@ -103,6 +106,7 @@ import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleAction
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.fluid.FluidGlass
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassButton
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassButtonGroup
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassButtonGroupItem
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassButtonGroupOrientation
@@ -146,8 +150,10 @@ import dev.pampa.fluidweather.core.data.SelectedPlaceStore
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.model.WeatherZones
 import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.sensor.LocationSnapshot
+import dev.pampa.fluidweather.core.ui.GlassSettleMillis
 import dev.pampa.fluidweather.core.ui.LocalWeatherEngineSettings
 import dev.pampa.fluidweather.core.ui.PublishScreenBackdrop
 import dev.pampa.fluidweather.core.ui.TutorialScreen
@@ -161,14 +167,17 @@ import dev.pampa.fluidweather.core.ui.icons.Thermostat
 import dev.pampa.fluidweather.core.ui.icons.Thunderstorm
 import dev.pampa.fluidweather.core.ui.icons.WaterDrop
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
+import dev.pampa.fluidweather.core.weather.FetchFailureKind
 import dev.pampa.fluidweather.core.weather.PointNow
 import dev.pampa.fluidweather.core.weather.PointWeatherClient
 import dev.pampa.fluidweather.core.weather.ProviderRegistry
 import dev.pampa.fluidweather.core.weather.RadarFrames
 import dev.pampa.fluidweather.core.weather.RainViewerClient
 import dev.pampa.fluidweather.core.weather.RainViewerPalette
+import dev.pampa.fluidweather.core.weather.failureKindOf
 import dev.pampa.fluidweather.core.weather.radar.GeographicCoverage
 import dev.pampa.fluidweather.core.weather.radar.RadarObservations
+import dev.pampa.fluidweather.core.weather.radar.RadarSafety
 import dev.pampa.fluidweather.core.weather.radar.RadarSample
 import dev.pampa.fluidweather.core.weather.radar.RadarSampler
 import dev.pampa.fluidweather.strings.R
@@ -225,6 +234,8 @@ internal class RadarDataSource(
    * (la cache di MapLibre scade lo stesso). Le prove lo cambiano per simulare il sonno.
    */
   val suspendedMillis: () -> Long = { SystemClock.elapsedRealtime() - SystemClock.uptimeMillis() },
+  /** L'orologio con cui si dice quanto sono vecchi i fotogrammi. */
+  val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
   companion object {
     fun from(deps: RadarDependencies): RadarDataSource = RadarDataSource(
@@ -233,7 +244,7 @@ internal class RadarDataSource(
       owmKey = deps.providerKeys.keys.map { it[ProviderRegistry.OPENWEATHERMAP] },
       hasLocationPermission = deps.locationProvider::hasPermission,
       locationSnapshot = deps.locationProvider::snapshot,
-      loadFrames = deps.rainViewer::frames,
+      loadFrames = deps.rainViewer::framesOrThrow,
       loadPointWeather = deps.pointWeather::current,
       probePoint = { lat, lon ->
         withContext(Dispatchers.Default) {
@@ -271,6 +282,8 @@ internal object RadarTags {
   const val Unavailable = "radar:unavailable"
   const val Map = "radar:map"
   const val TilesIncomplete = "radar:tiles-incomplete"
+  const val Trouble = "radar:trouble"
+  const val Retry = "radar:retry"
 
   fun layerOption(layer: RadarLayer): String = "radar:layer:${layer.name.lowercase()}"
   fun pin(name: String): String = "radar:pin:$name"
@@ -281,6 +294,8 @@ internal object RadarTags {
 internal object RadarGlass {
   const val Probe = "radar_probe"
   const val Note = "radar_note"
+  const val Trouble = "radar_trouble"
+  const val Retry = "radar_retry"
   const val Legend = "radar_legend"
   const val Timeline = "radar_timeline"
 }
@@ -307,6 +322,12 @@ private data class RadarPin(
       WeatherKind.THUNDERSTORM,
     )
   }
+}
+
+/** Perche' l'ultimo caricamento dei fotogrammi non e' riuscito. */
+private enum class RadarTrouble(val messageRes: Int) {
+  NETWORK(R.string.radar_trouble_network),
+  SERVICE(R.string.radar_trouble_service),
 }
 
 private data class RadarProbeState(
@@ -345,6 +366,9 @@ internal data class RadarPalette(
 
 private const val RadarAttributionMaxFontScale = 1.3f
 private const val RadarLargeFontScaleThreshold = 1.4f
+
+/** Ogni quanto si rilegge l'elenco dei fotogrammi con la schermata aperta: quanto lo tiene la cache. */
+private const val RadarRefreshMinutes = (RainViewerClient.FRAMES_TTL_MILLIS / 60_000L).toInt()
 
 /** Fase 8 · 429 · revisione 3 · La larghezza fissa dell'etichetta del tempo accanto allo scrubber. */
 private val RadarTimelineLabelWidth = 112.dp
@@ -453,8 +477,9 @@ private fun RadarShell(
   val map = renderer.rememberController()
   val places by dataSource.places.collectAsState(initial = emptyList())
   val selectedId by dataSource.selectedId.collectAsState()
-  val rawOwmKey by dataSource.owmKey.collectAsState(initial = null)
-  val owmKey = rawOwmKey?.takeIf { it.isNotBlank() }
+  // Null finche' non e' stata letta: solo allora «nessuna chiave» vuol dire che il livello scelto non c'e' piu'.
+  val storedOwmKey by remember(dataSource) { dataSource.owmKey.map { it.orEmpty() } }.collectAsState(initial = null)
+  val owmKey = storedOwmKey?.takeIf { it.isNotBlank() }
 
   // Il permesso si rilegge a ogni ritorno in primo piano: concesso dal sistema (un'altra
   // attivita', quindi un altro RESUMED) il puntino blu e il tasto "dove sono" si aggiornano subito.
@@ -466,20 +491,55 @@ private fun RadarShell(
     }
   }
 
-  // I fotogrammi del radar e l'animazione: parte in play, un tocco ferma.
-  val frames by produceState<RadarFrames?>(initialValue = null, dataSource) {
-    value = try {
-      dataSource.loadFrames()
-    } catch (ce: CancellationException) {
-      throw ce
-    } catch (_: Throwable) {
-      null
+  // I fotogrammi del radar: si chiedono all'apertura, a ogni ritorno sulla schermata e poi ogni cinque minuti (quanto li
+  // tiene la cache: RainViewer ne aggiunge uno ogni dieci); dopo un errore ogni minuto, o subito con «Riprova». Se il
+  // caricamento non riesce restano quelli di prima.
+  var frames by remember(dataSource) { mutableStateOf<RadarFrames?>(null) }
+  var trouble by remember(dataSource) { mutableStateOf<RadarTrouble?>(null) }
+  var refreshing by remember(dataSource) { mutableStateOf(false) }
+  var wallNow by remember(dataSource) { mutableLongStateOf(dataSource.nowMillis()) }
+  val retry = remember(dataSource) { Channel<Unit>(Channel.CONFLATED) }
+  LaunchedEffect(lifecycle, dataSource) {
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      while (true) {
+        refreshing = true
+        wallNow = dataSource.nowMillis()
+        trouble = try {
+          val fresh = dataSource.loadFrames()
+          // Lo stesso elenco riletto non e' un elenco nuovo: la riproduzione non deve ricominciare.
+          if (fresh != null && (fresh.all != frames?.all || fresh.host != frames?.host)) frames = fresh
+          if (fresh == null) RadarTrouble.SERVICE else null
+        } catch (ce: CancellationException) {
+          throw ce
+        } catch (failure: Exception) {
+          if (failureKindOf(failure) == FetchFailureKind.NETWORK) RadarTrouble.NETWORK else RadarTrouble.SERVICE
+        } finally {
+          refreshing = false
+        }
+        // Un minuto alla volta: i fotogrammi invecchiano anche fra un caricamento e l'altro.
+        for (minute in 1..(if (trouble == null) RadarRefreshMinutes else 1)) {
+          wallNow = dataSource.nowMillis()
+          if (withTimeoutOrNull(60_000L) { retry.receive() } != null) break
+        }
+      }
     }
   }
+  // Un radar fermo da troppo non e' «adesso»: lo stesso limite di chi legge il radar per dire se piove.
+  val lastFrameMillis = frames?.past?.lastOrNull()?.timeMillis
+  val stale = lastFrameMillis != null && wallNow - lastFrameMillis > RadarSafety.MAX_FRAME_AGE_MILLIS
+  val selectedZoneId = places.firstOrNull { it.id == selectedId }?.zoneId
+  val zone = remember(selectedZoneId) { WeatherZones.resolve(selectedZoneId, null, ZoneId.systemDefault()).zoneId }
   // Fase 8 · 429 · La riproduzione (RadarPlayback) col ritmo dei fotogrammi (RadarFramePacer): all'apertura solo quello in
   // vista, poi l'ultima ora un fotogramma alla volta nel budget del servizio; la riproduzione gira sui fotogrammi
   // mostrabili; nello scrub un fotogramma freddo si carica col dito fermo, e intanto si vede l'ultimo pronto.
-  val playback = remember(dataSource) { RadarPlayback(RadarFramePacer(dataSource.tileLedger)) }
+  // L'istante che si guarda e la pausa sopravvivono alla rotazione.
+  val playback = rememberSaveable(
+    dataSource,
+    saver = listSaver<RadarPlayback, Any?>(
+      save = { listOf(it.playing, it.watchedMillis) },
+      restore = { (playing, at) -> RadarPlayback(RadarFramePacer(dataSource.tileLedger), at as Long?, playing as Boolean) },
+    ),
+  ) { RadarPlayback(RadarFramePacer(dataSource.tileLedger)) }
   DisposableEffect(playback) { onDispose { playback.dispose() } }
   val owmPacer = remember(dataSource) { RadarOwmPacer(dataSource.tileLedger) }
   // Il tempo del ritmo: quello dei fotogrammi di Compose (si ferma con la schermata nascosta, come i battiti) piu' la
@@ -488,12 +548,15 @@ private fun RadarShell(
   val clock: suspend () -> Long = { withFrameMillis { it } + dataSource.suspendedMillis() }
   // Un gesto (scrub, play, pausa, livello, pagina) sveglia subito il battito, anche quando a riposo dorme un secondo.
   val kick = remember { Channel<Unit>(Channel.CONFLATED) }
-  // Revisione 3 · Finche' la riproduzione non ha caricato l'elenco, la scena e la barra mostrano il presente: mai il
-  // fotogramma 0 (il piu' vecchio) montato per un istante fuori conto.
-  val loaded = frames != null && playback.frames == frames
-  val frameIndex = if (loaded) playback.selected else frames?.nowIndex ?: 0
+  // Revisione 3 · Finche' la riproduzione non ha caricato l'elenco, la scena e la barra mostrano il presente (o l'istante
+  // di prima della rotazione): mai il fotogramma 0 (il piu' vecchio) montato per un istante fuori conto. Un elenco
+  // rinnovato entra in scena quando la riproduzione l'ha preso: fino ad allora vale quello di prima.
+  val loaded = playback.frames != null
+  val shownFrames = playback.frames ?: frames
+  val frameIndex = if (loaded) playback.selected else shownFrames?.let(playback::openingIndex) ?: 0
   val playing = playback.playing
-  var layer by remember { mutableStateOf(RadarLayer.PRECIPITATION) }
+  var layer by rememberSaveable { mutableStateOf(RadarLayer.PRECIPITATION) }
+  LaunchedEffect(playback) { playback.setPrecipitation(layer == RadarLayer.PRECIPITATION, playback.pacer.lastNow) }
   // Revisione 3 · Il livello e le precipitazioni della riproduzione cambiano insieme, nello stesso fotogramma: il rientro
   // dalle mappe di OpenWeatherMap non monta un fotogramma freddo, l'andata non lascia una scena senza niente.
   val chooseLayer: (RadarLayer) -> Unit = { chosen ->
@@ -502,8 +565,8 @@ private fun RadarShell(
     kick.trySend(Unit)
   }
   // Se la chiave OWM viene tolta (impostazioni, ripristino backup o wipe) si torna subito al radar libero.
-  LaunchedEffect(owmKey) {
-    if (!layer.available(owmKey != null)) chooseLayer(RadarLayer.PRECIPITATION)
+  LaunchedEffect(storedOwmKey) {
+    if (storedOwmKey != null && !layer.available(owmKey != null)) chooseLayer(RadarLayer.PRECIPITATION)
   }
   // Revisione 3 · Nascosta la pagina (dall'onPause, l'ultimo momento in cui Compose disegna ancora: all'onStop la scena non
   // si ricompone piu'), restano montati solo il fotogramma in vista: al ritorno MapLibre non riconvalida quattro strati.
@@ -523,8 +586,9 @@ private fun RadarShell(
   }
 
   // La camera si ricentra quando cambia la localita' scelta nella home, lasciando liberi i gesti manuali.
-  var centeredOn by remember { mutableStateOf<Long?>(null) }
-  var focusPoint by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+  // Dopo una rotazione la vista e' gia' quella di prima ([RadarMapRenderer.rememberController]): non ci si ricentra.
+  var centeredOn by rememberSaveable { mutableStateOf<Long?>(null) }
+  var focusPoint by rememberSaveable { mutableStateOf<Pair<Double, Double>?>(null) }
   LaunchedEffect(places, selectedId) {
     if (places.isEmpty() || centeredOn == selectedId) return@LaunchedEffect
     val place = places.firstOrNull { it.id == selectedId && !it.isGps }
@@ -541,13 +605,13 @@ private fun RadarShell(
   val allowPrefetch = conditions.allows(FluidWork.Prefetch).allowed
   val frameIntensities by produceState<List<Float?>>(
     initialValue = emptyList(),
-    frames,
+    shownFrames,
     focusPoint,
     layer,
     allowPrefetch,
     dataSource,
   ) {
-    val all = frames
+    val all = shownFrames
     val target = focusPoint
     // Azzera subito le barre precedenti cosi' non restano disallineate sotto i nuovi fotogrammi durante il ricaricamento.
     value = emptyList()
@@ -678,8 +742,8 @@ private fun RadarShell(
   val owmWaiting = owmWanted != null && owmScene == null
   val scene = RadarMapScene(
     dark = palette.dark,
-    frames = frames,
-    frameIndex = if (loaded) playback.shown else frames?.nowIndex ?: 0,
+    frames = shownFrames,
+    frameIndex = if (loaded) playback.shown else frameIndex,
     precipitation = precipitation,
     owmTemplate = if (precipitation) null else owmScene,
     location = hasLocationPermission,
@@ -824,6 +888,7 @@ private fun RadarShell(
           probeState?.let { probe ->
             RadarProbeCard(
               probe = probe,
+              zone = zone,
               backdrop = chromeBackdrop,
               onDismiss = {
                 probeJob?.cancel()
@@ -873,6 +938,22 @@ private fun RadarShell(
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             )
           }
+          val failed = trouble
+          if (precipitation && (stale || (frames == null && failed != null))) {
+            val reason = failed?.let { stringResource(it.messageRes) }
+            val state = lastFrameMillis?.let {
+              val at = if (wallNow - it < 86_400_000L) TimeFormats.time(it, zone) else TimeFormats.dayTime(it, zone)
+              stringResource(R.string.radar_stale, at)
+            } ?: stringResource(R.string.radar_unavailable)
+            RadarTroubleRow(
+              text = listOfNotNull(state, reason).joinToString(" "),
+              retrying = refreshing,
+              onRetry = { retry.trySend(Unit) },
+              backdrop = chromeBackdrop,
+              noteModifier = Modifier.testTag(RadarTags.Trouble).fluidGlassId(RadarGlass.Trouble, ns),
+              retryModifier = Modifier.testTag(RadarTags.Retry).fluidGlassId(RadarGlass.Retry, ns),
+            )
+          }
           Column(
             verticalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
@@ -882,7 +963,10 @@ private fun RadarShell(
               },
           ) {
             RadarTimelineBar(
-              frames = frames,
+              frames = shownFrames,
+              // Fermo da troppo: i minuti si contano da adesso, non dall'ultimo fotogramma.
+              presentMillis = if (stale) wallNow else null,
+              failed = frames == null && trouble != null && !refreshing,
               index = frameIndex,
               playing = playing,
               frameIntensities = frameIntensities,
@@ -1254,10 +1338,68 @@ private fun RadarIncompleteNote(backdrop: GlassBackdropState, modifier: Modifier
   }
 }
 
+/**
+ * Il radar che non c'e', o che si e' fermato: perche', e il tasto che ci riprova subito. Sono due vetri che nascono dalla
+ * barra del tempo accanto; col testo grande vanno uno sopra l'altro.
+ */
+@Composable
+private fun RadarTroubleRow(
+  text: String,
+  retrying: Boolean,
+  onRetry: () -> Unit,
+  backdrop: GlassBackdropState,
+  noteModifier: Modifier,
+  retryModifier: Modifier,
+) {
+  // Un tasto appena arrivato non conta i tocchi: il dito cercava quello che c'era prima.
+  var settled by remember { mutableStateOf(false) }
+  LaunchedEffect(Unit) {
+    delay(GlassSettleMillis)
+    settled = true
+  }
+  val note: @Composable (Modifier) -> Unit = { modifier ->
+    Text(
+      text = text,
+      style = MaterialTheme.typography.labelLarge,
+      color = MaterialTheme.colorScheme.onSurface,
+      modifier = modifier
+        .semantics { liveRegion = LiveRegionMode.Polite }
+        .then(noteModifier)
+        .fluidGlass(FluidGlass.Regular, ContinuousCornerShape(FluidRadius.Group), backdrop)
+        .padding(horizontal = 14.dp, vertical = 10.dp),
+    )
+  }
+  val button: @Composable (Modifier) -> Unit = { modifier ->
+    FluidGlassButton(
+      text = stringResource(R.string.common_retry),
+      onClick = { if (settled) onRetry() },
+      enabled = !retrying,
+      backdrop = backdrop,
+      modifier = modifier.then(retryModifier),
+    )
+  }
+  if (LocalDensity.current.fontScale >= RadarLargeFontScaleThreshold) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+      note(Modifier.fillMaxWidth())
+      button(Modifier.fillMaxWidth())
+    }
+  } else {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      note(Modifier.weight(1f))
+      button(Modifier)
+    }
+  }
+}
+
 /** Scheda vetro della sonda radar a pressione lunga: intensita' Marshall-Palmer, ETA e moto. */
 @Composable
 private fun RadarProbeCard(
   probe: RadarProbeState,
+  zone: ZoneId,
   backdrop: GlassBackdropState,
   onDismiss: () -> Unit,
   modifier: Modifier = Modifier,
@@ -1314,7 +1456,6 @@ private fun RadarProbeCard(
       when (val sample = probe.sample) {
         is RadarSample.Ok -> {
           val reading = sample.reading
-          val zone = remember { ZoneId.systemDefault() }
           // Aggiorna l'orologio ogni 30 s mentre la scheda sonda resta aperta cosi' l'ETA scorre onestamente.
           val liveNow by produceState(
             initialValue = reading.sampledAtMillis ?: System.currentTimeMillis(),
@@ -1498,6 +1639,10 @@ private fun RadarLegend(backdrop: GlassBackdropState, modifier: Modifier = Modif
 @Composable
 private fun RadarTimelineBar(
   frames: RadarFrames?,
+  /** L'istante da cui si contano i minuti; null: l'ultimo fotogramma, che e' «adesso». */
+  presentMillis: Long?,
+  /** I fotogrammi non sono arrivati, e non si stanno piu' aspettando. */
+  failed: Boolean,
   index: Int,
   playing: Boolean,
   frameIntensities: List<Float?>,
@@ -1517,7 +1662,7 @@ private fun RadarTimelineBar(
   // «qui non piove». Revisione 3: l'etichetta ha larghezza fissa e mostra la forma breve («in caricamento», «non
   // disponibile»); TalkBack sente quella lunga, col tempo del fotogramma.
   val labels = (0 until count).map { frame ->
-    val time = timelineLabel(RadarTimeline.offset(frames!!.all[frame].timeMillis, frames.past.last().timeMillis))
+    val time = timelineLabel(RadarTimeline.offset(frames!!.all[frame].timeMillis, presentMillis ?: frames.past.last().timeMillis))
     time to stringResource(R.string.radar_frame_loading, time)
   }
   val loadingLabel = stringResource(R.string.radar_loading)
@@ -1532,12 +1677,14 @@ private fun RadarTimelineBar(
   val loadingShort = stringResource(R.string.radar_frame_loading_short)
   val unavailableShort = stringResource(R.string.radar_frame_unavailable_short)
   val label = when {
+    failed -> unavailableShort
     frames == null || count == 0 || current == null -> loadingLabel
     unavailable -> unavailableShort
     loading -> loadingShort
     else -> current.first
   }
   val labelSpoken = when {
+    failed -> unavailableShort
     frames == null || count == 0 || current == null -> loadingLabel
     unavailable -> unavailableSpoken ?: unavailableShort
     loading -> current.second

@@ -224,6 +224,7 @@
   <string name="common_next">Avanti</string>
   <string name="common_now">Adesso</string>
   <string name="common_remove">Rimuovi</string>
+  <string name="common_retry">Riprova</string>
   <string name="common_save">Salva</string>
   <string name="common_selected">Selezionata</string>
   <string name="common_start">Avvia</string>
@@ -939,7 +940,11 @@
   <string name="radar_timeline_a11y">Tempo del radar</string>
   <string name="radar_play">Play</string>
   <string name="radar_precipitation">Precipitazioni</string>
+  <string name="radar_stale">Ultima immagine radar: %1$s.</string>
   <string name="radar_title">Radar</string>
+  <string name="radar_trouble_network">Controlla la connessione.</string>
+  <string name="radar_trouble_service">Il servizio non risponde.</string>
+  <string name="radar_unavailable">Radar non disponibile.</string>
   <string name="readiness_blocked">Storia barometrica ferma: il telefono blocca l\'app in background</string>
   <string name="readiness_burst_waiting">Taratura: in attesa di un momento fermo, %1$s di %2$s min utili</string>
   <string name="readiness_burst">Raffica iniziale: %1$s di %2$s</string>
