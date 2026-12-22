@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -285,7 +286,8 @@ internal fun HomeDecisionChipRow(
     // I chip vanno e vengono coi dati: nel contenitore dell'engine uno nuovo nasce dal vetro accanto e ci rientra.
     FluidGlassContainer(modifier.fillMaxWidth()) { FlowRow(
       horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
+      // Fino a 48 dp il chip ha gia' la sua aria, quella del bersaglio del dito; col testo grande il vetro la riempie tutta.
+      verticalArrangement = Arrangement.spacedBy(if (LocalDensity.current.fontScale > 1.2f) 8.dp else 4.dp),
       modifier = Modifier.fillMaxWidth(),
     ) {
       chips.forEach { spec ->

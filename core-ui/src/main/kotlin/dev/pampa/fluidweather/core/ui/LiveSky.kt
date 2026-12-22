@@ -145,6 +145,13 @@ object LiveSkyWindPolicy {
  */
 @Immutable
 data class LiveSkyPrecipitation(val intensity: Float, val snow: Float) {
+
+  /** Quanto il cielo e' da temporale, 0..1: la pioggia, piu' e' forte. */
+  val storm: Float get() = intensity * (1f - snow)
+
+  /** Quanto e' da nevicata, 0..1: anche poca neve imbianca il cielo. */
+  val whiteness: Float get() = if (intensity <= 0f) 0f else snow * (0.45f + 0.8f * intensity).coerceAtMost(1f)
+
   companion object {
     val None = LiveSkyPrecipitation(0f, 0f)
   }
@@ -280,6 +287,9 @@ object LiveSkyLighting {
  *
  * @property hazeAmount da 0 a 1, il velo: nebbia, pioggia o neve forte (l'aria umida sta gia' nel gradiente).
  * @property headerVeil da 0 a 1, quanto si smorzano le nuvole chiare sotto la testata (il testo bianco).
+ * @property textShade per cosa si moltiplicano le nuvole dietro il testo bianco dichiarato ([TextOnSky.shade]).
+ * @property textHaze la foschia dietro quel testo, e [textDrop] le gocce.
+ * @property textRelief quanto chiaroscuro resta li' alle nuvole ([TextOnSky.relief]).
  */
 @Immutable
 data class LiveSkyTint(
@@ -289,15 +299,25 @@ data class LiveSkyTint(
   val drop: Color,
   val hazeAmount: Float,
   val headerVeil: Float,
+  val textShade: Color,
+  val textHaze: Color,
+  val textDrop: Color,
+  val textRelief: Float,
 )
 
 object LiveSkyTinting {
 
-  /** Il colore delle gocce nel Canvas, prima della foschia. */
   private val DropBase = Color(0xFFDCE7F3)
+
+  /** Il colore delle gocce, qui e nel Canvas. */
+  internal fun drop(sky: SkyPalette.Sky): Color = lerp(DropBase, sky.hazeColor, 0.3f)
 
   /** La nebbia: un velo forte, a bande. */
   private const val FOG_HAZE = 0.5f
+
+  /** Il velo di una nevicata, che imbianca l'orizzonte, e quello di una pioggia, che lo spegne. */
+  private const val SNOW_HAZE = 0.45f
+  private const val RAIN_HAZE = 0.12f
 
   /** Sopra questa luminanza la faccia delle nuvole comincia a togliere contrasto al testo bianco. */
   private const val BRIGHT_CLOUD = 0.55f
@@ -317,16 +337,21 @@ object LiveSkyTinting {
     }
     // La foschia dell'aria umida e' gia' nel gradiente ([SkyPalette.sky] la mette verso l'orizzonte): ripeterla qui la
     // stenderebbe anche sotto il testo della testata, dove il Canvas non l'ha mai messa.
-    val hazeAmount = maxOf(fog, veil).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+    val hazeAmount = maxOf(fog, veil, precipitation.whiteness * SNOW_HAZE, precipitation.storm * RAIN_HAZE).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
     val lit = luminance(sky.cloudColor)
     val headerVeil = ((lit - BRIGHT_CLOUD) / (1f - BRIGHT_CLOUD)).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+    val drop = drop(sky)
     return LiveSkyTint(
       cloudLit = sky.cloudColor,
       cloudShadow = sky.cloudShadow,
       haze = sky.hazeColor,
-      drop = lerp(DropBase, sky.hazeColor, 0.3f),
+      drop = drop,
       hazeAmount = hazeAmount,
       headerVeil = headerVeil * MAX_HEADER_VEIL,
+      textShade = TextOnSky.shade(sky),
+      textHaze = TextOnSky.shaded(sky, sky.hazeColor),
+      textDrop = TextOnSky.shaded(sky, drop),
+      textRelief = TextOnSky.relief(precipitation.storm),
     )
   }
 
@@ -382,6 +407,10 @@ data class LiveSkyUniforms(
   val drop: Color,
   val hazeAmount: Float,
   val headerVeil: Float,
+  val textShade: Color,
+  val textHaze: Color,
+  val textDrop: Color,
+  val textRelief: Float,
   val detail: Float,
   val layers: Float,
 ) {
@@ -390,12 +419,36 @@ data class LiveSkyUniforms(
   val hasMotion: Boolean
     get() = cover > MOTION_EPSILON || precipitation > MOTION_EPSILON || hazeAmount >= FOG_MOTION
 
+  /**
+   * Quanto puo' coprire al piu' una nuvola all'altezza [y] della tela: la fine dello shader, per chi mette un velo sotto il testo
+   * e deve sapere fin dove arrivano.
+   */
+  fun cloudReach(y: Float): Float {
+    if (cover <= MOTION_EPSILON) return 0f
+    val closed = closed(cover)
+    val far = smoothstep(0.28f, 0.85f, y)
+    return cloudFade(y - THICKEST * 0.5f * (1f - far * (1f - closed)), closed)
+  }
+
   companion object {
+
+    /** Di quanto il cuore piu' denso di una nuvola supera la sua densita' media. */
+    private const val THICKEST = 0.35f
+
+    /** Quanto il cielo e' chiuso, 0..1: da qui in su le nuvole sono una coltre continua. Come `closed` nello shader. */
+    internal fun closed(cover: Float): Float = smoothstep(0.62f, 0.86f, cover)
+
+    /** Come le nuvole si sciolgono verso l'orizzonte: la coltre scende fino in fondo. Come nello shader. */
+    internal fun cloudFade(y: Float, closed: Float): Float = 1f - smoothstep(0.34f, 0.86f + 0.34f * closed, y)
+
+    private fun smoothstep(from: Float, to: Float, x: Float): Float = ((x - from) / (to - from)).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
 
     /** Pioggia, neve e coperto hanno il loro banco di nuvole, come nel Canvas, qualunque copertura dica il dato. */
     const val WET_COVER_FLOOR = 0.75f
 
     private const val MOTION_EPSILON = 0.001f
+
+    private const val STORM_DIMS = 0.75f
 
     /** Le bande della nebbia scorrono: sopra questo velo il cielo ha ancora qualcosa da muovere. */
     private const val FOG_MOTION = 0.3f
@@ -436,7 +489,8 @@ data class LiveSkyUniforms(
         lightX = finite(light.x),
         lightY = finite(light.y),
         backlight = finite(light.backlight).coerceIn(-1f, 1f),
-        lightPower = unit(light.power),
+        // Sotto un temporale il sole non scalda le nuvole.
+        lightPower = unit(light.power * (1f - STORM_DIMS * precipitation.storm)),
         lightTint = light.tint,
         cloudLit = tint.cloudLit,
         cloudShadow = tint.cloudShadow,
@@ -444,6 +498,10 @@ data class LiveSkyUniforms(
         drop = tint.drop,
         hazeAmount = unit(tint.hazeAmount),
         headerVeil = unit(tint.headerVeil),
+        textShade = tint.textShade,
+        textHaze = tint.textHaze,
+        textDrop = tint.textDrop,
+        textRelief = unit(tint.textRelief),
         detail = if (full) 5f else 3f,
         layers = if (full) 3f else 2f,
       )
@@ -473,6 +531,10 @@ data class LiveSkyUniforms(
         drop = mix(a.drop, b.drop, t),
         hazeAmount = mix(a.hazeAmount, b.hazeAmount, t),
         headerVeil = mix(a.headerVeil, b.headerVeil, t),
+        textShade = mix(a.textShade, b.textShade, t),
+        textHaze = mix(a.textHaze, b.textHaze, t),
+        textDrop = mix(a.textDrop, b.textDrop, t),
+        textRelief = mix(a.textRelief, b.textRelief, t),
         detail = mix(a.detail, b.detail, t),
         layers = mix(a.layers, b.layers, t),
       )
@@ -482,7 +544,7 @@ data class LiveSkyUniforms(
      * La copertura da disegnare. Segue il Canvas nelle sue scelte: il sereno, la nebbia e un tempo sconosciuto non
      * hanno nuvole; pioggia, neve e coperto hanno almeno il loro banco. Sotto il 10% non c'e' nuvola da disegnare.
      */
-    private fun coverOf(state: SkyState, atmosphere: SkyAtmosphere?): Float {
+    internal fun coverOf(state: SkyState, atmosphere: SkyAtmosphere?): Float {
       val kind = state.kind
       if (kind == null || kind == WeatherKind.CLEAR || kind == WeatherKind.UNKNOWN || kind == WeatherKind.FOG) return 0f
       val raw = atmosphere?.cloudCoverage

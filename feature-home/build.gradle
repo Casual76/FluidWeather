@@ -22,6 +22,9 @@ android {
     unitTests.includeAndroidResources = true
   }
 
+  // Il controllo delle scritte (`unreadableTexts`) e' lo stesso in tutti i moduli che hanno schermate.
+  sourceSets.test.java.srcDir rootProject.file('core-ui/src/sharedTest/kotlin')
+
   compileOptions {
     sourceCompatibility engine.javaVersion
     targetCompatibility engine.javaVersion

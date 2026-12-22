@@ -2,8 +2,11 @@ package dev.pampa.fluidweather.core.ui
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.util.lerp
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.WeatherKind
+import kotlin.math.sqrt
 
 /**
  * I colori del cielo: la funzione pura dietro la scena. Fase del giorno -> gradiente base;
@@ -56,9 +59,32 @@ object SkyPalette {
   val MoonMaria: Color = Color(0xFF8E97AD)
   val MoonHalo: Color = Color(0xFFCAD5F2)
 
-  /** Atmospheric depth follows present shared evidence, using the existing paint pass. */
+  /** Il cielo di [state], con le nuvole del suo tempo: le stesse per la Home, i widget e l'orologio. */
   fun sky(state: SkyState): Sky {
     val rendered = state.forRendering()
+    return weathered(air(rendered), LiveSkyPrecipitationPolicy.forScene(rendered))
+  }
+
+  /**
+   * La pioggia porta nuvole d'ardesia, sempre piu' scure fino al temporale, la neve nuvole chiare: con le stesse forme, coperto,
+   * neve, pioggia e temporale si distinguono a colpo d'occhio. Di notte il chiaro resta quello della notte.
+   */
+  private fun weathered(sky: Sky, fall: LiveSkyPrecipitation): Sky {
+    if (fall.intensity <= 0f) return sky
+    fun slate(color: Color, amount: Float) = Color(
+      color.red * lerp(1f, 0.50f, amount), color.green * lerp(1f, 0.54f, amount), color.blue * lerp(1f, 0.62f, amount), color.alpha,
+    )
+    val pale = fall.whiteness * (1.2f * sqrt(sky.cloudColor.luminance())).coerceAtMost(1f)
+    val lit = lerp(slate(sky.cloudColor, fall.storm), Color.White, pale * 0.55f)
+    return sky.copy(
+      cloudColor = lit,
+      cloudShadow = lerp(slate(sky.cloudShadow, fall.storm * 0.6f), lit, pale * 0.45f),
+      hazeColor = lerp(slate(sky.hazeColor, fall.storm), Color.White, pale * 0.3f),
+    )
+  }
+
+  /** Atmospheric depth follows present shared evidence, using the existing paint pass. */
+  private fun air(rendered: SkyState): Sky {
     val sunAlt = rendered.sunAltitudeDegrees?.takeIf { it.isFinite() }
     val morning = rendered.solarMorning ?: (rendered.phase == DayPhase.DAWN)
     val base = if (sunAlt != null) {

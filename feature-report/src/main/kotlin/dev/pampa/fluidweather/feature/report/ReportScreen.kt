@@ -50,7 +50,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassContainer
@@ -83,8 +82,10 @@ import dev.pampa.fluidweather.core.ui.BlackSheetSectionTitle
 import dev.pampa.fluidweather.core.ui.GlassAction
 import dev.pampa.fluidweather.core.ui.GlassActionRow
 import dev.pampa.fluidweather.core.ui.ProvideWeatherIconClock
+import dev.pampa.fluidweather.core.ui.SideOrBelow
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
+import dev.pampa.fluidweather.core.ui.WordGrid
 import dev.pampa.fluidweather.core.ui.icons.AcUnit
 import dev.pampa.fluidweather.core.ui.icons.FilterDrama
 import dev.pampa.fluidweather.core.ui.icons.Grain
@@ -385,35 +386,23 @@ internal fun ReportContent(deps: ReportDependencies) {
         )
 
         TutorialSlot(screen = TutorialScreen.REPORT)
-        val conditions = ObservedCondition.entries
-        Column(Modifier.fillMaxWidth().selectableGroup()) {
-          conditions.chunked(3).forEachIndexed { rowIndex, row ->
-            Row(
-              Modifier
-                .fillMaxWidth()
-                .then(if (rowIndex == 0) Modifier.fluidTutorialAnchor("report_conditions") else Modifier),
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              row.forEachIndexed { columnIndex, condition ->
-                val index = rowIndex * 3 + columnIndex
-                ConditionTile(
-                  condition = condition,
-                  selected = condition == selected,
-                  visible = index < revealed,
-                  onClick = {
-                    if (!submitting) {
-                      selected = condition
-                      failure = null
-                    }
-                  },
-                  modifier = Modifier.weight(1f),
-                )
-              }
-              repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-            }
-            Spacer(Modifier.height(10.dp))
+        WordGrid(most = 3, modifier = Modifier.fillMaxWidth().selectableGroup()) {
+          ObservedCondition.entries.forEachIndexed { index, condition ->
+            ConditionTile(
+              condition = condition,
+              selected = condition == selected,
+              visible = index < revealed,
+              onClick = {
+                if (!submitting) {
+                  selected = condition
+                  failure = null
+                }
+              },
+              modifier = if (index == 0) Modifier.fluidTutorialAnchor("report_conditions") else Modifier,
+            )
           }
         }
+        Spacer(Modifier.height(10.dp))
       }
 
       // Un vetro solo per tutta la pagina: «Segnala» resta lui, si apre in «Un'altra» e «Annulla» quando la segnalazione
@@ -470,11 +459,16 @@ internal fun ReportContent(deps: ReportDependencies) {
             ) {
               AnimatedObservedConditionIcon(observation.condition, size = 24.dp, animated = false)
               Spacer(Modifier.width(10.dp))
-              Text(stringResource(observation.condition.labelRes()), style = MaterialTheme.typography.bodyMedium, color = White, modifier = Modifier.weight(1f))
-              Text(
-                fmtDayTime(observation.timestampMillis) + (observation.placeName?.let { " · $it" } ?: ""),
-                style = MaterialTheme.typography.bodySmall,
-                color = Faint,
+              SideOrBelow(
+                start = { Text(stringResource(observation.condition.labelRes()), style = MaterialTheme.typography.bodyMedium, color = White) },
+                end = {
+                  Text(
+                    fmtDayTime(observation.timestampMillis) + (observation.placeName?.let { " · $it" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Faint,
+                  )
+                },
+                modifier = Modifier.weight(1f),
               )
             }
           }
@@ -533,8 +527,6 @@ private fun ConditionTile(
       style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
       color = if (selected) White else White.copy(alpha = 0.85f),
       textAlign = TextAlign.Center,
-      maxLines = 2,
-      overflow = TextOverflow.Ellipsis,
     )
   }
 }

@@ -56,6 +56,19 @@ object TimeFormats {
   fun clock(hour: Int, minute: Int, locale: Locale = Locale.getDefault()): String =
     formatter("jm", "HH:mm", locale).format(java.time.LocalTime.of(hour, minute))
 
+  fun isMidnight(millis: Long, zone: ZoneId): Boolean = Instant.ofEpochMilli(millis).atZone(zone).toLocalTime() == java.time.LocalTime.MIDNIGHT
+
+  /** L'ora come la si dice: "9", "18:30" o "9 AM", senza lo zero davanti e senza i minuti quando sono zero. */
+  fun spokenTime(millis: Long, zone: ZoneId, locale: Locale = Locale.getDefault()): String {
+    val local = Instant.ofEpochMilli(millis).atZone(zone)
+    val text = (if (local.minute == 0) formatter("j", "HH", locale) else formatter("jm", "HH:mm", locale)).format(local)
+    return if (text.length > 1 && text[0] == '0' && text[1].isDigit()) text.drop(1) else text
+  }
+
+  /** "giovedì" / "Thursday"; col giorno del mese, "giovedì 31 dicembre" / "Thursday, December 31". Come sta dentro una frase. */
+  fun spokenDay(date: LocalDate, withDate: Boolean, locale: Locale = Locale.getDefault()): String =
+    (if (withDate) formatter("EEEEdMMMM", "EEEE d MMMM", locale) else formatter("EEEE", "EEEE", locale)).format(date)
+
   fun is24Hour(locale: Locale = Locale.getDefault()): Boolean = !pattern("jm", locale).contains('a')
 
   /**
@@ -105,6 +118,7 @@ object TimeFormats {
     "EEEdMMM" -> "EEE d MMM"
     "dMMM" -> "d MMM"
     "EEEEdMMMM" -> "EEEE d MMMM"
+    "EEEE" -> "EEEE"
     "dMMMjm" -> "d MMM HH:mm"
     else -> "HH:mm"
   }

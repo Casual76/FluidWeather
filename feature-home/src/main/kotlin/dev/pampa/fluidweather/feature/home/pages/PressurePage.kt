@@ -18,9 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidChartRangeHighlight
 import dev.antigravity.fluidengine.ui.fluid.FluidChartSeries
-import dev.antigravity.fluidengine.ui.fluid.FluidLineChart
 import dev.antigravity.fluidengine.ui.tutorial.fluidTutorialAnchor
-import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.PressureTrend
 import dev.pampa.fluidweather.core.model.UnitMath
 import dev.pampa.fluidweather.core.ui.TutorialScreen
@@ -32,6 +30,7 @@ import dev.pampa.fluidweather.nowcast.cleaning.AltitudeSource
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
 import dev.pampa.fluidweather.nowcast.cleaning.RejectionReason
 import dev.pampa.fluidweather.nowcast.tide.TideSource
+import dev.pampa.fluidweather.strings.formatNumber
 import java.util.Locale
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
@@ -292,21 +291,17 @@ private fun PressureFluidChart(
     return
   }
   var scrubRange by remember(regular) { mutableStateOf<IntRange?>(null) }
-  val unitSuffix = " $unitSymbol"
-  val pattern = if (decimals <= 0) "%.0f" else "%.${decimals}f"
-  FluidLineChart(
-    series = listOf(FluidChartSeries(label = seriesLabel, color = color)),
-    points = listOf(regular.values),
-    xLabels = regular.labels,
-    fill = false,
-    startAtZero = false,
-    showLegend = false,
+  HourChart(
+    regular = regular,
+    series = FluidChartSeries(label = seriesLabel, color = color),
     height = 148.dp,
-    valueText = { v -> String.format(Locale.getDefault(), pattern, v) + unitSuffix },
-    deltaText = { from, to -> formatSignedNumber(to - from, decimals, unitSuffix) },
+    // «1024» e «1013,2»: i decimali solo quando dicono qualcosa.
+    valueText = { v -> formatNumber(v.toDouble(), if (abs(v - Math.round(v)) < 0.05f) 0 else decimals, Locale.getDefault()) },
+    deltaText = { from, to -> formatSignedNumber(to - from, decimals, " $unitSymbol") },
     rangeHighlight = FluidChartRangeHighlight.Signed,
-    onScrub = { scrubRange = it },
     contentDescription = seriesLabel,
+    unit = unitSymbol,
+    onScrub = { scrubRange = it },
   )
   // Sotto al grafico cosi' la comparsa durante lo scrub a due dita non sposta mai il grafico sotto le dita.
   val activeRange = scrubRange

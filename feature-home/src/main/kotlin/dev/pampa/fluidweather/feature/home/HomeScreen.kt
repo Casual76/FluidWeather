@@ -1,5 +1,11 @@
 package dev.pampa.fluidweather.feature.home
 
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.text.rememberTextMeasurer
 import kotlinx.coroutines.delay
 import dev.pampa.fluidweather.strings.dataAgeLabel
 import androidx.compose.ui.text.style.TextAlign
@@ -15,6 +21,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -42,7 +49,6 @@ import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
-import dev.antigravity.fluidengine.ui.fluid.FluidGlassBadge
 import dev.antigravity.fluidengine.ui.fluid.FluidIcon
 import dev.antigravity.fluidengine.ui.fluid.FluidNumericText
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
@@ -92,9 +98,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -151,8 +157,6 @@ import dev.pampa.fluidweather.core.ui.AnimatedWeatherIcon
 import dev.pampa.fluidweather.core.ui.BlackSheet
 import dev.pampa.fluidweather.core.ui.BlackSheetNote
 import dev.pampa.fluidweather.core.ui.BlackSheetSectionTitle
-import dev.pampa.fluidweather.core.ui.GlassAction
-import dev.pampa.fluidweather.core.ui.GlassActionRow
 import dev.pampa.fluidweather.core.ui.GlassTile
 import dev.pampa.fluidweather.core.ui.GridReorder
 import dev.pampa.fluidweather.core.ui.HomeWidget
@@ -177,6 +181,7 @@ import dev.pampa.fluidweather.core.ui.rememberLocationAccess
 import dev.pampa.fluidweather.core.ui.toGlassCeiling
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
+import dev.pampa.fluidweather.strings.spokenWhen
 import java.time.ZoneId
 import kotlinx.coroutines.launch
 import dev.pampa.fluidweather.strings.R
@@ -583,6 +588,7 @@ private fun HomeShell(
       covered = covered,
       gridState = gridState,
       skyHour = skyHour,
+      text = collapse.text,
       modifier = Modifier
         .fillMaxSize()
         .glassBackdropSource(canvasBackdrop, frozen = frozen),
@@ -869,7 +875,7 @@ private const val ROUTINES_KEY = "routines"
 private const val SHARED_WITH_YOU_KEY = "shared_with_you"
 
 @Composable
-private fun HomeGrid(
+internal fun HomeGrid(
   state: HomeUiState,
   headerWeather: HomeHeaderWeather,
   onOpenRoutines: () -> Unit,
@@ -910,22 +916,30 @@ private fun HomeGrid(
   // la griglia si ricompone quando cambiano le colonne, non a ogni passo di un ridimensionamento.
   val windowInfo = LocalWindowInfo.current
   val density = LocalDensity.current
-  val gridShape by remember(availableWidthDp, windowInfo, density) {
+  // Una tessera a mezza larghezza ci sta finche' il suo titolo si legge intero; se no va a tutta riga.
+  val measurer = rememberTextMeasurer()
+  val halfTitles = HomeWidget.entries.filter { it.span == 1 }.map { stringResource(it.titleRes).uppercase() }
+  val halfTitleStyle = tileTitleStyle(half = true)
+  val widestTitle = remember(halfTitles, halfTitleStyle, density) {
+    with(density) { halfTitles.maxOf { measurer.measure(it, halfTitleStyle, maxLines = 1).size.width }.toDp().value }
+  }
+  val gridShape by remember(availableWidthDp, windowInfo, density, widestTitle) {
     derivedStateOf {
       val width = availableWidthDp?.invoke() ?: with(density) { windowInfo.containerSize.width.toDp().value }
       val isWide = width >= HomeWidget.WIDE_MIN_WIDTH_DP
-      isWide to HomeWidget.columnsFor(width - (if (isWide) 24f else 14f) * 2)
+      val room = width - (if (isWide) 24f else 14f) * 2
+      val columns = HomeWidget.columnsFor(room)
+      val half = (room - TileGap.value * (columns - 1)) / columns
+      GridShape(isWide, columns, halvesFit = half - TileTitleChrome.value >= widestTitle)
     }
   }
-  val wide = gridShape.first
-  val sidePadding = if (wide) 24.dp else 14.dp
-  val columns = gridShape.second
+  val sidePadding = if (gridShape.wide) 24.dp else 14.dp
   val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
   // Chi ha gia' l'app non ripassa dal primo avvio: «Consenti sempre» glielo si propone qui, una volta sola.
   val location = rememberLocationAccess()
   val alwaysProposal = rememberAlwaysLocationProposal(location)
   LazyVerticalGrid(
-    columns = GridCells.Fixed(columns),
+    columns = GridCells.Fixed(gridShape.columns),
     state = gridState,
     flingBehavior = flingBehavior,
     modifier = modifier
@@ -935,6 +949,8 @@ private fun HomeGrid(
       // Un solo spostamento per tutta la pagina: il bordo apre lo spazio, la griglia lo segue.
       .graphicsLayer { translationY = overscroll.offsetPx }
       .onSizeChanged { overscroll.updateViewport(it.height.toFloat()) }
+      // Il cielo di questo riquadro finisce qui: sul tablet a destra c'e' l'altro.
+      .onGloballyPositioned { collapse.text.openPx = it.positionInRoot().x + it.size.width }
       .pointerInput(haptics) {
       // Un tick a ogni aggancio, non a ogni fotogramma: il bersaglio resta lo stesso finche' il
       // dito non entra in un'altra cella, e ripetere la vibrazione la renderebbe un ronzio.
@@ -974,8 +990,8 @@ private fun HomeGrid(
       top = 0.dp,
       bottom = maxOf(104.dp + navBarBottom, extraBottomPadding + navBarBottom + 24.dp),
     ),
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
+    horizontalArrangement = Arrangement.spacedBy(TileGap),
+    verticalArrangement = Arrangement.spacedBy(TileGap),
   ) {
     item(key = HEADER_KEY, span = { GridItemSpan(maxLineSpan) }) {
       HomeHeader(
@@ -1027,7 +1043,10 @@ private fun HomeGrid(
     items(
       items = visible,
       key = { it },
-      span = { id -> GridItemSpan(HomeWidget.entries.firstOrNull { it.id == id }?.spanIn(maxLineSpan) ?: maxLineSpan) },
+      span = { id ->
+        val span = HomeWidget.entries.firstOrNull { it.id == id }?.spanIn(maxLineSpan) ?: maxLineSpan
+        GridItemSpan(if (span == 1 && !gridShape.halvesFit) 2 else span)
+      },
     ) { id ->
       val widget = HomeWidget.entries.firstOrNull { it.id == id } ?: return@items
       val dragging = drag.draggingKey == id
@@ -1065,16 +1084,11 @@ private fun HomeGrid(
             tint = widgetIconTint(widget),
             size = 16.dp,
           )
-          Spacer(Modifier.size(6.dp))
+          Spacer(Modifier.size(if (widget.span == 1) TileTitleGap else 6.dp))
           Text(
             text = stringResource(widget.titleRes).uppercase(),
-            style = MaterialTheme.typography.labelMedium.copy(
-              fontWeight = FontWeight.SemiBold,
-              letterSpacing = 0.6.sp,
-            ),
+            style = tileTitleStyle(half = widget.span == 1),
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
           )
           FluidIcon(
@@ -1094,6 +1108,22 @@ private fun HomeGrid(
     }
   }
 }
+
+/** La griglia di adesso: larga (tablet), quante colonne, e se nelle tessere a mezza larghezza ci stanno i titoli. */
+private data class GridShape(val wide: Boolean, val columns: Int, val halvesFit: Boolean)
+
+private val TileGap = 12.dp
+
+private val TileTitleGap = 4.dp
+
+/** Quello che in una tessera sta accanto al titolo: i margini, l'icona, il suo spazio e la freccia. */
+private val TileTitleChrome = 16.dp * 2 + 16.dp + TileTitleGap + 15.dp
+
+/** Nelle tessere a mezza larghezza le lettere stanno piu' vicine: «QUALITÀ ARIA» ci sta tutta anche a 360 dp. */
+@Composable
+private fun tileTitleStyle(half: Boolean) = MaterialTheme.typography.labelMedium.copy(
+  fontWeight = FontWeight.SemiBold, letterSpacing = if (half) 0.sp else 0.6.sp,
+)
 
 private fun widgetIcon(widget: HomeWidget) = when (widget) {
   HomeWidget.NOWCAST -> FluidIcons.Insights
@@ -1184,12 +1214,15 @@ internal fun HomeWeatherHero(
   val window = LocalWindowInfo.current.containerSize
   val landscape = window.width > window.height
   val isNight = state.phase == DayPhase.NIGHT
-  Column(
-    horizontalAlignment = Alignment.CenterHorizontally,
+  val bottomPadding = with(LocalDensity.current) { HeroBottom.toPx() }
+  Box(
+    contentAlignment = Alignment.TopCenter,
     modifier = Modifier
       .fillMaxWidth()
+      // Dalla cima dello schermo, barra di stato compresa: fin li' il cielo si fa piu' profondo.
+      .onSizeChanged { collapse.text.bottomPx = it.height - bottomPadding }
       .statusBarsPadding()
-      .padding(top = if (landscape) 14.dp else 32.dp, bottom = 18.dp)
+      .padding(top = if (landscape) 14.dp else 32.dp, bottom = HeroBottom)
       // La testata misura da sola il proprio viaggio: e' la sua altezza.
       .onSizeChanged { collapse.travelPx = it.height.toFloat() }
       .graphicsLayer {
@@ -1202,108 +1235,152 @@ internal fun HomeWeatherHero(
         alpha = (1f - progress * 1.25f).coerceIn(0f, 1f)
       },
   ) {
-    val units = rememberUnitFormatter()
-    Text(
-      text = state.locationName ?: if (state.hasLocation) stringResource(R.string.place_my_location) else stringResource(R.string.place_unknown),
-      style = MaterialTheme.typography.headlineSmall.copy(
-        fontWeight = FontWeight.Medium,
-        shadow = shadow,
-      ),
-      color = Color.White,
-      textAlign = TextAlign.Center,
-    )
-    val heroDisplay = MaterialTheme.typography.displayLarge
-    // In `FluidType` displayLarge vale 34sp (non 57sp M3): i fattori 2.59 / 3.18 preservano
-    // esattamente 88sp in orizzontale e 108sp in verticale scalando con `textScale`, con
-    // `lineHeight` proporzionale così le cifre non debordano mai dal proprio box.
-    val heroSize = heroDisplay.fontSize * (if (landscape) 2.59f else 3.18f)
-    val heroStyle = heroDisplay.copy(
-      fontSize = heroSize,
-      lineHeight = heroSize * 1.05f,
-      fontWeight = FontWeight.ExtraLight,
-      fontFamily = MaterialTheme.typography.bodyLarge.fontFamily,
-      shadow = shadow,
-    )
-    if (headerWeather.temperatureC != null) {
-      FluidNumericText(
-        text = units.degrees(headerWeather.temperatureC),
-        value = headerWeather.temperatureC,
-        style = heroStyle,
-        color = Color.White,
-      )
-    } else {
+    val column = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    // Larga quanto la scritta piu' larga: e' la colonna in cui il cielo tiene a bada la luce del sole (TextOnSky).
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      modifier = Modifier.onGloballyPositioned {
+        val at = it.positionInRoot().x
+        column[0] = it
+        collapse.text.leftPx = at
+        collapse.text.rightPx = at + it.size.width
+      },
+    ) {
+      val units = rememberUnitFormatter()
       Text(
-        text = "—",
-        style = heroStyle,
-        color = Color.White,
-      )
-    }
-    val conditionLabel = headerWeather.kind?.labelRes()?.let { stringResource(it) } ?: if (state.loading) "…" else ""
-    if (headerWeather.kind != null || conditionLabel.isNotEmpty()) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        modifier = Modifier.padding(top = 2.dp),
-      ) {
-        if (headerWeather.kind != null) {
-          AnimatedWeatherIcon(
-            kind = headerWeather.kind,
-            size = if (landscape) 28.dp else 34.dp,
-            night = isNight,
-          )
-        }
-        if (conditionLabel.isNotEmpty()) {
-          Text(
-            text = conditionLabel,
-            style = MaterialTheme.typography.titleMedium.copy(
-              fontWeight = FontWeight.Medium,
-              shadow = shadow,
-            ),
-            color = Color.White.copy(alpha = 0.95f),
-            textAlign = TextAlign.Center,
-          )
-        }
-      }
-    }
-    if (state.maxC != null && state.minC != null) {
-      Text(
-        text = stringResource(R.string.home_max_min, units.degrees(state.maxC), units.degrees(state.minC)),
-        style = MaterialTheme.typography.titleSmall.copy(
+        text = state.locationName ?: if (state.hasLocation) stringResource(R.string.place_my_location) else stringResource(R.string.place_unknown),
+        style = MaterialTheme.typography.headlineSmall.copy(
           fontWeight = FontWeight.Medium,
           shadow = shadow,
         ),
-        color = Color.White.copy(alpha = 0.90f),
-        modifier = Modifier.padding(top = 4.dp),
+        color = Color.White,
+        textAlign = TextAlign.Center,
       )
-    }
-    // L'eta' dei dati, una riga sola e solo qui: le tessere non si marcano (decisione dell'utente).
-    // `dataAtMillis` e' fisso ma "adesso" no, quindi senza un orologio la riga si congelerebbe su
-    // "aggiornato 2 h fa" per sempre. Il battito e' della testata: esce di composizione con lei.
-    val heroLifecycle = LocalLifecycleOwner.current.lifecycle
-    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(heroLifecycle) {
-      heroLifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-        while (true) {
-          nowMillis = System.currentTimeMillis()
-          delay(60_000L)
+      val heroDisplay = MaterialTheme.typography.displayLarge
+      // In `FluidType` displayLarge vale 34sp (non 57sp M3): i fattori 2.59 / 3.18 preservano
+      // esattamente 88sp in orizzontale e 108sp in verticale scalando con `textScale`, con
+      // `lineHeight` proporzionale così le cifre non debordano mai dal proprio box.
+      val heroSize = heroDisplay.fontSize * (if (landscape) 2.59f else 3.18f)
+      val heroStyle = heroDisplay.copy(
+        fontSize = heroSize,
+        lineHeight = heroSize * 1.05f,
+        fontWeight = FontWeight.ExtraLight,
+        fontFamily = MaterialTheme.typography.bodyLarge.fontFamily,
+        shadow = shadow,
+      )
+      // La riga piu' stretta della testata: col testo doppio il sole passa accanto a lei.
+      val row = Modifier.onGloballyPositioned {
+        // Contata dalla fine della colonna, che sta ferma mentre la pagina scorre.
+        val texts = column[0]?.takeIf(LayoutCoordinates::isAttached) ?: return@onGloballyPositioned
+        val top = collapse.text.bottomPx - texts.size.height + it.positionInParent().y
+        collapse.text.numberTopPx = top
+        collapse.text.numberBottomPx = top + it.size.height
+        collapse.text.numberRightPx = it.positionInRoot().x + it.size.width
+      }
+      if (headerWeather.temperatureC != null) {
+        FluidNumericText(
+          text = units.degrees(headerWeather.temperatureC),
+          value = headerWeather.temperatureC,
+          style = heroStyle,
+          color = Color.White,
+          modifier = row,
+        )
+      } else {
+        Text(
+          text = "—",
+          style = heroStyle,
+          color = Color.White,
+          modifier = row,
+        )
+      }
+      val conditionLabel = headerWeather.kind?.labelRes()?.let { stringResource(it) } ?: if (state.loading) "…" else ""
+      if (headerWeather.kind != null || conditionLabel.isNotEmpty()) {
+        // Una condizione lunga col testo grande va sotto la sua icona, non spezzata accanto.
+        FlowRow(
+          itemVerticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+          modifier = Modifier.padding(top = 2.dp),
+        ) {
+          if (headerWeather.kind != null) {
+            AnimatedWeatherIcon(
+              kind = headerWeather.kind,
+              size = if (landscape) 28.dp else 34.dp,
+              night = isNight,
+            )
+          }
+          if (conditionLabel.isNotEmpty()) {
+            Text(
+              text = conditionLabel,
+              style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Medium,
+                shadow = shadow,
+              ),
+              color = Color.White,
+              textAlign = TextAlign.Center,
+            )
+          }
         }
       }
-    }
-    val age = dataAgeLabel(LocalContext.current.resources, state.dataAtMillis, nowMillis, state.loading)
-    if (age != null) {
-      Text(
-        text = age,
-        style = MaterialTheme.typography.labelMedium,
-        color = Color.White.copy(alpha = 0.85f),
-        modifier = Modifier
-          .padding(top = 8.dp)
-          .background(Color.Black.copy(alpha = 0.22f), FluidCapsuleShape)
-          .border(0.75.dp, Color.White.copy(alpha = 0.16f), FluidCapsuleShape)
-          .padding(horizontal = 12.dp, vertical = 4.dp),
-      )
+      if (state.maxC != null && state.minC != null) {
+        Text(
+          text = stringResource(R.string.home_max_min, units.degrees(state.maxC), units.degrees(state.minC)),
+          style = MaterialTheme.typography.titleSmall.copy(
+            fontWeight = FontWeight.Medium,
+            shadow = shadow,
+          ),
+          color = Color.White,
+          modifier = Modifier.padding(top = 4.dp),
+        )
+      }
+      // L'eta' dei dati, una riga sola e solo qui: le tessere non si marcano (decisione dell'utente).
+      // `dataAtMillis` e' fisso ma "adesso" no, quindi senza un orologio la riga si congelerebbe su
+      // "aggiornato 2 h fa" per sempre. Il battito e' della testata: esce di composizione con lei.
+      val heroLifecycle = LocalLifecycleOwner.current.lifecycle
+      var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+      LaunchedEffect(heroLifecycle) {
+        heroLifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+          while (true) {
+            nowMillis = System.currentTimeMillis()
+            delay(60_000L)
+          }
+        }
+      }
+      val age = dataAgeLabel(LocalContext.current.resources, state.dataAtMillis, nowMillis, state.loading)
+      if (age != null) {
+        Text(
+          text = age,
+          style = MaterialTheme.typography.labelMedium,
+          color = Color.White,
+          modifier = Modifier
+            .padding(top = 8.dp)
+            .skyCapsule(dark = 0.22f),
+        )
+      }
     }
   }
 }
+
+/** La capsula di una scritta posata sul cielo: dietro la testata il cielo e' gia' scuro, altrove [dark] basta anche sul bianco. */
+private fun Modifier.skyCapsule(dark: Float = 0.55f): Modifier = this
+  .background(Color.Black.copy(alpha = dark), FluidCapsuleShape)
+  .border(0.75.dp, Color.White.copy(alpha = 0.16f), FluidCapsuleShape)
+  .padding(horizontal = 12.dp, vertical = 4.dp)
+
+/** Il titolo di un gruppo di schede. Scorre sul cielo, chiaro o scuro che sia: lo tiene leggibile la capsula di «Ultimi dati». */
+@Composable
+internal fun SkyHeading(text: String, modifier: Modifier = Modifier, leading: (@Composable () -> Unit)? = null) {
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    modifier = modifier.wrapContentWidth(Alignment.Start).skyCapsule().semantics(mergeDescendants = true) { heading() },
+  ) {
+    leading?.invoke()
+    Text(text, style = MaterialTheme.typography.titleMedium, color = Color.White)
+  }
+}
+
+/** Lo spazio sotto l'ultima riga della testata. */
+private val HeroBottom = 18.dp
 
 /**
  * La pillola compatta che prende il posto della testata quando questa se n'e' andata. Vetro
@@ -1368,7 +1445,10 @@ internal fun isReadableOfficialBulletinLink(url: String): Boolean {
   return host != "api.weather.gov"
 }
 
-/** Banner delle allerte ufficiali (MeteoAlarm / NWS) in Home: un tocco apre il bollettino completo. */
+/**
+ * L'allerta ufficiale piu' grave, in Home: livello, pericolo e quando. Area, fonte, ora di emissione e avvertenza stanno
+ * nel foglio che si apre toccando.
+ */
 @Composable
 internal fun OfficialAlertBanner(alerts: List<OfficialAlert>, zone: ZoneId, modifier: Modifier = Modifier, onClick: () -> Unit) {
   val ordered = remember(alerts) { sortOfficialAlerts(alerts) }
@@ -1398,25 +1478,16 @@ internal fun OfficialAlertBanner(alerts: List<OfficialAlert>, zone: ZoneId, modi
           maxLines = 4,
           overflow = TextOverflow.Ellipsis,
         )
-        Text(
-          text = listOfNotNull(
-            lead.areaDescription, lead.whenLine(LocalContext.current, zone, System.currentTimeMillis()),
-          ).joinToString(" · "),
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
-          maxLines = 5,
-          overflow = TextOverflow.Ellipsis,
+        val more = ordered.size - 1
+        val details = listOfNotNull(
+          lead.spokenWhen(LocalContext.current, zone, System.currentTimeMillis()),
+          if (more > 0) pluralStringResource(R.plurals.home_official_alert_more, more, more) else null,
         )
-        Text(
-          text = lead.sourceLine(LocalContext.current, zone),
-          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Normal, letterSpacing = TextUnit.Unspecified),
-          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.76f),
-        )
-        if (ordered.size > 1) {
-          Spacer(Modifier.height(6.dp))
-          FluidGlassBadge(
-            text = pluralStringResource(R.plurals.home_official_alert_more, ordered.size - 1, ordered.size - 1),
-            color = accent,
+        if (details.isNotEmpty()) {
+          Text(
+            text = details.joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
           )
         }
       }
@@ -1606,14 +1677,11 @@ internal fun AlwaysLocationCard(onAllow: () -> Unit, onRefuse: () -> Unit) {
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
     )
-    Spacer(Modifier.height(12.dp))
-    FluidGlassContainer(Modifier.fillMaxWidth()) {
-      GlassActionRow(
-        primary = GlassAction(alwaysLocationLabel(), onClick = onAllow),
-        secondary = GlassAction(stringResource(R.string.location_always_refuse), onClick = onRefuse),
-        modifier = Modifier.fillMaxWidth(),
-        grip = FluidPressGrip.YieldsToScroll,
-      )
+    Spacer(Modifier.height(10.dp))
+    // Una cosa da fare e un modo per dire di no: la seconda e' solo una scritta, non un altro tasto uguale.
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+      FluidButton(alwaysLocationLabel(), onAllow, style = FluidButtonStyle.Tinted, grip = FluidPressGrip.YieldsToScroll)
+      FluidButton(stringResource(R.string.location_always_refuse), onRefuse, style = FluidButtonStyle.Plain, grip = FluidPressGrip.YieldsToScroll)
     }
   }
 }
@@ -1621,7 +1689,7 @@ internal fun AlwaysLocationCard(onAllow: () -> Unit, onRefuse: () -> Unit) {
 // ------------------------------------------------------------------------------ trascinamento
 
 /** Il guscio dei gesti attorno a [GridReorder]: pointer nello spazio della griglia. */
-private class GridDragController(
+internal class GridDragController(
   private val gridState: LazyGridState,
   /** Ondata 2c-4a · Gli id delle tessere in griglia: le sole celle che si trascinano. */
   private val tileKeys: () -> Set<String>,

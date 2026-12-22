@@ -32,6 +32,7 @@ import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
 import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
 import dev.pampa.fluidweather.core.model.Moon
 import dev.pampa.fluidweather.core.model.MoonEphemeris
+import dev.pampa.fluidweather.core.ui.BesideOrUnder
 import dev.pampa.fluidweather.core.ui.CelestialCurve
 import dev.pampa.fluidweather.strings.TimeFormats
 import androidx.compose.ui.platform.LocalConfiguration
@@ -77,9 +78,7 @@ internal fun MoonPage(state: HomeUiState) {
   val illumination = Moon.illuminatedFraction(selected)
   val waxing = age < Moon.SYNODIC_MONTH_DAYS / 2
   val distance = MoonEphemeris.distanceKm(selected)
-  Row(verticalAlignment = Alignment.CenterVertically) {
-    Charts.MoonDisc(illuminatedFraction = illumination, waxing = waxing, modifier = Modifier.size(110.dp))
-    Spacer(Modifier.width(18.dp))
+  BesideOrUnder(gap = 18.dp, leading = { Charts.MoonDisc(illuminatedFraction = illumination, waxing = waxing, modifier = Modifier.size(110.dp)) }) {
     Column {
       Text(moonPhaseLabel(Moon.phase(selected)), style = MaterialTheme.typography.titleMedium, color = White)
       Text(stringResource(R.string.moon_illuminated, (illumination * 100).toInt()), style = MaterialTheme.typography.bodySmall, color = Dim)

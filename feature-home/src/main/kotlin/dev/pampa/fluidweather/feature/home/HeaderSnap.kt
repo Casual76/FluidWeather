@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import dev.antigravity.fluidengine.ui.fluid.FluidMotion
 import dev.pampa.fluidweather.core.ui.HeaderCollapse
+import dev.pampa.fluidweather.core.ui.SkyText
 import kotlin.math.abs
 
 /**
@@ -21,6 +22,9 @@ import kotlin.math.abs
 internal class HeaderCollapseState {
 
   var travelPx by mutableFloatStateOf(HeaderCollapse.DEFAULT_TRAVEL_PX)
+
+  /** Dove stanno le scritte bianche della testata sul cielo. */
+  val text = SkyText(bottomPx = 0f)
 
   /** Quanto e' scorsa la pagina rispetto alla testata: infinito se la testata e' gia' passata. */
   fun scrolledPx(gridState: LazyGridState): Float =

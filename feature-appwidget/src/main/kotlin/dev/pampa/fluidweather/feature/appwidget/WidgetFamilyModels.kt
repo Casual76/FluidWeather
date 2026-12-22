@@ -330,7 +330,8 @@ object RainWidgetModels {
       val wetAt = hint.firstWetAtMillis
       val until = hint.knownUntilMillis
       val (answer, at, line) = when {
-        headline in WetHeadlines -> Triple(RainAnswer.YES, null, WidgetLine(R.string.next_hours_rain_now))
+        // Con la stessa certezza del widget grande e del chip della Home: chi la vede dice «piove», i modelli «probabile».
+        headline in WetHeadlines -> Triple(RainAnswer.YES, null, WidgetLine(0, headline = headline))
         hint.kind == RainForecastKind.WET && (wetAt == null || wetAt <= nowMillis) ->
           Triple(RainAnswer.YES, null, WidgetLine(R.string.next_hours_rain_now))
         hint.kind == RainForecastKind.WET -> Triple(RainAnswer.YES, wetAt, WidgetLine(R.string.widget_rain_yes_at, listOf(wetAt!!)))

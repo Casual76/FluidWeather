@@ -139,6 +139,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.Map
 import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
 import dev.antigravity.fluidengine.ui.fluid.icons.Pause
 import dev.antigravity.fluidengine.ui.fluid.icons.PlayArrow
+import dev.antigravity.fluidengine.ui.fluid.icons.Refresh
 import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
 import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
 import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
@@ -176,7 +177,6 @@ import dev.pampa.fluidweather.core.weather.RadarFrame
 import dev.pampa.fluidweather.core.weather.RadarFrames
 import dev.pampa.fluidweather.core.weather.RadarTileScheme
 import dev.pampa.fluidweather.core.weather.RainViewerClient
-import dev.pampa.fluidweather.core.weather.RainViewerPalette
 import dev.pampa.fluidweather.core.weather.failureKindOf
 import dev.pampa.fluidweather.core.weather.radar.GeographicCoverage
 import dev.pampa.fluidweather.core.weather.radar.RadarObservations
@@ -402,6 +402,12 @@ private const val RadarRefreshMinutes = (RainViewerClient.FRAMES_TTL_MILLIS / 60
 
 /** Fase 8 · 429 · revisione 3 · La larghezza fissa dell'etichetta del tempo accanto allo scrubber. */
 private val RadarTimelineLabelWidth = 112.dp
+
+/** Fin qui l'etichetta del tempo sta accanto alla barra («non disponibile» intera); oltre, sopra. */
+private const val RadarTimelineOneRowFontScale = 1.2f
+
+/** Quanto puo' essere largo il nome di un posto sulla mappa; un po' di piu' col testo grande, per non spezzare le parole. */
+private val RadarPinNameWidth = 176.dp
 private const val RainViewerUrl = "https://www.rainviewer.com/"
 private const val OpenWeatherMapUrl = "https://openweathermap.org/"
 private const val DefaultOsmUrl = "https://www.openstreetmap.org/copyright"
@@ -942,32 +948,19 @@ private fun RadarShell(
                 .fluidGlassId(RadarGlass.Note, ns),
             )
           }
-          if (layer == RadarLayer.PRECIPITATION) {
+          // Senza nessun fotogramma sulla mappa non c'e' niente da spiegare. Fase 8 · 429 · revisione: un livello di
+          // OpenWeatherMap che aspetta posto nel budget lo dice nel titolo.
+          if (!precipitation || frames != null || trouble == null) {
             RadarLegend(
+              layer = layer,
+              waiting = owmWaiting,
+              map = palette.ink,
               backdrop = chromeBackdrop,
               modifier = Modifier
                 .align(Alignment.Start)
-                .testTag(RadarTags.Legend)
+                .testTag(if (precipitation) RadarTags.Legend else RadarTags.ActiveLayerBadge)
+                .semantics(mergeDescendants = true) {}
                 .fluidGlassId(RadarGlass.Legend, ns),
-            )
-          } else {
-            // Fase 8 · 429 · revisione: un livello di OpenWeatherMap che aspetta posto nel budget lo dice.
-            val layerLabel = stringResource(layer.labelRes)
-            val activeLayerName = if (owmWaiting) stringResource(R.string.radar_frame_loading, layerLabel) else layerLabel
-            val activeLayerHeading = stringResource(R.string.radar_layers_title)
-            Text(
-              text = activeLayerName,
-              style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier
-                .align(Alignment.Start)
-                .testTag(RadarTags.ActiveLayerBadge)
-                .clearAndSetSemantics { contentDescription = "$activeLayerHeading: $activeLayerName" }
-                .fluidGlassId(RadarGlass.Legend, ns)
-                .fluidGlass(FluidGlass.Regular, ContinuousCornerShape(FluidRadius.Group), chromeBackdrop)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
             )
           }
           val failed = trouble
@@ -1311,7 +1304,15 @@ private fun PinLabel(pin: RadarPin, palette: RadarPalette) {
       .border(1.dp, film.hairline, shape)
       .padding(horizontal = 10.dp, vertical = 6.dp),
   ) {
-    Text(pin.name, style = MaterialTheme.typography.labelMedium, color = palette.onPanel)
+    // Su due righe, e poi coi puntini: un nome lungo non esce dallo schermo e non copre mezza mappa.
+    Text(
+      pin.name,
+      style = MaterialTheme.typography.labelMedium,
+      color = palette.onPanel,
+      maxLines = 2,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.widthIn(max = RadarPinNameWidth * LocalDensity.current.fontScale.coerceIn(1f, 1.25f)),
+    )
     if (pin.isPrecipitating) {
       val icon = when (pin.kind) {
         WeatherKind.THUNDERSTORM -> FluidIcons.Thunderstorm
@@ -1372,7 +1373,7 @@ private fun RadarIncompleteNote(backdrop: GlassBackdropState, modifier: Modifier
 
 /**
  * Il radar che non c'e', o che si e' fermato: perche', e il tasto che ci riprova subito. Sono due vetri che nascono dalla
- * barra del tempo accanto; col testo grande vanno uno sopra l'altro.
+ * barra del tempo accanto.
  */
 @Composable
 private fun RadarTroubleRow(
@@ -1401,28 +1402,25 @@ private fun RadarTroubleRow(
         .padding(horizontal = 14.dp, vertical = 10.dp),
     )
   }
-  val button: @Composable (Modifier) -> Unit = { modifier ->
-    FluidGlassButton(
-      text = stringResource(R.string.common_retry),
-      onClick = { if (settled) onRetry() },
-      enabled = !retrying,
-      backdrop = backdrop,
-      modifier = modifier.then(retryModifier),
-    )
-  }
-  if (LocalDensity.current.fontScale >= RadarLargeFontScaleThreshold) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-      note(Modifier.fillMaxWidth())
-      button(Modifier.fillMaxWidth())
-    }
-  } else {
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      modifier = Modifier.fillMaxWidth(),
-    ) {
-      note(Modifier.weight(1f))
-      button(Modifier)
+  // Accanto, a ogni misura del testo: uno sotto l'altro coprivano la mappa. Col testo grande «Riprova» e' la sua icona.
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    note(Modifier.weight(1f))
+    if (LocalDensity.current.fontScale >= RadarLargeFontScaleThreshold) {
+      FluidGlassIconButton(onClick = { if (settled) onRetry() }, enabled = !retrying, backdrop = backdrop, modifier = retryModifier) {
+        FluidIcon(FluidIcons.Refresh, contentDescription = stringResource(R.string.common_retry), size = 24.dp)
+      }
+    } else {
+      FluidGlassButton(
+        text = stringResource(R.string.common_retry),
+        onClick = { if (settled) onRetry() },
+        enabled = !retrying,
+        backdrop = backdrop,
+        modifier = retryModifier,
+      )
     }
   }
 }
@@ -1573,102 +1571,6 @@ private fun RadarProbeCard(
   }
 }
 
-/** La legenda: i colori VERI dello schema dei tile (tabella ufficiale RainViewer) con scala Marshall-Palmer in mm/h. */
-@Composable
-private fun RadarLegend(backdrop: GlassBackdropState, modifier: Modifier = Modifier) {
-  val stops = remember { RainViewerPalette.universalBlue.filter { it.dbz >= 10 } }
-  val units = rememberUnitFormatter()
-  val lightRate = remember(units) { units.precipitationValue(RadarObservations.millimetresPerHour(15), 1) }
-  val heavyRate = remember(units) { units.precipitationValue(RadarObservations.millimetresPerHour(35), 1) }
-  val hailRate = remember(units) { "${units.precipitationValue(RadarObservations.millimetresPerHour(50), 0)}+" }
-  val subtle = MaterialTheme.colorScheme.onSurfaceVariant
-  Column(
-    modifier = modifier
-      .widthIn(min = 184.dp, max = 264.dp)
-      .fluidGlass(FluidGlass.Regular, ContinuousCornerShape(FluidRadius.Group), backdrop)
-      .padding(horizontal = 12.dp, vertical = 10.dp),
-  ) {
-    Text(
-      text = "${stringResource(R.string.radar_precipitation)} (${units.precipitationSymbol()}/h)",
-      style = MaterialTheme.typography.labelSmall,
-      color = subtle,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
-    Spacer(Modifier.height(6.dp))
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-      stops.forEach { stop ->
-        Box(
-          Modifier
-            .weight(1f)
-            .height(8.dp)
-            .background(Color(stop.argb), ContinuousCornerShape(2.dp)),
-        )
-      }
-    }
-    Spacer(Modifier.height(4.dp))
-    Row(
-      Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-      Text(
-        text = stringResource(R.string.radar_legend_light),
-        style = MaterialTheme.typography.labelSmall,
-        color = subtle,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.weight(1f),
-      )
-      Text(
-        text = stringResource(R.string.radar_legend_heavy),
-        style = MaterialTheme.typography.labelSmall,
-        color = subtle,
-        textAlign = TextAlign.Center,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.weight(1f),
-      )
-      Text(
-        text = stringResource(R.string.radar_legend_hail),
-        style = MaterialTheme.typography.labelSmall,
-        color = subtle,
-        textAlign = TextAlign.End,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.weight(1f),
-      )
-    }
-    Row(
-      Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-      Text(
-        text = lightRate,
-        style = MaterialTheme.typography.labelSmall,
-        color = subtle.copy(alpha = 0.8f),
-        maxLines = 1,
-        modifier = Modifier.weight(1f),
-      )
-      Text(
-        text = heavyRate,
-        style = MaterialTheme.typography.labelSmall,
-        color = subtle.copy(alpha = 0.8f),
-        textAlign = TextAlign.Center,
-        maxLines = 1,
-        modifier = Modifier.weight(1f),
-      )
-      Text(
-        text = hailRate,
-        style = MaterialTheme.typography.labelSmall,
-        color = subtle.copy(alpha = 0.8f),
-        textAlign = TextAlign.End,
-        maxLines = 1,
-        modifier = Modifier.weight(1f),
-      )
-    }
-  }
-}
-
 @Composable
 private fun RadarTimelineBar(
   frames: RadarFrames?,
@@ -1729,7 +1631,8 @@ private fun RadarTimelineBar(
     contentDescription = labelSpoken
     if (!playing) liveRegion = LiveRegionMode.Polite
   }
-  val largeFont = LocalDensity.current.fontScale >= RadarLargeFontScaleThreshold
+  val fontScale = LocalDensity.current.fontScale
+  val largeFont = fontScale > RadarTimelineOneRowFontScale
   val showIntensityBars = count > 1 && frameIntensities.size == count && frameIntensities.any { (it ?: 0f) > 0f }
 
   val playButton: @Composable () -> Unit = {
@@ -1840,7 +1743,7 @@ private fun RadarTimelineBar(
             modifier = Modifier
               // Revisione 3 · Larghezza fissa: lo scrubber accanto non si allarga ne' si stringe sotto il dito quando
               // l'etichetta cambia (adesso, -1 h 40 min, in caricamento).
-              .width(RadarTimelineLabelWidth)
+              .width(RadarTimelineLabelWidth * fontScale.coerceAtLeast(1f))
               .padding(end = 4.dp)
               .then(labelSemantics)
               .testTag(RadarTags.TimeLabel),

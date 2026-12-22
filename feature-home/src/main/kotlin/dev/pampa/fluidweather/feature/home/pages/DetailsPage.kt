@@ -2,13 +2,10 @@ package dev.pampa.fluidweather.feature.home.pages
 
 import dev.pampa.fluidweather.strings.TimeFormats
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidGauge
@@ -18,12 +15,13 @@ import dev.pampa.fluidweather.core.model.ApparentTemperature
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.nearestHour
+import dev.pampa.fluidweather.core.ui.BesideOrUnder
 import dev.pampa.fluidweather.core.ui.PageCharts
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.feature.home.HomeUiState
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.strings.spokenMoment
 import dev.pampa.fluidweather.strings.uvLabelRes
 import dev.pampa.fluidweather.strings.visibilityLabelRes
 import androidx.compose.ui.res.stringResource
@@ -50,8 +48,8 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
   }
   val zone = state.placeZone
   val sampleLabel = stringResource(R.string.accessibility_model_sample,
-    dev.pampa.fluidweather.strings.accessibilitySampleTime(current.timestampMillis, zone,
-      androidx.compose.ui.platform.LocalConfiguration.current.locales[0]))
+    spokenMoment(context.resources, current.timestampMillis, zone,
+      androidx.compose.ui.platform.LocalConfiguration.current.locales[0], now))
   PageNote(stringResource(R.string.quality_forecast_valid,
     TimeFormats.dayTime(current.timestampMillis, zone)))
   val next24 = detailForecastWindow(state.fusedHours, now)
@@ -70,7 +68,7 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
   val wind = value(FusionVariables.WIND_SPEED)
   val gust = hourValue(FusionVariables.WIND_GUST)
   val direction = current.windDirectionDeg
-  Row(verticalAlignment = Alignment.CenterVertically) {
+  BesideOrUnder(gap = if (direction != null) 16.dp else 0.dp, leading = {
     if (direction != null) {
       PageCharts.Compass(
         directionFromDeg = direction,
@@ -78,8 +76,10 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
         arrowColor = PageBlue,
         modifier = Modifier.size(84.dp),
       )
-      Spacer(Modifier.width(16.dp))
+    } else {
+      Spacer(Modifier)
     }
+  }) {
     Column {
       BigStat(
         wind?.let { units.windValue(it) } ?: "—",
@@ -145,12 +145,16 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
       minLabel = "0",
       maxLabel = "11+",
       thresholds = listOf(
-        FluidGaugeThreshold(3f, label = stringResource(R.string.uv_threshold_moderate), color = WeatherColors.uv(3.0)),
-        FluidGaugeThreshold(6f, label = stringResource(R.string.uv_threshold_high), color = WeatherColors.uv(6.0)),
-        FluidGaugeThreshold(8f, label = stringResource(R.string.uv_threshold_very_high), color = WeatherColors.uv(8.0)),
-        FluidGaugeThreshold(11f, label = stringResource(R.string.uv_threshold_extreme), color = WeatherColors.uv(11.0)),
+        FluidGaugeThreshold(3f, color = WeatherColors.uv(3.0)),
+        FluidGaugeThreshold(6f, color = WeatherColors.uv(6.0)),
+        FluidGaugeThreshold(8f, color = WeatherColors.uv(8.0)),
+        FluidGaugeThreshold(11f, color = WeatherColors.uv(11.0)),
       ),
       color = WeatherColors.uv(0.0),
+    )
+    ThresholdNames(
+      listOf(3 to R.string.uv_threshold_moderate, 6 to R.string.uv_threshold_high, 8 to R.string.uv_threshold_very_high, 11 to R.string.uv_threshold_extreme)
+        .map { (from, name) -> Triple(from, stringResource(name), WeatherColors.uv(from.toDouble())) },
     )
     Spacer(Modifier.height(6.dp))
   } else {

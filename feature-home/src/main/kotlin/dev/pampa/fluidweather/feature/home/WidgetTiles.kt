@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,9 +36,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -54,7 +56,6 @@ import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.pampa.fluidweather.core.model.DailyAggregate
 import dev.pampa.fluidweather.core.model.AqiBand
 import dev.pampa.fluidweather.core.model.DayPhase
-import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.Moon
 import dev.pampa.fluidweather.core.model.MoonPhase
@@ -66,9 +67,12 @@ import dev.pampa.fluidweather.core.model.nearestHour
 import dev.pampa.fluidweather.core.model.overlapping
 import dev.pampa.fluidweather.core.ui.AnimatedTwilightIcon
 import dev.pampa.fluidweather.core.ui.AnimatedWeatherIcon
+import dev.pampa.fluidweather.core.ui.BesideOrUnder
 import dev.pampa.fluidweather.core.ui.Charts
 import dev.pampa.fluidweather.core.ui.HomeWidget
+import dev.pampa.fluidweather.core.ui.SideOrBelow
 import dev.pampa.fluidweather.core.ui.WeatherColors
+import dev.pampa.fluidweather.core.ui.WordGrid
 import dev.pampa.fluidweather.core.ui.icons.Dehaze
 import dev.pampa.fluidweather.core.ui.icons.Navigation
 import dev.pampa.fluidweather.core.ui.icons.Thermostat
@@ -79,9 +83,10 @@ import dev.pampa.fluidweather.feature.home.pages.celestialZone
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.TimeFormats
-import dev.pampa.fluidweather.strings.compassPoint
 import dev.pampa.fluidweather.strings.featureLabelRes
 import dev.pampa.fluidweather.strings.labelRes
+import dev.pampa.fluidweather.strings.pollutantName
+import dev.pampa.fluidweather.strings.spokenWindFrom
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -165,7 +170,7 @@ private fun NowcastTile(state: HomeUiState) {
     )
   }
   Spacer(Modifier.height(10.dp))
-  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+  WordGrid(most = 3, gap = 8.dp) {
     verdict.windows.forEach { window ->
       val pct = window.displayPercent ?: return@forEach
       val barAccent = when {
@@ -176,7 +181,6 @@ private fun NowcastTile(state: HomeUiState) {
       Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-          .weight(1f)
           .clip(SubTileShape)
           .background(Color.White.copy(alpha = 0.07f))
           .padding(horizontal = 8.dp, vertical = 9.dp),
@@ -185,7 +189,7 @@ private fun NowcastTile(state: HomeUiState) {
           text = window.window,
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
-          maxLines = 1,
+          modifier = Modifier.width(IntrinsicSize.Max),
         )
         Spacer(Modifier.height(2.dp))
         FluidNumericText(
@@ -218,8 +222,8 @@ private fun NowcastTile(state: HomeUiState) {
         Text(
           text = "${(window.probabilityLow * 100).toInt()}–${(window.probabilityHigh * 100).toInt()}%",
           style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-          maxLines = 1,
+          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+          modifier = Modifier.width(IntrinsicSize.Max),
         )
       }
     }
@@ -241,14 +245,17 @@ private fun NowcastTile(state: HomeUiState) {
 private val HourColumnWidth = 58.dp
 
 /** Quanto la curva della temperatura puo' salire e scendere fra il minimo e il massimo. */
-private val HourCurveHeight = 34.dp
+private val HourCurveHeight = 28.dp
 
-/** L'altezza della riga dei gradi che cavalcano la curva: il centro del testo e' sulla linea. */
+/** L'altezza della riga dei gradi, che stanno sopra la curva e la seguono. */
 private val HourTempTextHeight = 22.dp
+
+/** Fra i gradi e la linea: il punto di «adesso» non tocca le cifre. */
+private val HourCurveGap = 4.dp
 
 /**
  * La striscia oraria: UNO scorrimento solo, con la curva della temperatura dentro — i gradi
- * di ogni ora sono appoggiati sulla curva e l'ora corrente e' evidenziata da una capsula morbida.
+ * di ogni ora stanno appena sopra la curva, mai attraversati, e l'ora corrente e' evidenziata da una capsula morbida.
  */
 @Composable
 private fun HourlyTile(state: HomeUiState) {
@@ -289,9 +296,10 @@ private fun HourlyTile(state: HomeUiState) {
   val textShadow = remember { Shadow(color = Color.Black.copy(alpha = 0.55f), blurRadius = 6f) }
   // Scala fino a 2.0x cosi' gli orari 12h (es. "12 AM") non vanno mai su due righe al 200%.
   val density = LocalDensity.current
-  val tempTextHeight = with(density) { MaterialTheme.typography.titleSmall.lineHeight.toDp() }.coerceAtLeast(HourTempTextHeight)
+  val degreesStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+  val measurer = rememberTextMeasurer()
+  val tempTextHeight = with(density) { measurer.measure("0°", degreesStyle).size.height.toDp() }.coerceAtLeast(HourTempTextHeight)
   val hourColumnWidth = HourColumnWidth * density.fontScale.coerceIn(1f, 2f)
-  val insetPx = with(density) { tempTextHeight.toPx() / 2f }
 
   Box(Modifier.horizontalScroll(rememberScrollState())) {
     // Evidenziazione morbida sulla prima colonna ("adesso")
@@ -339,17 +347,17 @@ private fun HourlyTile(state: HomeUiState) {
       Box(
         Modifier
           .width(hourColumnWidth * hours.size)
-          .height(HourCurveHeight + tempTextHeight),
+          .height(tempTextHeight + HourCurveGap * 2 + HourCurveHeight),
       ) {
         Charts.SmoothLine(
           values = temps,
           color = MaterialTheme.colorScheme.primary,
           strokeWidth = 2.25.dp,
-          insetPx = insetPx,
+          insetPx = with(density) { HourCurveGap.toPx() },
           markerIndex = 0,
           modifier = Modifier
             .matchParentSize()
-            .padding(horizontal = hourColumnWidth / 2),
+            .padding(start = hourColumnWidth / 2, end = hourColumnWidth / 2, top = tempTextHeight),
         )
         Row {
           temps.forEachIndexed { index, temperature ->
@@ -370,7 +378,6 @@ private fun HourlyTile(state: HomeUiState) {
                 color = onSurface,
                 maxLines = 1,
                 softWrap = false,
-                modifier = Modifier.height(tempTextHeight),
               )
             }
           }
@@ -492,8 +499,6 @@ private fun PressureTile(state: HomeUiState) {
         },
         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
       )
     }
   }
@@ -512,7 +517,7 @@ private fun AirQualityTile(state: HomeUiState) {
   }
   val bandColor = aqiColor(air.band)
   Spacer(Modifier.height(4.dp))
-  Row(verticalAlignment = Alignment.CenterVertically) {
+  BesideOrUnder(gap = 12.dp, leading = {
     FluidGauge(
       value = air.europeanAqi.toFloat(),
       range = 0f..120f,
@@ -527,16 +532,15 @@ private fun AirQualityTile(state: HomeUiState) {
         FluidGaugeThreshold(101f, color = WeatherColors.aqi(AqiBand.EXTREMELY_POOR)),
       ),
       color = WeatherColors.aqi(AqiBand.GOOD),
-      size = 54.dp,
+      // Cresce col testo: il numero deve restare dentro l'anello.
+      size = 54.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.5f),
     )
-    Spacer(Modifier.width(12.dp))
+  }) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
       Text(
         text = stringResource(air.band.labelRes()),
         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
         color = bandColor,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
       )
       Text(
         text = "EAQI ${air.europeanAqi}",
@@ -549,11 +553,9 @@ private fun AirQualityTile(state: HomeUiState) {
   if (dominant != null) {
     Spacer(Modifier.height(10.dp))
     Text(
-      text = stringResource(R.string.tile_air_dominant, dominant),
+      text = stringResource(R.string.tile_air_dominant, pollutantName(dominant)),
       style = MaterialTheme.typography.labelMedium,
       color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
       modifier = Modifier
         .clip(FluidCapsuleShape)
         .background(Color.White.copy(alpha = 0.08f))
@@ -635,8 +637,6 @@ private fun SunTile(state: HomeUiState) {
           stringResource(R.string.duration_hm, length / 3_600_000L, (length / 60_000L) % 60) + deltaText,
         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
       )
     }
   } else {
@@ -682,7 +682,7 @@ private fun MoonTile(state: HomeUiState) {
   val zone = celestialZone(state)
 
   val moonDescription = stringResource(R.string.a11y_moon, moonPhaseLabel(phase))
-  Row(verticalAlignment = Alignment.CenterVertically) {
+  BesideOrUnder(gap = 12.dp, leading = {
     Charts.MoonDisc(
       illuminatedFraction = illumination,
       waxing = waxing,
@@ -690,14 +690,12 @@ private fun MoonTile(state: HomeUiState) {
         .size(68.dp)
         .semantics { contentDescription = moonDescription },
     )
-    Spacer(Modifier.width(12.dp))
-    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+  }) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
       Text(
         text = moonPhaseLabel(phase),
         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
         color = MaterialTheme.colorScheme.onSurface,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
       )
       // Barra di illuminazione lunare sottile e luminosa
       Box(
@@ -726,8 +724,6 @@ private fun MoonTile(state: HomeUiState) {
         text = stringResource(R.string.moon_full_in, TimeFormats.shortDate(nextFull, zone)),
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.60f),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
       )
     }
   }
@@ -752,136 +748,121 @@ private fun DetailsTile(state: HomeUiState) {
   val uv = state.fusedHours.hourContaining(now)?.values?.get(FusionVariables.UV_INDEX)?.value
   val apparent = state.detailsApparentC(now)
 
-  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      DetailStat(
-        label = stringResource(R.string.common_wind),
-        value = wind?.let { units.wind(it) },
-        modifier = Modifier.weight(1f),
-        leading = {
-          val direction = hour.windDirectionDeg
-          if (direction != null) {
-            FluidIcon(
-              imageVector = FluidIcons.Navigation,
-              // "da NE", non "NE": la freccia punta DOVE VA il vento, il nome cardinale dice
-              // DA DOVE VIENE. Senza la preposizione grafica e voce si contraddicono.
-              contentDescription = context.getString(R.string.a11y_wind_from, compassPoint(context.resources, direction)),
-              tint = WeatherColors.RainLight,
-              size = 13.dp,
-              // L'icona punta in su; il vento VIENE da direction: la freccia indica dove va.
-              modifier = Modifier.rotate((direction + 180).toFloat()),
-            )
-          }
-        },
-      )
-      DetailStat(
-        label = stringResource(R.string.common_humidity),
-        value = humidity?.let { "${it.toInt()}%" },
-        modifier = Modifier.weight(1f),
-        leading = {
+  WordGrid(most = 3, gap = 8.dp) {
+    DetailStat(
+      label = stringResource(R.string.common_wind),
+      value = wind?.let { units.wind(it) },
+      leading = {
+        val direction = hour.windDirectionDeg
+        if (direction != null) {
           FluidIcon(
-            imageVector = FluidIcons.WaterDrop,
-            contentDescription = null,
-            tint = WeatherColors.Rain,
+            imageVector = FluidIcons.Navigation,
+            // "da NE", non "NE": la freccia punta DOVE VA il vento, il nome cardinale dice
+            // DA DOVE VIENE. Senza la preposizione grafica e voce si contraddicono.
+            contentDescription = spokenWindFrom(context.resources, direction),
+            tint = WeatherColors.RainLight,
             size = 13.dp,
+            // L'icona punta in su; il vento VIENE da direction: la freccia indica dove va.
+            modifier = Modifier.rotate((direction + 180).toFloat()),
           )
-        },
-      )
-      DetailStat(
-        label = "UV",
-        value = uv?.let { String.format(Locale.ROOT, "%.0f", it) },
-        modifier = Modifier.weight(1f),
-        leading = {
-          if (uv != null) {
-            Box(Modifier.size(8.dp).clip(FluidCapsuleShape).background(WeatherColors.uv(uv)))
-          }
-        },
-      )
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      DetailStat(
-        label = stringResource(R.string.common_visibility),
-        value = value(FusionVariables.VISIBILITY)?.let { units.visibilityMeters(it) },
-        modifier = Modifier.weight(1f),
-        leading = {
-          FluidIcon(
-            imageVector = FluidIcons.Dehaze,
-            contentDescription = null,
-            tint = WeatherColors.Fog,
-            size = 13.dp,
-          )
-        },
-      )
-      DetailStat(
-        label = stringResource(R.string.details_dew_short),
-        value = value(FusionVariables.DEW_POINT)?.let { units.degrees(it) },
-        modifier = Modifier.weight(1f),
-        leading = {
-          FluidIcon(
-            imageVector = FluidIcons.WaterDrop,
-            contentDescription = null,
-            tint = WeatherColors.RainLight.copy(alpha = 0.85f),
-            size = 13.dp,
-          )
-        },
-      )
-      DetailStat(
-        label = stringResource(R.string.common_feels_like),
-        value = apparent?.let { units.degrees(it) },
-        modifier = Modifier.weight(1f),
-        leading = {
-          FluidIcon(
-            imageVector = FluidIcons.Thermostat,
-            contentDescription = null,
-            tint = WeatherColors.SunSoft,
-            size = 13.dp,
-          )
-        },
-      )
-    }
+        }
+      },
+    )
+    DetailStat(
+      label = stringResource(R.string.common_humidity),
+      value = humidity?.let { "${it.toInt()}%" },
+      leading = {
+        FluidIcon(
+          imageVector = FluidIcons.WaterDrop,
+          contentDescription = null,
+          tint = WeatherColors.Rain,
+          size = 13.dp,
+        )
+      },
+    )
+    DetailStat(
+      label = "UV",
+      value = uv?.let { String.format(Locale.ROOT, "%.0f", it) },
+      leading = {
+        if (uv != null) {
+          Box(Modifier.size(8.dp).clip(FluidCapsuleShape).background(WeatherColors.uv(uv)))
+        }
+      },
+    )
+    DetailStat(
+      label = stringResource(R.string.common_visibility),
+      value = value(FusionVariables.VISIBILITY)?.let { units.visibilityMeters(it) },
+      leading = {
+        FluidIcon(
+          imageVector = FluidIcons.Dehaze,
+          contentDescription = null,
+          tint = WeatherColors.Fog,
+          size = 13.dp,
+        )
+      },
+    )
+    DetailStat(
+      label = stringResource(R.string.details_dew_short),
+      value = value(FusionVariables.DEW_POINT)?.let { units.degrees(it) },
+      leading = {
+        FluidIcon(
+          imageVector = FluidIcons.WaterDrop,
+          contentDescription = null,
+          tint = WeatherColors.RainLight.copy(alpha = 0.85f),
+          size = 13.dp,
+        )
+      },
+    )
+    DetailStat(
+      label = stringResource(R.string.common_feels_like),
+      value = apparent?.let { units.degrees(it) },
+      leading = {
+        FluidIcon(
+          imageVector = FluidIcons.Thermostat,
+          contentDescription = null,
+          tint = WeatherColors.SunSoft,
+          size = 13.dp,
+        )
+      },
+    )
   }
 }
 
 @Composable
-private fun DetailStat(
-  label: String,
-  value: String?,
-  modifier: Modifier = Modifier,
-  leading: (@Composable () -> Unit)? = null,
-) {
-  // Un solo nodo per TalkBack: "Vento, 12 km/h" invece di due frammenti.
-  Column(
-    verticalArrangement = Arrangement.spacedBy(4.dp),
-    modifier = modifier
+private fun DetailStat(label: String, value: String?, leading: @Composable () -> Unit) {
+  // Un solo nodo per TalkBack: "Vento, 12 km/h" invece di due frammenti. A tutta riga (testo grande) il valore sta accanto
+  // al suo nome, negli altri casi sotto.
+  SideOrBelow(
+    start = {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.width(IntrinsicSize.Max),
+      ) {
+        leading()
+        Text(
+          text = label.uppercase(),
+          style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+        )
+      }
+    },
+    end = {
+      Text(
+        text = value ?: "—",
+        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.width(IntrinsicSize.Max),
+      )
+    },
+    belowGap = 4.dp,
+    besideFrom = 200.dp,
+    modifier = Modifier
       .clip(SubTileShape)
       .background(Color.White.copy(alpha = 0.06f))
-      .padding(horizontal = 9.dp, vertical = 8.dp)
+      .padding(horizontal = 8.dp, vertical = 8.dp)
       .semantics(mergeDescendants = true) {},
-  ) {
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-      if (leading != null) leading()
-      Text(
-        text = label.uppercase(),
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-    Text(
-      text = value ?: "—",
-      style = MaterialTheme.typography.titleMedium.copy(
-        fontWeight = FontWeight.SemiBold,
-        fontFeatureSettings = "tnum",
-      ),
-      color = MaterialTheme.colorScheme.onSurface,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
-  }
+  )
 }
 
 // -------------------------------------------------------------------------------------- utili
@@ -957,8 +938,6 @@ private fun ProviderPressureBody(state: HomeUiState) {
     text = stringResource(state.providerPressureNoteRes),
     style = MaterialTheme.typography.labelMedium,
     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f),
-    maxLines = 2,
-    overflow = TextOverflow.Ellipsis,
   )
 }
 

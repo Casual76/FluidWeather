@@ -56,9 +56,12 @@ object WeatherGlanceSummary {
   fun partial(a: RoutineWindowAssessment): Boolean = !a.hasCompleteCoverage ||
     WeatherEvidenceLimit.PARTIAL_COVERAGE in a.limits || a.evidence.any { WeatherEvidenceLimit.PARTIAL_COVERAGE in it.limits }
 
-  fun temperature(a: RoutineWindowAssessment, units: UnitFormatter): String? =
-    if (a.minTemperatureC != null && a.maxTemperatureC != null)
-      units.degrees(a.minTemperatureC!!) + "\u2013" + units.degrees(a.maxTemperatureC!!) else null
+  fun temperature(a: RoutineWindowAssessment, units: UnitFormatter): String? {
+    val low = units.degrees(a.minTemperatureC ?: return null)
+    val high = units.degrees(a.maxTemperatureC ?: return null)
+    // «-12°–-8°» non si legge: sotto zero il trattino fra i due si confonde col segno.
+    return if (low == high) low else low + (if (high.startsWith("-")) " / " else "\u2013") + high
+  }
 
   /** Both dates for overnight; both offsets for a repeated wall hour. Exact zone remains in Details. */
   fun time(a: RoutineOccurrence, locale: Locale): String {

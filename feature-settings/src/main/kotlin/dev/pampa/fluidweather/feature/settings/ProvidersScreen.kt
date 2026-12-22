@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -115,9 +116,7 @@ fun ProvidersScreen(deps: ProvidersDependencies, onBack: () -> Unit) {
           FluidListRow(
             title = descriptor.label,
             subtitle = stringResource(descriptor.whyRes),
-            badge = {
-              FluidGlassBadge(text = badgeText, color = badgeColor)
-            },
+            labels = { FluidGlassBadge(text = badgeText, color = badgeColor) },
           )
         }
       }
@@ -136,7 +135,7 @@ fun ProvidersScreen(deps: ProvidersDependencies, onBack: () -> Unit) {
           FluidListRow(
             title = stringResource(R.string.prov_only, ProviderRegistry.all.firstOrNull { it.id == chosen }?.label ?: chosen),
             subtitle = stringResource(R.string.prov_only_desc),
-            badge = {
+            labels = {
               FluidButton(
                 text = stringResource(R.string.prov_back_to_fusion),
                 style = FluidButtonStyle.Tinted,
@@ -188,7 +187,7 @@ fun ProvidersScreen(deps: ProvidersDependencies, onBack: () -> Unit) {
 }
 
 @Composable
-private fun KeyRow(
+internal fun KeyRow(
   label: String,
   why: String,
   saved: Boolean,
@@ -205,7 +204,7 @@ private fun KeyRow(
     Text(label, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
     Text(why, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Spacer(Modifier.padding(4.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    val field: @Composable (Modifier) -> Unit = { fieldModifier ->
       FluidTextField(
         value = input,
         onValueChange = { if (!saving) input = it.trim() },
@@ -213,9 +212,10 @@ private fun KeyRow(
         // I puntini e l'occhio sono dell'engine: parte nascosto a ogni apertura e non ricorda di essere stato mostrato.
         secret = true,
         enabled = !saving,
-        modifier = Modifier.weight(1f),
+        modifier = fieldModifier,
       )
-      Spacer(Modifier.width(8.dp))
+    }
+    val action: @Composable () -> Unit = {
       if (showSaveAction) {
         FluidDropletActionButton(
           preset = FluidActionPreset.Save,
@@ -242,6 +242,17 @@ private fun KeyRow(
           style = FluidButtonStyle.Plain,
           onClick = onRequestRemove,
         )
+      }
+    }
+    // Col testo grande il tasto accanto lascerebbe al campo mezza parola: va sotto.
+    if (LocalDensity.current.fontScale > 1.3f) {
+      field(Modifier.fillMaxWidth())
+      action()
+    } else {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        field(Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        action()
       }
     }
   }

@@ -1,6 +1,5 @@
 package dev.pampa.fluidweather.feature.home.pages
 
-import dev.pampa.fluidweather.strings.TimeFormats
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,11 +14,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
 import dev.antigravity.fluidengine.ui.fluid.FluidProgressBar
 import dev.antigravity.fluidengine.ui.tutorial.fluidTutorialAnchor
 import dev.pampa.fluidweather.core.ui.PageCharts
+import dev.pampa.fluidweather.core.ui.SideOrBelow
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
 import dev.pampa.fluidweather.feature.home.HomeUiState
@@ -218,10 +219,7 @@ fun NowcastPage(state: HomeUiState) {
           .fillMaxWidth()
           .height(60.dp),
       )
-      Row(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween) {
-        Text(TimeFormats.time(observed.first().first, state.placeZone), style = MaterialTheme.typography.labelSmall, color = Faint)
-        Text(TimeFormats.time(observed.last().first, state.placeZone), style = MaterialTheme.typography.labelSmall, color = Faint)
-      }
+      if (observed.size >= 2) TimeAxis(observed.first().first, observed.last().first, state.placeZone)
       StatRow(stringResource(R.string.nowcast_rain_observed), units.precipitation(observed.sumOf { it.second }), pluralStringResource(R.plurals.nowcast_last_hours, observed.size, observed.size))
       PageNote(
         stringResource(R.string.nowcast_truth_note),
@@ -237,20 +235,14 @@ fun NowcastPage(state: HomeUiState) {
 
 @Composable
 private fun WindowRow(window: WindowVerdict) {
-  Row(
-    verticalAlignment = Alignment.CenterVertically,
-    modifier = Modifier
-      .fillMaxWidth()
-      .padding(vertical = 8.dp),
-  ) {
-    Text(windowLabel(window.window), style = MaterialTheme.typography.bodyMedium, color = Dim, modifier = Modifier.width(96.dp))
-    Text(
-      "${(window.probability * 100).toInt()}%",
-      style = MaterialTheme.typography.titleLarge,
-      color = White,
-      modifier = Modifier.width(64.dp),
-    )
-    Column(Modifier.weight(1f)) {
+  val label: @Composable (Modifier) -> Unit = { modifier ->
+    Text(windowLabel(window.window), style = MaterialTheme.typography.bodyMedium, color = Dim, modifier = modifier)
+  }
+  val percent: @Composable (Modifier) -> Unit = { modifier ->
+    Text("${(window.probability * 100).toInt()}%", style = MaterialTheme.typography.titleLarge, color = White, modifier = modifier)
+  }
+  val band: @Composable (Modifier) -> Unit = { modifier ->
+    Column(modifier) {
       PageCharts.ProbabilityBand(
         low = window.probabilityLow,
         high = window.probabilityHigh,
@@ -267,6 +259,19 @@ private fun WindowRow(window: WindowVerdict) {
         style = MaterialTheme.typography.labelSmall,
         color = Faint,
       )
+    }
+  }
+  if (LocalDensity.current.fontScale <= 1.15f) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+      label(Modifier.width(96.dp))
+      percent(Modifier.width(64.dp))
+      band(Modifier.weight(1f))
+    }
+  } else {
+    // Col testo grande le tre colonne si toccherebbero: la fascia va sotto, a tutta riga.
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+      SideOrBelow(start = { label(Modifier) }, end = { percent(Modifier) })
+      band(Modifier.fillMaxWidth())
     }
   }
 }

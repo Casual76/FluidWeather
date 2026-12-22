@@ -2,7 +2,6 @@ package dev.pampa.fluidweather.core.ui
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -16,6 +15,7 @@ import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.lerp
@@ -80,6 +80,8 @@ class SkyScenePainter(
   private val stars = StarField(quality, Random(random.nextLong()))
   private val atmosphere = this.state.atmosphere?.boundedForPainting()
   private val precipitation = PrecipitationField(this.state.kind, quality, Random(random.nextLong()), atmosphere)
+  private val storm = LiveSkyPrecipitationPolicy.forScene(this.state).storm
+  private val closed = LiveSkyUniforms.closed(LiveSkyUniforms.coverOf(this.state, atmosphere))
   private val fog = if (this.state.kind == WeatherKind.FOG) FogLayer(Random(random.nextLong())) else null
   // A condition code or storminess is not evidence of a visible discharge.
   private val lightning: LightningField? = null
@@ -87,18 +89,26 @@ class SkyScenePainter(
   /**
    * [moon] e' la fotografia del lato visibile della luna (NASA/LRO), che chi ha delle risorse
    * Android carica e passa; senza (il banco senza file, un errore di caricamento) si disegna una
-   * luna procedurale, che e' meno luna ma e' sempre una luna.
+   * luna procedurale, che e' meno luna ma e' sempre una luna. [text]: dove si scrive in bianco su questo cielo ([TextOnSky]).
    */
-  fun draw(scope: DrawScope, sky: SkyPalette.Sky, body: CelestialBody?, t: Float, moon: ImageBitmap? = null) {
+  fun draw(scope: DrawScope, sky: SkyPalette.Sky, body: CelestialBody?, t: Float, moon: ImageBitmap? = null, text: SkyText? = null) {
     val time = if (quality == SceneQuality.STATIC || !t.isFinite()) 0f else t.coerceAtLeast(0f)
     SkyGradientPainter.draw(scope, sky)
     if (sky.starAlpha > 0f) stars.draw(scope, time, sky)
     // L'ordine e' il punto: l'astro sta DIETRO le nuvole, come fuori dalla finestra.
     body?.let { CelestialPainter.draw(scope, it, sky, moon) }
+    val tints = WeatherTints(sky, text, scope.size.height, storm)
+    // Sotto una coltre il cielo non e' azzurro, e il sole e' un chiarore: la stessa coltre dello shader, in un rettangolo solo.
+    if (closed > 0f) scope.drawRect(tints.overcast { y -> closed * OVERCAST * LiveSkyUniforms.cloudFade(y, closed) })
     // Change the cloud coordinate space without hard-clipping its soft edges.
-    with(scope) { inset(0f, 0f, 0f, size.height * 0.48f) { clouds.draw(this, time, sky, body) } }
-    fog?.draw(scope, time, sky)
-    precipitation.draw(scope, time, sky)
+    with(scope) { inset(0f, 0f, 0f, size.height * 0.48f) { clouds.draw(this, time, sky, body, tints) } }
+    fog?.draw(scope, time, tints)
+    precipitation.draw(scope, time, tints)
+  }
+
+  private companion object {
+    /** Quanto copre la coltre: fra le nuvole il cielo s'intuisce appena. */
+    const val OVERCAST = 0.85f
   }
 
   /** Vero se in questo istante c'e' un lampo: il banco di anteprima lo usa per fotografarne uno. */
@@ -341,9 +351,9 @@ class SunLight(body: CelestialBody, sky: SkyPalette.Sky) {
   val warmth: Float = (1.0 - (body.altitudeDegrees / 25.0).coerceIn(0.0, 1.0)).toFloat()
   internal val glow: Color = lerp(SkyPalette.SunGlowHigh, SkyPalette.SunGlowLow, warmth)
   internal val transmission: Float = sky.atmosphere?.let { 1f - it.cloudCoverage * it.cloudDepth } ?: 1f
-  internal val visibility: Float = ((1f - sky.gloom * 0.85f) * transmission).coerceIn(0.025f, 1f)
+  internal val visibility: Float = ((1f - sky.gloom * 0.85f) * transmission).coerceIn(0.025f, 1f) * body.strength
   internal val discRadius: Float = lerp(0.046f, 0.07f, warmth)
-  internal val bloomRadius: Float = lerp(0.95f, 1.3f, warmth)
+  internal val bloomRadius: Float = reach(lerp(0.95f, 1.3f, warmth), body.clear, body.paper)
   internal val horizon: Float = if (warmth > 0.15f) 0.4f * warmth * visibility else 0f
   private val x = body.x
   private val y = body.y
@@ -357,6 +367,18 @@ class SunLight(body: CelestialBody, sky: SkyPalette.Sky) {
     val low = hypot((atX - x) / HORIZON_WIDTH, (atY - HORIZON_Y) / HORIZON_HEIGHT)
     val band = horizon * (1f - ((low - HORIZON_CORE) / (1f - HORIZON_CORE)).coerceIn(0f, 1f))
     return screen(screen(paper, strengthAt(far) * visibility), band)
+  }
+
+  /** Il raggio [wide] della luce larga, stretto finche' a [clear] dal sole il cielo dietro il testo, [paper], lo regge ancora ([TextOnSky]). */
+  private fun reach(wide: Float, clear: Float, paper: Color): Float {
+    if (clear >= wide) return wide
+    var fits = 0f
+    var tooWide = 1f
+    repeat(8) {
+      val t = (fits + tooWide) / 2f
+      if (screen(paper, strengthAt(clear / lerp(clear, wide, t)) * visibility).luminance() <= TextOnSky.MAX_LUMINANCE) fits = t else tooWide = t
+    }
+    return lerp(clear, wide, fits)
   }
 
   private fun strengthAt(far: Float): Float {
@@ -415,12 +437,18 @@ internal object CelestialPainter {
     return LANDSCAPE_TOP + (y - PORTRAIT_TOP) / (PORTRAIT_BOTTOM - PORTRAIT_TOP) * (LANDSCAPE_BOTTOM - LANDSCAPE_TOP)
   }
 
+  /** Il contrario di [screenY]: l'altezza nell'arco di chi sta a [screen] sulla tela. */
+  internal fun arcY(screen: Float, width: Float, height: Float): Float =
+    if (width <= height) screen
+    else PORTRAIT_TOP + (screen - LANDSCAPE_TOP) / (LANDSCAPE_BOTTOM - LANDSCAPE_TOP) * (PORTRAIT_BOTTOM - PORTRAIT_TOP)
+
   private const val PORTRAIT_TOP = 0.10f
   private const val PORTRAIT_BOTTOM = 0.46f
   private const val LANDSCAPE_TOP = 0.08f
   private const val LANDSCAPE_BOTTOM = 0.30f
 
   fun draw(scope: DrawScope, body: CelestialBody, sky: SkyPalette.Sky, moon: ImageBitmap? = null) {
+    if (body.strength <= 0f) return
     when (body.kind) {
       CelestialBody.Kind.SUN -> scope.drawSun(body, sky)
       CelestialBody.Kind.MOON -> scope.drawMoon(body, sky, moon)
@@ -469,7 +497,7 @@ internal object CelestialPainter {
 
     // 3) La corona: la luce che il disco proietta subito intorno a se'. Fermate fitte, che
     // decrescono senza gomiti: un gomito nel gradiente si vede come un anello.
-    val coronaRadius = discRadius * SunLight.CORONA
+    val coronaRadius = minOf(discRadius * SunLight.CORONA, minSide * body.clear)
     val coronaStrength = visibility * (1f + 0.25f * warmth) * (1f - diffusion * 0.85f)
     drawCircle(
       brush = Brush.radialGradient(
@@ -507,7 +535,7 @@ internal object CelestialPainter {
       )
     } else {
       // Sotto una coltre: solo la macchia diffusa piu' chiara, dove il sole sta dietro.
-      softDisc(center, discRadius * (3f + diffusion * 4f), core, (0.32f * visibility + 0.08f) * transmission, blendMode = BlendMode.Screen)
+      softDisc(center, minOf(discRadius * (3f + diffusion * 4f), minSide * body.clear), core, (0.32f * visibility + 0.08f) * transmission, blendMode = BlendMode.Screen)
     }
   }
 
@@ -516,7 +544,7 @@ internal object CelestialPainter {
     val center = Offset(body.x * size.width, skyY(body.y) * size.height)
     val radius = minSide * 0.046f
     val transmission = sky.atmosphere?.let { 1f - it.cloudCoverage * it.cloudDepth } ?: 1f
-    val visibility = ((1f - sky.gloom * 0.85f) * transmission).coerceIn(0f, 1f)
+    val visibility = ((1f - sky.gloom * 0.85f) * transmission).coerceIn(0f, 1f) * body.strength
     val lit = body.illuminated.coerceIn(0f, 1f)
 
     // L'alone: tenue, freddo. Piu' ampio dietro un velo di nuvole sottili, che e' l'unico caso
@@ -853,6 +881,57 @@ private class Cirrus(val cx: Float, val cy: Float, val filaments: List<Filament>
   }
 }
 
+/**
+ * I colori di nuvole e foschia punto per punto: quelli del cielo, o dietro il testo bianco i suoi ([TextOnSky]). In pochi passi,
+ * perche' ogni colore e' un pennello nella cache.
+ */
+internal class WeatherTints(private val sky: SkyPalette.Sky, private val text: SkyText?, private val height: Float, storm: Float) {
+
+  class Cloud(val lit: Color, val shadow: Color) {
+    val body: Color = lerp(lit, shadow, 0.22f)
+  }
+
+  private val clouds: List<Cloud> = if (text == null) listOf(Cloud(sky.cloudColor, sky.cloudShadow)) else {
+    val shade = TextOnSky.shade(sky)
+    val lit = sky.cloudColor * shade
+    val shadow = lerp(lit, sky.cloudShadow * shade, TextOnSky.relief(storm))
+    List(STEPS + 1) { step -> (step / STEPS.toFloat()).let { Cloud(lerp(sky.cloudColor, lit, it), lerp(sky.cloudShadow, shadow, it)) } }
+  }
+  private val hazeBehind = if (text == null) sky.hazeColor else TextOnSky.shaded(sky, sky.hazeColor)
+  private val drop = LiveSkyTinting.drop(sky)
+  private val dropBehind = if (text == null) drop else TextOnSky.shaded(sky, drop)
+
+  fun cloud(x: Float, y: Float): Cloud =
+    if (text == null) clouds[0] else clouds[(TextOnSky.behind(x, y, text, height) * STEPS).roundToInt()]
+
+  fun haze(x: Float, y: Float): Color =
+    if (text == null) sky.hazeColor else lerp(sky.hazeColor, hazeBehind, TextOnSky.behind(x, y, text, height))
+
+  fun drop(x: Float, y: Float): Color =
+    if (text == null) drop else lerp(drop, dropBehind, TextOnSky.behind(x, y, text, height))
+
+  /** Un velo di foschia su tutta la tela, coprente quanto dice [alpha] a ogni altezza (0..1). */
+  fun veil(alpha: (Float) -> Float): Brush = sheet(alpha) { x, y -> haze(x, y) }
+
+  /** Una coltre di nuvole su tutta la tela, allo stesso modo. */
+  fun overcast(alpha: (Float) -> Float): Brush = sheet(alpha) { x, y -> cloud(x, y).body }
+
+  private fun sheet(alpha: (Float) -> Float, color: (Float, Float) -> Color): Brush {
+    // Una fermata dove finisce il testo: fin li' il colore e' il suo, senza sfumare prima.
+    val end = text?.end(height) ?: 0f
+    val stops = (listOf(0f) + (0..VEIL_STEPS).map { end + (1f - end) * it / VEIL_STEPS }).distinct()
+    val x = text?.leftPx ?: 0f
+    return Brush.verticalGradient(colorStops = stops.map { it to color(x, it * height).copy(alpha = alpha(it)) }.toTypedArray(), startY = 0f, endY = height)
+  }
+
+  private operator fun Color.times(by: Color) = Color(red * by.red, green * by.green, blue * by.blue, alpha)
+
+  private companion object {
+    const val STEPS = 6
+    const val VEIL_STEPS = 10
+  }
+}
+
 /** Tutte le nuvole di una scena, decise una volta dal tipo di tempo e dalla copertura. */
 internal class CloudLayer private constructor(
   private val cumuli: List<Cumulus>,
@@ -862,16 +941,16 @@ internal class CloudLayer private constructor(
 ) {
   private val cache = BrushCache()
 
-  fun draw(scope: DrawScope, t: Float, sky: SkyPalette.Sky, body: CelestialBody?) {
+  fun draw(scope: DrawScope, t: Float, sky: SkyPalette.Sky, body: CelestialBody?, tints: WeatherTints) {
     cache.sync(Triple(sky.cloudColor, sky.cloudShadow, scope.size))
     // Da che parte arriva la luce: dal sole (o dalla luna) se c'e', altrimenti da destra in alto.
     val lightX = body?.x ?: 0.7f
     val time = if (quality == SceneQuality.STATIC) 0f else t * windSpeedFactor
     cirri.forEach { scope.drawCirrus(it, time, sky) }
-    cumuli.forEach { scope.drawCumulus(it, time, sky, lightX) }
+    cumuli.forEach { scope.drawCumulus(it, time, lightX, tints) }
   }
 
-  private fun DrawScope.drawCumulus(cloud: Cumulus, t: Float, sky: SkyPalette.Sky, lightX: Float) {
+  private fun DrawScope.drawCumulus(cloud: Cumulus, t: Float, lightX: Float, tints: WeatherTints) {
     val width = size.width
     val height = size.height
     // The original portrait proportions must not become gigantic cut-off masses on a
@@ -881,65 +960,38 @@ internal class CloudLayer private constructor(
     val x = ((cloud.cx * travel + t * cloud.speed * width) % travel) - w * 0.6f
     val center = Offset(x, cloud.cy * height)
     val sunSide = if (lightX * width >= x) 1f else -1f
-    val lit = sky.cloudColor
-    val shadow = sky.cloudShadow
-    val body = lerp(lit, shadow, 0.22f)
     val a = cloud.alpha
+    fun disc(x: Float, y: Float, radius: Float, alpha: Float, hardness: Float = 0f, color: (WeatherTints.Cloud) -> Color) =
+      cachedDisc(cache, Offset(x, y), radius, color(tints.cloud(x, y)), alpha, hardness)
 
     // La base: un'ellisse scura e piatta che appoggia il cumulo sull'aria.
-    cachedBlob(cache, Offset(center.x, center.y + w * 0.03f), w * 0.5f, w * 0.09f, shadow, 0.5f * a, hardness = 0.25f)
+    cachedBlob(cache, Offset(center.x, center.y + w * 0.03f), w * 0.5f, w * 0.09f, tints.cloud(center.x, center.y).shadow, 0.5f * a, hardness = 0.25f)
     // La massa in ombra: ogni batuffolo, spostato in basso e via dal sole. Non piu' grande — un
     // orlo scuro uniforme intorno a tutto e' un disegno, non un'ombra.
     for (p in cloud.puffs) {
-      cachedDisc(
-        cache,
-        center = Offset(center.x + p.dx * w - sunSide * w * 0.02f, center.y + p.dy * w + w * 0.03f),
-        radius = p.r * w,
-        color = shadow,
-        alpha = 0.85f * a,
-        hardness = 0.45f,
-      )
+      disc(center.x + p.dx * w - sunSide * w * 0.02f, center.y + p.dy * w + w * 0.03f, p.r * w, 0.85f * a, 0.45f) { it.shadow }
     }
     // I corpi: in basso trasparenti (resta l'ombra), in alto pieni. Ogni batuffolo con la sua tinta.
     for (p in cloud.puffs) {
-      val color = lerp(body, if (p.tint >= 0f) lit else shadow, abs(p.tint) * 2f)
-      cachedDisc(
-        cache,
-        center = Offset(center.x + p.dx * w, center.y + p.dy * w),
-        radius = p.r * w,
-        color = color,
-        alpha = lerp(0.45f, 0.97f, p.height) * a,
-        hardness = 0.42f,
-      )
+      disc(center.x + p.dx * w, center.y + p.dy * w, p.r * w, lerp(0.45f, 0.97f, p.height) * a, 0.42f) {
+        lerp(it.body, if (p.tint >= 0f) it.lit else it.shadow, abs(p.tint) * 2f)
+      }
     }
     // Le luci: sui batuffoli alti, verso il sole e verso l'alto, piu' piccole. E sulle cime un
     // secondo tocco piu' piccolo e piu' pieno: e' li' che il sole batte, ed e' bianco.
     if (quality == SceneQuality.FULL) {
       for (p in cloud.puffs) {
         if (p.height < 0.35f) continue
-        cachedDisc(
-          cache,
-          center = Offset(center.x + p.dx * w + sunSide * w * 0.03f, center.y + p.dy * w - w * 0.045f),
-          radius = p.r * w * 0.72f,
-          color = lit,
-          alpha = (0.9f * (p.height - 0.15f)).coerceIn(0f, 0.85f) * a,
-          hardness = 0.3f,
-        )
+        disc(center.x + p.dx * w + sunSide * w * 0.03f, center.y + p.dy * w - w * 0.045f, p.r * w * 0.72f,
+          (0.9f * (p.height - 0.15f)).coerceIn(0f, 0.85f) * a, 0.3f) { it.lit }
         if (p.height > 0.7f) {
-          cachedDisc(
-            cache,
-            center = Offset(center.x + p.dx * w + sunSide * w * 0.045f, center.y + p.dy * w - w * 0.06f),
-            radius = p.r * w * 0.5f,
-            color = lit,
-            alpha = 0.55f * a,
-            hardness = 0.2f,
-          )
+          disc(center.x + p.dx * w + sunSide * w * 0.045f, center.y + p.dy * w - w * 0.06f, p.r * w * 0.5f, 0.55f * a, 0.2f) { it.lit }
         }
       }
     }
     // I ciuffi: quasi trasparenti, fuori dalla sagoma, a sfilacciare il bordo.
     for (p in cloud.wisps) {
-      cachedDisc(cache, Offset(center.x + p.dx * w, center.y + p.dy * w), p.r * w, body, 0.22f * a)
+      disc(center.x + p.dx * w, center.y + p.dy * w, p.r * w, 0.22f * a) { it.body }
     }
   }
 
@@ -1043,22 +1095,15 @@ internal class FogLayer(random: Random) {
     )
   }
 
-  fun draw(scope: DrawScope, t: Float, sky: SkyPalette.Sky) {
+  fun draw(scope: DrawScope, t: Float, tints: WeatherTints) {
     val width = scope.size.width
     val height = scope.size.height
-    val haze = sky.hazeColor
     // Il velo: la nebbia toglie contrasto a tutto, in basso piu' che in alto.
-    scope.drawRect(
-      Brush.verticalGradient(
-        0f to haze.copy(alpha = 0.22f),
-        0.5f to haze.copy(alpha = 0.42f),
-        1f to haze.copy(alpha = 0.66f),
-        startY = 0f,
-        endY = height,
-      ),
-    )
+    scope.drawRect(tints.veil { y -> if (y < 0.5f) lerp(0.22f, 0.42f, y * 2f) else lerp(0.42f, 0.66f, y * 2f - 1f) })
     for (band in bands) {
       val x = ((band.x + t * band.speed) % 1.6f + 1.6f) % 1.6f - 0.3f
+      // Una banda e' larga quanto lo schermo: prende il colore della sua cima, che arriva piu' vicina al testo.
+      val haze = tints.haze(width / 2f, (band.y - band.ry) * height)
       scope.softBlob(Offset(x * width, band.y * height), band.rx * width, band.ry * height, haze, band.alpha, hardness = 0.25f)
     }
   }
@@ -1225,7 +1270,7 @@ internal class PrecipitationField(private val kind: WeatherKind?, quality: Scene
     else -> 0f
   }
 
-  fun draw(scope: DrawScope, t: Float, sky: SkyPalette.Sky) {
+  fun draw(scope: DrawScope, t: Float, tints: WeatherTints) {
     if (layers.isEmpty() || mode == Mode.NONE) return
     cache.sync(scope.size)
     val width = scope.size.width
@@ -1240,13 +1285,12 @@ internal class PrecipitationField(private val kind: WeatherKind?, quality: Scene
       WeatherKind.SNOW -> 0.07f
       else -> 0f
     }
-    if (veil > 0f) scope.drawRect(sky.hazeColor.copy(alpha = veil * (atmosphere?.precipitationStrength ?: 1f)))
+    if (veil > 0f) scope.drawRect(tints.veil { veil * (atmosphere?.precipitationStrength ?: 1f) })
 
     when (mode) {
       Mode.RAIN -> {
         // Le raffiche: la pendenza respira, non e' un binario.
         val slant = -slantRatio * (atmosphere?.windSpeedFactor ?: 1f) * (1f + 0.15f * sin(t * 0.45f))
-        val tint = lerp(Color(0xFFDCE7F3), sky.hazeColor, 0.3f)
         for (layer in layers) {
           val near = layer.depth
           val length = height * lerp(0.022f, 0.05f, near)
@@ -1262,6 +1306,7 @@ internal class PrecipitationField(private val kind: WeatherKind?, quality: Scene
             val drop = length * layer.sizes[i]
             val head = Offset(x - slant * drop, y + drop)
             val middle = Offset(x - slant * drop * 0.5f, y + drop * 0.5f)
+            val tint = tints.drop(x, y)
             // La coda sfuma e la testa e' piena: e' la scia di una goccia che cade, non un
             // trattino. Due segmenti invece di un gradiente per goccia, che sarebbe uno shader
             // nuovo a ogni goccia a ogni fotogramma.

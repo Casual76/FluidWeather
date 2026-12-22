@@ -183,17 +183,9 @@ private fun sentences(vararg parts: String?): String = parts.filterNotNull().joi
 private fun barometerStops(): String? =
   LocalLocationFacts.current.let { if (it.savedPlace && it.barometer) stringResource(R.string.location_barometer_stops) else null }
 
-/** Che cosa cambia con «Consenti sempre», che cosa succede senza e quanto costa. */
+/** La proposta di «Consenti sempre», in Home e nel primo avvio: due o tre righe, vere per chiunque. */
 @Composable
-fun alwaysLocationOffer(): String = sentences(
-  stringResource(R.string.location_always_offer, alwaysLocationLabel()),
-  stringResource(
-    if (LocalLocationFacts.current.savedPlace) R.string.location_always_without else R.string.location_always_without_no_place,
-  ),
-  barometerStops(),
-  stringResource(R.string.location_always_cost),
-  stringResource(R.string.location_always_optional),
-)
+fun alwaysLocationOffer(): String = stringResource(R.string.location_always_offer, alwaysLocationLabel())
 
 /** Che cosa manca alla posizione, a parole, e il tasto che lo rimedia. */
 class LocationRemedy(val title: String, val text: String, val action: String, val fix: () -> Unit)

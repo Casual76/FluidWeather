@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
@@ -148,20 +149,33 @@ private fun WeatherRow(line: WeatherLine, action: CustomAccessibilityAction, onS
     LineStyle.Section -> Heading(modifier, line.text)
     LineStyle.Current -> Temperature(modifier, line)
     LineStyle.Forecast -> Forecast(modifier, line, onSky)
-    LineStyle.Place -> Text(line.text, modifier, style = type.titleLarge, textAlign = TextAlign.Center)
-    LineStyle.Notice -> Text(line.text, modifier, color = colors.primary,
-      style = type.bodyMedium, textAlign = TextAlign.Center)
+    LineStyle.Place -> WholeWords(line.text, modifier, type.titleLarge)
+    LineStyle.Notice -> WholeWords(line.text, modifier, type.bodyMedium, colors.primary)
     // Sul cielo il solo colore del testo non basta a distinguere un'allerta dalle altre righe.
-    LineStyle.Warning -> Text(line.text, modifier.padding(vertical = Size.RingInset)
+    LineStyle.Warning -> WholeWords(line.text, modifier.padding(vertical = Size.RingInset)
       .background(severityColor(line.severity), MaterialTheme.shapes.large)
-      .padding(Size.TransportGap, Size.CapsulePaddingVertical), color = Color.Black,
-      style = (if (line.key == "highlight") type.titleMedium else type.labelLarge).copy(shadow = null),
-      textAlign = TextAlign.Center)
-    LineStyle.Body -> Text(line.text, modifier.padding(vertical = Size.RingInset), style = type.bodyMedium,
-      textAlign = TextAlign.Start)
-    LineStyle.Emphasis -> Text(line.text, modifier, style = type.titleMedium, textAlign = TextAlign.Center)
-    LineStyle.Detail -> Text(line.text, modifier, color = colors.onSurfaceVariant, style = type.bodyMedium,
-      textAlign = TextAlign.Center)
+      .padding(Size.TransportGap, Size.CapsulePaddingVertical),
+      (if (line.key == "highlight") type.titleMedium else type.labelLarge).copy(shadow = null), Color.Black)
+    LineStyle.Body -> WholeWords(line.text, modifier.padding(vertical = Size.RingInset), type.bodyMedium, textAlign = TextAlign.Start)
+    LineStyle.Emphasis -> WholeWords(line.text, modifier, type.titleMedium)
+    LineStyle.Detail -> WholeWords(line.text, modifier, type.bodyMedium, colors.onSurfaceVariant)
+  }
+}
+
+/** A capo solo fra una parola e l'altra: se col testo grande una parola e' piu' larga del quadrante, il testo si rimpicciolisce di quel che basta. */
+@Composable
+private fun WholeWords(text: String, modifier: Modifier, style: TextStyle, color: Color = Color.Unspecified, textAlign: TextAlign = TextAlign.Center) {
+  val measure = rememberTextMeasurer()
+  // «km/h» non va a capo dopo la barra.
+  val shown = text.replace("/", "/\u2060")
+  BoxWithConstraints(modifier) {
+    val room = constraints.maxWidth
+    val fitting = remember(shown, style, room, LocalDensity.current) {
+      generateSequence(1f) { (it - 0.05f).takeIf { next -> next >= 0.5f } }
+        .map { style.copy(fontSize = style.fontSize * it, lineHeight = style.lineHeight * it) }
+        .let { sizes -> sizes.firstOrNull { size -> shown.split(' ').all { measure.measure(it, size).size.width <= room } } ?: sizes.last() }
+    }
+    Text(shown, Modifier.fillMaxWidth(), color = color, style = fitting, textAlign = textAlign)
   }
 }
 

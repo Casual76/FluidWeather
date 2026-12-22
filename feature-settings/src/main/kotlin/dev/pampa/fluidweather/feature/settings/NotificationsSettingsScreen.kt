@@ -141,7 +141,7 @@ fun NotificationsSettingsScreen(
             FluidListRow(
               title = stringResource(R.string.notif_permission_row),
               subtitle = stringResource(R.string.notif_permission_desc),
-              badge = {
+              labels = {
                 FluidButton(
                   text = stringResource(R.string.common_grant),
                   style = FluidButtonStyle.Tinted,

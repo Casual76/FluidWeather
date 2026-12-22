@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -251,9 +252,9 @@ private fun RainTimeline(brief: WeatherBrief?, now: Long, zone: ZoneId,
     val amount = part.period?.amountMm?.let { units.precipitation(it) }
     val probability = part.period?.probabilityPercent?.let { stringResource(R.string.rain_quality_probability_part, units.percent(it / 100.0)) }
     val interval = accessibleIntervalLabel(LocalContext.current.resources,
-      part.interval.startMillis, part.interval.endMillis, zone, locale)
+      part.interval.startMillis, part.interval.endMillis, zone, locale, now)
     val precision = part.period?.evidence.orEmpty().mapNotNull { it.temporalResolutionMillis }.distinct()
-      .map { stringResource(R.string.accessibility_resolution, "${it / 1000.0} s") }
+      .map { (it / 60_000L).toInt().coerceAtLeast(1) }.map { pluralStringResource(R.plurals.accessibility_resolution, it, it) }
     interval + ": " + (listOfNotNull(label, amount, probability) + precision).joinToString(" · ")
   }
   val quality = rainForecastQuality(forecast)

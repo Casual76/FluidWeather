@@ -8,7 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -39,12 +39,10 @@ fun HomeRoutineWindows(assessments: List<RoutineWindowAssessment>, readFailed: B
       while (true) { now = System.currentTimeMillis(); delay(1_000) }
     }
   }
-  val canvas = LocalFluidCanvasBackdrop.current
-  val foreground = if (canvas != null) Color.White else MaterialTheme.colorScheme.onSurface
   Column(Modifier.fillMaxWidth().testTag("home_routine_windows"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    if (readFailed) Text(stringResource(R.string.routines_read_error), color = MaterialTheme.colorScheme.error)
+    if (readFailed) GlassTile { Text(stringResource(R.string.routines_read_error), color = MaterialTheme.colorScheme.error) }
     if (!readFailed && assessments.isNotEmpty()) {
-      Text(stringResource(R.string.routines_title), style = MaterialTheme.typography.titleMedium, color = foreground)
+      SkyHeading(stringResource(R.string.routines_title))
       (if (expanded) assessments else assessments.take(2)).forEach { assessment ->
         key(assessment.occurrence.routine.id) {
           GlassTile {
@@ -52,39 +50,48 @@ fun HomeRoutineWindows(assessments: List<RoutineWindowAssessment>, readFailed: B
           }
         }
       }
-      if (assessments.size > 2) FluidButton(
+      if (assessments.size > 2) RoutineAction(
         text = stringResource(if (expanded) R.string.routines_less else R.string.routines_more, assessments.size),
-        style = FluidButtonStyle.Plain,
-        grip = FluidPressGrip.YieldsToScroll,
         onClick = { expanded = !expanded },
       )
     }
     val emptyRoutines = !readFailed && assessments.isEmpty()
-    val editLabel = stringResource(if (emptyRoutines) R.string.routines_add else R.string.routines_edit)
-    val leadingIcon = if (emptyRoutines) FluidIcons.Add else FluidIcons.Schedule
-    if (canvas != null) {
-      CompositionLocalProvider(LocalFluidSurfaceSide provides true) {
-        FluidGlassButton(
-          text = editLabel,
-          onClick = onOpenRoutines,
-          backdrop = canvas,
-          shape = RoutineActionShape,
-          sizing = FluidButtonSizing.Flexible,
-          grip = FluidPressGrip.YieldsToScroll,
-          leading = { FluidIcon(leadingIcon, contentDescription = null, size = 18.dp) },
-          modifier = Modifier.testTag("home_routines_action"),
-        )
-      }
-    } else {
-      FluidButton(
-        text = editLabel,
-        style = FluidButtonStyle.Tinted,
-        fillWidth = true,
+    RoutineAction(
+      text = stringResource(if (emptyRoutines) R.string.routines_add else R.string.routines_edit),
+      icon = if (emptyRoutines) FluidIcons.Add else FluidIcons.Schedule,
+      onClick = onOpenRoutines,
+      modifier = Modifier.testTag("home_routines_action"),
+    )
+  }
+}
+
+/** Un tasto sotto i momenti: di vetro, perche' sta sul cielo e li' un testo colorato non si legge. */
+@Composable
+private fun RoutineAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null) {
+  val leading: (@Composable () -> Unit)? = icon?.let { { FluidIcon(it, contentDescription = null, size = 18.dp) } }
+  val canvas = LocalFluidCanvasBackdrop.current
+  if (canvas != null) {
+    CompositionLocalProvider(LocalFluidSurfaceSide provides true) {
+      FluidGlassButton(
+        text = text,
+        onClick = onClick,
+        backdrop = canvas,
+        shape = RoutineActionShape,
+        sizing = FluidButtonSizing.Flexible,
         grip = FluidPressGrip.YieldsToScroll,
-        leading = { FluidIcon(leadingIcon, contentDescription = null, size = 18.dp) },
-        onClick = onOpenRoutines,
-        modifier = Modifier.testTag("home_routines_action"),
+        leading = leading,
+        modifier = modifier,
       )
     }
+  } else {
+    FluidButton(
+      text = text,
+      style = FluidButtonStyle.Tinted,
+      fillWidth = true,
+      grip = FluidPressGrip.YieldsToScroll,
+      leading = leading,
+      onClick = onClick,
+      modifier = modifier,
+    )
   }
 }

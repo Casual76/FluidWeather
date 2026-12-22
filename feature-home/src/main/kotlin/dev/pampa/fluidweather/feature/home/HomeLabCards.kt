@@ -15,11 +15,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -27,7 +25,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.antigravity.fluidengine.ui.fluid.FluidIcon
-import dev.antigravity.fluidengine.ui.fluid.LocalFluidCanvasBackdrop
 import dev.antigravity.fluidengine.ui.fluid.icons.ChevronRight
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Science
@@ -68,25 +65,16 @@ internal fun LazyGridScope.homeLabSection(
 ) {
   if (pages.isEmpty()) return
   item(key = LAB_HEADER_KEY, span = { GridItemSpan(maxLineSpan) }) {
-    HomeLabHeader()
+    SkyHeading(
+      stringResource(R.string.lab_home_section),
+      Modifier.padding(top = 8.dp),
+      leading = { FluidIcon(FluidIcons.Science, contentDescription = null, tint = WeatherColors.Storm, size = 18.dp) },
+    )
   }
   pages.forEach { page ->
     item(key = page.id, span = { GridItemSpan(if (maxLineSpan >= 4) maxLineSpan / 2 else maxLineSpan) }) {
       HomeLabCard(page = page, model = model, selected = if (twoPane) page == selected else null, onClick = { onOpen(page) })
     }
-  }
-}
-
-@Composable
-private fun HomeLabHeader() {
-  val foreground = if (LocalFluidCanvasBackdrop.current != null) Color.White else MaterialTheme.colorScheme.onSurface
-  Row(
-    verticalAlignment = Alignment.CenterVertically,
-    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).semantics { heading() },
-  ) {
-    FluidIcon(FluidIcons.Science, contentDescription = null, tint = WeatherColors.Storm, size = 18.dp)
-    Spacer(Modifier.size(8.dp))
-    Text(stringResource(R.string.lab_home_section), style = MaterialTheme.typography.titleMedium, color = foreground)
   }
 }
 

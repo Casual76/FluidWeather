@@ -136,7 +136,7 @@ class WeatherF6AccessibilityTest(private val language: String, private val width
     val locale = Locale(language)
     val zone = java.time.ZoneId.systemDefault()
     fun label(at: Long, value: String) = resources.getString(R.string.accessibility_probability_sample,
-      dev.pampa.fluidweather.strings.accessibilitySampleTime(at, zone, locale), value)
+      dev.pampa.fluidweather.strings.spokenMoment(resources, at, zone, locale), value)
     // Zero is explicitly 0%; an absent timestamp and duplicate timestamp remain unknown.
     compose.onNodeWithTag("precip_probability_chart").performScrollTo()
       .assertContentDescriptionContains(label(start, "0%"), substring = true)
@@ -162,10 +162,10 @@ class WeatherF6AccessibilityTest(private val language: String, private val width
         amountMm = 1.0, evidence = listOf(source), role = PrecipitationPeriodRole.FORECAST)))
     show { HomeRainOverview(brief, "Roma", nowMillis = now) }
     val zone = java.time.ZoneId.systemDefault()
-    val expected = dev.pampa.fluidweather.strings.accessibleIntervalLabel(resources, now, now + 8000, zone, Locale(language))
+    val expected = dev.pampa.fluidweather.strings.accessibleIntervalLabel(resources, now, now + 8000, zone, Locale(language), now)
     compose.onNodeWithTag("home_rain_timeline").assertContentDescriptionContains(expected, substring = true)
     compose.onNodeWithTag("home_rain_timeline").assertContentDescriptionContains(
-      resources.getString(R.string.accessibility_resolution, "900.0 s"), substring = true)
+      resources.getQuantityString(R.plurals.accessibility_resolution, 15, 15), substring = true)
   }
 
 }

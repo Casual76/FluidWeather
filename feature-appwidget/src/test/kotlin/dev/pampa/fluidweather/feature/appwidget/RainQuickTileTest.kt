@@ -43,9 +43,11 @@ class RainQuickTileTest {
     val model = RainWidgetModels.compact(timeline { if (it < 35) 10.0 else 70.0 }, RainForecastHint.None, BriefRainHeadline.MODEL_DRY, now, now)
     val content = RainTileContents.of(resources, model, zone, locale, sdk = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     assertEquals("Pioggia", content.label)
-    assertEquals("Pioggia dalle 08:55", content.subtitle)
+    assertEquals("Probabile dalle 08:55", content.subtitle)
     assertTrue(content.active)
-    assertTrue(content.spoken.startsWith("Pioggia. Pioggia dalle 08:55"))
+    // Prima di Android 10 la risposta e' da sola, e dice di che cosa parla.
+    assertEquals("Pioggia probabile dalle 08:55", RainTileContents.of(resources, model, zone, locale, sdk = Build.VERSION_CODES.P).label)
+    assertTrue(content.spoken.startsWith("Pioggia. Probabile dalle 08:55"))
   }
 
   @Test
@@ -54,7 +56,7 @@ class RainQuickTileTest {
     val model = RainWidgetModels.compact(timeline { 5.0 }, RainForecastHint.None, BriefRainHeadline.MODEL_DRY, now - 95 * 60_000L, now)
     val content = RainTileContents.of(resources, model, zone, locale, sdk = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     assertFalse(content.active)
-    assertEquals("Niente pioggia fino alle 10:20 · 1 h fa", content.subtitle)
+    assertEquals("Asciutto fino alle 10:20 · 1 h fa", content.subtitle)
     assertTrue(content.spoken.endsWith("Aggiornato 1 h fa"))
   }
 
@@ -70,14 +72,18 @@ class RainQuickTileTest {
     )
     val content = RainTileContents.of(resources, wet, zone, locale, sdk = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     assertTrue(content.active)
-    assertEquals("Pioggia dalle 08:45", content.subtitle)
+    assertEquals("Probabile dalle 08:45", content.subtitle)
     val dryNow = RainWidgetModels.compact(null, RainForecastHint.None, BriefRainHeadline.RADAR_NO_ECHO, now, now)
     val dry = RainTileContents.of(resources, dryNow, zone, locale, sdk = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     assertFalse(dry.active)
     assertEquals("Non piove adesso", dry.subtitle)
     val radarWet = RainWidgetModels.compact(null, RainForecastHint.None, BriefRainHeadline.RADAR_WET, now, now)
-    // R2-1 · Piove adesso: la frase della Home, «Pioggia probabile adesso».
-    assertEquals("Pioggia probabile adesso", RainTileContents.of(resources, radarWet, zone, locale).subtitle)
+    // Vista dal radar o solo prevista: le parole del chip della Home.
+    assertEquals("Piove adesso", RainTileContents.of(resources, radarWet, zone, locale).subtitle)
+    val modelWet = RainWidgetModels.compact(null, RainForecastHint.None, BriefRainHeadline.MODEL_WET, now, now)
+    assertEquals("Probabile adesso", RainTileContents.of(resources, modelWet, zone, locale).subtitle)
+    val maybe = RainWidgetModels.compact(timeline { 40.0 }, RainForecastHint.None, BriefRainHeadline.POSSIBLE, now, now)
+    assertEquals("Possibile", RainTileContents.of(resources, maybe, zone, locale).subtitle)
   }
 
   @Test

@@ -169,33 +169,39 @@ class LocationAccessTest {
     return remedy to offer
   }
 
+  /** La proposta e' una sola per tutti: due o tre righe, e quello che cambia da persona a persona sta in Impostazioni. */
+  private fun offerIsTrueForEveryone(offer: String) {
+    assertTrue("si dice che la posizione si legge ad app chiusa: $offer", "legge la posizione anche da chiusa" in offer)
+    assertTrue("e che cosa succede senza: $offer", "dopo tre ore non sanno più dove sei" in offer)
+    assertFalse(offer, "località salvata" in offer || "barometro" in offer)
+    assertTrue("tre righe al massimo a 360 dp: ${offer.length} caratteri", offer.length <= 150)
+  }
+
   @Config(qualifiers = "it-rIT")
   @Test fun senzaLocalitaSalvateSiDiceCheGliAvvisiSiFermano() {
     shadowOf(app).grantPermissions(fine, coarse)
     val (remedy, offer) = textsFor(LocationFacts(savedPlace = false, barometer = true))
-    for (text in listOf(remedy, offer)) {
-      assertFalse(text, "località salvata" in text)
-      assertTrue(text, "non arrivano più" in text)
-    }
-    assertTrue("si dice che la posizione si legge ad app chiusa: $offer", "legge la posizione anche quando è chiusa" in offer)
-    assertTrue("e quanto costa: $offer", "batteria" in offer)
+    assertFalse(remedy, "località salvata" in remedy)
+    assertTrue(remedy, "non arrivano più" in remedy)
+    assertTrue("e quanto costa: $remedy", "batteria" in remedy)
+    offerIsTrueForEveryone(offer)
   }
 
   @Config(qualifiers = "it-rIT")
   @Test fun conUnaLocalitaSalvataSiDiceDovePassanoGliAvvisi() {
     shadowOf(app).grantPermissions(fine, coarse)
     val (remedy, offer) = textsFor(LocationFacts(savedPlace = true, barometer = true))
-    for (text in listOf(remedy, offer)) {
-      assertTrue(text, "passano alla tua prima località salvata" in text)
-      assertTrue(text, "barometro" in text)
-    }
+    assertTrue(remedy, "passano alla tua prima località salvata" in remedy)
+    assertTrue(remedy, "barometro" in remedy)
+    offerIsTrueForEveryone(offer)
   }
 
   @Config(qualifiers = "it-rIT")
   @Test fun aChiNonHaIlBarometroNonLoSiNomina() {
     shadowOf(app).grantPermissions(fine, coarse)
     val (remedy, offer) = textsFor(LocationFacts(savedPlace = true, barometer = false))
-    for (text in listOf(remedy, offer)) assertFalse(text, "barometro" in text)
+    assertFalse(remedy, "barometro" in remedy)
+    offerIsTrueForEveryone(offer)
   }
 
   @Test fun chiRifiutaSempreTrovaLaPaginaDellAppENonLaDomanda() {

@@ -2,6 +2,8 @@
 
 The generated cloud atlas below was tested in a private prototype on 2026-11-08. The user rejected its pasted appearance and full-height cloud placement. It is not shipped or loaded by the app/widget. The accepted direction restores the previous procedural cloud shapes, upper-sky composition and shared continuous atmospheric lighting.
 
+Since 2026-12-22 the procedural clouds still live in the upper sky but dissolve towards the horizon instead of stopping at mid screen: see «Live sky» in `docs/weather-sky-rendering-contract.md`.
+
 # Sky cloud atlas
 
 Generated with the built-in imagegen tool for this prototype, 2026-11-08.

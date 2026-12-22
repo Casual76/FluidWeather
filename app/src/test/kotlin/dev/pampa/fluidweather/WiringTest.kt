@@ -146,6 +146,14 @@ class WiringTest {
 
   private fun shown(text: String) = compose.onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
+  private fun tap(id: Int) {
+    await(app.getString(id)) {
+      runCatching { compose.onAllNodes(hasScrollAction()).fetchSemanticsNodes().size }.isSuccess &&
+        compose.onAllNodes(hasText(app.getString(id)) and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
+    }
+    compose.onAllNodes(hasText(app.getString(id)) and hasClickAction()).onLast().performSemanticsAction(SemanticsActions.OnClick)
+  }
+
   private fun whileOpen() = shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
 
   /** Il telefono non ha un geocoder: non si sa nemmeno il paese, e la Home lo deve dire. */
@@ -205,7 +213,14 @@ class WiringTest {
     await("la proposta") {
       runCatching { compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasTestTag("home_always_location")) }.isSuccess
     }
-    // Il testo sa che una localita' salvata c'e'.
+  }
+
+  /** Senza «Consenti sempre» gli avvisi passano a una localita' salvata solo se c'e': i testi delle impostazioni lo sanno. */
+  @Test fun leNotificheSannoCheCELaLocalitaSalvata() {
+    whileOpen()
+    runBlocking { graph.savedLocationsRepository.save(Place(7, "Milano", null, 45.46, 9.19, "Europe/Rome")) }
+    scene { FluidWeatherNavHost(graph, startAtOnboarding = false, request = AppRequest(AppDestination.Screen(AppScreen.SETTINGS), 1L)) }
+    tap(R.string.notif_title)
     await("il testo per chi ha una localita'") { shown("prima località salvata") }
   }
 
@@ -270,13 +285,6 @@ class WiringTest {
   /** Dalle Informazioni e' una rilettura: niente ultima pagina che fa partire la taratura, e alla fine si torna li'. */
   @Test fun riverLIntroduzioneFinisceDoveEraCominciata() {
     scene { FluidWeatherNavHost(graph, startAtOnboarding = false, request = AppRequest(AppDestination.Screen(AppScreen.SETTINGS), 1L)) }
-    fun tap(id: Int) {
-      await(app.getString(id)) {
-        runCatching { compose.onAllNodes(hasScrollAction()).fetchSemanticsNodes().size }.isSuccess &&
-          compose.onAllNodes(hasText(app.getString(id)) and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
-      }
-      compose.onAllNodes(hasText(app.getString(id)) and hasClickAction()).onLast().performSemanticsAction(SemanticsActions.OnClick)
-    }
     tap(R.string.settings_about)
     tap(R.string.about_replay_onboarding)
     await("il benvenuto") { shown(app.getString(R.string.onb_welcome_title)) }

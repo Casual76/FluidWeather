@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.core.ui
 
+import androidx.compose.ui.graphics.Color
 import dev.pampa.fluidweather.core.model.Moon
 import dev.pampa.fluidweather.core.model.MoonEphemeris
 import dev.pampa.fluidweather.core.model.MoonPhase
@@ -30,6 +31,12 @@ data class CelestialBody(
   val waxing: Boolean,
   /** L'altezza vera sull'orizzonte, in gradi: decide il colore del sole e la grandezza della luce. */
   val altitudeDegrees: Double,
+  /** 0..1: quanta della sua luce si vede. 0 solo dove il testo sul cielo prende tutto lo schermo ([TextOnSky.clear]). */
+  val strength: Float = 1f,
+  /** Quanto e' lontano dal testo scritto sul cielo, in lati corti della tela: fin li' la sua luce e' libera. */
+  val clear: Float = Float.POSITIVE_INFINITY,
+  /** Il cielo dietro quel testo, nel punto piu' chiaro. */
+  val paper: Color = Color.Black,
 ) {
   enum class Kind { SUN, MOON }
 }

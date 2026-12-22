@@ -37,6 +37,7 @@ import androidx.glance.layout.size
 import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
+import androidx.glance.text.TextAlign
 import androidx.glance.unit.ColorProvider
 import dev.antigravity.fluidengine.foundation.AccentMode
 import dev.antigravity.fluidengine.foundation.EngineSettings
@@ -305,11 +306,6 @@ fun WeatherWidgetContent(
 ) {
   val resources = LocalContext.current.resources
   val density = WidgetDensity.of(layoutSize.width.value, layoutSize.height.value)
-  val enlarged = resources.configuration.fontScale > 1.15f
-  val short = layoutSize.height.value < 150
-  val placeSize = if (enlarged) 11 else if (density.compact) 13 else 17
-  val heroSize = if (enlarged) { if (density.compact || short) 24 else 32 } else if (density.compact) 32 else if (layoutSize.height.value < 180) 36 else 44
-  val detailSize = if (enlarged) 10 else 11
   val ink: ColorProvider = when (surface) {
     is WeatherWidgetSurface.PaintedSky -> ColorProvider(ComposeColor.White)
     is WeatherWidgetSurface.AppTheme -> surface.palette.onSurface
@@ -336,11 +332,20 @@ fun WeatherWidgetContent(
   val validTime = if (model.usesHourlyForecast) model.forecastAtMillis?.let {
     resources.getString(
       R.string.widget_quality_valid_time,
-      TimeFormats.time(it, model.zone, resources.configuration.locales[0]),
+      TimeFormats.time(it, model.zone, resources.configuration.locales[0]).replace(' ', NBSP),
     )
   } ?: resources.getString(R.string.widget_quality_valid_time_unknown) else null
-  val compactFallback = density.compact && enlarged && stale && validTime != null
-  val displayedHeroSize = if (compactFallback) 20 else heroSize
+  val temperature = model.temperatureC?.takeIf { it.isFinite() }?.let { units.degrees(it) } ?: "\u2014"
+  val ruler = WidgetRuler(resources)
+  val plan = planWeather(
+    ruler, layoutSize, density,
+    WeatherTexts(
+      place = place, temperature = temperature, condition = condition, validTime = validTime,
+      range = rangeText(model.todayMinC, model.todayMaxC, units), age = ageText, stale = stale,
+      hours = model.hours.take(density.hourCount).map { hourDegrees(it, units) }, days = model.days.size,
+    ),
+    badge = if (iconBadge == null) 0f else 6f,
+  )
   val backgroundModifier = when (surface) {
     is WeatherWidgetSurface.PaintedSky -> GlanceModifier.background(ImageProvider(surface.bitmap), contentScale = ContentScale.Crop)
     is WeatherWidgetSurface.AppTheme -> GlanceModifier.background(surface.palette.background)
@@ -349,105 +354,93 @@ fun WeatherWidgetContent(
     modifier = GlanceModifier.fillMaxSize()
       .then(backgroundModifier)
       .cornerRadius(EngineWidgetShape.Container)
-      .padding(
-        horizontal = density.padding.dp,
-        vertical = when {
-          compactFallback -> (density.padding - 3).dp
-          density.compact -> density.padding.dp
-          layoutSize.height.value < 200 -> 4.dp
-          layoutSize.height.value >= 330 -> 8.dp
-          else -> density.padding.dp
-        },
-      )
+      .padding(horizontal = density.padding.dp, vertical = density.verticalPadding(layoutSize.height.value).dp)
       .clickable(actionStartActivity(target)),
   ) {
     if (model.isEmpty) {
-      Label(place, ink, placeSize, FontWeight.Medium)
-      Label("\u2014", ink, if (enlarged) 24 else 32)
-      Label(resources.getString(WidgetR.string.widget_reference_empty), secondary, detailSize)
+      Label(place, ink, 13f, FontWeight.Medium)
+      Label("\u2014", ink, 32f)
+      val explained = resources.getString(WidgetR.string.widget_reference_empty)
+      val room = layoutSize.width.value - density.padding * 2
+      Label(explained, secondary, WIDGET_LEAST_SP, maxLines = ruler.lines(explained, WIDGET_LEAST_SP, FontWeight.Normal, room) ?: 1)
       return@Column
+    }
+    // Il nome ha tutta la riga fino all'icona, e se serve due righe.
+    plan.place?.let {
+      Row(GlanceModifier.fillMaxWidth(), verticalAlignment = if (it.lines > 1) Alignment.Vertical.Top else Alignment.Vertical.CenterVertically) {
+        Label(place, ink, it.sp, FontWeight.Medium, GlanceModifier.defaultWeight(), maxLines = it.lines)
+        // Nella cella compatta 110x110 il badge mantiene l'ingombro originale di 14 dp.
+        WeatherIcon(model.iconRes, if (density.compact) 14 else 22, iconBadge, preserveOuterSize = density.compact)
+      }
     }
     if (density.compact) {
       Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
-        Label(place, ink, placeSize, FontWeight.Medium, GlanceModifier.defaultWeight())
-        // Nella cella compatta 110x110 il badge mantiene l'ingombro originale di 14 dp.
-        WeatherIcon(model.iconRes, 14, iconBadge, preserveOuterSize = true)
+        Label(temperature, ink, plan.heroSp, modifier = GlanceModifier.defaultWeight())
+        if (plan.place == null) WeatherIcon(model.iconRes, 14, iconBadge, preserveOuterSize = true)
       }
-      Label(model.temperatureC?.takeIf { it.isFinite() }?.let { units.degrees(it) } ?: "\u2014", ink, displayedHeroSize)
-      // The icon carries conditions in the square cell; stale age takes precedence over range
-      // when large type leaves room for only three lines.
-      if (validTime != null) Label(validTime, secondary, detailSize)
-      else if (!enlarged || !stale) RangeLine(model, units, ink, detailSize)
-      if (stale) Label(ageText, secondary, detailSize)
+      if (plan.status != null && validTime != null) Label(validTime, secondary, plan.status.sp)
+      if (plan.range) RangeLine(model, units, ink)
+      if (plan.ageBesideHero) Label(ageText, secondary, WIDGET_LEAST_SP)
     } else {
       Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Vertical.CenterVertically) {
-        Column(GlanceModifier.defaultWeight()) {
-          Label(place, ink, placeSize, FontWeight.Medium)
-          Label(model.temperatureC?.takeIf { it.isFinite() }?.let { units.degrees(it) } ?: "\u2014", ink, heroSize)
-        }
+        Label(temperature, ink, plan.heroSp)
         Column(GlanceModifier.defaultWeight(), horizontalAlignment = Alignment.Horizontal.End) {
-          WeatherIcon(model.iconRes, if (enlarged) 18 else 22, iconBadge)
-          if ((layoutSize.width.value >= 220 && layoutSize.height.value >= 180) || validTime != null || short)
+          plan.status?.let {
             Label(
-              validTime ?: if (short && stale) ageText else condition,
+              validTime ?: condition,
               ink,
-              if (enlarged) 10 else 12,
-              modifier = GlanceModifier.clickable(actionStartActivity(widgetIntent(target, HomeWidget.NOWCAST))),
-              maxLines = 2,
+              it.sp,
+              modifier = GlanceModifier.fillMaxWidth().clickable(actionStartActivity(widgetIntent(target, HomeWidget.NOWCAST))),
+              maxLines = it.lines,
+              align = TextAlign.End,
             )
-          if (validTime != null && short && stale) Label(ageText, secondary, detailSize)
-          else RangeLine(model, units, secondary, detailSize)
+          }
+          if (plan.range) RangeLine(model, units, secondary)
+          if (plan.ageBesideHero) Label(ageText, secondary, WIDGET_LEAST_SP)
         }
       }
-      if (density.hourCount > 0 && model.hours.isNotEmpty()) {
-        Spacer(GlanceModifier.height(if (layoutSize.height.value < 200) 2.dp else 4.dp))
+      if (plan.hourCount > 0) {
+        Spacer(GlanceModifier.height(plan.gapDp.dp))
         Separator(separatorColor)
-        Spacer(GlanceModifier.height(if (layoutSize.height.value < 200) 2.dp else 4.dp))
-        HourStrip(model, units, ink, secondary, iconBadge, target, density.hourCount, enlarged, layoutSize)
+        Spacer(GlanceModifier.height(plan.gapDp.dp))
+        HourStrip(model, units, ink, secondary, iconBadge, target, plan)
       }
-      if (density.dayCount > 0 && model.days.isNotEmpty()) {
+      if (plan.dayCount > 0) {
         Column(GlanceModifier.fillMaxWidth()) {
-          Spacer(GlanceModifier.height(4.dp))
+          Spacer(GlanceModifier.height(plan.gapDp.dp))
           Separator(separatorColor)
-          val days = model.days.take(density.dayCount)
+          val days = model.days.take(plan.dayCount)
           val domain = widgetRangeDomain(days)
-          days.forEach { day ->
+          val names = days.map { it.date.format(java.time.format.DateTimeFormatter.ofPattern("EEE", resources.configuration.locales[0])) }
+          val lows = days.map { day -> day.minC?.takeIf(Double::isFinite)?.let(units::degrees) ?: "\u2014" }
+          val highs = days.map { day -> day.maxC?.takeIf(Double::isFinite)?.let(units::degrees) ?: "\u2014" }
+          // Le colonne sono larghe quanto la loro scritta piu' lunga: «mar» e «mer» restano due giorni diversi.
+          val nameWidth = names.maxOf { ruler.width(it, WIDGET_LEAST_SP, FontWeight.Medium) } + 6f
+          val lowWidth = lows.maxOf { ruler.width(it, WIDGET_LEAST_SP) } + 6f
+          val highWidth = highs.maxOf { ruler.width(it, WIDGET_LEAST_SP) }
+          val rowHeight = maxOf(28f, ruler.height(WIDGET_LEAST_SP))
+          val bar = layoutSize.width.value - density.padding * 2 - nameWidth - lowWidth - highWidth - (if (iconBadge == null) 18 else 24) - 4 - 6
+          days.forEachIndexed { index, day ->
             Row(
-              GlanceModifier.fillMaxWidth().height(28.dp)
+              GlanceModifier.fillMaxWidth().height(rowHeight.dp)
                 .clickable(actionStartActivity(widgetIntent(target, HomeWidget.DAILY))),
               verticalAlignment = Alignment.Vertical.CenterVertically,
             ) {
-              Label(
-                day.date.format(java.time.format.DateTimeFormatter.ofPattern("EEE", resources.configuration.locales[0])),
-                ink,
-                11,
-                FontWeight.Medium,
-                GlanceModifier.width(if (enlarged) 38.dp else 32.dp),
-              )
+              Label(names[index], ink, WIDGET_LEAST_SP, FontWeight.Medium, GlanceModifier.width(nameWidth.dp))
               WeatherIcon(day.iconRes, 18, iconBadge)
               Spacer(GlanceModifier.width(4.dp))
-              Label(
-                day.minC?.takeIf(Double::isFinite)?.let(units::degrees) ?: "\u2014",
-                secondary,
-                11,
-                modifier = GlanceModifier.width(if (enlarged) 38.dp else 30.dp),
-              )
-              RangeBar(day, domain, enlarged, surface, layoutSize, GlanceModifier.defaultWeight())
+              Label(lows[index], secondary, WIDGET_LEAST_SP, modifier = GlanceModifier.width(lowWidth.dp))
+              RangeBar(day, domain, surface, bar.coerceAtLeast(2f), GlanceModifier.defaultWeight())
               Spacer(GlanceModifier.width(6.dp))
-              Label(
-                day.maxC?.takeIf(Double::isFinite)?.let(units::degrees) ?: "\u2014",
-                ink,
-                11,
-                modifier = GlanceModifier.width(if (enlarged) 38.dp else 30.dp),
-              )
+              Label(highs[index], ink, WIDGET_LEAST_SP, modifier = GlanceModifier.width(highWidth.dp))
             }
           }
         }
       }
       // A short age only: full source/timestamps stay in app details.
-      if (density.showFooter) {
+      if (plan.footer) {
         Spacer(GlanceModifier.defaultWeight())
-        Label(ageText, if (stale) ink else secondary, detailSize, if (stale) FontWeight.Medium else FontWeight.Normal)
+        Label(ageText, if (stale) ink else secondary, WIDGET_LEAST_SP, if (stale) FontWeight.Medium else FontWeight.Normal)
       }
     }
   }
@@ -457,19 +450,20 @@ fun WeatherWidgetContent(
 private fun Label(
   text: String,
   color: ColorProvider,
-  size: Int,
+  size: Float,
   weight: FontWeight = FontWeight.Normal,
   modifier: GlanceModifier = GlanceModifier,
   maxLines: Int = 1,
+  align: TextAlign? = null,
 ) = Text(
   text,
   modifier = modifier,
-  style = engineWidgetTextStyle(color = color, size = size.sp, weight = weight),
+  style = engineWidgetTextStyle(color = color, size = size.sp, weight = weight).copy(textAlign = align),
   maxLines = maxLines,
 )
 
 @Composable
-private fun WeatherIcon(
+internal fun WeatherIcon(
   icon: Int,
   size: Int,
   badge: ColorProvider?,
@@ -506,12 +500,14 @@ private fun WeatherIcon(
 }
 
 @Composable
-private fun RangeLine(model: AppWidgetModel, units: UnitFormatter, ink: ColorProvider, size: Int) {
-  Label(rangeText(model.todayMinC, model.todayMaxC, units), ink, size)
+private fun RangeLine(model: AppWidgetModel, units: UnitFormatter, ink: ColorProvider) {
+  Label(rangeText(model.todayMinC, model.todayMaxC, units), ink, WIDGET_LEAST_SP)
 }
 
 private fun rangeText(min: Double?, max: Double?, units: UnitFormatter): String =
   "\u2191${max?.takeIf { it.isFinite() }?.let { units.degrees(it) } ?: "\u2014"}  \u2193${min?.takeIf { it.isFinite() }?.let { units.degrees(it) } ?: "\u2014"}"
+
+private fun hourDegrees(hour: AppWidgetHour, units: UnitFormatter): String = hour.temperatureC?.takeIf { it.isFinite() }?.let { units.degrees(it) } ?: "\u2014"
 
 @Composable
 private fun HourStrip(
@@ -521,26 +517,19 @@ private fun HourStrip(
   secondary: ColorProvider,
   iconBadge: ColorProvider?,
   target: Intent,
-  count: Int,
-  enlarged: Boolean,
-  layoutSize: DpSize,
+  plan: WeatherPlan,
 ) {
   val locale = LocalContext.current.resources.configuration.locales[0]
   Row(
     GlanceModifier.fillMaxWidth().clickable(actionStartActivity(widgetIntent(target, HomeWidget.HOURLY))),
   ) {
-    model.hours.take(count).forEach { hour ->
+    model.hours.take(plan.hourCount).forEach { hour ->
       Column(GlanceModifier.defaultWeight(), horizontalAlignment = Alignment.Horizontal.CenterHorizontally) {
-        Label(TimeFormats.hour(hour.timestampMillis, model.zone, locale), secondary, if (enlarged) 10 else 11)
-        Spacer(GlanceModifier.height(if (layoutSize.height.value < 200) 2.dp else 4.dp))
-        WeatherIcon(hour.iconRes, if (enlarged) 18 else 20, iconBadge)
-        Spacer(GlanceModifier.height(if (layoutSize.height.value < 200) 2.dp else 4.dp))
-        Label(
-          hour.temperatureC?.takeIf { it.isFinite() }?.let { units.degrees(it) } ?: "\u2014",
-          ink,
-          if (enlarged) 11 else 13,
-          FontWeight.Medium,
-        )
+        Label(TimeFormats.hour(hour.timestampMillis, model.zone, locale), secondary, WIDGET_LEAST_SP)
+        Spacer(GlanceModifier.height(plan.gapDp.dp))
+        WeatherIcon(hour.iconRes, 20, iconBadge)
+        Spacer(GlanceModifier.height(plan.gapDp.dp))
+        Label(hourDegrees(hour, units), ink, plan.hourSp, FontWeight.Medium)
       }
     }
   }
@@ -565,14 +554,12 @@ private fun Separator(color: ColorProvider) = Box(
 private fun RangeBar(
   day: AppWidgetDay,
   domain: ClosedFloatingPointRange<Double>?,
-  enlarged: Boolean,
   surface: WeatherWidgetSurface,
-  layoutSize: DpSize,
+  /** Quanto resta alla barra, in dp, fra i numeri. */
+  width: Float,
   modifier: GlanceModifier,
 ) {
   val fractions = widgetRangeFractions(day, domain)
-  val iconWidth = if (surface is WeatherWidgetSurface.AppTheme) 24 else 18
-  val width = (layoutSize.width.value - 24 - (if (enlarged) 38 + 38 + 38 else 32 + 30 + 30) - iconWidth - 4 - 6).coerceAtLeast(2f)
   val start = fractions?.first ?: 0f
   val end = fractions?.second ?: 0f
   Box(modifier.height(5.dp)) {

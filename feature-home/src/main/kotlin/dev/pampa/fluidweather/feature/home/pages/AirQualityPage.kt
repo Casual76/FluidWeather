@@ -1,35 +1,33 @@
 package dev.pampa.fluidweather.feature.home.pages
 
 import dev.pampa.fluidweather.strings.TimeFormats
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidChartRangeHighlight
 import dev.antigravity.fluidengine.ui.fluid.FluidChartSeries
 import dev.antigravity.fluidengine.ui.fluid.FluidGauge
 import dev.antigravity.fluidengine.ui.fluid.FluidGaugeStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidGaugeThreshold
-import dev.antigravity.fluidengine.ui.fluid.FluidLineChart
 import dev.pampa.fluidweather.core.model.AqiBand
+import dev.pampa.fluidweather.core.ui.SideOrBelow
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.feature.home.HomeUiState
 import dev.pampa.fluidweather.feature.home.aqiColor
 import dev.pampa.fluidweather.strings.R
 import androidx.compose.ui.res.stringResource
 import dev.pampa.fluidweather.strings.labelRes
+import dev.pampa.fluidweather.strings.pollutantName
 import kotlin.math.roundToInt
 
 /**
@@ -48,51 +46,47 @@ internal fun AirQualityPage(state: HomeUiState) {
   PageSection(stringResource(R.string.aq_index_title))
   val aqiBandLabel = stringResource(air.band.labelRes())
   val aqiThresholds = listOf(
-    FluidGaugeThreshold(21f, label = stringResource(R.string.aqi_fair), color = WeatherColors.aqi(AqiBand.FAIR)),
-    FluidGaugeThreshold(41f, label = stringResource(R.string.aqi_moderate), color = WeatherColors.aqi(AqiBand.MODERATE)),
-    FluidGaugeThreshold(61f, label = stringResource(R.string.aqi_poor), color = WeatherColors.aqi(AqiBand.POOR)),
-    FluidGaugeThreshold(81f, label = stringResource(R.string.aqi_very_poor), color = WeatherColors.aqi(AqiBand.VERY_POOR)),
-    FluidGaugeThreshold(101f, label = stringResource(R.string.aqi_extremely_poor), color = WeatherColors.aqi(AqiBand.EXTREMELY_POOR)),
+    FluidGaugeThreshold(21f, color = WeatherColors.aqi(AqiBand.FAIR)),
+    FluidGaugeThreshold(41f, color = WeatherColors.aqi(AqiBand.MODERATE)),
+    FluidGaugeThreshold(61f, color = WeatherColors.aqi(AqiBand.POOR)),
+    FluidGaugeThreshold(81f, color = WeatherColors.aqi(AqiBand.VERY_POOR)),
+    FluidGaugeThreshold(101f, color = WeatherColors.aqi(AqiBand.EXTREMELY_POOR)),
   )
-  Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+  // Col testo grande «Extremely poor» non sta dentro l'arco: si scrive sotto.
+  val inside = LocalDensity.current.fontScale <= 1.3f
+  Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
     FluidGauge(
       value = air.europeanAqi.toFloat(),
       range = 0f..120f,
       style = FluidGaugeStyle.Arc,
-      label = aqiBandLabel,
+      label = aqiBandLabel.takeIf { inside },
       valueText = { "${it.roundToInt()}" },
       minLabel = "0",
       maxLabel = "120",
       thresholds = aqiThresholds,
       color = WeatherColors.aqi(AqiBand.GOOD),
     )
+    if (!inside) Text(aqiBandLabel, style = MaterialTheme.typography.titleMedium, color = White, textAlign = TextAlign.Center)
   }
+  ThresholdNames(listOf(0 to AqiBand.GOOD, 21 to AqiBand.FAIR, 41 to AqiBand.MODERATE, 61 to AqiBand.POOR, 81 to AqiBand.VERY_POOR, 101 to AqiBand.EXTREMELY_POOR)
+    .map { (from, band) -> Triple(from, stringResource(band.labelRes()), WeatherColors.aqi(band)) })
 
   PageSection(stringResource(R.string.aq_pollutants_now))
   if (air.pollutants.isEmpty()) {
     PageNote(stringResource(R.string.aq_no_concentrations))
   } else {
-    Row(Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
-      Text(stringResource(R.string.aq_col_pollutant), style = MaterialTheme.typography.labelSmall, color = Faint, modifier = Modifier.weight(1f))
-      Text("µg/m³", style = MaterialTheme.typography.labelSmall, color = Faint, modifier = Modifier.width(64.dp))
-      Text(stringResource(R.string.aq_col_subindex), style = MaterialTheme.typography.labelSmall, color = Faint, modifier = Modifier.width(84.dp))
-      Text(stringResource(R.string.aq_col_band), style = MaterialTheme.typography.labelSmall, color = Faint, modifier = Modifier.width(88.dp))
-    }
     air.pollutants.sortedByDescending { it.subIndex }.forEach { pollutant ->
-      Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-        Text(
-          pollutant.name + if (pollutant.name == air.dominantPollutant) stringResource(R.string.aq_dominant_suffix) else "",
-          style = MaterialTheme.typography.bodyMedium,
-          color = White,
-          modifier = Modifier.weight(1f),
+      Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+        SideOrBelow(
+          start = { Text(pollutantName(pollutant.name), style = MaterialTheme.typography.bodyMedium, color = White) },
+          end = { Text(stringResource(pollutant.band.labelRes()), style = MaterialTheme.typography.titleSmall, color = aqiColor(pollutant.band)) },
         )
-        Text(fmt1(pollutant.valueUgm3), style = MaterialTheme.typography.bodyMedium, color = Dim, modifier = Modifier.width(64.dp))
-        Text(fmt0(pollutant.subIndex), style = MaterialTheme.typography.bodyMedium, color = White, modifier = Modifier.width(84.dp))
+        // Ogni numero col suo nome: concentrazione, sotto-indice, e chi decide l'indice del punto.
         Text(
-          stringResource(pollutant.band.labelRes()),
+          "${fmt1(pollutant.valueUgm3)} µg/m³\u00A0· ${stringResource(R.string.aq_col_subindex)}\u00A0${fmt0(pollutant.subIndex)}" +
+            if (pollutant.name == air.dominantPollutant) stringResource(R.string.aq_dominant_suffix) else "",
           style = MaterialTheme.typography.bodySmall,
-          color = aqiColor(pollutant.band),
-          modifier = Modifier.width(88.dp),
+          color = Dim,
         )
       }
     }
@@ -111,18 +105,15 @@ internal fun AirQualityPage(state: HomeUiState) {
       )
     }
     if (aqiSeries != null) {
-      FluidLineChart(
-        series = listOf(FluidChartSeries(label = stringResource(R.string.aq_index_title), color = WeatherColors.Warning)),
-        points = listOf(aqiSeries.values),
-        xLabels = aqiSeries.labels,
-        fill = false,
-        startAtZero = true,
-        showLegend = false,
+      HourChart(
+        regular = aqiSeries,
+        series = FluidChartSeries(label = stringResource(R.string.aq_index_title), color = WeatherColors.Warning),
         height = 124.dp,
         valueText = { "${it.roundToInt()}" },
         deltaText = { from, to -> formatSignedNumber(to - from, 0, "") },
         rangeHighlight = FluidChartRangeHighlight.Band,
         contentDescription = stringResource(R.string.aq_forecast),
+        startAtZero = true,
       )
     }
     val worst = forecast.maxByOrNull { it.europeanAqi }
