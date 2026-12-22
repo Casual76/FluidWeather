@@ -83,7 +83,9 @@ class NextHoursPolicyTest {
         WET to WET -> NextHoursOutlook.ALL_WET
         DRY to WET, UNCERTAIN to WET -> NextHoursOutlook.RAIN_LATER
         WET to UNCERTAIN -> NextHoursOutlook.RAIN_NOW
-        UNCERTAIN to UNCERTAIN -> NextHoursOutlook.UNCERTAIN
+        // Una finestra che dura piu' del grafico non ha una fine da dire.
+        UNCERTAIN to UNCERTAIN, UNCERTAIN to DRY -> NextHoursOutlook.UNCERTAIN
+        WET to DRY -> NextHoursOutlook.RAIN_UNTIL
         else -> NextHoursOutlook.DRY_WINDOW
       }, shown.outlook)
       // Le percentuali restano quelle delle ore: si mette d'accordo la parola, non il numero.

@@ -386,9 +386,9 @@ class RainCorrectionTest {
 
   @Test
   fun `la pioggia che il radar vede qui e' pioggia, qualunque cosa dicano modelli e barometro`() {
-    for (minute in listOf(0, 10, 25, 40, 55)) for (pop in listOf(0.0, 5.0, 40.0, 90.0)) for (p in listOf(null, 0.02, 0.5)) {
+    for (dbz in listOf(10, 20, 45)) for (minute in listOf(0, 10, 25, 40, 55)) for (pop in listOf(0.0, 5.0, 40.0, 90.0)) for (p in listOf(null, 0.02, 0.5)) {
       val now = at(14, minute)
-      val sensed = RainCorrection(now, point).withRadar(now, radar(now, 20)).let { if (p == null) it else it.withBarometer(now, verdict(p), 24.0) }
+      val sensed = RainCorrection(now, point).withRadar(now, radar(now, dbz)).let { if (p == null) it else it.withBarometer(now, verdict(p), 24.0) }
       val snapshot = snapshot(now, (0..40).map { fused(it, pop, if (pop > 50) 0.4 else 0.0) }).copy(rain = sensed)
       assertEquals("$minute $pop $p", RainLevel.LIKELY, snapshot.hoursAt(now)[14].rainLevel)
       assertEquals("$minute $pop $p", NextHoursState.WET, snapshot.nextHoursAt(now)!!.now)

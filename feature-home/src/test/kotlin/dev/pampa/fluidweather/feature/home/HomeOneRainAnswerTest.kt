@@ -23,6 +23,7 @@ import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
 import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.strings.TimeFormats
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -182,6 +183,16 @@ class HomeOneRainAnswerTest {
     assertTrue("$summary", summary!!.startsWith(string(R.string.next_hours_all_wet)))
     assertEquals(NextHoursState.WET to 95.0, home.nextHours!!.steps.first().let { it.state to it.probabilityPercent })
     assertEquals(DecisionChipSpec.RainNow(seen = false), HomeDecisionChips.evaluate(home, now, rome).first())
+  }
+
+  @Test
+  fun `la frase dice fino a quando piove, non una finestra asciutta che finisce col grafico`() {
+    val now = at(14, 20)
+    val home = HomeUiState(loading = false, dataAtMillis = now - 60_000L, snapshotZoneId = rome.id, weatherBrief = dryBrief(now),
+      fusedHours = (0..30).map { h -> if (h == 14) fused(at(h), 95.0, 2.0, WeatherKind.RAIN) else fused(at(h)) }).atTime(now)
+    val summary = box(home, now)[1]!!
+    assertTrue(summary, summary.startsWith(string(R.string.next_hours_wet_until, TimeFormats.time(at(15), ZoneId.systemDefault()))))
+    assertEquals(DecisionChipSpec.DryWindow(at(15), at(21)), HomeDecisionChips.evaluate(home, now, rome).last())
   }
 
   @Test

@@ -52,7 +52,11 @@ data class NextHoursWindow(
 }
 
 /** Ondata 2c-1 · Il riassunto delle prossime due ore, per la frase in testa e per TalkBack. */
-enum class NextHoursOutlook { ALL_DRY, RAIN_NOW, RAIN_LATER, DRY_WINDOW, ALL_WET, UNCERTAIN }
+enum class NextHoursOutlook {
+  ALL_DRY, RAIN_NOW, RAIN_LATER, DRY_WINDOW, ALL_WET, UNCERTAIN,
+  /** Piove fino a [NextHoursTimeline.dryWindow], che dura piu' del grafico: quando finisce qui non si sa. */
+  RAIN_UNTIL,
+}
 
 /** Ondata 2c-1 · La timeline «prossime 2 ore» pronta da disegnare e da leggere. */
 data class NextHoursTimeline(
@@ -186,11 +190,13 @@ object NextHoursTimelineModel {
     val likely = RainOutlook(contiguous.first().timestampMillis, RainOutlook.stretches(contiguous)).likely
     val firstWet = likely?.let { rain -> contiguous.indexOfFirst { it.timestampMillis == rain.startMillis } }
     val window = dryWindow(contiguous)
+    val closed = window?.takeIf { it.lastIndex < contiguous.lastIndex }
     val outlook = when {
       contiguous.all { it.state == NextHoursState.DRY } -> NextHoursOutlook.ALL_DRY
       contiguous.all { it.state == NextHoursState.WET } -> NextHoursOutlook.ALL_WET
       contiguous.first().state == NextHoursState.DRY && firstWet != null -> NextHoursOutlook.RAIN_LATER
-      window != null -> NextHoursOutlook.DRY_WINDOW
+      closed != null -> NextHoursOutlook.DRY_WINDOW
+      window != null && contiguous.take(window.firstIndex).all { it.state == NextHoursState.WET } -> NextHoursOutlook.RAIN_UNTIL
       // Nessuna finestra asciutta ma un passo bagnato: il riassunto dice quando piove, non «incerto».
       firstWet == 0 -> NextHoursOutlook.RAIN_NOW
       firstWet != null -> NextHoursOutlook.RAIN_LATER

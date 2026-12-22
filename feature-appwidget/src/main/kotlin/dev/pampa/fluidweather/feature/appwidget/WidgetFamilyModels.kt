@@ -261,6 +261,7 @@ object RainWidgetModels {
       )
       NextHoursOutlook.UNCERTAIN -> same(WidgetLine(R.string.next_hours_uncertain))
       NextHoursOutlook.RAIN_NOW -> same(WidgetLine(R.string.next_hours_rain_now))
+      NextHoursOutlook.RAIN_UNTIL -> same(WidgetLine(R.string.next_hours_wet_until, listOf(timeline.dryWindow!!.startMillis)))
       NextHoursOutlook.RAIN_LATER -> same(
         WidgetLine(R.string.next_hours_rain_later, listOf(steps[timeline.firstWetIndex ?: 0].timestampMillis)),
       )

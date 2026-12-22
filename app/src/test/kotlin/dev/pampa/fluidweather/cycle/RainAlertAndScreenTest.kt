@@ -131,6 +131,7 @@ class RainAlertAndScreenTest {
             ends++
             assertTrue(all, rainsNow && TimeFormats.time(change.atMillis, rome) in plan.notification.text)
             chips.filterIsInstance<DecisionChipSpec.DryWindow>().singleOrNull()?.let { assertEquals(all, it.startMillis, change.atMillis) }
+            home.nextHours?.takeIf { it.outlook == NextHoursOutlook.RAIN_UNTIL }?.let { assertEquals(all, it.dryWindow!!.startMillis, change.atMillis) }
           }
           else -> {
             silent++

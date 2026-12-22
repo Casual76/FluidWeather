@@ -156,6 +156,12 @@ class RainEndTest {
     val started = Tray()
     rounds(noon + 140 * minute, noon + 140 * minute, 15, tray = started, rain = barometer(0.03)) { drizzle() }
     assertEquals(listOf("14:20 Pioggia possibile · Da un momento all’altro."), started.sounds)
+    // Un'ora sola: nessun'altra ora piu' avanti la terrebbe viva.
+    val single = Tray()
+    rounds(noon + 140 * minute, noon + 140 * minute, 15, tray = single, rain = barometer(0.03)) {
+      (-6..14).map { h -> if (h == 2) fused(noon + h * hour, 80.0, 0.3, WeatherKind.RAIN) else fused(noon + h * hour, 5.0, 0.0) }
+    }
+    assertEquals(listOf("14:20 Pioggia possibile · Da un momento all’altro."), single.sounds)
   }
 
   @Test
@@ -222,6 +228,15 @@ class RainEndTest {
     assertEquals(1, trip(gps(43.79, 11.25)).size)
     // E un registro di prima, senza coordinate, e' di qui.
     assertTrue(BackgroundCycle.sameRainPlace("gps", gps(43.77, 11.25)))
+  }
+
+  @Test
+  fun `con due posti alternati ognuno ha il suo inizio e la sua fine, anche se smette prima`() {
+    val said = rounds(noon + 7 * minute, noon + 6 * hour, 15, place = { if (((it - noon) / (30 * minute)) % 2 == 0L) "gps" else "place-7" }) { now ->
+      if (now < noon + 200 * minute) day("..LLLLLL...") else day("...........")
+    }
+    assertEquals("$said", 2, said.onsets().size)
+    assertEquals("$said", 2, said.ends().size)
   }
 
   @Test
