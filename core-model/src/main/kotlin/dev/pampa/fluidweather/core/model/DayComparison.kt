@@ -35,6 +35,10 @@ data class DayArchive(
     latitude.isFinite() && longitude.isFinite() &&
       greatCircleKm(this.latitude, this.longitude, latitude, longitude) <= SAME_PLACE_KM
 
+  /** Le sole ore degli ultimi [KEEP_MILLIS]; null se non ne resta nessuna. */
+  fun trimmed(nowMillis: Long): DayArchive? =
+    copy(hours = hours.filter { it.timestampMillis >= nowMillis - KEEP_MILLIS }).takeIf { it.hours.isNotEmpty() }
+
   /** Le temperature conservate, per istante. */
   val temperatures: Map<Long, Double>
     get() = hours.mapNotNull { h -> h.temperatureC?.takeIf { it.isFinite() }?.let { h.timestampMillis to it } }.toMap()

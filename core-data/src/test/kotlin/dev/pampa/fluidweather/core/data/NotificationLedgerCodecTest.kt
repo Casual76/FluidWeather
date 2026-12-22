@@ -30,6 +30,15 @@ class NotificationLedgerCodecTest {
   }
 
   @Test
+  fun `la data dell'ultima pulizia sopravvive, e prima dell'aggiornamento non c'e'`() {
+    val prefs = mutablePreferencesOf()
+    prefs.write(NotificationLedger(archivesPrunedAtMillis = 1_781_604_000_000L))
+    assertEquals(1_781_604_000_000L, prefs.toLedger().archivesPrunedAtMillis)
+    prefs.write(NotificationLedger())
+    assertEquals(null, prefs.toLedger().archivesPrunedAtMillis)
+  }
+
+  @Test
   fun `una riga della versione precedente si legge senza id ereditato e una rovinata si salta`() {
     val prefs = mutablePreferencesOf(
       stringPreferencesKey("ledger_official_lineages") to

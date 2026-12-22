@@ -2,7 +2,10 @@ package dev.pampa.fluidweather.core.weather
 
 import dev.antigravity.fluidengine.net.EngineHttp
 import dev.antigravity.fluidengine.net.EngineHttpResponse
+import dev.pampa.fluidweather.core.model.ArchivedHour
 import dev.pampa.fluidweather.core.model.Contribution
+import dev.pampa.fluidweather.core.model.DataAge
+import dev.pampa.fluidweather.core.model.DayArchive
 import dev.pampa.fluidweather.core.model.ForecastBundle
 import dev.pampa.fluidweather.core.model.FusedForecast
 import dev.pampa.fluidweather.core.model.FusedHour
@@ -11,6 +14,7 @@ import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.HourlyPoint
 import dev.pampa.fluidweather.core.model.OfficialAlertSource
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.model.WeatherPoint
 import java.nio.file.Files
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -143,6 +147,29 @@ class SnapshotAndAlertsTest {
     // Un secondo magazzino sulla stessa cartella legge il file, non la memoria.
     val reopened = WeatherSnapshotStore(directory)
     assertEquals(snapshot(), reopened.read(WeatherSnapshot.GPS_KEY))
+  }
+
+  /** C2 · Le 72 ore promesse in «Dati e privacy» valgono anche per un posto che nessuno aggiorna piu'. */
+  @Test
+  fun `la pulizia toglie i posti dimenticati e le ore passate oltre le settantadue, senza svegliare la Home`() = runTest {
+    val hour = 3_600_000L
+    val directory = Files.createTempDirectory("snapshots").toFile()
+    val store = WeatherSnapshotStore(directory)
+    val hours = (1L..100L).map { ArchivedHour(now - it * hour, 20.0, 0.0) }
+    store.write(snapshot().copy(dayArchive = DayArchive(43.832, 11.199, hours)))
+    store.write(snapshot().copy(placeKey = "place-7", fetchedAtMillis = now - DataAge.SHOWABLE_AGE_MILLIS - 1))
+    val seen = store.updates.value
+
+    store.prune(now)
+    val kept = WeatherSnapshotStore(directory)
+    assertEquals(72, kept.read(WeatherSnapshot.GPS_KEY)!!.dayArchive!!.hours.size)
+    assertEquals("la previsione resta com'era", snapshot().fused, kept.read(WeatherSnapshot.GPS_KEY)!!.fused)
+    assertNull(kept.read("place-7"))
+    assertEquals(seen, store.updates.value)
+
+    // Quattro giorni dopo, senza un solo giro nuovo, dell'archivio non resta niente.
+    store.prune(now + 96 * hour)
+    assertNull(WeatherSnapshotStore(directory).read(WeatherSnapshot.GPS_KEY)!!.dayArchive)
   }
 
   @Test

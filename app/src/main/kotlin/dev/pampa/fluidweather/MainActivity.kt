@@ -395,6 +395,8 @@ class MainActivity : ComponentActivity() {
       if (!graph.recoverStorageOnStartup()) return@launch
       runCatching { graph.samplingHealth.check(foreground = true) }
       runCatching { graph.rainTruthMaintenance.runIfDue() }
+      // Senza barometro il ciclo in background non parte: gli archivi si puliscono almeno da qui.
+      runCatching { graph.backgroundCycle.pruneArchivesIfDue() }
     }
     // Rilegge stato account, aspetto condiviso e famiglia d'icone dallo Store al ritorno in primo piano.
     graph.applicationScope.launch {

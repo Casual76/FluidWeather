@@ -70,6 +70,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 
 /** I segnaposto non certificano mai un controllo, nemmeno con un elenco vuoto. */
 internal suspend fun cycleAlerts(enabled: Boolean, resolve: suspend () -> CapResolution?): CapResolution {
@@ -189,13 +190,13 @@ class BackgroundCycle(
   private val notificationSettings: NotificationSettingsStore,
   private val ledgerStore: NotificationLedgerStore,
   private val nowcastHistory: NowcastHistoryStore,
-  /** Serve solo alla potatura: la tabella delle verifiche non ha nessun altro che la sfoltisca. */
+  /** Serve solo alla pulizia: la tabella delle verifiche non ha nessun altro che la sfoltisca. */
   private val verificationStore: RoomVerificationStore,
   private val nowcastUseCase: NowcastUseCase,
   /** L'ultimo fix e l'ultima volta in auto o in bici: decidono se il telefono e' ancora "qui". */
   private val lastFixStore: LastFixStore,
   private val latestActivityStore: LatestActivityStore,
-  /** Serve solo alla potatura delle verifiche della pioggia. */
+  /** Serve solo alla pulizia delle verifiche della pioggia. */
   private val rainEventStore: RainEventStore,
   private val officialAlerts: OfficialAlertsClient,
   private val placeContext: PlaceContextResolver,
@@ -273,6 +274,8 @@ class BackgroundCycle(
           rememberGps(it)
           if (!gpsOnly) completed.tryEmit(it)
         }
+        // Per ultima, a notifiche consegnate; mai mentre il polso aspetta la risposta.
+        if (!gpsOnly) pruneArchivesIfDue()
         outcome
       }
     } catch (_: WeatherWipeInvalidatedException) {
@@ -580,6 +583,7 @@ class BackgroundCycle(
     val writeLedger: (NotificationLedger) -> NotificationLedger = { onDisk ->
       nextLedger.copy(
         lastCycleAtMillis = now, lastCycleNote = note, lastCyclePlaceKey = key, snoozedUntilMillis = onDisk.snoozedUntilMillis,
+        archivesPrunedAtMillis = onDisk.archivesPrunedAtMillis,
       )
     }
     if (epoch != null) {
@@ -588,7 +592,7 @@ class BackgroundCycle(
       ledgerStore.update(writeLedger)
     }
 
-    // 7) Per ultimo il lavoro senza fretta: a notifiche consegnate e registro scritto, un giudice
+    // 6) Per ultimo il lavoro senza fretta: a notifiche consegnate e registro scritto, un giudice
     // lento non puo' ritardare niente a nessuno. Ma tiene il mutex, quindi ha un tetto: un giro di
     // rete appeso non deve bloccare tutti i cicli che verranno.
     epoch?.checkCurrent()
@@ -602,27 +606,54 @@ class BackgroundCycle(
     return outcome
   }
 
+  private val pruning = Mutex()
+
   /**
-   * Le cinque potature, ognuna col suo motivo scritto dove vive la costante.
+   * La pulizia degli archivi, una volta al giorno: in un giro qualsiasi, anche senza posizione e col riepilogo spento, e
+   * all'apertura dell'app (senza barometro il ciclo non parte). Quanto si tiene lo dice ogni archivio, con la sua costante.
    *
-   * Una per una sotto [WeatherWipeEpoch]: un errore di disco su un archivio non blocca gli altri,
-   * ma un wipe concorrente o una cancellazione interrompono subito la potatura.
+   * Chi ha l'app da mesi puo' avere milioni di righe da togliere: si va a pezzi, ognuno per conto suo sotto il guardiano
+   * delle cancellazioni (tenerlo per tutta la pulizia fermerebbe anche la Home), e dopo [PRUNE_BUDGET_MILLIS] si smette. La
+   * data si scrive solo quando si arriva in fondo, quindi il giro dopo riprende da dov'era.
    */
-  private suspend fun pruneArchives(now: Long, epoch: WeatherWipeEpoch?) {
-    suspend fun safePrune(block: suspend () -> Unit) {
-      try {
-        if (epoch != null) epoch.write { block() } else block()
-      } catch (cancelled: CancellationException) {
-        throw cancelled
-      } catch (_: Exception) {
-        // Non blocca gli altri archivi ne' il riepilogo.
+  suspend fun pruneArchivesIfDue() {
+    if (!pruning.tryLock()) return
+    try {
+      withWeatherWipeEpoch(wipeGuard) { epoch ->
+        val now = clock()
+        val last = ledgerStore.current().archivesPrunedAtMillis
+        if (last != null && now - last in 0 until PRUNE_INTERVAL_MILLIS) return@withWeatherWipeEpoch
+        suspend fun <T : Any> guarded(block: suspend () -> T): T = if (epoch != null) epoch.write { block() } else block()
+        // Ognuno toglie un pezzo e dice quante righe erano; chi fa tutto in una volta dice zero.
+        val archives = listOf<suspend () -> Int>(
+          { guarded { pressureRepository.prune(now) } },
+          { guarded { verificationStore.prune(now) } },
+          { guarded { nowcastHistory.prune(now) }; 0 },
+          { guarded { learningRepository.prune(now) }; 0 },
+          { guarded { rainEventStore.prune(now) }; 0 },
+          { refresher.prune(now); 0 },
+        )
+        val finished = withTimeoutOrNull(PRUNE_BUDGET_MILLIS) {
+          for (pruneChunk in archives) {
+            try {
+              while (pruneChunk() > 0) yield()
+            } catch (cancelled: CancellationException) {
+              throw cancelled
+            } catch (_: Exception) {
+              // Un archivio illeggibile non ferma gli altri: si riprova domani.
+            }
+          }
+          true
+        }
+        if (finished == true) guarded { ledgerStore.update { it.copy(archivesPrunedAtMillis = now) } }
       }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      // Il giro e' gia' riuscito: una pulizia fallita non lo rovina.
+    } finally {
+      pruning.unlock()
     }
-    safePrune { pressureRepository.prune(now) }
-    safePrune { nowcastHistory.prune(now) }
-    safePrune { learningRepository.prune(now) }
-    safePrune { verificationStore.prune(now) }
-    safePrune { rainEventStore.prune(now) }
   }
 
   /**
@@ -793,6 +824,12 @@ class BackgroundCycle(
      * bastano a una rete lenta e non tengono il mutex per una rete appesa.
      */
     private const val AFTER_CYCLE_TIMEOUT_MILLIS = 3 * 60_000L
+
+    /** Un giorno meno un'ora: il giro che capita poco prima delle ventiquattr'ore non fa slittare la pulizia di un giro. */
+    private const val PRUNE_INTERVAL_MILLIS = 23 * 3_600_000L
+
+    /** Quanto puo' durare la pulizia in un giro: a pezzi da cinquemila righe ne toglie centinaia di migliaia. */
+    private const val PRUNE_BUDGET_MILLIS = 5_000L
     private const val MAX_ARIA_BRIEF_CODE_POINTS = 220
     private val CONTROL_AND_FORMAT = Regex("[\\p{Cc}\\p{Cf}]")
     private val MULTI_SPACE = Regex("\\s+")

@@ -100,6 +100,8 @@ data class NotificationLedger(
   val lastCycleNote: String? = null,
   /** Dove ha lavorato quel ciclo (chiave dell'istantanea meteo, o [NO_PLACE]); null = non si sa ancora. */
   val lastCyclePlaceKey: String? = null,
+  /** L'ultima pulizia degli archivi arrivata in fondo: se ne fa una al giorno. */
+  val archivesPrunedAtMillis: Long? = null,
   /**
    * Famiglie di allerte ufficiali gia' annunciate ([OfficialAlert.lineageKey] -> gravita' e scadenza):
    * un `Update` della stessa famiglia con gravita' uguale o minore non suona di nuovo, un'escalation si'.

@@ -4,7 +4,14 @@ import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.SampleSource
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+
+/**
+ * Quante righe toglie una potatura per volta: poche decine di millisecondi. Un `DELETE` solo su un anno di campioni
+ * terrebbe fermo chiunque voglia scrivere nel database per tutto il tempo.
+ */
+const val PRUNE_CHUNK_ROWS: Int = 5_000
 
 /** L'unico punto da cui si scrive e si legge l'archivio barometrico. */
 class PressureRepository(private val dao: PressureDao) {
@@ -21,8 +28,9 @@ class PressureRepository(private val dao: PressureDao) {
   suspend fun halfHourlyStationarySamplesSince(sinceMillis: Long): List<PressureSample> =
     dao.halfHourlyStationarySamplesSince(sinceMillis).map { it.toModel() }
 
+  /** Room ridice le stesse righe a ogni scrittura, anche quando [prune] ne toglie di vecchie: si parla solo se cambiano. */
   fun latest(limit: Int): Flow<List<PressureSample>> =
-    dao.latest(limit).map { entities -> entities.map { it.toModel() } }
+    dao.latest(limit).distinctUntilChanged().map { entities -> entities.map { it.toModel() } }
 
   fun count(): Flow<Long> = dao.count()
 
@@ -43,8 +51,8 @@ class PressureRepository(private val dao: PressureDao) {
   /** Dati e privacy: l'archivio intero. */
   suspend fun clear() = dao.deleteOlderThan(Long.MAX_VALUE)
 
-  /** Butta i campioni piu' vecchi di [KEEP_MILLIS]. */
-  suspend fun prune(nowMillis: Long) = dao.deleteOlderThan(nowMillis - KEEP_MILLIS)
+  /** Butta un pezzo ([PRUNE_CHUNK_ROWS]) dei campioni piu' vecchi di [KEEP_MILLIS] e dice quanti erano: zero, finito. */
+  suspend fun prune(nowMillis: Long): Int = dao.deleteOldest(nowMillis - KEEP_MILLIS, PRUNE_CHUNK_ROWS)
 
   companion object {
     /**

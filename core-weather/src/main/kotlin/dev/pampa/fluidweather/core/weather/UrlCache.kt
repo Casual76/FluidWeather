@@ -2,7 +2,7 @@ package dev.pampa.fluidweather.core.weather
 
 import java.io.File
 import java.security.MessageDigest
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Un corpo letto dalla cache, con l'istante in cui e' stato scaricato davvero: il timbro del file.
@@ -81,7 +81,7 @@ class UrlCache(
     val stamp = clock()
     runCatching {
       directory.mkdirs()
-      sweepStalePartials()
+      sweep()
       val file = fileFor(url)
       val metaFile = metaFileFor(url)
       // Prima via i validatori vecchi, poi il corpo per intero su un file temporaneo e una rinomina:
@@ -151,25 +151,48 @@ class UrlCache(
 
   private fun metaFileFor(url: String): File = File(directory, "${baseName(url)}.meta")
 
-  private val partialsSwept = AtomicBoolean(false)
+  private val sweptAt = AtomicLong(Long.MIN_VALUE)
 
   /**
-   * Un processo ucciso a meta' scrittura lascia il suo temporaneo (nome unico: nessuno lo riscrive).
-   * Alla prima scrittura di ogni avvio si tolgono quelli vecchi di oltre un'ora; i recenti possono
-   * essere di una scrittura in corso.
+   * Ogni posto nuovo ha indirizzi nuovi, che nessuno riscrive: senza pulizia la cartella cresce per sempre. Alla prima
+   * scrittura di ogni avvio e poi al piu' una volta l'ora escono:
+   * - i temporanei di un processo ucciso a meta' scrittura, se hanno piu' di un'ora (i recenti possono essere in corso);
+   * - le risposte piu' vecchie di [MAX_AGE_MILLIS], e le piu' vecchie finche' il resto non sta in [MAX_BYTES].
+   *
+   * Al piu' [MAX_SWEPT_FILES] per volta: chi scrive aspetta la pulizia, e la prima puo' trovare migliaia di file.
    */
-  private fun sweepStalePartials() {
-    if (!partialsSwept.compareAndSet(false, true)) return
-    val now = System.currentTimeMillis()
-    directory.listFiles { candidate ->
-      candidate.name.endsWith(PARTIAL_SUFFIX) && now - candidate.lastModified() > STALE_PARTIAL_MILLIS
-    }?.forEach { it.delete() }
+  private fun sweep() {
+    val now = clock()
+    val last = sweptAt.get()
+    if ((last != Long.MIN_VALUE && now - last in 0 until SWEEP_INTERVAL_MILLIS) || !sweptAt.compareAndSet(last, now)) return
+    val wallClock = System.currentTimeMillis()
+    val files = directory.listFiles().orEmpty()
+    val (partials, entries) = files.partition { it.name.endsWith(PARTIAL_SUFFIX) }
+    partials.filter { wallClock - it.lastModified() > STALE_PARTIAL_MILLIS }.forEach { it.delete() }
+    // I validatori (.meta) stanno col loro corpo: da soli non servono a niente.
+    val bodies = entries.filter { it.extension == "json" }.map { Triple(it, it.lastModified(), it.length()) }.sortedBy { it.second }
+    var bytes = bodies.sumOf { it.third }
+    var swept = 0
+    for ((file, writtenAt, length) in bodies) {
+      if (swept >= MAX_SWEPT_FILES || (now - writtenAt <= MAX_AGE_MILLIS && bytes <= MAX_BYTES)) break
+      file.delete()
+      File(directory, "${file.nameWithoutExtension}.meta").delete()
+      bytes -= length
+      swept++
+    }
   }
 
-  private companion object {
-    const val PREFIX_ETAG = "etag="
-    const val PARTIAL_SUFFIX = ".part"
-    const val STALE_PARTIAL_MILLIS = 3_600_000L
-    const val PREFIX_LAST_MODIFIED = "lastModified="
+  companion object {
+    /** Una settimana: quanto vive la risposta piu' longeva che l'app rilegge (la cella di griglia NWS). */
+    const val MAX_AGE_MILLIS: Long = 7L * 24 * 3_600_000L
+
+    /** Venti megabyte: un giro completo di tutti i provider pesa meno di uno. */
+    const val MAX_BYTES: Long = 20L * 1024 * 1024
+    internal const val SWEEP_INTERVAL_MILLIS: Long = 3_600_000L
+    internal const val MAX_SWEPT_FILES: Int = 500
+    private const val PREFIX_ETAG = "etag="
+    private const val PARTIAL_SUFFIX = ".part"
+    private const val STALE_PARTIAL_MILLIS = 3_600_000L
+    private const val PREFIX_LAST_MODIFIED = "lastModified="
   }
 }

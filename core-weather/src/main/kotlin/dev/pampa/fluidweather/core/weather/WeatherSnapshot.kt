@@ -571,22 +571,54 @@ class WeatherSnapshotStore(
         currentCoroutineContext().ensureActive()
         if (epoch != clearEpoch.get()) throw CancellationException("Snapshot store cleared")
         check(diskReadable) { "Snapshot clear failed; refusing to repopulate" }
-        directory.mkdirs()
-        val target = fileFor(snapshot.placeKey)
-        val temp = File.createTempFile(target.name, ".tmp", directory)
-        try {
-          temp.writeText(encoded)
-          currentCoroutineContext().ensureActive()
-          // Never truncate the last valid file when replacement fails.
-          Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-          memory[snapshot.placeKey] = snapshot
-          updatesState.value = updatesState.value + (snapshot.placeKey to snapshot.fetchedAtMillis)
-          changesState.value = changesState.value + (snapshot.placeKey to ++revision)
-        } finally {
-          temp.delete()
-        }
+        replaceFile(snapshot, encoded)
+        updatesState.value = updatesState.value + (snapshot.placeKey to snapshot.fetchedAtMillis)
+        changesState.value = changesState.value + (snapshot.placeKey to ++revision)
       }
       if (generation == null) commit() else generation.write { commit() }
+    }
+  }
+
+  private suspend fun replaceFile(snapshot: WeatherSnapshot, encoded: String) {
+    directory.mkdirs()
+    val target = fileFor(snapshot.placeKey)
+    val temp = File.createTempFile(target.name, ".tmp", directory)
+    try {
+      temp.writeText(encoded)
+      currentCoroutineContext().ensureActive()
+      // Never truncate the last valid file when replacement fails.
+      Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+      memory[snapshot.placeKey] = snapshot
+    } finally {
+      temp.delete()
+    }
+  }
+
+  /**
+   * La pulizia di ogni giorno: via i posti che nessuno mostra piu' (cercati al volo da Aria, localita' tolte), e in quelli
+   * che restano via le ore passate oltre le 72 promesse in «Dati e privacy», che senza giri nuovi non uscirebbero mai.
+   * Chi osserva non lo sa: una Home aperta prenderebbe un posto sparito per una cancellazione.
+   */
+  suspend fun prune(nowMillis: Long) {
+    val generation = weatherWipeEpoch(wipeGuard)
+    withContext(ioContext) {
+      for (file in directory.listFiles { file -> file.extension == "json" }.orEmpty()) {
+        suspend fun sweep() = lock.withLock {
+          val key = file.nameWithoutExtension
+          val snapshot = memory[key] ?: runCatching { WeatherSnapshotCodec.decode(file.readText()) }.getOrNull()
+          if (snapshot == null || snapshot.ageMillis(nowMillis) > DataAge.SHOWABLE_AGE_MILLIS) {
+            memory.remove(key)
+            file.delete()
+            return@withLock
+          }
+          val archive = snapshot.dayArchive?.trimmed(nowMillis)
+          if (archive != snapshot.dayArchive) {
+            val kept = snapshot.copy(dayArchive = archive)
+            replaceFile(kept, WeatherSnapshotCodec.encode(kept))
+          }
+        }
+        if (generation == null) sweep() else generation.write { sweep() }
+      }
     }
   }
 
@@ -699,6 +731,9 @@ class WeatherSnapshotRefresher(
    * mostrare lo decide l'eta' dichiarata, non un taglio muto.
    */
   suspend fun lastKnown(placeKey: String): WeatherSnapshot? = store.read(placeKey)
+
+  /** La pulizia quotidiana delle istantanee: vedi [WeatherSnapshotStore.prune]. */
+  suspend fun prune(nowMillis: Long) = store.prune(nowMillis)
 
   /** L'istantanea se e' abbastanza recente e abbastanza vicina; altrimenti null. */
   suspend fun fresh(

@@ -107,6 +107,13 @@ interface PressureDao {
 
   @Query("DELETE FROM pressure_samples WHERE timestampMillis < :beforeMillis")
   suspend fun deleteOlderThan(beforeMillis: Long)
+
+  /** Come [deleteOlderThan], ma al piu' [limit] righe: chi ha l'app da mesi ne ha milioni. */
+  @Query(
+    "DELETE FROM pressure_samples WHERE id IN " +
+      "(SELECT id FROM pressure_samples WHERE timestampMillis < :beforeMillis ORDER BY timestampMillis LIMIT :limit)",
+  )
+  suspend fun deleteOldest(beforeMillis: Long, limit: Int): Int
 }
 
 @Database(

@@ -71,8 +71,15 @@ interface VerificationDao {
   @Query("SELECT * FROM forecast_verifications WHERE variable = :variable AND horizonBucket = :bucket")
   suspend fun verificationsFor(variable: String, bucket: String): List<ForecastVerificationEntity>
 
-  @Query("DELETE FROM forecast_verifications WHERE verifiedAtMillis < :beforeMillis")
-  suspend fun pruneOlderThan(beforeMillis: Long)
+  /**
+   * Fra le prime [limit] righe, quelle piu' vecchie di [beforeMillis]. Si guarda solo la testa perche' la tabella non ha
+   * un indice sul tempo, ma gli id crescono con lui: le righe da togliere stanno sempre davanti.
+   */
+  @Query(
+    "DELETE FROM forecast_verifications WHERE verifiedAtMillis < :beforeMillis AND id IN " +
+      "(SELECT id FROM forecast_verifications ORDER BY id LIMIT :limit)",
+  )
+  suspend fun pruneOldest(beforeMillis: Long, limit: Int): Int
 
   @Query("SELECT * FROM forecast_verifications WHERE verifiedAtMillis >= :sinceMillis ORDER BY verifiedAtMillis ASC")
   suspend fun allSince(sinceMillis: Long): List<ForecastVerificationEntity>
@@ -153,14 +160,14 @@ class RoomVerificationStore(private val dao: VerificationDao) : VerificationStor
     dao.allSince(sinceMillis).comparable()
 
   /**
-   * Butta le verifiche piu' vecchie di [KEEP_MILLIS].
+   * Butta un pezzo ([PRUNE_CHUNK_ROWS]) delle verifiche piu' vecchie di [KEEP_MILLIS] e dice quante erano: zero, finito.
    *
    * Centottanta giorni, e il numero non e' arbitrario: il punteggio dei provider pesa ogni
    * verifica con un decadimento a emivita quattordici giorni, quindi a centottanta giorni una
    * verifica conta `0,5^12,9`, cioe' lo 0,013% di una di oggi. Potare li' e' aritmeticamente
    * invisibile alla classifica, e la tabella smette di crescere per sempre.
    */
-  suspend fun prune(nowMillis: Long) = dao.pruneOlderThan(nowMillis - KEEP_MILLIS)
+  suspend fun prune(nowMillis: Long): Int = dao.pruneOldest(nowMillis - KEEP_MILLIS, PRUNE_CHUNK_ROWS)
 
   /** Dati e privacy: via tutto, pendenti comprese. */
   suspend fun clear() {
