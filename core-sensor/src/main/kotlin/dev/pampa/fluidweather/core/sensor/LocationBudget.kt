@@ -87,14 +87,17 @@ internal object LocationBudget {
       val age = nowMillis - fixedAt
       if (age < REUSE_MILLIS) return Answer.REUSE
       if (age < STILL_REUSE_MILLIS && movement.stillSince(fixedAt)) return Answer.REUSE
-      val settled = movement.unknown && past.sameSpotSinceMillis?.let { fixedAt - it >= SETTLED_MILLIS } == true
-      if (age < SETTLED_REUSE_MILLIS && settled) return Answer.REUSE
+      if (settled(nowMillis, fixedAt, movement, past)) return Answer.REUSE
     }
     if (past.askedAtMillis.within(nowMillis, REUSE_MILLIS)) return Answer.REUSE
     val lost = fixedAt == null || !Whereabouts.holds(fixedAt, nowMillis + AHEAD_MILLIS, movement.inTransitMillis) ||
       (nowMillis - fixedAt >= HOUR && !movement.stillSince(fixedAt))
     return if (lost && gpsDue(nowMillis, fixedAt, movement, past)) Answer.ASK_WITH_GPS else Answer.ASK_NETWORK
   }
+
+  /** Senza sensori: le posizioni dicono da un po' lo stesso punto, e l'ultima e' recente. */
+  fun settled(nowMillis: Long, fixedAtMillis: Long, movement: Movement, past: Past): Boolean =
+    movement.unknown && nowMillis - fixedAtMillis < SETTLED_REUSE_MILLIS && past.sameSpotSinceMillis?.let { fixedAtMillis - it >= SETTLED_MILLIS } == true
 
   /** Se il GPS si puo' accendere adesso: quanto spesso dipende da quanto in fretta la risposta puo' cambiare. */
   fun gpsDue(nowMillis: Long, fixedAtMillis: Long?, movement: Movement, past: Past): Boolean {

@@ -40,6 +40,8 @@ data class LocationSnapshot(
   val verticalAccuracyMeters: Double? = null,
   /** Accuratezza orizzontale dichiarata (metri); null se assente. */
   val accuracyMeters: Double? = null,
+  /** Dopo questo fix il telefono si e' mosso, o non si sa: va bene per il meteo, non per dire dove si e' letta la pressione. */
+  val outdated: Boolean = false,
 ) {
 
   /**
@@ -54,9 +56,21 @@ data class LocationSnapshot(
     return nowMillis - fixedAt in -CLOCK_SKEW_MILLIS..FRESH_MAX_AGE_MILLIS
   }
 
+  /** Se dice ancora dov'e' il telefono: scriverci la pressione letta altrove farebbe del dislivello un temporale. */
+  fun isHereAt(nowMillis: Long): Boolean = !outdated || isFreshAt(nowMillis)
+
+  /** Quanto puo' sbagliare adesso: chi si e' mosso puo' aver camminato da allora. */
+  fun errorAt(nowMillis: Long): Double? {
+    val walked = if (outdated && fixedAtMillis != null) (nowMillis - fixedAtMillis).coerceAtLeast(0L) / 1_000.0 * WALKING_SPEED else 0.0
+    return accuracyMeters?.plus(walked)
+  }
+
   companion object {
     /** Un fix "di adesso": dieci minuti, il passo piu' lento del campionamento. */
     const val FRESH_MAX_AGE_MILLIS: Long = 10 * 60_000L
+
+    /** Un passo svelto, in metri al secondo. */
+    private const val WALKING_SPEED = 1.5
 
     /** Quanto un fix puo' sembrare dal futuro ed essere ancora buono: l'orologio si corregge a salti. */
     const val CLOCK_SKEW_MILLIS: Long = 5 * 60_000L
@@ -118,7 +132,7 @@ class LocationProvider(
       current = { freshFix(LocationFallback.currentBudgetMillis(timeoutMillis), LocationPlan::freshStages, observed) },
       lastKnown = { lastKnownFix() },
       totalTimeoutMillis = timeoutMillis,
-    )?.let { withTravelSpeed(it) }
+    )?.let { withTravelSpeed(it).copy(outdated = !it.isFreshAt(clock())) }
     if (fix == null || !altitude || fix.altitudeMeters != null || !fix.isFreshAt(clock())) fix
     else measuredAltitude(fix, timeoutMillis, observed) ?: fix.copy(altitudeMeters = knownAltitude(fix))
   }
@@ -174,12 +188,13 @@ class LocationProvider(
         // Ancora qui: la prossima velocita' media si conta da adesso, non da quando il fix fu preso.
         guarded(observed) { stored { stillAt(now) } }
         // L'archivio dei fix non tiene la quota: a processo nuovo si ritrova dai campioni.
-        known.copy(speedMetersPerSecond = null, altitudeMeters = known.altitudeMeters ?: knownAltitude(known))
+        known.copy(speedMetersPerSecond = null, altitudeMeters = known.altitudeMeters ?: knownAltitude(known), outdated = false)
       }
       // Ci si e' mossi: la quota di allora oggi sarebbe falsa, e la velocita' vale finche' il fix e' di adesso.
       else -> known.copy(
         altitudeMeters = null, verticalAccuracyMeters = null,
         speedMetersPerSecond = known.speedMetersPerSecond?.takeIf { now - fixedAt < LocationBudget.REUSE_MILLIS },
+        outdated = !LocationBudget.settled(now, fixedAt, movement, past),
       )
     }
   }

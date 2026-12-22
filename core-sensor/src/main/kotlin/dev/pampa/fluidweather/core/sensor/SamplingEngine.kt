@@ -10,6 +10,7 @@ import dev.pampa.fluidweather.core.model.PressureTrend
 import dev.pampa.fluidweather.core.model.SampleSource
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline
 import java.util.UUID
+import kotlin.math.abs
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
@@ -163,7 +164,7 @@ class SamplingEngine(
             if (source in USER_SOURCES) {
               locationProvider.snapshot(observedWipeGeneration = observedWipeGen, altitude = true)
             } else {
-              locationProvider.routineFix(movement(motionDeferred.await()), observedWipeGen)
+              locationProvider.routineFix(movement(motionDeferred.await(), pressureJumped()), observedWipeGen)
             }
           }
         }
@@ -305,13 +306,23 @@ class SamplingEngine(
     judgedActivity(motion, locationProvider.routineFix(movement(motion), observedWipeGen), observedWipeGen)
   }
 
-  /** Fermo se lo e' anche nella misura appena fatta, da quando non lo si e' visto muovere. */
-  private suspend fun movement(motion: MotionFeatures?): Movement = Movement(
-    stillSinceMillis = if (motion == null || MotionClassifier.classify(motion).kind != ActivityKind.STILL) null
+  /** Fermo se lo e' anche nella misura appena fatta, da quando non lo si e' visto muovere. [climbed]: il barometro dice di no. */
+  private suspend fun movement(motion: MotionFeatures?, climbed: Boolean = false): Movement = Movement(
+    stillSinceMillis = if (climbed || motion == null || MotionClassifier.classify(motion).kind != ActivityKind.STILL) null
     else activityStore.lastMovedMillis() ?: Long.MIN_VALUE,
     inTransitMillis = activityStore.lastInTransitMillis(),
-    unknown = motion == null || motion.silent,
+    unknown = !climbed && (motion == null || motion.silent),
   )
+
+  /**
+   * Un viaggio tutto fra due passate i sensori non lo vedono, il barometro si': se la pressione e' saltata si richiede dove si
+   * e', o la quota di casa finirebbe scritta sulle letture dell'ufficio. Per un temporale e' una domanda alla rete in piu'.
+   */
+  private suspend fun pressureJumped(): Boolean {
+    val last = repository.latest(1).first().firstOrNull() ?: return false
+    val now = barometer.single() ?: return false
+    return now.timestampMillis - last.timestampMillis in 0L..JUMP_WINDOW_MILLIS && abs(now.pressureHpa - last.pressureHpa) >= JUMP_HPA
+  }
 
   /** Giudica la misura con la velocita' del fix, la scrive sotto wipeGuard, e rilegge l'attivita' fresca. */
   private suspend fun judgedActivity(
@@ -350,22 +361,26 @@ class SamplingEngine(
     burstId: String?,
     location: LocationSnapshot?,
     activity: Pair<ActivityKind, Int?>,
-  ) = PressureSample(
-    timestampMillis = timestampMillis,
-    pressureHpa = pressureHpa,
-    source = source,
-    burstId = burstId,
-    altitudeMeters = location?.altitudeMeters,
-    latitude = location?.latitude,
-    longitude = location?.longitude,
-    activity = activity.first,
-    activityConfidence = activity.second,
-    elapsedRealtimeNanos = elapsedRealtimeNanos,
-    bootCount = bootCountProvider(),
-    verticalAccuracyMeters = location?.verticalAccuracyMeters,
-    // Una velocita' presa da un lastKnownFix vecchio di ore non deve marcare campioni fermi come VEHICLE.
-    speedMetersPerSecond = location?.takeIf { it.isFreshAt(timestampMillis) }?.speedMetersPerSecond,
-  )
+  ): PressureSample {
+    val here = location?.takeIf { it.isHereAt(timestampMillis) }
+    return PressureSample(
+      timestampMillis = timestampMillis,
+      pressureHpa = pressureHpa,
+      source = source,
+      burstId = burstId,
+      altitudeMeters = location?.altitudeMeters,
+      latitude = here?.latitude,
+      longitude = here?.longitude,
+      activity = activity.first,
+      activityConfidence = activity.second,
+      elapsedRealtimeNanos = elapsedRealtimeNanos,
+      bootCount = bootCountProvider(),
+      verticalAccuracyMeters = location?.verticalAccuracyMeters,
+      // Una velocita' presa da un lastKnownFix vecchio di ore non deve marcare campioni fermi come VEHICLE.
+      speedMetersPerSecond = location?.takeIf { it.isFreshAt(timestampMillis) }?.speedMetersPerSecond,
+      horizontalAccuracyMeters = here?.errorAt(timestampMillis),
+    )
+  }
 
   companion object {
     /** Un riconoscimento piu' vecchio di cosi' non descrive piu' questo campione. */
@@ -373,6 +388,10 @@ class SamplingEngine(
 
     /** Le raffiche che qualcuno ha chiesto e sta guardando: li' la posizione si chiede davvero, quota compresa. */
     private val USER_SOURCES = setOf(SampleSource.MANUAL_BURST, SampleSource.CALIBRATION)
+
+    /** Diciassette metri fra una passata e l'altra. */
+    private const val JUMP_HPA = 2.0
+    private const val JUMP_WINDOW_MILLIS = 60 * 60_000L
 
     /** La finestra della tendenza per il cambio di marcia. */
     private const val TREND_WINDOW_MILLIS = 3 * 60 * 60_000L
