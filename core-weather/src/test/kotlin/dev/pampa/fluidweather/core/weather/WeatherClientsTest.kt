@@ -46,6 +46,11 @@ class WeatherClientsTest {
     assertEquals(1017.9, first.pressureMslHpa!!, 1e-9)
     assertEquals(WeatherKind.PARTLY_CLOUDY, first.kind)
     assertEquals("la quota del terreno nel punto chiesto", 59.0, bundle.elevationMeters!!, 0.0)
+    // Rotterdam e il Mar Morto stanno sotto il mare; una quota che sulla Terra non c'e' e' un errore del provider.
+    for ((elevation, kept) in listOf("-6.0" to -6.0, "-430.0" to -430.0, "-32768.0" to null)) {
+      val below = fixture("openmeteo.json").replace(Regex("\"elevation\"\\s*:\\s*[-0-9.]+"), "\"elevation\":$elevation")
+      assertEquals(kept, OpenMeteoClient(descriptor(ProviderRegistry.OPEN_METEO), http("api.open-meteo.com" to below)).fetch(43.83, 11.2, null).elevationMeters)
+    }
   }
 
   @Test
