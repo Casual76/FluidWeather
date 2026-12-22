@@ -347,8 +347,8 @@ class WatchPhoneTest {
     assertTrue(decoded().generatedAtMillis > before.generatedAtMillis)
     assertEquals("l'ora del meteo resta la sua", before.fetchedAtMillis, decoded().fetchedAtMillis)
     assertTrue(decoded().location!!.weatherAvailable)
-    // Il giro dopo, con la posizione, torna tutto normale.
-    clock += WATCH_INTERVAL_MILLIS
+    // Il giro dopo, con la posizione, torna tutto normale: subito, quella risposta non era un giro.
+    clock += 60_000L
     download()
     phone.update(cycle())
     assertFalse(decoded().positionMissed)

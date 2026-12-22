@@ -132,6 +132,8 @@ internal class WatchPublisher(
           append(place?.weatherAvailable)
           append(place?.alertsStatus)
           place?.alerts?.forEach { append(it); append(it.inForce(weather.generatedAtMillis)) }
+          // «Posizione non trovata» era una risposta a chi aspettava, non un giro: il prossimo che la trova non aspetta.
+          if (weather.positionMissed) append("?")
         }
         val locality = place?.name?.trim()?.takeIf { it.isNotEmpty() }?.let { digest(it) }
         val content = weather.copy(location = place?.copy(name = null)).fingerprint()
