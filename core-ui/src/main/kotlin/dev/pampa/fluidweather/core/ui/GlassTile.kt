@@ -64,6 +64,8 @@ fun GlassTile(
   enabled: Boolean = true,
   /** Tinta semantica opzionale (es. allerte meteo): tinge il vetro 4.0 con `GlassTintMode.Colored`. */
   accent: Color? = null,
+  /** Un'altra tinta al posto di quella delle tessere, per un vetro sottile che deve restare scuro sopra le nuvole. */
+  tint: GlassTint? = null,
   /** Evidenzia la tessera selezionata (es. pannello attivo sul tablet a due pannelli). */
   highlighted: Boolean = false,
   content: @Composable ColumnScope.() -> Unit,
@@ -88,7 +90,7 @@ fun GlassTile(
   CompositionLocalProvider(
     LocalFluidSurfaceSide provides if (canvas != null) true else LocalFluidSurfaceSide.current,
   ) {
-    val baseTint = remember(accent) {
+    val baseTint = tint ?: remember(accent) {
       if (accent != null) {
         GlassTint(
           overlay = accent.copy(alpha = 0.30f),
@@ -100,7 +102,7 @@ fun GlassTile(
         WeatherTileTint
       }
     }
-    val tint = baseTint.forSystemContrast()
+    val tileTint = baseTint.forSystemContrast()
     val fullGlass = glassLevel == GlassLevel.FULL
     val tileOptics = if (fullGlass) WeatherTileOptics else WeatherTileReducedOptics
     val tileResampleMillis = if (fullGlass) WeatherTileResampleIntervalMillis else WeatherTileReducedResampleIntervalMillis
@@ -108,7 +110,7 @@ fun GlassTile(
     val surface = if (canvas != null) {
       Modifier.glassSurface(
         state = canvas,
-        tint = tint,
+        tint = tileTint,
         shape = TileShape,
         role = GlassRole.Content,
         optics = tileOptics,
@@ -264,13 +266,16 @@ internal val WeatherTileReducedOptics: GlassOptics = WeatherTileOptics.copy(
 
 private val WeatherTileFallbackColor: Color = Color(0xFF141822).copy(alpha = 0.90f)
 
+/** Il colore di ogni vetro sopra il cielo: tessere, etichette della testata, tasti. */
+val SkyGlass: Color = Color(0xFF181E2A)
+
 /**
  * Tinta neutra 4.0 per il vetro sopra il cielo: in `Liquid` (API 33+) lascia al motore il velo
  * adattivo scuro di serie (`GlassTintMode.Neutral`), mentre in `Classic` / API < 31 / trasparenza
  * ridotta garantisce una base scura pulita con pieno contrasto per il testo bianco.
  */
 internal val WeatherTileTint: GlassTint = GlassTint(
-  overlay = Color(0xFF181E2A).copy(alpha = 0.42f),
+  overlay = SkyGlass.copy(alpha = 0.42f),
   fallback = WeatherTileFallbackColor,
   hairline = Color.White.copy(alpha = 0.14f),
   mode = GlassTintMode.Neutral,

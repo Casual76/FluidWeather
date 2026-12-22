@@ -2,15 +2,18 @@ package dev.pampa.fluidweather.feature.home
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -24,9 +27,6 @@ import dev.pampa.fluidweather.core.ui.GlassTile
 import dev.pampa.fluidweather.strings.*
 import dev.pampa.fluidweather.strings.R
 import kotlinx.coroutines.delay
-
-/** Forma a raggio continuo per il tasto momenti: non taglia il testo su due righe al 200% di fontScale. */
-private val RoutineActionShape = ContinuousCornerShape(FluidRadius.Card)
 
 /** A separate non-draggable grid item after the principal rain answer. */
 @Composable
@@ -65,33 +65,17 @@ fun HomeRoutineWindows(assessments: List<RoutineWindowAssessment>, readFailed: B
   }
 }
 
-/** Un tasto sotto i momenti: di vetro, perche' sta sul cielo e li' un testo colorato non si legge. */
+/** Un tasto sotto i momenti: lo stesso vetro scuro delle etichette della testata, che si legge su ogni cielo. */
 @Composable
 private fun RoutineAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null) {
-  val leading: (@Composable () -> Unit)? = icon?.let { { FluidIcon(it, contentDescription = null, size = 18.dp) } }
-  val canvas = LocalFluidCanvasBackdrop.current
-  if (canvas != null) {
-    CompositionLocalProvider(LocalFluidSurfaceSide provides true) {
-      FluidGlassButton(
-        text = text,
-        onClick = onClick,
-        backdrop = canvas,
-        shape = RoutineActionShape,
-        sizing = FluidButtonSizing.Flexible,
-        grip = FluidPressGrip.YieldsToScroll,
-        leading = leading,
-        modifier = modifier,
-      )
+  GlassTile(modifier, onClick = onClick, tint = DarkSkyTint) {
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier.align(Alignment.CenterHorizontally),
+    ) {
+      if (icon != null) FluidIcon(icon, contentDescription = null, size = 18.dp)
+      Text(text, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
     }
-  } else {
-    FluidButton(
-      text = text,
-      style = FluidButtonStyle.Tinted,
-      fillWidth = true,
-      grip = FluidPressGrip.YieldsToScroll,
-      leading = leading,
-      onClick = onClick,
-      modifier = modifier,
-    )
   }
 }

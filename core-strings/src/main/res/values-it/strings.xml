@@ -1459,7 +1459,7 @@
   <string name="chip_heat_feels">Afa: percepiti %1$s</string>
   <string name="chip_wind_gusts">Raffiche %1$s</string>
   <string name="chip_uv_high">UV alto %1$s–%2$s</string>
-  <string name="chip_aqi_poor">Aria scarsa (%1$d)</string>
+  <string name="chip_aqi_poor">Aria: %1$s (%2$d)</string>
   <plurals name="home_official_alert_more">
     <item quantity="one">+%1$d altra</item>
     <item quantity="other">+%1$d altre</item>
