@@ -170,6 +170,17 @@ class RainCorrectionTest {
   }
 
   @Test
+  fun `cio' che si e' letto col telefono avanti non vale quando torna l'ora giusta`() {
+    val now = at(14, 5)
+    val tomorrow = now + 24 * hour
+    val ahead = RainCorrection(tomorrow, point).withBarometer(tomorrow, verdict(0.9), 24.0)
+    assertEquals(rainy, snapshot(now).copy(rain = ahead).hoursAt(now))
+    assertNull("il verdetto di domani non rientra col radar di adesso", ahead.withRadar(now, radar(now, 0)).verdict)
+    // Un minuto di differenza fra due letture non e' un salto.
+    assertNotNull(RainCorrection(now, point).withBarometer(now + 60_000L, verdict(0.9), 24.0).withRadar(now, radar(now, 0)).verdict)
+  }
+
+  @Test
   fun `la pulizia toglie la correzione con la sua previsione e la lascia ai posti che restano`() = runTest {
     val directory = Files.createTempDirectory("istantanee").toFile()
     val now = at(14, 5)
