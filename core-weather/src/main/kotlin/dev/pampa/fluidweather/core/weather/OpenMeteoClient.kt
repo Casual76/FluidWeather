@@ -65,8 +65,13 @@ class OpenMeteoClient(
     val freezingLevel = runCatching { series("freezing_level_height") }.getOrDefault(emptyList())
     val wetBulb = runCatching { series("wet_bulb_temperature_2m") }.getOrDefault(emptyList())
 
+    // Con `timezone=auto` le ore di chi vive a mezz'ora da UTC (India, Nepal) escono etichettate a mezz'ora dal loro
+    // istante vero, che resta l'ora intera UTC: misurato confrontando le stesse ore chieste con `timezone=UTC`. Quarti
+    // d'ora e dato attuale invece sono giusti.
+    val labelShiftMillis = (root["utc_offset_seconds"].double()?.toLong() ?: 0L) % 3_600 * 1_000
+
     val points = times.mapIndexedNotNull { i, time ->
-      val timestamp = time.double()?.takeIf { it.isFinite() && it >= 0 && it < Long.MAX_VALUE / 1000.0 && it % 1.0 == 0.0 }?.toLong()?.times(1_000) ?: return@mapIndexedNotNull null
+      val timestamp = time.double()?.takeIf { it.isFinite() && it >= 0 && it < Long.MAX_VALUE / 1000.0 && it % 1.0 == 0.0 }?.toLong()?.times(1_000)?.plus(labelShiftMillis) ?: return@mapIndexedNotNull null
       val tempC = temperature.getOrNull(i)
       val rhPct = humidity.getOrNull(i)
       val wbC = wetBulb.getOrNull(i) ?: if (tempC != null && rhPct != null) {

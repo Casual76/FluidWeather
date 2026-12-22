@@ -208,7 +208,13 @@ const val FUSED_HOUR_MILLIS: Long = 3_600_000L
 fun fusedHoursStart(nowMillis: Long): Long =
   nowMillis - Math.floorMod(nowMillis, FUSED_HOUR_MILLIS) - 24 * FUSED_HOUR_MILLIS
 
-/** L'ora in cui cade [instantMillis]: per la pioggia vale questa, non la piu' vicina (alle 14:40 piove dalle 14 alle 15). */
+/** Falso per le righe a mezz'ora che l'app salvava in India e in Nepal: accanto alle ore giuste conterebbero la pioggia due volte. */
+fun Long.isWholeHour(): Boolean = Math.floorMod(this, FUSED_HOUR_MILLIS) == 0L
+
+/**
+ * L'ora in cui cade [instantMillis]: per pioggia, raffiche e UV vale questa, non la piu' vicina (alle 14:40 piove dalle 14
+ * alle 15).
+ */
 fun List<FusedHour>.hourContaining(instantMillis: Long): FusedHour? =
   filter { it.timestampMillis <= instantMillis && instantMillis < it.timestampMillis + FUSED_HOUR_MILLIS }
     .maxByOrNull { it.timestampMillis }
