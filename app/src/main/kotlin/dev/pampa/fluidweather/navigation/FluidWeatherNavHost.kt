@@ -925,7 +925,7 @@ private fun rememberHomeAriaPageProvider(
           airQualityLine = airLine,
           sunLine = sunLine,
           activeSheetTitle = activeSheetTitle,
-          dataAgeLine = dataAgeLabel(resources, ctx.dataAtMillis, now, ctx.zone),
+          dataAgeLine = dataAgeLabel(resources, ctx.dataAtMillis, now),
           pageAddress = address,
         ),
       )

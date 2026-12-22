@@ -545,6 +545,7 @@ class BackgroundCycle(
           locationName = locationName,
           texts = texts,
           dataAtMillis = snapshot?.fetchedAtMillis,
+          phoneZone = zone(),
           yesterdayMaxTempC = yesterdayMax,
           current = snapshot?.context?.current,
         )

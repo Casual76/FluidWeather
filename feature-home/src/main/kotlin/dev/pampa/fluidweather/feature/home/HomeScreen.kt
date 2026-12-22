@@ -1292,7 +1292,7 @@ internal fun HomeWeatherHero(
         }
       }
     }
-    val age = dataAgeLabel(LocalContext.current.resources, state.dataAtMillis, nowMillis, state.placeZone, state.loading)
+    val age = dataAgeLabel(LocalContext.current.resources, state.dataAtMillis, nowMillis, state.loading)
     if (age != null) {
       Text(
         text = age,

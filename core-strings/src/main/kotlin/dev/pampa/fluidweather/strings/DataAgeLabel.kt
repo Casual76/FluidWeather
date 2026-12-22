@@ -22,14 +22,17 @@ import java.time.ZoneId
  *   dati di ieri senza dirlo, che e' molto peggio.
  * - **Relativo fino a sei ore, orario oltre.** "9 ore fa" costringe a fare i conti; "09:20" no. E
  *   passate alcune ore chi guarda vuole sapere di *quale momento* si parla, non da quanto aspetta.
+ *
+ * L'orario e' quello del telefono, anche per un posto lontano: e' il telefono che ha scaricato, e guardando Tokyo da
+ * Firenze «aggiornato alle 16» alle tre del pomeriggio sembrerebbe del futuro.
  */
 fun dataAgeLabel(
   resources: Resources,
   dataAtMillis: Long?,
   nowMillis: Long,
-  zone: ZoneId,
   loading: Boolean = false,
 ): String? {
+  val zone = ZoneId.systemDefault()
   if (loading && dataAtMillis == null) return null
   return when (DataAge.of(dataAtMillis, nowMillis)) {
     DataFreshness.FRESH -> null

@@ -30,6 +30,7 @@ import androidx.compose.ui.res.stringResource
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.strings.compassPoint
 import androidx.compose.ui.platform.LocalContext
+import java.time.ZoneId
 
 /**
  * Ogni misura del widget Dettagli, estesa: il valore adesso, la sua curva nelle prossime 24
@@ -201,7 +202,7 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
     val sources = current.values.values.flatMap { it.contributions }.map { it.providerId }.distinct()
     if (sources.isNotEmpty()) PageNote(sources.joinToString(" · "))
     PageNote(stringResource(R.string.quality_downloaded,
-      state.dataAtMillis?.let { TimeFormats.dayTime(it, zone) }
+      state.dataAtMillis?.let { TimeFormats.dayTime(it, ZoneId.systemDefault()) }
         ?: stringResource(R.string.quality_time_unknown)))
     PageSection(stringResource(R.string.common_wind))
     PageNote(stringResource(R.string.details_wind_note))
