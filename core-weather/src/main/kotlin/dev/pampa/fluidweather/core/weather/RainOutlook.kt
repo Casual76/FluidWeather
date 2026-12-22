@@ -42,7 +42,7 @@ data class RainOutlook(val nowMillis: Long, val stretches: List<RainStretch>) {
     }
 
   /**
-   * L'inizio per chi **avvisa**: il barometro da solo non fa tacere un avviso, il radar si' (decisione di Alessio, 22/12/2026).
+   * L'inizio per chi **avvisa**: il barometro da solo non fa tacere un avviso, il radar si' (deciso il 22/12/2026).
    * Se il suo livello non e' [RainLevel.LIKELY] sullo schermo c'e' scritto «possibile», e cosi' lo dice anche l'avviso.
    */
   val onset: RainStretch? get() = stretches.firstOrNull { it.level == RainLevel.LIKELY || it.levelWithoutBarometer == RainLevel.LIKELY }

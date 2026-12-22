@@ -8,12 +8,15 @@ The public `HomeRainOverview(brief, locationName, modifier, nowMillis, onOpenSum
 
 Since 22/12/2026 the answer lives in one place, `WeatherSnapshot.rain` (`RainCorrection`): what this phone's radar and barometer know about the next two hours. The background cycle and the Home write it through `WeatherSnapshotStore.correctRain`, the only entry point; everybody reads `WeatherSnapshot.hoursAt(now)`. Home, hourly, daily and precipitation pages, widgets, watch, Aria, notifications, daily summary, personal windows and the shared card therefore show the same percentage for the same hour, whether or not a chart is on screen. `WeatherSnapshot.fused` stays what the models say and is read only by whoever judges the models.
 
-- The correction is computed at the instant of the reading, not when somebody looks, so the numbers do not drift between two screens. It holds for 45 minutes; after that, or without a reading, the models alone are valid for everybody. It never follows the phone more than two kilometres away.
+- The correction is computed at the instant of the reading, not when somebody looks, so the numbers do not drift between two screens. Each source holds until **its own** expiry, whoever writes after it: radar twenty minutes from its frame, the barometer forty-five from its verdict. After that, or without a reading, the models alone are valid for everybody. It holds within three kilometres, the same radius as the snapshot.
+- The barometer weighs most in the first hour and fades to nothing at three hours, so an hour changes a few points at a time as it approaches, never by a step. An hour that has ended keeps the numbers it ended with (`RainCorrection.past`).
+- A reading that says almost the same (less than five points, same levels) keeps the numbers of the previous one and only extends its expiry (`confirmedBy`): `WeatherSnapshotStore.changes`, which redraws the widgets, does not move; `revisions`, which the open Home follows, does.
 - Every fused hour has one value. The chart (`nextHoursAt`) is those same hours cut into five-minute steps; only a change seen by radar splits an hour, and the hour then carries the highest percentage.
-- Where radar sees rain the models did not foresee, the hour gets the rain icon. A fading radar echo never makes an hour «likely» while its percentage is below 25%.
-- `FusedHour.modelRainLevel` remembers what the models said. «Ombrello dalle …» and the onset notification use `rainStart`: the hour the models give, not the point where the correction fades, which would move with the clock.
+- While its reading weighs more than the models, radar decides about now: rain seen here is likely rain, and rain it does not see is not likely just because of the models' millimetres. Where radar sees rain the models did not foresee, the hour gets the rain icon.
+- When the models give millimetres but no percentage, none is written: mixing them with the barometer would make a number nobody said.
+- The day icon counts the models' hours (`FusedHour.beforeSensors`) plus rain seen by radar, so it does not change with the clock.
 
-Title, sentence, chart and chips describe the same first stretch with the same level (`NextHoursRainPolicy.now`): if what is seen here and the hours disagree, that stretch is «possible» for all of them; rain seen by radar is rain. The chart summary is dropped when it would only repeat the title. The title speaks about now ("Pioggia non prevista adesso"), the chart about later.
+`RainOutlook` turns those hours into the one answer: how it is now, where rain becomes likely (`likely`), where the next dry hour is. Title, sentence, chart, chips, widgets and notifications read it, so they cannot give two levels or two times. What the brief sees here (a wet quarter of an hour, conflicting sources) can only take «dry» away; a quarter at zero, often interpolated, never turns 95% into «possible». Where the barometer fades and the models say «likely» again nothing begins, because that point would move with the clock: the screen says «possible». Without any current evidence the hours are enough to say that rain is expected, never that it is dry. The chart summary is dropped when it would only repeat the title. The title speaks about now ("Pioggia non prevista adesso"), the chart about later. «Piove adesso» is said only when a source sees the rain; when the models give it, the chip says «Pioggia prevista».
 
 The thresholds live only in `RainLevels` (`core-model`) and are the same for widgets, watch, notifications and Aria:
 
@@ -24,7 +27,14 @@ The thresholds live only in `RainLevels` (`core-model`) and are the same for wid
 | likely | from 60%, or 0.5 mm in the mean of the models (0.2 mm when the percentage is missing) | «Pioggia probabile», «Ombrello dalle …» |
 | unknown | no percentage and no amount | nothing is claimed |
 
-A dry window needs at least one hour and ends where rain becomes possible, not where it becomes likely. A notification says that rain starts only when it is likely. Its end is announced once, when a really dry hour is reached: `NotificationLedger.rainOpenAtMillis` remembers the rain not yet closed, so the possible hours in between do not swallow the news, and rain that resumes within two hours neither starts nor ends again. If the current hour turns dry earlier than expected the end is announced now, unless rain is still observed or the previous cycle is too old to know.
+A dry window needs at least one hour and ends where rain becomes possible, not where it becomes likely.
+
+Notifications (`AlertPolicy`):
+
+- The start is decided by models and radar (`RainOutlook.onset`): the barometer alone never silences it, a valid radar reading can (product decision, 22/12/2026). The words follow the screen: if the barometer has lowered that hour to «possible», the notification says «Pioggia possibile · Verso le 15:00», without a percentage.
+- The end is a forecast and is said as one («Dovrebbe smettere verso le …»), once per rain. `NotificationLedger.rainOpenAtMillis` remembers the rain not yet closed, so the possible hours in between do not swallow the news. If the end moves by a quarter of an hour or more the notification still in the tray is corrected silently; if no end is in sight any more it is withdrawn; once dry it no longer speaks in the future. Rain that resumes within two hours neither starts nor ends again.
+- If the current hour turns dry earlier than expected the end is announced then, unless rain is still observed or nobody looked in the last 75 minutes (`rainLookedAtMillis`; cycles without a position do not count). «Snooze» postpones the end, quiet hours drop it.
+- The rain memory belongs to a place. With GPS its key carries the coordinates: a hundred kilometres away the rain of the previous city does not end.
 
 A bar of the two-hour chart is as wide as its data: one hour, split only where radar sees rain arriving or ending. Its times are clock times. The gap legend appears only with the brief's hourly bar, the only one that draws gaps. Without a known condition the title carries a neutral drop, never an invented sky; at night the night icon.
 
