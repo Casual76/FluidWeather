@@ -907,7 +907,7 @@ class BackgroundCycle(
 
     /** La taratura limata su [referenceHpa]; null se la lettura e' vecchia o ridotta al mare con la quota di un altro posto. */
     internal fun refinedCalibration(record: CalibrationRecord, cleaning: CleaningResult?, referenceHpa: Double, nowMillis: Long): CalibrationRecord? {
-      val local = cleaning?.takeIf { it.altitudeKnown }?.cleaned?.lastOrNull()
+      val local = cleaning?.calibrationPoint
         ?.takeIf { abs(it.timestampMillis - nowMillis) <= 30 * 60_000L } ?: return null
       return CalibrationMath.refine(record, local.seaLevelPressureHpa, referenceHpa, nowMillis, local.reductionAltitudeMeters)
     }

@@ -400,6 +400,7 @@ object WeatherSnapshotCodec {
     put("fetchedAtMillis", bundle.fetchedAtMillis)
     put("latitude", bundle.latitude)
     put("longitude", bundle.longitude)
+    bundle.elevationMeters?.let { put("elevation", it) }
     put(
       "hourly",
       buildJsonArray {
@@ -491,6 +492,7 @@ object WeatherSnapshotCodec {
       hourlyPrecipitation = decodeAccumulation(element["hourlyPrecipitation"]),
       minutelyPrecipitation = decodeAccumulation(element["minutelyPrecipitation"]),
       minutelyPossiblyInterpolated = (element["minutelyPossiblyInterpolated"] as? JsonPrimitive)?.booleanOrNull,
+      elevationMeters = element["elevation"].double()?.takeIf { it.isFinite() },
     )
   }
 

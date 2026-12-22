@@ -45,6 +45,7 @@ class WeatherClientsTest {
     assertEquals(1_788_220_800_000L, first.timestampMillis)
     assertEquals(1017.9, first.pressureMslHpa!!, 1e-9)
     assertEquals(WeatherKind.PARTLY_CLOUDY, first.kind)
+    assertEquals("la quota del terreno nel punto chiesto", 59.0, bundle.elevationMeters!!, 0.0)
   }
 
   @Test

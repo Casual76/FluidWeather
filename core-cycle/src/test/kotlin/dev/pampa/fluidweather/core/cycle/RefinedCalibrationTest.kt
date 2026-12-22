@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.core.cycle
 
 import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.core.model.CalibrationRecord
+import dev.pampa.fluidweather.core.model.DeviceCalibration
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.SampleSource
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline
@@ -34,5 +35,10 @@ class RefinedCalibrationTest {
     assertEquals(0.0, refined(day(900.0))!!.biasHpa, 0.05)
     assertNull("ne' con una lettura vecchia", refined(day(900.0), now + 3_600_000L))
     assertNull(BackgroundCycle.refinedCalibration(record, null, 1013.0, now))
+    // Una taratura fatta senza quota la prende tutta la prima volta: sette hPa di bias erano i sessanta metri di casa.
+    val blind = record.copy(biasHpa = -7.2, altitudeMeters = null)
+    val known = BackgroundCycle.refinedCalibration(blind, CleaningPipeline().process(day(60.0).take(13), DeviceCalibration(-7.2), referenceAltitudeMeters = 60.0), 1013.0, now - 3 * 3_600_000L)!!
+    assertEquals(60.0, known.altitudeMeters!!, 0.0)
+    assertEquals(0.0, known.biasHpa, 0.5)
   }
 }

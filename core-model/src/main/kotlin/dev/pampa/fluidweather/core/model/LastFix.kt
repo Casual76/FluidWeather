@@ -12,4 +12,6 @@ data class LastFix(
   val latitude: Double,
   val longitude: Double,
   val fixedAtMillis: Long,
+  /** Quanto puo' sbagliare, in metri; null se non si sa. */
+  val accuracyMeters: Double? = null,
 )
