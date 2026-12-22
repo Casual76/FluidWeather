@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -97,6 +98,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -1351,12 +1353,29 @@ internal fun HomeWeatherHero(
           color = Color.White,
           modifier = Modifier
             .padding(top = 8.dp)
-            .background(Color.Black.copy(alpha = 0.22f), FluidCapsuleShape)
-            .border(0.75.dp, Color.White.copy(alpha = 0.16f), FluidCapsuleShape)
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+            .skyCapsule(dark = 0.22f),
         )
       }
     }
+  }
+}
+
+/** La capsula di una scritta posata sul cielo: dietro la testata il cielo e' gia' scuro, altrove [dark] basta anche sul bianco. */
+private fun Modifier.skyCapsule(dark: Float = 0.55f): Modifier = this
+  .background(Color.Black.copy(alpha = dark), FluidCapsuleShape)
+  .border(0.75.dp, Color.White.copy(alpha = 0.16f), FluidCapsuleShape)
+  .padding(horizontal = 12.dp, vertical = 4.dp)
+
+/** Il titolo di un gruppo di schede. Scorre sul cielo, chiaro o scuro che sia: lo tiene leggibile la capsula di «Ultimi dati». */
+@Composable
+internal fun SkyHeading(text: String, modifier: Modifier = Modifier, leading: (@Composable () -> Unit)? = null) {
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    modifier = modifier.wrapContentWidth(Alignment.Start).skyCapsule().semantics(mergeDescendants = true) { heading() },
+  ) {
+    leading?.invoke()
+    Text(text, style = MaterialTheme.typography.titleMedium, color = Color.White)
   }
 }
 

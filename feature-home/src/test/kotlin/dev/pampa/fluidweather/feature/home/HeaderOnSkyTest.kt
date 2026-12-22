@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.os.SystemClock
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -25,6 +26,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -228,6 +230,19 @@ class HeaderOnSkyTest {
       compose.waitForIdle()
       save(hour.name, "sole") { compose.activity.pixels() }
     }
+  }
+
+  /** I titoli sopra le schede scorrono su tutto il cielo: devono reggere da soli il punto piu' chiaro, il bianco. */
+  @Test
+  fun `il titolo sopra le schede si legge anche sul bianco`() {
+    compose.setContent {
+      FluidTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT, reducedMotion = true), systemBars = false) {
+        Box(Modifier.fillMaxSize().background(Color.White)) { SkyHeading("I tuoi momenti") }
+      }
+    }
+    val text = compose.onNodeWithText("I tuoi momenti", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    val capsule = Color(compose.activity.pixels().getPixel((text.left - compose.density.density * 4).toInt(), text.center.y.toInt()))
+    assertTrue("$capsule", 1.05f / (capsule.luminance() + 0.05f) >= 4.5f)
   }
 
   private data class Spot(val name: String, val box: Rect, val opacity: Float)
