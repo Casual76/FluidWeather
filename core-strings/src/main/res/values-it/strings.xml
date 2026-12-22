@@ -189,10 +189,10 @@
   <string name="calib_too_few">Troppo poche letture per una mediana.</string>
   <string name="channel_beta">Beta</string>
   <string name="channel_beta_desc">Le versioni di prova prima di tutti; se non ce ne sono, la stabile</string>
-  <string name="channel_nowcast_alert">Allerta nowcast locale</string>
+  <string name="channel_nowcast_alert">Avviso del barometro</string>
   <string name="channel_nowcast_alert_desc">Il barometro del telefono vede arrivare la pioggia: probabilità forte nelle prossime ore.</string>
   <string name="channel_official">Allerte ufficiali</string>
-  <string name="channel_official_desc">Avvisi dei servizi meteorologici nazionali (Meteoalarm, NWS), riportati senza reinterpretazione.</string>
+  <string name="channel_official_desc">Avvisi dei servizi meteorologici nazionali (EUMETNET – MeteoAlarm in Europa, NWS negli Stati Uniti), riportati senza reinterpretazione.</string>
   <string name="channel_precipitation">Inizio e fine della precipitazione</string>
   <string name="channel_precipitation_desc">Quando la pioggia sta per iniziare o per smettere dove sei. Se la posizione manca, vale la prima località salvata.</string>
   <string name="channel_stable">Stabile</string>
@@ -694,9 +694,9 @@
   <string name="notif_system_settings_desc">Suono, vibrazione e importanza di ogni canale, dove Android li tiene</string>
   <string name="notif_test">Invia una notifica di prova</string>
   <string name="notif_test_button">Prova</string>
-  <string name="notif_test_desc">Sul canale dell\'allerta nowcast, così vedi suono e importanza</string>
+  <string name="notif_test_desc">Sul canale dell\'avviso del barometro, così vedi suono e importanza</string>
   <string name="notif_test_notification_big">È una prova: nessuna pioggia in vista. Le impostazioni del canale (suono, vibrazione) sono quelle di sistema.</string>
-  <string name="notif_test_notification_text">Così arriverebbe un\'allerta del barometro.</string>
+  <string name="notif_test_notification_text">Così arriverebbe un avviso del barometro.</string>
   <string name="notif_test_notification_title">Notifica di prova</string>
   <string name="notif_test_title">Prova e stato</string>
   <string name="notif_title">Notifiche</string>
@@ -790,7 +790,7 @@
   <string name="onb_location_approximate_text">Hai scelto la posizione approssimativa: per il meteo basta. Quella precisa dà anche la quota, che rende più giusta la pressione del barometro.</string>
   <string name="onb_location_always_text">Con «%1$s» gli avvisi restano dove sei anche se non apri l\'app. È facoltativo: senza, dopo qualche ora passano alla tua prima località salvata e il barometro tace. Puoi cambiare idea da Impostazioni › Notifiche.</string>
   <string name="onb_location_title">Dove sei, per davvero</string>
-  <string name="onb_notifications_text">L\'allerta locale, la pioggia in arrivo, le allerte ufficiali e il riepilogo del mattino sono quattro canali separati, ognuno col suo interruttore. Con l\'app aperta arrivano come banner, mai in tendina.</string>
+  <string name="onb_notifications_text">L\'avviso del barometro, la pioggia in arrivo, le allerte ufficiali e il riepilogo del mattino sono quattro canali separati, ognuno col suo interruttore. Con l\'app aperta arrivano come banner, mai in tendina.</string>
   <string name="onb_notifications_title">Quando il barometro ha qualcosa da dire</string>
   <string name="onb_ready_title">Tutto pronto</string>
   <string name="onb_sampling_text">Più letture, più segnale, più batteria. Bilanciata è il compromesso suggerito; si cambia quando vuoi dalle impostazioni.</string>
@@ -993,7 +993,7 @@
   <string name="settings_data_desc">Cosa c\'è sul telefono, esportazione CSV, cancellazione</string>
   <string name="settings_diagnostics_desc">Segnale grezzo e pulito, verdetto, raffica manuale, giro dei provider</string>
   <string name="settings_engine_desc">Taratura, modalità di campionamento, a che punto è il barometro</string>
-  <string name="settings_notifications_desc">Allerta del barometro, pioggia in arrivo, allerte ufficiali, riepilogo</string>
+  <string name="settings_notifications_desc">Avviso del barometro, pioggia in arrivo, allerte ufficiali, riepilogo</string>
   <string name="settings_providers_desc">La costellazione, le chiavi personali, l\'override</string>
   <string name="settings_title">Impostazioni</string>
   <string name="settings_units_desc">Temperatura, vento, pressione, pioggia, distanze</string>
@@ -1011,7 +1011,7 @@
   <string name="widget_showcase_style_theme_desc">Segue tema chiaro, scuro, AMOLED e il colore scelto nell\'app</string>
   <string name="widget_showcase_save_error">Salvataggio dello stile non riuscito. Tocca di nuovo per riprovare.</string>
   <string name="summary_barometer">Barometro %1$s (%2$s)</string>
-  <string name="summary_local_alert">allerta locale</string>
+  <string name="summary_local_alert">avviso del barometro</string>
   <string name="summary_rain">pioggia %1$s%% verso le %2$s</string>
   <string name="summary_rain_window">: pioggia %1$s%% %2$s</string>
   <string name="summary_temps">max %1$s min %2$s</string>
@@ -1090,7 +1090,7 @@
   <string name="tut_burst_text">Due minuti di misure fitte: il sensore da vicino.</string>
   <string name="tut_burst_title">La raffica</string>
   <string name="tut_home_alert_text">Il barometro ha alzato la voce: tocca per vedere perché.</string>
-  <string name="tut_home_alert_title">L\'allerta</string>
+  <string name="tut_home_alert_title">L\'avviso del barometro</string>
   <string name="tut_home_reorder_text">Tieni premuta una tessera e trascinala: la griglia è tua.</string>
   <string name="tut_home_reorder_title">Riordina</string>
   <string name="tut_home_widget_text">Tocca una tessera per aprire tutto quello che sa.</string>
@@ -1458,6 +1458,9 @@
   <string name="home_official_alert_instruction">Cosa fare</string>
   <string name="home_official_alert_open_source">Apri bollettino ufficiale</string>
   <string name="home_official_alert_until">Scade: %1$s</string>
+  <string name="home_official_alert_from">Inizia: %1$s</string>
+  <string name="official_alert_sent">Emessa: %1$s</string>
+  <string name="official_alert_delay">Fra quest\'app e www.meteoalarm.org sono possibili ritardi. Per le informazioni più aggiornate, come le pubblicano i servizi meteorologici e idrologici nazionali partecipanti, vai su www.meteoalarm.org.</string>
   <string name="home_official_alert_a11y">Allerta ufficiale: %1$s. Tocca per i dettagli</string>
   <!-- Ondata 2c-1 «Dati in vista»: radar su engine-map, bande P10–P90, prossime 2 ore, curva sole e luna. -->
   <string name="radar_map_retry">Riprova</string>

@@ -666,8 +666,12 @@ class BackgroundCycle(
   }
 
   /** In primo piano il banner in-app, altrimenti la tendina (decisione 2026-09-02). */
-  private fun deliver(notification: AppNotification): Boolean =
-    if (appVisibility.inForeground.value) inAppAlerts.emit(notification) else notifier.post(notification)
+  private fun deliver(notification: AppNotification): Boolean {
+    if (!appVisibility.inForeground.value) return notifier.post(notification)
+    // La tendina non ne riceve una nuova, ma quella che c'e' gia' non deve restare al livello di prima.
+    notifier.refresh(notification.copy(onlyAlertOnce = true))
+    return inAppAlerts.emit(notification)
+  }
 
   private suspend fun buildAdaptiveRefreshContext(
     here: Boolean,
@@ -969,7 +973,7 @@ class BackgroundCycle(
         cancel(officialId)
         cancelled += officialId
       }
-      decision.extendedOfficialAlerts.forEach { refresh(it) }
+      decision.refreshed.forEach { refresh(it) }
       return DeliveryOutcome(delivered = delivered, ledger = nextLedger, cancelledIds = cancelled)
     }
 

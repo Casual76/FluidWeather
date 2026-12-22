@@ -308,6 +308,7 @@ object NwsAlertsParser {
         msgType = p["messageType"].string() ?: p["msgType"].string(),
         references = parseJsonReferences(p["references"]),
         geocodes = parseJsonGeocodes(p["geocode"]),
+        sentMillis = parseIsoMillis(p["sent"].string()),
       )
     }
 }
@@ -402,6 +403,7 @@ object MeteoalarmFeedParser {
         msgType = msgType,
         references = references,
         geocodes = geocodes,
+        sentMillis = parseIsoMillis(entry.cap("sent")),
       )
       ParsedAtomAlert(alert = alert, polygonMatched = polyMatch)
     }

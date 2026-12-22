@@ -23,6 +23,7 @@ import dev.pampa.fluidweather.nowcast.learning.PlattStatus
 import dev.pampa.fluidweather.nowcast.learning.PlattVariant
 import dev.pampa.fluidweather.nowcast.tide.TideSource
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
+import java.time.ZoneId
 
 /*
  * La mappa dai modelli alle parole. I modelli (core-model, nowcast) non conoscono le lingue:
@@ -162,6 +163,21 @@ fun OfficialAlert.displayTitle(context: Context): String {
   val hazardText = hazard?.let { context.getString(it.labelRes()) } ?: event
   return if (levelRes == null) hazardText else "${context.getString(levelRes)} · $hazardText"
 }
+
+/** «Inizia: … · Scade: …», nel fuso del posto; l'inizio solo finche' deve venire. Null se non si sa niente dei due. */
+fun OfficialAlert.whenLine(context: Context, zone: ZoneId, nowMillis: Long): String? = listOfNotNull(
+  onsetMillis?.takeIf { it > nowMillis }?.let { context.getString(R.string.home_official_alert_from, TimeFormats.dayTime(it, zone)) },
+  expiresMillis?.let { context.getString(R.string.home_official_alert_until, TimeFormats.dayTime(it, zone)) },
+).joinToString(" · ").takeIf { it.isNotEmpty() }
+
+/**
+ * «EUMETNET – MeteoAlarm · Emessa: …». I termini di MeteoAlarm (§5, letti il 22/12/2026) chiedono fonte e ora di
+ * emissione dovunque si riscriva un'allerta: barra, foglio, notifica, cartolina, orologio.
+ */
+fun OfficialAlert.sourceLine(context: Context, zone: ZoneId): String = listOfNotNull(
+  source.label,
+  sentMillis?.let { context.getString(R.string.official_alert_sent, TimeFormats.dayTime(it, zone)) },
+).joinToString(" · ")
 
 @StringRes
 fun SamplingMode.labelRes(): Int = when (this) {

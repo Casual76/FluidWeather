@@ -86,6 +86,7 @@ class OfficialAlertsTool internal constructor(
         alert.areaDescription?.let { line("  area", it.take(120)) }
         alert.description?.takeIf { it.isNotBlank() }?.let { line("  testo", it.replace('\n', ' ').take(240)) }
         alert.instruction?.takeIf { it.isNotBlank() }?.let { line("  istruzioni", it.replace('\n', ' ').take(160)) }
+        alert.sentMillis?.let { line("  emessa", ctx.dayTimeLabel(it)) }
         line("  fonte", alert.source.label + (alert.sender?.let { " · $it" } ?: ""))
       }
       if (active.size > 6) line("(altre ${active.size - 6} allerte)")
@@ -102,11 +103,11 @@ class OfficialAlertsTool internal constructor(
   }
 }
 
-/** Cosa fanno le notifiche dell'app: canali accesi, ultima allerta del barometro, ultimo ciclo. */
+/** Cosa fanno le notifiche dell'app: canali accesi, ultimo avviso del barometro, ultimo ciclo. */
 class NotificationsStateTool : WeatherTool() {
   override val name = "notifiche_stato"
   override val group = ToolGroup.ALERTS
-  override val description = "Lo stato delle notifiche dell'app: quali canali sono accesi, l'ultima allerta del barometro inviata, l'ultimo inizio/fine pioggia notificato, l'ultimo ciclo in background."
+  override val description = "Lo stato delle notifiche dell'app: quali canali sono accesi, l'ultimo avviso del barometro inviato, l'ultimo inizio/fine pioggia notificato, l'ultimo ciclo in background."
   override val parameters = Schema.obj(emptyMap())
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
@@ -116,8 +117,8 @@ class NotificationsStateTool : WeatherTool() {
       line("canali", NotificationChannelKind.entries.joinToString(", ") { "${ctx.string(it.labelRes())}: ${if (settings.enabled(it)) "acceso" else "spento"}" })
       if (settings.dailySummary) line("riepilogo giornaliero", "alle ${"%02d:%02d".format(settings.summaryHour, settings.summaryMinute)}")
       ledger.nowcastAlertAtMillis?.let { at ->
-        line("ultima allerta del barometro", "${ctx.dayTimeLabel(at)}" + (ledger.nowcastAlertProbability?.let { " (${(it * 100).roundToInt()}%)" } ?: "") + if (ledger.nowcastAlertActive) ", ancora attiva" else ", rientrata")
-      } ?: line("ultima allerta del barometro", "nessuna")
+        line("ultimo avviso del barometro", "${ctx.dayTimeLabel(at)}" + (ledger.nowcastAlertProbability?.let { " (${(it * 100).roundToInt()}%)" } ?: "") + if (ledger.nowcastAlertActive) ", ancora attivo" else ", rientrato")
+      } ?: line("ultimo avviso del barometro", "nessuno")
       ledger.precipitationOnsetMillis?.let { line("ultimo inizio pioggia notificato", ctx.dayTimeLabel(it)) }
       ledger.precipitationEndMillis?.let { line("ultima fine pioggia notificata", ctx.dayTimeLabel(it)) }
       if (ledger.officialAlertIds.isNotEmpty()) line("allerte ufficiali gia' notificate", ledger.officialAlertIds.size)

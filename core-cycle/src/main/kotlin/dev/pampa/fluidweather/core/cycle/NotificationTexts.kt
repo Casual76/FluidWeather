@@ -59,6 +59,10 @@ interface NotificationTexts {
     delivered: Int,
   ): String
 
+  /** Solo per un'allerta non ancora cominciata. */
+  fun officialFrom(onsetMillis: Long, zone: ZoneId): String = "Inizia: ${time(onsetMillis, zone)}"
+  fun officialSent(sentMillis: Long, zone: ZoneId): String = "Emessa: ${time(sentMillis, zone)}"
+
   // --- Ondata 2b: default JVM-safe per azioni, confronto ieri, momenti, episodi e Live Update ---
   fun actionOpenRadar(): String = "Apri radar"
   fun actionSnooze(): String = "Silenzia 30 min"
@@ -115,6 +119,12 @@ class ResourceNotificationTexts(
 
   override fun officialUntil(untilMillis: Long, zone: ZoneId) =
     s(R.string.home_official_alert_until, TimeFormats.dayTime(untilMillis, zone))
+
+  override fun officialFrom(onsetMillis: Long, zone: ZoneId) =
+    s(R.string.home_official_alert_from, TimeFormats.dayTime(onsetMillis, zone))
+
+  override fun officialSent(sentMillis: Long, zone: ZoneId) =
+    s(R.string.official_alert_sent, TimeFormats.dayTime(sentMillis, zone))
 
   // Le risorse perdono lo spazio in coda.
   override fun officialSource() = s(R.string.notif_official_source).trimEnd() + " "

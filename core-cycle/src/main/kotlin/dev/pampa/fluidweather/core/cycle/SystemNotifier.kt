@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -200,7 +201,7 @@ class SystemNotifier(private val context: Context) {
     val posted = runCatching {
       notify.post(message).posted
     }.getOrDefault(false)
-    if (posted) expireAt(notification.id, notification.expiresAtMillis)
+    if (posted) scheduleEnd(notification.id, notification)
     return posted
   }
 
@@ -214,34 +215,66 @@ class SystemNotifier(private val context: Context) {
   }
 
   /**
-   * L'engine non ha una scadenza per le notifiche: la toglie una sveglia che non accende il telefono e
-   * scatta al primo risveglio. Un riavvio porta via insieme la sveglia e la notifica.
+   * L'engine non ha una scadenza per le notifiche: la toglie, o la fa passare alla finestra dopo
+   * ([AppNotification.next]), una sveglia che non accende il telefono e scatta al primo risveglio. Un riavvio
+   * porta via insieme la sveglia e la notifica.
    */
-  private fun expireAt(id: Int, atMillis: Long?) {
+  private fun scheduleEnd(id: Int, notification: AppNotification?) {
     val alarms = context.getSystemService(AlarmManager::class.java) ?: return
-    val expire = PendingIntent.getBroadcast(
-      context, id, Intent(context, NotificationExpiryReceiver::class.java).putExtra(NotificationExpiryReceiver.EXTRA_ID, id),
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
-    if (atMillis == null) alarms.cancel(expire) else alarms.set(AlarmManager.RTC, atMillis, expire)
+    val intent = Intent(context, NotificationExpiryReceiver::class.java).putExtra(NotificationExpiryReceiver.EXTRA_ID, id)
+      .putExtra(NotificationExpiryReceiver.EXTRA_NEXT, notification?.next?.toBundle())
+    val end = PendingIntent.getBroadcast(context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val atMillis = notification?.nextAtMillis ?: notification?.expiresAtMillis
+    if (atMillis == null) alarms.cancel(end) else alarms.set(AlarmManager.RTC, atMillis, end)
   }
 
   fun cancel(id: Int) {
-    expireAt(id, null)
+    scheduleEnd(id, null)
     runCatching { FluidNotify.get(context).cancel(WeatherNotifyChannels.messageId(id)) }
     // Pulisce anche eventuali notifiche numeriche residue pubblicate prima della migrazione a engine-notify.
     runCatching { NotificationManagerCompat.from(context).cancel(id) }
   }
 }
 
-/** Toglie dalla tendina una notifica che non e' piu' vera ([AppNotification.expiresAtMillis]). */
+/** Toglie dalla tendina una notifica che non e' piu' vera ([AppNotification.expiresAtMillis]), o ci mette la successiva. */
 class NotificationExpiryReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val id = intent.getIntExtra(EXTRA_ID, 0)
-    if (id != 0) SystemNotifier(context.applicationContext).cancel(id)
+    if (id == 0) return
+    val notifier = SystemNotifier(context.applicationContext)
+    val next = intent.getBundleExtra(EXTRA_NEXT)?.toNotification()
+    if (next != null) notifier.refresh(next) else notifier.cancel(id)
   }
 
   internal companion object {
     const val EXTRA_ID = "notification_id"
+    const val EXTRA_NEXT = "notification_next"
   }
+}
+
+/** Solo cio' che serve a una finestra successiva: aggiorna in silenzio, senza azioni ne' destinazione propria. */
+private fun AppNotification.toBundle(): Bundle = Bundle().apply {
+  putString("channel", channel.name)
+  putInt("id", id)
+  putString("title", title)
+  putString("text", text)
+  putString("big", bigText)
+  expiresAtMillis?.let { putLong("expires", it) }
+  nextAtMillis?.let { putLong("nextAt", it) }
+  next?.let { putBundle("next", it.toBundle()) }
+}
+
+private fun Bundle.toNotification(): AppNotification? {
+  fun time(key: String) = if (containsKey(key)) getLong(key) else null
+  return AppNotification(
+    channel = NotificationChannelKind.entries.firstOrNull { it.name == getString("channel") } ?: return null,
+    id = getInt("id"),
+    title = getString("title") ?: return null,
+    text = getString("text").orEmpty(),
+    bigText = getString("big"),
+    onlyAlertOnce = true,
+    expiresAtMillis = time("expires"),
+    next = getBundle("next")?.toNotification(),
+    nextAtMillis = time("nextAt"),
+  )
 }

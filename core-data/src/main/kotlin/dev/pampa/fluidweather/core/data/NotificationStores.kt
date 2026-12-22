@@ -276,21 +276,23 @@ class NotificationLedgerStore(private val context: Context) {
   /** Il codec del registro sulle preferenze: separato dallo store per provarlo senza `Context`. */
   internal companion object Codec {
     internal fun Preferences.toLedger(): NotificationLedger {
-      // Una riga per famiglia: `chiave<TAB>gravita'<TAB>scadenza[<TAB>id ereditato]`. Le righe rovinate si saltano.
+      // Una riga per famiglia: `chiave<TAB>gravita'<TAB>scadenza[<TAB>id ereditato[<TAB>fine del livello<TAB>impronta]]`,
+      // con `-` per cio' che manca. Le righe rovinate si saltano.
       val lineages = this[Keys.OfficialLineages]
         ?.split('\n')
         ?.mapNotNull { line ->
           val parts = line.split('\t')
-          if (parts.size !in 3..4 || parts[0].isBlank()) return@mapNotNull null
+          if (parts.size !in setOf(3, 4, 6) || parts[0].isBlank()) return@mapNotNull null
           val rank = parts[1].toIntOrNull() ?: return@mapNotNull null
           val until = parts[2].toLongOrNull() ?: return@mapNotNull null
-          val inherited = if (parts.size == 4) parts[3].toIntOrNull() ?: return@mapNotNull null else null
-          parts[0] to OfficialLineageMark(rank, until, inherited)
+          val inherited = parts.getOrNull(3)?.takeIf { it != "-" }?.let { it.toIntOrNull() ?: return@mapNotNull null }
+          parts[0] to OfficialLineageMark(rank, until, inherited, parts.getOrNull(4)?.toLongOrNull(), parts.getOrNull(5)?.toIntOrNull())
         }?.toMap() ?: emptyMap()
       return NotificationLedger(
         nowcastAlertAtMillis = this[Keys.NowcastAt],
         nowcastAlertProbability = this[Keys.NowcastProbability],
         nowcastAlertActive = this[Keys.NowcastActive] ?: false,
+        nowcastShownUntilMillis = this[Keys.NowcastShownUntil],
         precipitationOnsetMillis = this[Keys.PrecipOnset],
         precipitationEndMillis = this[Keys.PrecipEnd],
         officialAlertIds = this[Keys.OfficialIds]?.split('\n')?.filter { it.isNotBlank() } ?: emptyList(),
@@ -319,6 +321,7 @@ class NotificationLedgerStore(private val context: Context) {
       set(Keys.NowcastAt, ledger.nowcastAlertAtMillis)
       set(Keys.NowcastProbability, ledger.nowcastAlertProbability)
       this[Keys.NowcastActive] = ledger.nowcastAlertActive
+      set(Keys.NowcastShownUntil, ledger.nowcastShownUntilMillis)
       set(Keys.PrecipOnset, ledger.precipitationOnsetMillis)
       set(Keys.PrecipEnd, ledger.precipitationEndMillis)
       val cappedIds = ledger.officialAlertIds.takeLast(NotificationLedger.MAX_OFFICIAL_IDS)
@@ -328,7 +331,8 @@ class NotificationLedgerStore(private val context: Context) {
         .sortedByDescending { it.value.untilMillis }
         .take(NotificationLedger.MAX_OFFICIAL_IDS)
         .joinToString("\n") { (key, mark) ->
-          "$key\t${mark.rank}\t${mark.untilMillis}" + (mark.notificationId?.let { "\t$it" } ?: "")
+          listOf(key, mark.rank, mark.untilMillis, mark.notificationId ?: "-", mark.rankUntilMillis ?: "-", mark.shown ?: "-")
+            .joinToString("\t")
         }
       set(Keys.SummaryDay, ledger.summaryEpochDay)
       set(Keys.CycleAt, ledger.lastCycleAtMillis)
@@ -353,6 +357,7 @@ class NotificationLedgerStore(private val context: Context) {
     val NowcastAt = longPreferencesKey("ledger_nowcast_at")
     val NowcastProbability = doublePreferencesKey("ledger_nowcast_probability")
     val NowcastActive = booleanPreferencesKey("ledger_nowcast_active")
+    val NowcastShownUntil = longPreferencesKey("ledger_nowcast_shown_until")
     val PrecipOnset = longPreferencesKey("ledger_precip_onset")
     val PrecipEnd = longPreferencesKey("ledger_precip_end")
     val OfficialIds = stringPreferencesKey("ledger_official_ids")
