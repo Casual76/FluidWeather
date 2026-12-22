@@ -450,15 +450,7 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
         if (!homeReadIsCurrent(deps.dataGeneration, loadGeneration)) return@coroutineScope
         if (snapshot != null && snapshot !== known) value = value.applySnapshot(snapshot, now, deps)
 
-        // Sole: oggi e ieri, per il "piu' corto/lungo di ieri" del widget.
-        val zone = WeatherZones.resolve(place.zoneId, snapshot?.zoneId, ZoneId.systemDefault()).zoneId
-        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        val sunToday = SunTimes.forDay(today, zone, latitude, longitude)
-        value = value.copy(
-          sunTimesToday = sunToday,
-          dayLengthTodayMillis = sunToday.lengthMillis,
-          dayLengthYesterdayMillis = SunTimes.forDay(today.minusDays(1), zone, latitude, longitude).lengthMillis,
-        )
+        value = value.withSunOf(place, snapshot, latitude, longitude, now)
 
         // Il verdetto locale (stadi 1-5) dal caso d'uso condiviso col ciclo in background (fase 19):
         // barometro pulito + contesto dell'opinione piu' completa (dall'istantanea), registrato nello
@@ -699,6 +691,18 @@ private fun HomeUiState.applySnapshot(
   val applied = withSnapshot(snapshot, nowMillis)
   if (snapshot.fused.hours.isNotEmpty()) deps.onWeatherAccent(WeatherAccent.presetFor(applied.kind, phase))
   return applied
+}
+
+/** Il sole di oggi e di ieri, per il «piu' corto/lungo di ieri»: giorni del posto, non del telefono. */
+internal fun HomeUiState.withSunOf(place: Place, snapshot: WeatherSnapshot?, latitude: Double, longitude: Double, nowMillis: Long): HomeUiState {
+  val zone = WeatherZones.resolve(place.zoneId, snapshot?.zoneId, ZoneId.systemDefault()).zoneId
+  val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+  val sunToday = SunTimes.forDay(today, zone, latitude, longitude)
+  return copy(
+    sunTimesToday = sunToday,
+    dayLengthTodayMillis = sunToday.lengthMillis,
+    dayLengthYesterdayMillis = SunTimes.forDay(today.minusDays(1), zone, latitude, longitude).lengthMillis,
+  )
 }
 
 /** Le ore fuse dell'istantanea dentro lo stato: testata, cielo, dispensa dei widget. */

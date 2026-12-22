@@ -742,6 +742,61 @@ class RadarScreenUiTest {
     compose.onNodeWithTag(RadarTags.LayersPopover).assertIsDisplayed()
   }
 
+  private fun sampleReading(at: Long) = dev.pampa.fluidweather.core.weather.radar.RadarReading(
+    frameTimeMillis = at,
+    frameAgeMin = 2,
+    boxKm = 40,
+    atPointDbz = 35,
+    nearest = null,
+    searchedKm = 40.0,
+    areaRainingPct = 45,
+    maxDbz = 40,
+    trend = dev.pampa.fluidweather.core.weather.radar.RadarTrend.STEADY,
+    trendDbzPer10Min = 0.0,
+    motion = dev.pampa.fluidweather.core.weather.radar.Motion(
+      speedKmh = 28.0,
+      fromDeg = 270.0,
+      towardDeg = 90.0,
+      pairsUsed = 3,
+      meanPsr = 6.0,
+      agreement = true,
+      atSearchEdge = false,
+      dxPxPer10Min = 4.0,
+      dyPxPer10Min = 0.0,
+    ),
+    eta = dev.pampa.fluidweather.core.weather.radar.Eta(
+      arrivesInMin = null,
+      expectedDbz = 35,
+      endsInMin = 25,
+      horizonMin = 60,
+    ),
+    nowcastAtPoint = emptyList(),
+    coverage = 1.0,
+    confidence = 0.85,
+    notes = emptyList(),
+    geographicCoverage = dev.pampa.fluidweather.core.weather.radar.GeographicCoverage.SUPPORTED,
+    sampledAtMillis = at + 2 * 60_000L,
+    complete = true,
+  )
+
+  /** H7 · Guardando Tokyo dal telefono italiano, l'ora della lettura e' quella di Tokyo. */
+  @Test
+  fun laSondaDiceLOraDelPosto() {
+    val renderer = FakeRadarMapRenderer()
+    val at = 1_788_330_000_000L
+    val tokyo = Place(id = 30L, name = "Tokyo", region = null, latitude = 35.68, longitude = 139.69, zoneId = "Asia/Tokyo")
+    mountRadar(renderer, makeDataSource(
+      places = MutableStateFlow(listOf(Place.gps(), tokyo)),
+      selectedId = MutableStateFlow(tokyo.id),
+      probeSample = dev.pampa.fluidweather.core.weather.radar.RadarSample.Ok(sampleReading(at)),
+    ))
+    compose.runOnIdle { renderer.longPressCallback?.invoke(35.68, 139.69) }
+    settle()
+    val there = TimeFormats.time(at, ZoneId.of("Asia/Tokyo"))
+    assertTrue(there != TimeFormats.time(at, ZoneId.systemDefault()))
+    compose.onNodeWithText(string(R.string.radar_probe_frame_time, there), substring = true).assertIsDisplayed()
+  }
+
   @Test
   fun longPressProbePinRainBadgeIntensityChartAndSmoothTransitionWork() {
     val renderer = FakeRadarMapRenderer()
@@ -750,43 +805,6 @@ class RadarScreenUiTest {
     val places = MutableStateFlow(listOf(Place.gps(), firenze, milano))
     val selectedId = MutableStateFlow(firenze.id)
     val at = 1_788_330_000_000L
-    val sampleReading = dev.pampa.fluidweather.core.weather.radar.RadarReading(
-      frameTimeMillis = at,
-      frameAgeMin = 2,
-      boxKm = 40,
-      atPointDbz = 35,
-      nearest = null,
-      searchedKm = 40.0,
-      areaRainingPct = 45,
-      maxDbz = 40,
-      trend = dev.pampa.fluidweather.core.weather.radar.RadarTrend.STEADY,
-      trendDbzPer10Min = 0.0,
-      motion = dev.pampa.fluidweather.core.weather.radar.Motion(
-        speedKmh = 28.0,
-        fromDeg = 270.0,
-        towardDeg = 90.0,
-        pairsUsed = 3,
-        meanPsr = 6.0,
-        agreement = true,
-        atSearchEdge = false,
-        dxPxPer10Min = 4.0,
-        dyPxPer10Min = 0.0,
-      ),
-      eta = dev.pampa.fluidweather.core.weather.radar.Eta(
-        arrivesInMin = null,
-        expectedDbz = 35,
-        endsInMin = 25,
-        horizonMin = 60,
-      ),
-      nowcastAtPoint = emptyList(),
-      coverage = 1.0,
-      confidence = 0.85,
-      notes = emptyList(),
-      geographicCoverage = dev.pampa.fluidweather.core.weather.radar.GeographicCoverage.SUPPORTED,
-      sampledAtMillis = at + 2 * 60_000L,
-      complete = true,
-    )
-
     mountRadar(
       renderer = renderer,
       dataSource = makeDataSource(
@@ -796,7 +814,7 @@ class RadarScreenUiTest {
           PointNow(43.77, 11.25, temperatureC = 19.0, kind = dev.pampa.fluidweather.core.model.WeatherKind.RAIN),
           PointNow(45.46, 9.19, temperatureC = 22.0, kind = dev.pampa.fluidweather.core.model.WeatherKind.CLEAR),
         ),
-        probeSample = dev.pampa.fluidweather.core.weather.radar.RadarSample.Ok(sampleReading),
+        probeSample = dev.pampa.fluidweather.core.weather.radar.RadarSample.Ok(sampleReading(at)),
         timelineProfile = listOf(0.1f, null, 0.8f, 0.5f),
       ),
     )
