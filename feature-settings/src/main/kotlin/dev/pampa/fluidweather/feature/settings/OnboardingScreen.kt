@@ -34,6 +34,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -788,8 +790,9 @@ private fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Un
       .fillMaxWidth()
       .padding(vertical = 6.dp),
   ) {
-    Text(title, style = MaterialTheme.typography.bodyMedium, color = Color.White, modifier = Modifier.weight(1f))
-    FluidSwitch(checked = checked, onCheckedChange = onChange)
+    // Il nome lo dice l'interruttore, una volta sola.
+    Text(title, style = MaterialTheme.typography.bodyMedium, color = Color.White, modifier = Modifier.weight(1f).semantics { hideFromAccessibility() })
+    FluidSwitch(checked = checked, onCheckedChange = onChange, modifier = Modifier.semantics { contentDescription = title })
   }
 }
 
