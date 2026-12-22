@@ -40,7 +40,8 @@ internal class RefreshController(
         return@launch
       }
       sendPending()
-      follow(event, previous)
+      // Diverso, non piu' recente: quello di prima puo' essere di quando il telefono era avanti.
+      follow(event) { it.generatedAtMillis != previous }
     }
   }
 
@@ -65,7 +66,7 @@ internal class RefreshController(
       sendPending()
       if ((data.value?.generatedAtMillis ?: Long.MIN_VALUE) < last.event.createdAtMillis &&
         result.compareAndSet(RefreshState.Idle, RefreshState.Queued)) {
-        follow(last.event, last.event.createdAtMillis - 1)
+        follow(last.event) { it.generatedAtMillis >= last.event.createdAtMillis }
       }
     }
   }
@@ -82,7 +83,7 @@ internal class RefreshController(
     }
   }
 
-  private suspend fun follow(event: FluidWearEvent, previous: Long?) {
+  private suspend fun follow(event: FluidWearEvent, isNew: (WatchWeather) -> Boolean) {
     val remaining = requireNotNull(event.expiresAtMillis) - sync.now()
     val outcome = withTimeoutOrNull(remaining) {
       combine(sync.outbox.deliveries, data) { deliveries, weather ->
@@ -91,7 +92,7 @@ internal class RefreshController(
           event.isExpired(sync.now()) || delivery == null ||
             delivery.state == FluidWearDeliveryState.Expired ||
             delivery.state == FluidWearDeliveryState.Refused -> RefreshState.Failed
-          weather != null && (previous == null || weather.generatedAtMillis > previous) ->
+          weather != null && isNew(weather) ->
             when {
               weather.positionMissed -> RefreshState.NoPosition
               weather.location?.weatherAvailable != true -> RefreshState.Idle

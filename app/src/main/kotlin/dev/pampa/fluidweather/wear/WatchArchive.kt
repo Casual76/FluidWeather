@@ -5,6 +5,7 @@ import dev.antigravity.fluidengine.wear.sync.FluidWearFileStore
 import dev.antigravity.fluidengine.wear.sync.FluidWearRole
 import dev.antigravity.fluidengine.wear.sync.FluidWearStore
 import dev.antigravity.fluidengine.wear.sync.FluidWearSync
+import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.wear.contract.WatchProtocol
 import java.io.File
 import java.io.IOException
@@ -69,7 +70,7 @@ internal class WatchArchive(root: File) {
     enqueue: (String, Long) -> Unit,
   ): Boolean = synchronized(registrations) {
     val expires = event.expiresAtMillis ?: return false
-    if (event.type != WatchProtocol.REFRESH || expires <= now ||
+    if (event.type != WatchProtocol.REFRESH || !live(expires, now) ||
       expires - event.createdAtMillis !in 1..WatchProtocol.REFRESH_TTL_MILLIS) return false
     synchronized(this) {
       if (observed != generation) return false
@@ -96,6 +97,9 @@ internal class WatchArchive(root: File) {
     true
   }
 
+  /** Oltre la durata intera e' una richiesta fatta col telefono avanti: resterebbe la piu' recente fino a quel giorno. */
+  private fun live(expiry: Long, now: Long) = expiry - now in 1..WatchProtocol.REFRESH_TTL_MILLIS + DataAge.CLOCK_SKEW_MILLIS
+
   private data class Request(val expiry: Long, val queued: Boolean)
 
   private fun writeRequests(requests: Map<String, Request>) {
@@ -114,7 +118,7 @@ internal class WatchArchive(root: File) {
       val fields = line.split(' ')
       val expiry = fields.getOrNull(1)?.toLongOrNull() ?: return@mapNotNull null
       // Le righe precedenti avevano solo id e scadenza, scritti a lavoro già accodato.
-      if (expiry > now) fields.first() to Request(expiry, fields.getOrNull(2) != "false") else null
+      if (live(expiry, now)) fields.first() to Request(expiry, fields.getOrNull(2) != "false") else null
     }.toMap(mutableMapOf())
 
   @Synchronized fun clear() {

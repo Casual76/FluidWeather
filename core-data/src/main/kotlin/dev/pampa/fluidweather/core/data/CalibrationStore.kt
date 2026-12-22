@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.core.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
@@ -14,6 +15,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.pampa.fluidweather.core.model.CalibrationOutcome
 import dev.pampa.fluidweather.core.model.CalibrationRecord
+import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.PendingCalibrationBurst
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -28,7 +30,7 @@ private val Context.calibrationStore: DataStore<Preferences> by preferencesDataS
 )
 
 /** L'ultima taratura del dispositivo, con la sua provenienza; null finche' non ce n'e' una. */
-class CalibrationStore(private val context: Context) {
+class CalibrationStore(private val context: Context, private val clock: () -> Long = System::currentTimeMillis) {
 
   val record: Flow<CalibrationRecord?> = context.calibrationStore.data.map { preferences ->
     val bias = preferences[Keys.Bias] ?: return@map null
@@ -43,26 +45,53 @@ class CalibrationStore(private val context: Context) {
       altitudeMeters = preferences[Keys.Altitude],
       segmentCount = preferences[Keys.Segments] ?: 1,
       spreadHpa = preferences[Keys.Spread] ?: 0.0,
-      measuredAtMillis = preferences[Keys.MeasuredAt],
+      // «Misurata l'anno prossimo» vuol dire col telefono avanti: non si sa quando.
+      measuredAtMillis = preferences[Keys.MeasuredAt]?.takeIf { it <= clock() + DataAge.CLOCK_SKEW_MILLIS },
     )
   }
 
   suspend fun current(): CalibrationRecord? = record.first()
 
   suspend fun save(record: CalibrationRecord) {
+    context.calibrationStore.edit { it.write(record) }
+  }
+
+  /**
+   * Una raffica appena stimata. Nello stesso scritto se ne va quella in sospeso: se dunque ce n'e' una, e' piu' nuova di ogni
+   * taratura, e per saperlo non servono le date, che l'orologio del telefono puo' sbagliare.
+   */
+  suspend fun saveMeasured(record: CalibrationRecord) {
     context.calibrationStore.edit { preferences ->
-      preferences[Keys.Bias] = record.biasHpa
-      preferences[Keys.Confidence] = record.confidence
-      preferences[Keys.At] = record.calibratedAtMillis
-      preferences[Keys.Count] = record.sampleCount
-      preferences[Keys.LocalMsl] = record.localMslHpa
-      preferences[Keys.ReferenceMsl] = record.referenceMslHpa
-      preferences[Keys.Segments] = record.segmentCount
-      preferences[Keys.Spread] = record.spreadHpa
-      val altitude = record.altitudeMeters
-      if (altitude != null) preferences[Keys.Altitude] = altitude else preferences -= Keys.Altitude
-      val measuredAt = record.measuredAtMillis
-      if (measuredAt != null) preferences[Keys.MeasuredAt] = measuredAt else preferences -= Keys.MeasuredAt
+      preferences.write(record)
+      preferences.write(pending = null)
+      preferences[Keys.Outcome] = CalibrationOutcome.OK.name
+    }
+  }
+
+  private fun MutablePreferences.write(record: CalibrationRecord) {
+    this[Keys.Bias] = record.biasHpa
+    this[Keys.Confidence] = record.confidence
+    this[Keys.At] = record.calibratedAtMillis
+    this[Keys.Count] = record.sampleCount
+    this[Keys.LocalMsl] = record.localMslHpa
+    this[Keys.ReferenceMsl] = record.referenceMslHpa
+    this[Keys.Segments] = record.segmentCount
+    this[Keys.Spread] = record.spreadHpa
+    val altitude = record.altitudeMeters
+    if (altitude != null) this[Keys.Altitude] = altitude else this -= Keys.Altitude
+    val measuredAt = record.measuredAtMillis
+    if (measuredAt != null) this[Keys.MeasuredAt] = measuredAt else this -= Keys.MeasuredAt
+  }
+
+  private fun MutablePreferences.write(pending: PendingCalibrationBurst?) {
+    if (pending == null) {
+      this -= Keys.PendingBurstId
+      this -= Keys.PendingFrom
+      this -= Keys.PendingTo
+    } else {
+      this[Keys.PendingBurstId] = pending.burstId
+      this[Keys.PendingFrom] = pending.startedAtMillis
+      this[Keys.PendingTo] = pending.endedAtMillis
     }
   }
 
@@ -91,17 +120,7 @@ class CalibrationStore(private val context: Context) {
   }
 
   suspend fun setPendingBurst(burst: PendingCalibrationBurst?) {
-    context.calibrationStore.edit { preferences ->
-      if (burst == null) {
-        preferences -= Keys.PendingBurstId
-        preferences -= Keys.PendingFrom
-        preferences -= Keys.PendingTo
-      } else {
-        preferences[Keys.PendingBurstId] = burst.burstId
-        preferences[Keys.PendingFrom] = burst.startedAtMillis
-        preferences[Keys.PendingTo] = burst.endedAtMillis
-      }
-    }
+    context.calibrationStore.edit { it.write(pending = burst) }
   }
 
   suspend fun setOutcome(outcome: CalibrationOutcome?) {

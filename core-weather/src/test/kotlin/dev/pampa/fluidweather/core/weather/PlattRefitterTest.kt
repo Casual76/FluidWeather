@@ -45,13 +45,13 @@ private class FakeLearningDao : LearningDao {
 
   override suspend fun insertIssue(issue: NowcastIssueEntity) { issues += issue }
   override suspend fun insertOutcome(outcome: NowcastOutcomeEntity) { outcomes += outcome }
-  override suspend fun issuesSince(sinceMillis: Long) = issues.filter { it.issuedAtMillis >= sinceMillis }
-  override suspend fun outcomesSince(sinceMillis: Long): List<NowcastOutcomeEntity> {
+  override suspend fun issuesSince(sinceMillis: Long, untilMillis: Long) = issues.filter { it.issuedAtMillis in sinceMillis..untilMillis }
+  override suspend fun outcomesSince(sinceMillis: Long, untilMillis: Long): List<NowcastOutcomeEntity> {
     gate?.let {
       reading.complete(Unit)
       it.await()
     }
-    return outcomes.filter { it.issuedAtMillis >= sinceMillis }
+    return outcomes.filter { it.issuedAtMillis in sinceMillis..untilMillis }
   }
   override suspend fun outcomeCount() = outcomes.size
   override suspend fun pruneIssues(beforeMillis: Long) { issues.removeAll { it.issuedAtMillis < beforeMillis } }

@@ -100,5 +100,8 @@ data class CalibrationRecord(
    */
   val measuredAtMillis: Long? = null,
 ) {
+  /** La data da mostrare: quella della misura, o in mancanza l'ultimo ritocco. */
+  val shownAtMillis: Long get() = measuredAtMillis ?: calibratedAtMillis
+
   fun toDeviceCalibration(): DeviceCalibration = DeviceCalibration(biasHpa = biasHpa, confidence = confidence)
 }

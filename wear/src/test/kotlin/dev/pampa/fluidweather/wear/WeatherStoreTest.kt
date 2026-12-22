@@ -139,6 +139,28 @@ class WeatherStoreTest {
     assertEquals(4, deletes.size)
   }
 
+  /** Il telefono era avanti di un anno: per la data quel meteo vincerebbe su tutti i prossimi, anche dopo un riavvio. */
+  @Test fun aWeatherFromTomorrowGivesWayToTheOneOfNow() {
+    var phone = now
+    val tomorrow = weather.copy(generatedAtMillis = now + 365L * 24 * 3_600_000L)
+    val next = weather.copy(generatedAtMillis = now + 60_000L)
+    for (arrives in listOf<(WeatherStore, WatchWeather) -> Unit>({ into, value -> into.receive(listOf(Event(item(value)))) }, { into, value -> pull(item(value), into = into) })) {
+      phone = tomorrow.generatedAtMillis
+      WeatherStore(context) { phone }.also { arrives(it, tomorrow) }.let { assertEquals(tomorrow, it.weather.value) }
+      phone = now
+      val back = WeatherStore(context) { phone }
+      assertEquals("finche' non arriva altro si vede quello", tomorrow, back.weather.value)
+      arrives(back, weather)
+      assertEquals(weather, back.weather.value)
+      // Da qui in poi l'ordine e' quello di sempre: un avviso vecchio arrivato dopo non torna indietro.
+      arrives(back, next)
+      back.receive(listOf(Event(item(weather))))
+      assertEquals(next, back.weather.value)
+      assertEquals(next, WeatherStore(context) { phone }.weather.value)
+      back.receive(listOf(Event(item(), DataEvent.TYPE_DELETED)))
+    }
+  }
+
   @Test fun ignoresDeletedCorruptAndUnrelatedReceipts() = runBlocking {
     val event = sync.outbox.enqueue(WatchProtocol.REFRESH)
     val receipt = FluidWearReceipt(event.id, FluidWearReceiptOutcome.Refused, now)

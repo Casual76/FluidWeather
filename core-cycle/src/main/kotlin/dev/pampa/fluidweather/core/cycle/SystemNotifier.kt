@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -176,7 +177,7 @@ object NotificationChannels {
 }
 
 /** Consegna nella tendina di sistema tramite `FluidNotify`. Sa quando NON puo' e lo dice. */
-class SystemNotifier(private val context: Context) {
+class SystemNotifier(private val context: Context, private val clock: () -> Long = System::currentTimeMillis) {
 
   fun canPost(): Boolean {
     if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
@@ -217,7 +218,8 @@ class SystemNotifier(private val context: Context) {
   /**
    * L'engine non ha una scadenza per le notifiche: la toglie, o la fa passare alla finestra dopo
    * ([AppNotification.next]), una sveglia che non accende il telefono e scatta al primo risveglio. Un riavvio
-   * porta via insieme la sveglia e la notifica.
+   * porta via insieme la sveglia e la notifica. Conta il tempo che passa, non l'ora: un avviso dato col telefono avanti
+   * se ne andrebbe solo quel giorno.
    */
   private fun scheduleEnd(id: Int, notification: AppNotification?) {
     val alarms = context.getSystemService(AlarmManager::class.java) ?: return
@@ -225,7 +227,8 @@ class SystemNotifier(private val context: Context) {
       .putExtra(NotificationExpiryReceiver.EXTRA_NEXT, notification?.next?.toBundle())
     val end = PendingIntent.getBroadcast(context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     val atMillis = notification?.nextAtMillis ?: notification?.expiresAtMillis
-    if (atMillis == null) alarms.cancel(end) else alarms.set(AlarmManager.RTC, atMillis, end)
+    if (atMillis == null) alarms.cancel(end)
+    else alarms.set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + atMillis - clock(), end)
   }
 
   fun cancel(id: Int) {

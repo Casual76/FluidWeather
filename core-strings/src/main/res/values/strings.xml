@@ -281,7 +281,7 @@
   <string name="data_on_phone">What is on the phone</string>
   <string name="data_watch_note">If you have Fluid Weather on your watch, your phone sends it the weather for your current location and the place name, without coordinates. The data goes through Google Play services and may travel through Google servers when your watch is away from your phone. “Delete all data” also removes it from your watch.</string>
   <string name="data_privacy_note">Everything lives on this phone by default, in a SQLite database and preference files, with no telemetry or analytics. Weather services receive only coordinates rounded to a hundred metres and our User-Agent; personal provider keys stay encrypted in the local vault and travel only to their own service. %1$s If you use Pampa Account via Pampa Store, appearance, shared places (on consent), and end-to-end encrypted backups of your places and settings stay under your account keys.</string>
-  <string name="data_new_phone_note">Nothing moves to a new phone by itself. The Pampa Account backup brings back your places, Moments, observations and settings. Barometer history, calibration and the service ranking start over, and personal keys have to be entered again.</string>
+  <string name="data_new_phone_note">On a new phone, Pampa Account sync brings back your places, Moments and settings, and the backup your observations too. Barometer history, calibration and the service ranking start over, and personal keys have to be entered again.</string>
   <string name="data_privacy_location">Your location is read with the app closed only if you choose “Allow all the time”, under the same rules.</string>
   <string name="data_privacy_location_old_android">On this version of Android, allowing location also allows it with the app closed, under the same rules.</string>
   <string name="data_readings">Barometer readings</string>
@@ -605,6 +605,7 @@
   <string name="home_age_minutes">Updated %1$d min ago</string>
   <string name="home_age_hours">Updated %1$d h ago</string>
   <string name="home_age_at">Last data: %1$s</string>
+  <string name="home_age_unknown">Last data: time unknown</string>
   <string name="home_age_none">No forecast available</string>
   <string name="home_banner_rain">Rain %1$s: %2$s%%</string>
   <string name="home_max_min">High %1$s  Low %2$s</string>

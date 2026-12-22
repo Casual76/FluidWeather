@@ -7,6 +7,7 @@ import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Transaction
+import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.ObservedCondition
 import dev.pampa.fluidweather.core.model.Observation
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -35,11 +36,15 @@ interface ObservationDao {
   @Insert
   suspend fun insert(observation: ObservationEntity): Long
 
-  @Query("SELECT * FROM observations ORDER BY timestampMillis DESC LIMIT :limit")
-  fun recent(limit: Int): Flow<List<ObservationEntity>>
+  /** Parla a ogni scrittura: chi ascolta richiede [recent] con l'ora di adesso, invece di quella di quando ha cominciato. */
+  @Query("SELECT MAX(id) FROM observations")
+  fun changes(): Flow<Long?>
 
-  @Query("SELECT * FROM observations WHERE timestampMillis >= :sinceMillis ORDER BY timestampMillis ASC")
-  suspend fun since(sinceMillis: Long): List<ObservationEntity>
+  @Query("SELECT * FROM observations WHERE timestampMillis <= :untilMillis ORDER BY timestampMillis DESC LIMIT :limit")
+  suspend fun recent(limit: Int, untilMillis: Long): List<ObservationEntity>
+
+  @Query("SELECT * FROM observations WHERE timestampMillis BETWEEN :sinceMillis AND :untilMillis ORDER BY timestampMillis ASC")
+  suspend fun since(sinceMillis: Long, untilMillis: Long): List<ObservationEntity>
 
   @Query("DELETE FROM observations WHERE id = :id")
   suspend fun delete(id: Long)
@@ -56,7 +61,7 @@ interface ObservationDao {
   @Transaction
   suspend fun mergeMissing(incoming: List<ObservationEntity>): Set<Long> {
     if (incoming.isEmpty()) return emptySet()
-    val existing = since(0L).map { it.dedupKey() }.toHashSet()
+    val existing = since(0L, Long.MAX_VALUE).map { it.dedupKey() }.toHashSet()
     val insertedIds = HashSet<Long>()
     for (entity in incoming) {
       if (existing.add(entity.dedupKey())) {
@@ -93,7 +98,7 @@ interface ObservationDao {
   suspend fun rollbackRestoredSince(minExclusiveId: Long, written: List<ObservationEntity>) {
     if (written.isEmpty()) return
     val writtenKeys = written.map { it.dedupKey() }.toHashSet()
-    val idsToDelete = since(0L)
+    val idsToDelete = since(0L, Long.MAX_VALUE)
       .filter { it.id > minExclusiveId && it.dedupKey() in writtenKeys }
       .map { it.id }
     if (idsToDelete.isEmpty()) return
@@ -120,12 +125,20 @@ private fun ObservationEntity.dedupKey(): ObservationDedupKey = ObservationDedup
   placeName = placeName?.trim()?.takeIf { it.isNotEmpty() },
 )
 
-/** L'archivio delle osservazioni: poche righe, ma sono le uniche scritte da un essere umano. */
+/**
+ * L'archivio delle osservazioni: poche righe, ma sono le uniche scritte da un essere umano. Quelle oltre adesso non si leggono
+ * ([DataAge.CLOCK_SKEW_MILLIS]); chi le copia o le conta passa [Long.MAX_VALUE] e le ha tutte.
+ */
 class ObservationRepository(
   private val dao: ObservationDao,
   private val wipeGuard: DataWipeGuard? = null,
   private val provisionalGate: StateFlow<Boolean>? = null,
+  private val clock: () -> Long = System::currentTimeMillis,
 ) {
+
+  private fun until() = clock() + DataAge.CLOCK_SKEW_MILLIS
+
+  private fun latest(limit: Int): Flow<List<ObservationEntity>> = dao.changes().map { dao.recent(limit, until()) }
 
   /**
    * Flusso reattivo usato da UI (`ReportScreen`) e tool Aria (`osservazioni_recenti`): mentre
@@ -134,20 +147,21 @@ class ObservationRepository(
    */
   @OptIn(ExperimentalCoroutinesApi::class)
   fun recent(limit: Int = 10): Flow<List<Observation>> = if (provisionalGate == null) {
-    dao.recent(limit).map { list -> list.mapNotNull { it.toModel() } }
+    latest(limit).map { list -> list.mapNotNull { it.toModel() } }
   } else {
     provisionalGate.flatMapLatest { provisional ->
       if (provisional) {
         emptyFlow()
       } else {
-        dao.recent(limit).map { list ->
+        latest(limit).map { list ->
           if (provisionalGate.value) null else list.mapNotNull { it.toModel() }
         }.filterNotNull()
       }
     }
   }
 
-  suspend fun since(sinceMillis: Long): List<Observation> = dao.since(sinceMillis).mapNotNull { it.toModel() }
+  suspend fun since(sinceMillis: Long, untilMillis: Long = until()): List<Observation> =
+    dao.since(sinceMillis, untilMillis).mapNotNull { it.toModel() }
 
   suspend fun snapshotWipeGeneration(): Long? = wipeGuard?.snapshotGeneration()
 

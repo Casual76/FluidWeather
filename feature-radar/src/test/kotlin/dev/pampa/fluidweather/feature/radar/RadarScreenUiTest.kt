@@ -797,6 +797,22 @@ class RadarScreenUiTest {
     compose.onNodeWithText(string(R.string.radar_probe_frame_time, there), substring = true).assertIsDisplayed()
   }
 
+  /** Con la scheda aperta i minuti scorrono con l'ora di RainViewer: la pioggia finisce venticinque minuti dopo il fotogramma. */
+  @Test
+  fun iMinutiDellaSondaScorronoConLOraDelServizio() {
+    val renderer = FakeRadarMapRenderer()
+    val at = sampleFrames().past.last().timeMillis
+    var now = at + 2 * 60_000L
+    mountRadar(renderer, makeDataSource(nowMillis = { now },
+      probeSample = dev.pampa.fluidweather.core.weather.radar.RadarSample.Ok(sampleReading(at).copy(sampledAtMillis = now))))
+    compose.runOnIdle { renderer.longPressCallback?.invoke(43.77, 11.25) }
+    settle()
+    compose.onNodeWithText(string(R.string.radar_probe_ends, 23), substring = true).assertIsDisplayed()
+    now += 8 * 60_000L
+    settle(31_000L)
+    compose.onNodeWithText(string(R.string.radar_probe_ends, 15), substring = true).assertIsDisplayed()
+  }
+
   @Test
   fun longPressProbePinRainBadgeIntensityChartAndSmoothTransitionWork() {
     val renderer = FakeRadarMapRenderer()

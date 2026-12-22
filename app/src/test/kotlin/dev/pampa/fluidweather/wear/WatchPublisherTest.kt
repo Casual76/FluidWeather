@@ -582,6 +582,19 @@ class WatchPublisherTest {
     assertEquals(1, runs)
   }
 
+  /** Chiesto col telefono avanti di un anno: la richiesta piu' recente sarebbe quella fino ad allora, e le nuove non partirebbero. */
+  @Test fun unaRichiestaDiDomaniNonFermaQuelleDiAdesso() {
+    val now = System.currentTimeMillis()
+    val ahead = now + 365L * 24 * 3_600_000L
+    assertTrue(storage.accept(FluidWearEvent("domani", "aggiorna", "", ahead, ahead + 60_000), ahead) { _, _ -> })
+    assertFalse(storage.pending("domani", now))
+    assertTrue(storage.accept(FluidWearEvent("adesso", "aggiorna", "", now, now + 60_000), now) { _, _ -> })
+    assertEquals("adesso", storage.latestRequest(now))
+    // L'orologio puo' essere avanti di qualche minuto.
+    assertTrue(storage.accept(FluidWearEvent("poco", "aggiorna", "", now + 180_000, now + 240_000), now) { _, _ -> })
+    assertFalse(storage.accept(FluidWearEvent("tanto", "aggiorna", "", ahead, ahead + 60_000), now) { _, _ -> })
+  }
+
   @Test fun aggiornaUnaVoltaAnchePrimaDellaRicevutaEPoiDopoRiavvio() = runTest {
     val now = System.currentTimeMillis()
     val event = FluidWearEvent("id-1", "aggiorna", "", now, now + 60_000)

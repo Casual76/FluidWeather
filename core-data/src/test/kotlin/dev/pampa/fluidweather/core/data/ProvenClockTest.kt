@@ -99,4 +99,27 @@ class ProvenClockTest {
     }
     assertNull(process().serviceNow())
   }
+
+  @Test fun `ogni servizio ha la sua ora, e quella di un altro non la sposta`() {
+    val clock = process()
+    clock.heard(truth, "radar")
+    clock.heard(truth + 30 * 60_000L, "previsioni")
+    truth += 10 * 60_000L
+    assertEquals(truth, clock.serviceNow("radar"))
+    assertEquals(truth + 30 * 60_000L, clock.serviceNow())
+    assertNull(clock.serviceNow("altro"))
+  }
+
+  @Test fun `quando si e' acceso il telefono si sa solo se la sua ora e' confermata`() {
+    assertNull(process().bootedAtMillis())
+    process().heard(truth)
+    assertEquals("anche a processo nuovo", bootedAt, process().bootedAtMillis())
+    error = 365 * day
+    assertNull(process().bootedAtMillis())
+    val clock = process()
+    clock.heard(truth)
+    assertNull(clock.bootedAtMillis())
+    error = 0
+    assertEquals(bootedAt, clock.bootedAtMillis())
+  }
 }

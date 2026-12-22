@@ -18,6 +18,9 @@ class UpdateCheckPolicyTest {
     policy.markAttempt(0L)
     assertFalse(policy.shouldCheck(nowMillis = 5 * hour))
     assertTrue(policy.shouldCheck(nowMillis = 6 * hour))
+    // Rimessa indietro l'ora, il tentativo di «domani» non fa aspettare fino a domani.
+    policy.markAttempt(365 * 24 * hour)
+    assertTrue(policy.shouldCheck(nowMillis = 7 * hour))
   }
 
   @Test

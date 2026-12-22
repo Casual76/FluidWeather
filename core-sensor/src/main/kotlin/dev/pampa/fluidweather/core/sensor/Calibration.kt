@@ -68,6 +68,8 @@ class CalibrationController(
   private val reference: suspend (observedWipeGeneration: Long?) -> CalibrationReferenceSample?,
   private val scope: CoroutineScope,
   private val wipeGuard: DataWipeGuard? = null,
+  /** Rimette al loro posto le letture prese con l'ora sbagliata ([PressureRepository.redate]). */
+  private val redateReadings: suspend () -> Unit = {},
   /** Come [reference], ma per un momento gia' passato; null quando i provider non lo coprono piu'. */
   private val pastReference: suspend (observedWipeGeneration: Long?, atMillis: Long) -> CalibrationReferenceSample? =
     { observed, _ -> reference(observed) },
@@ -273,11 +275,7 @@ class CalibrationController(
         writeStore { store.setOutcome(CalibrationOutcome.TOO_FEW) }
         return CalibrationOutcome.TOO_FEW
       }
-      val saved = writeStore {
-        store.save(record)
-        store.setPendingBurst(null)
-        store.setOutcome(CalibrationOutcome.OK)
-      }
+      val saved = writeStore { store.saveMeasured(record) }
       return if (saved) CalibrationOutcome.OK else null
     } finally {
       _progress.value = null
@@ -297,19 +295,10 @@ class CalibrationController(
     if (_progress.value != null) return false
     val guard = wipeGuard
     val observed = guard?.snapshotGeneration()
+    // Se ce n'e' una in sospeso e' piu' nuova di ogni taratura: vedi [CalibrationStore.saveMeasured].
     val pending = runCatching { store.pendingBurst.first() }.getOrNull() ?: return false
-    // Una taratura misurata dopo questa raffica la supera: non c'e' piu' niente da ritentare. Una piu' vecchia e' proprio
-    // quella che l'utente ha voluto rifare, anche se intanto un giro in background l'ha ritoccata; e se non si sa quando e'
-    // stata misurata, o la data e' nel futuro (telefono allora avanti), vince la raffica.
     val saved = runCatching { store.current() }.getOrNull()
-    if (saved?.measuredAtMillis?.let { it in pending.endedAtMillis..System.currentTimeMillis() } == true) {
-      if (guard != null && observed != null) {
-        guard.writeIfUnchanged(observed) { runCatching { store.setPendingBurst(null) } }
-      } else {
-        runCatching { store.setPendingBurst(null) }
-      }
-      return false
-    }
+    runCatching { redateReadings() }
     val samples = runCatching { repository.samplesOfBurst(pending.burstId) }.getOrDefault(emptyList())
     if (samples.isEmpty()) {
       // La potatura dell'archivio se l'e' portata via: non tornera'.
@@ -334,18 +323,18 @@ class CalibrationController(
       return false
     }
     // Il riferimento giusto e' la pressione di quando si e' misurato. Quella di adesso puo' distare diversi hPa: meglio di
-    // niente se una taratura non c'e', mai al posto di una buona.
-    val target = runCatching { pastReference(observed, pending.endedAtMillis) }.getOrNull()
+    // niente se una taratura non c'e', mai al posto di una buona. La data e' quella delle letture, non quella segnata allora:
+    // il telefono poteva sbagliarla, e loro sono state rimesse a posto.
+    val endedAt = samples.last().timestampMillis
+    val target = runCatching { pastReference(observed, endedAt) }.getOrNull()
       ?: (if (saved == null) runCatching { reference(observed) }.getOrNull() else null)
       ?: return false
     val record = CalibrationMath.estimateSegments(segments, listOf(target), System.currentTimeMillis())
-      ?.copy(measuredAtMillis = pending.endedAtMillis)
+      ?.copy(measuredAtMillis = endedAt)
       ?: return false
     val writeRecord: suspend () -> Boolean = {
       try {
-        store.save(record)
-        store.setPendingBurst(null)
-        store.setOutcome(CalibrationOutcome.OK)
+        store.saveMeasured(record)
         true
       } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled

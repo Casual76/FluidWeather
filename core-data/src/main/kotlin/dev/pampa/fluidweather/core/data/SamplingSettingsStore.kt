@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.pampa.fluidweather.core.model.ActivityKind
+import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.SamplingMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -221,9 +222,11 @@ data class LatestActivity(
 /**
  * L'ultima attivita' riconosciuta, scritta dal receiver e letta da chiunque stia per registrare
  * un campione. Vive su DataStore e non in memoria perche' worker e allarmi girano anche a
- * processo appena nato.
+ * processo appena nato. Cio' che ha una data oltre adesso non si legge: vedi [DataAge.CLOCK_SKEW_MILLIS].
  */
-class LatestActivityStore(private val context: Context) {
+class LatestActivityStore(private val context: Context, private val clock: () -> Long = System::currentTimeMillis) {
+
+  private fun Long.isPast() = this <= clock() + DataAge.CLOCK_SKEW_MILLIS
 
   val latest: Flow<LatestActivity?> = context.fluidWeatherStore.data.map { preferences ->
     val name = preferences[Keys.Kind] ?: return@map null
@@ -232,7 +235,7 @@ class LatestActivityStore(private val context: Context) {
       kind = kind,
       confidence = preferences[Keys.Confidence] ?: 0,
       observedAtMillis = preferences[Keys.ObservedAt] ?: 0L,
-    )
+    ).takeIf { it.observedAtMillis.isPast() }
   }
 
   suspend fun current(): LatestActivity? = latest.first()
@@ -255,10 +258,10 @@ class LatestActivityStore(private val context: Context) {
 
   /** L'ultima volta che si e' stati in auto o in bici; null se non si e' mai saputo. */
   suspend fun lastInTransitMillis(): Long? =
-    context.fluidWeatherStore.data.map { it[Keys.InTransitAt] }.first()
+    context.fluidWeatherStore.data.map { it[Keys.InTransitAt] }.first()?.takeIf { it.isPast() }
 
   /** L'ultima volta che il telefono non era fermo di sicuro; null se non e' mai successo. */
-  suspend fun lastMovedMillis(): Long? = context.fluidWeatherStore.data.map { it[Keys.MovedAt] }.first()
+  suspend fun lastMovedMillis(): Long? = context.fluidWeatherStore.data.map { it[Keys.MovedAt] }.first()?.takeIf { it.isPast() }
 
   /** Cancella l'ultima attivita' riconosciuta e l'orario di transito (wipe dati/account). */
   suspend fun clear() {
