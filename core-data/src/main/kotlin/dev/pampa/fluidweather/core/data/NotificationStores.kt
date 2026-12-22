@@ -16,6 +16,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.OfficialLineageMark
+import dev.pampa.fluidweather.core.model.RainMemory
 import dev.pampa.fluidweather.core.model.NotificationSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -288,6 +289,13 @@ class NotificationLedgerStore(private val context: Context) {
           val inherited = parts.getOrNull(3)?.takeIf { it != "-" }?.let { it.toIntOrNull() ?: return@mapNotNull null }
           parts[0] to OfficialLineageMark(rank, until, inherited, parts.getOrNull(4)?.toLongOrNull(), parts.getOrNull(5)?.toIntOrNull())
         }?.toMap() ?: emptyMap()
+      val rain = this[Keys.RainElsewhere]?.split('\n')?.mapNotNull { line ->
+        val parts = line.split('\t')
+        if (parts.size != 6 || parts[0].isBlank()) return@mapNotNull null
+        parts[0] to RainMemory(
+          parts[1].toLongOrNull(), parts[2].toLongOrNull(), parts[3] == "true", parts[4].toLongOrNull(), parts[5].toLongOrNull(),
+        )
+      }?.toMap() ?: emptyMap()
       return NotificationLedger(
         nowcastAlertAtMillis = this[Keys.NowcastAt],
         nowcastAlertProbability = this[Keys.NowcastProbability],
@@ -307,6 +315,8 @@ class NotificationLedgerStore(private val context: Context) {
         rainEpisodeActive = this[Keys.RainEpisodeActive] ?: false,
         rainEpisodeClearSinceMillis = this[Keys.RainEpisodeClearSince],
         rainEpisodeEtaMillis = this[Keys.RainEpisodeEta],
+        rainPlaceKey = this[Keys.RainPlaceKey],
+        rainElsewhere = rain,
         routineNotifiedKeys = this[Keys.RoutineKeys]?.split('\n')?.filter { it.isNotBlank() } ?: emptyList(),
         snoozedUntilMillis = this[Keys.SnoozedUntil],
         lastSummaryMaxTempC = this[Keys.LastSummaryMaxTemp],
@@ -345,6 +355,13 @@ class NotificationLedgerStore(private val context: Context) {
       this[Keys.RainEpisodeActive] = ledger.rainEpisodeActive
       set(Keys.RainEpisodeClearSince, ledger.rainEpisodeClearSinceMillis)
       set(Keys.RainEpisodeEta, ledger.rainEpisodeEtaMillis)
+      set(Keys.RainPlaceKey, ledger.rainPlaceKey)
+      this[Keys.RainElsewhere] = ledger.rainElsewhere.entries.joinToString("\n") { (key, rain) ->
+        listOf(
+          key, rain.onsetMillis ?: "-", rain.endMillis ?: "-", rain.episodeActive, rain.episodeClearSinceMillis ?: "-",
+          rain.episodeEtaMillis ?: "-",
+        ).joinToString("\t")
+      }
       this[Keys.RoutineKeys] = ledger.routineNotifiedKeys
         .takeLast(NotificationLedger.MAX_ROUTINE_KEYS)
         .joinToString("\n")
@@ -374,6 +391,8 @@ class NotificationLedgerStore(private val context: Context) {
     val RainEpisodeActive = booleanPreferencesKey("ledger_rain_episode_active")
     val RainEpisodeClearSince = longPreferencesKey("ledger_rain_episode_clear_since")
     val RainEpisodeEta = longPreferencesKey("ledger_rain_episode_eta")
+    val RainPlaceKey = stringPreferencesKey("ledger_rain_place")
+    val RainElsewhere = stringPreferencesKey("ledger_rain_elsewhere")
     val RoutineKeys = stringPreferencesKey("ledger_routine_keys")
     val SnoozedUntil = longPreferencesKey("ledger_snoozed_until")
     val LastSummaryMaxTemp = doublePreferencesKey("ledger_last_summary_max_temp")

@@ -23,6 +23,7 @@ import dev.pampa.fluidweather.core.data.BarometerBaselineStore
 import dev.pampa.fluidweather.core.data.CalibrationStore
 import dev.pampa.fluidweather.core.data.FluidWeatherDatabase
 import dev.pampa.fluidweather.core.data.LastFixStore
+import dev.pampa.fluidweather.core.data.LatestActivity
 import dev.pampa.fluidweather.core.data.LatestActivityStore
 import dev.pampa.fluidweather.core.data.LearningRepository
 import dev.pampa.fluidweather.core.data.LearningStore
@@ -34,6 +35,7 @@ import dev.pampa.fluidweather.core.data.RoomRainEventStore
 import dev.pampa.fluidweather.core.data.RoomVerificationStore
 import dev.pampa.fluidweather.core.data.SamplingSettingsStore
 import dev.pampa.fluidweather.core.data.SavedLocationsRepository
+import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.core.model.AppNotification
 import dev.pampa.fluidweather.core.model.ForecastBundle
 import dev.pampa.fluidweather.core.model.FusedForecast
@@ -123,6 +125,12 @@ class BackgroundPlaceTest {
   }
 
   private lateinit var cycle: BackgroundCycle
+  private val visibility = AppVisibility()
+  private var geocoder: (Locale) -> Address? = { null }
+  /** I provider a cui il ciclo ha chiesto la posizione; nessuno risponde. */
+  private val asked = mutableListOf<String>()
+  /** Il feed di Meteoalarm; null = la rete non risponde. */
+  private var feed: String? = null
 
   @Before fun setUp() {
     db = Room.inMemoryDatabaseBuilder(app, FluidWeatherDatabase::class.java).allowMainThreadQueries().build()
@@ -136,7 +144,7 @@ class BackgroundPlaceTest {
       settings.replace(NotificationSettings(dailyOrdinaryBudget = 0))
     }
     cycle = BackgroundCycle(
-      locationProvider = LocationProvider(app, lastFix, clock = { now }),
+      locationProvider = LocationProvider(app, lastFix, clock = { now }, request = { name -> asked += name; null }),
       savedLocations = places,
       refresher = WeatherSnapshotRefresher(rounds, WeatherSnapshotStore(File(directory, "snapshots")), clock = { now }),
       pressureRepository = PressureRepository(db.pressureDao()),
@@ -162,12 +170,20 @@ class BackgroundPlaceTest {
       lastFixStore = lastFix,
       latestActivityStore = activity,
       rainEventStore = RoomRainEventStore(db.rainEventDao()),
-      officialAlerts = OfficialAlertsClient(ProviderHttp(EngineHttp(), UrlCache(File(directory, "cache")))),
-      placeContext = PlaceContextResolver { _, _, _ -> null },
+      officialAlerts = OfficialAlertsClient(
+        ProviderHttp(
+          object : EngineHttp() {
+            override suspend fun readText(url: String, headers: Map<String, String>): String = feed ?: throw java.io.IOException("senza rete")
+          },
+          UrlCache(File(directory, "cache"), clock = { now }), { now },
+        ),
+        { now },
+      ),
+      placeContext = PlaceContextResolver { _, _, locale -> geocoder(locale) },
       notifier = SystemNotifier(app),
       inAppAlerts = InAppAlertBus(),
       // In primo piano la consegna e' il banner: niente tendina di mezzo.
-      appVisibility = AppVisibility().apply { set(true) },
+      appVisibility = visibility.apply { set(true) },
       texts = ResourceNotificationTexts(app) { UnitFormatter(app.resources, UnitPreferences.forCountry("IT")) },
       clock = { now },
       zone = { rome },
@@ -205,6 +221,23 @@ class BackgroundPlaceTest {
     assertNull("il telefono non sa piu' dov'e'", elsewhere.gps?.point)
     // La pioggia gia' annunciata qui e' di un altro posto: a Roma e' una notizia, e ha il suo nome.
     assertEquals("Pioggia in arrivo · Roma", elsewhere.delivered.single().title)
+
+    // Di nuovo qui: e' la stessa pioggia di prima, gia' detta.
+    allow(true)
+    now += 60_000L
+    assertTrue(cycle.run(CycleTrigger.SAMPLING_PASS).delivered.isEmpty())
+  }
+
+  @Test fun aggiornaDalPolsoSenzaPosizioneNonFaTacereLaPioggiaDiQui() = runBlocking {
+    saved("Roma", "Europe/Rome")
+    allow(true)
+    assertEquals("Pioggia in arrivo · Roma", cycle.run(CycleTrigger.SAMPLING_PASS).delivered.single().title)
+    now += 60_000L
+    assertNull(cycle.manualGps { null }?.point)
+    assertEquals("una localita' c'e': la Diagnostica non deve negarlo", WeatherSnapshot.keyFor(7), ledger.current().lastCyclePlaceKey)
+    lastFix.record(LastFix(43.8, 11.2, now))
+    now += 60_000L
+    assertEquals(listOf("Pioggia in arrivo"), cycle.run(CycleTrigger.SAMPLING_PASS).delivered.map { it.title })
   }
 
   @Test fun unaPosizioneDiQuattroOreFaNonEDoveSei() = runBlocking {
@@ -212,6 +245,25 @@ class BackgroundPlaceTest {
     allow(true)
     lastFix.record(LastFix(43.8, 11.2, now - 4 * hour))
     assertEquals("Pioggia in arrivo · Roma", cycle.run(CycleTrigger.SAMPLING_PASS).delivered.single().title)
+  }
+
+  /** La posizione l'ha appena presa la passata del barometro: il ciclo non la chiede una seconda volta. */
+  @Test fun ilCicloRiusaLaPosizioneDellaPassata() = runBlocking {
+    allow(true)
+    shadowOf(app.getSystemService(Context.LOCATION_SERVICE) as LocationManager).setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
+    lastFix.record(LastFix(43.8, 11.2, now))
+    now += 30_000L
+    assertTrue(cycle.run(CycleTrigger.SAMPLING_PASS).gps?.point != null)
+    // In sorveglianza, a telefono fermo: un giro al minuto per mezz'ora e nessuna domanda.
+    repeat(30) {
+      now += 60_000L
+      activity.store(LatestActivity(ActivityKind.STILL, 85, now))
+      assertTrue(cycle.run(CycleTrigger.SURVEILLANCE_TICK).gps?.point != null)
+    }
+    assertTrue("$asked", asked.isEmpty())
+    // Chi tocca «Aggiorna» invece la vuole nuova.
+    cycle.run(CycleTrigger.MANUAL)
+    assertEquals(listOf(LocationManager.NETWORK_PROVIDER), asked)
   }
 
   @Test fun senzaPosizioneNeLocalitaIlGiroTaceELoScrive() = runBlocking {
@@ -256,6 +308,123 @@ class BackgroundPlaceTest {
     assertEquals(now + 3 * hour, shadowOf(alarms).scheduledAlarms.single().triggerAtMs)
     notifier.cancel(200)
     assertTrue(shadowOf(alarms).scheduledAlarms.isEmpty())
+  }
+
+  /** Due finestre della stessa allerta: alla fine della prima la sveglia mette la seconda, e solo alla fine toglie tutto. */
+  @Test fun allaFineDiUnaFinestraLaTendinaPassaAllaSuccessiva() {
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    val evening = AppNotification(
+      NotificationChannelKind.OFFICIAL_ALERTS, 300, "Gialla · Temporali", "Inizia: 18:00", "Il testo lungo",
+      onlyAlertOnce = true, expiresAtMillis = now + 11 * hour,
+    )
+    val notifier = SystemNotifier(app)
+    notifier.post(evening.copy(title = "Arancione · Temporali", onlyAlertOnce = false, next = evening, nextAtMillis = now + 3 * hour))
+    fun ring() {
+      val alarm = shadowOf(alarms).scheduledAlarms.single()
+      NotificationExpiryReceiver().onReceive(app, shadowOf(alarm.operation).savedIntent)
+    }
+    fun titles() = shown().let { notifications.activeNotifications.filter { "fw-" in it.tag.orEmpty() }.map { it.notification.extras.getString("android.title") } }
+    assertEquals(listOf("Arancione · Temporali"), titles())
+    assertEquals(now + 3 * hour, shadowOf(alarms).scheduledAlarms.single().triggerAtMs)
+    ring()
+    assertEquals(listOf("Gialla · Temporali"), titles())
+    assertEquals(now + 11 * hour, shadowOf(alarms).scheduledAlarms.single().triggerAtMs)
+    ring()
+    assertTrue(titles().isEmpty())
+  }
+
+  // --- le allerte ufficiali nel giro vero ---
+
+  private fun iso(millis: Long) = java.time.Instant.ofEpochMilli(millis).toString()
+  private fun entry(id: String, color: String, from: Int, to: Int) = """
+    <entry><id>$id</id><title>$color Wind Warning issued for Italy - Toscana</title>
+      <cap:identifier>$id</cap:identifier><cap:areaDesc>Toscana</cap:areaDesc><cap:event>$color Wind Warning</cap:event>
+      <cap:severity>Moderate</cap:severity><cap:message_type>Update</cap:message_type><cap:status>Actual</cap:status>
+      <cap:sent>${iso(now)}</cap:sent><cap:onset>${iso(now + from * hour)}</cap:onset><cap:expires>${iso(now + to * hour)}</cap:expires>
+    </entry>"""
+  private fun atom(vararg entries: String) =
+    """<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">${entries.joinToString("")}</feed>"""
+
+  private fun inTuscany() = runBlocking {
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    visibility.set(false)
+    allow(true)
+    lastFix.record(LastFix(43.8, 11.2, now))
+    settings.replace(NotificationSettings(precipitation = false, nowcastAlert = false, officialAlerts = true))
+    geocoder = { locale -> Address(locale).apply { countryCode = "IT"; adminArea = "Toscana"; locality = "Firenze" } }
+  }
+
+  private fun officialAlarm() = shadowOf(alarms).scheduledAlarms.map { it.triggerAtMs }
+
+  @Test fun unAllertaProlungataCambiaScadenzaInTendina() = runBlocking {
+    inTuscany()
+    feed = atom(entry("a", "Yellow", 0, 3))
+    assertEquals(1, cycle.run(CycleTrigger.SAMPLING_PASS).delivered.size)
+    val end = now + 3 * hour
+    assertEquals(1, shown().size)
+    assertEquals(listOf(end), officialAlarm())
+
+    now += hour
+    feed = atom(entry("b", "Yellow", -1, 8))
+    assertTrue("non risuona", cycle.run(CycleTrigger.SAMPLING_PASS).delivered.isEmpty())
+    shadowOf(Looper.getMainLooper()).idle()
+    assertEquals(listOf(now + 8 * hour), officialAlarm())
+    assertFalse(ledger.current().officialAlertsUnverified)
+  }
+
+  /** Con l'app davanti l'avviso e' un banner, ma quello gia' in tendina non deve restare al livello di prima. */
+  @Test fun unAggravamentoConLAppApertaCorreggeAncheLaTendina() = runBlocking {
+    inTuscany()
+    feed = atom(entry("a", "Yellow", 0, 9))
+    cycle.run(CycleTrigger.SAMPLING_PASS)
+    assertEquals(1, shown().size)
+    visibility.set(true)
+    now += hour
+    feed = atom(entry("b", "Orange", -1, 8))
+    assertEquals("Arancione · Vento", cycle.run(CycleTrigger.SAMPLING_PASS).delivered.single().title)
+    shadowOf(Looper.getMainLooper()).idle()
+    val inTray = notifications.activeNotifications.single { "fw-" in it.tag.orEmpty() }
+    assertEquals("Arancione · Vento", inTray.notification.extras.getString("android.title"))
+  }
+
+  /** Geocoder muto, rete assente, area non riconosciuta: il registro lo dice, e le Notifiche lo mostrano. */
+  @Test fun unControlloNonRiuscitoSiSegna() = runBlocking {
+    inTuscany()
+    feed = null
+    cycle.run(CycleTrigger.SAMPLING_PASS)
+    assertTrue(ledger.current().officialAlertsUnverified)
+    feed = atom(entry("a", "Yellow", 0, 3))
+    now += hour
+    cycle.run(CycleTrigger.SAMPLING_PASS)
+    assertFalse(ledger.current().officialAlertsUnverified)
+
+    lastFix.record(LastFix(45.0, 9.0, now))
+    geocoder = { null }
+    cycle.run(CycleTrigger.SAMPLING_PASS)
+    assertTrue(ledger.current().officialAlertsUnverified)
+    settings.replace(NotificationSettings(officialAlerts = false))
+    cycle.run(CycleTrigger.SAMPLING_PASS)
+    assertFalse("canale spento, niente da verificare", ledger.current().officialAlertsUnverified)
+  }
+
+  @Test fun inGermaniaIlGeocoderDaIlComuneComeLoScriveIlFeed() = runBlocking {
+    val before = Locale.getDefault()
+    try {
+      Locale.setDefault(Locale.ITALY)
+      val resolver = PlaceContextResolver { _, _, locale ->
+        Address(locale).apply {
+          countryCode = "DE"
+          adminArea = if (locale.language == "de") "Bayern" else "Baviera"
+          subAdminArea = if (locale.language == "de") "Oberbayern" else "Alta Baviera"
+          locality = if (locale.language == "de") "München" else "Monaco di Baviera"
+        }
+      }
+      val munich = resolver.resolve(48.14, 11.58)!!
+      assertEquals(listOf("Stadt München"), munich.areaCandidates)
+      assertEquals("Monaco di Baviera", munich.locality)
+    } finally {
+      Locale.setDefault(before)
+    }
   }
 
   @Test fun chiHaChiusoLaNotificaNonSeLaRitrova() {

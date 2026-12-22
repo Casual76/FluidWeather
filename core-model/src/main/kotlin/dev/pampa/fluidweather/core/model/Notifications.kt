@@ -117,6 +117,10 @@ data class NotificationLedger(
   /** Da quando (UTC) le letture sono asciutte senza interruzioni, per l'uscita dall'episodio. */
   val rainEpisodeClearSinceMillis: Long? = null,
   val rainEpisodeEtaMillis: Long? = null,
+  /** Di quale posto e' la memoria della pioggia qui sopra; non cambia nei giri senza posto. */
+  val rainPlaceKey: String? = null,
+  /** La stessa memoria per gli altri posti: tornandoci la si ritrova. */
+  val rainElsewhere: Map<String, RainMemory> = emptyMap(),
   /** Chiavi delle occorrenze routine gia' notificate (`routineId@startMillis`). */
   val routineNotifiedKeys: List<String> = emptyList(),
   /** Posticipo manuale ("Posticipa") delle notifiche ordinarie fino a questo istante UTC. */
@@ -127,24 +131,48 @@ data class NotificationLedger(
   /** Il posto (chiave dell'istantanea meteo) di quella massima: il confronto con ieri vale solo nello stesso posto. */
   val lastSummaryPlaceKey: String? = null,
 ) {
-  /** La memoria della pioggia vale nel suo posto: quella annunciata a Roma non deve zittire quella di qui. */
-  fun forPlace(placeKey: String): NotificationLedger =
-    if (lastCyclePlaceKey == null || lastCyclePlaceKey == NO_PLACE || lastCyclePlaceKey == placeKey) this else copy(
-      precipitationOnsetMillis = null,
-      precipitationEndMillis = null,
-      rainEpisodeActive = false,
-      rainEpisodeClearSinceMillis = null,
-      rainEpisodeEtaMillis = null,
+  /**
+   * La memoria della pioggia vale nel suo posto: quella annunciata a Roma non deve zittire quella di qui, e
+   * tornando qui la stessa pioggia non deve suonare di nuovo.
+   */
+  fun forPlace(placeKey: String): NotificationLedger {
+    // Un registro scritto prima di [rainPlaceKey] conosce solo il posto dell'ultimo giro.
+    val known = rainPlaceKey ?: lastCyclePlaceKey?.takeIf { it != NO_PLACE } ?: placeKey
+    if (known == placeKey) return copy(rainPlaceKey = placeKey)
+    val rain = rainElsewhere[placeKey] ?: RainMemory()
+    val left = RainMemory(
+      precipitationOnsetMillis, precipitationEndMillis, rainEpisodeActive, rainEpisodeClearSinceMillis, rainEpisodeEtaMillis,
     )
+    return copy(
+      rainPlaceKey = placeKey,
+      rainElsewhere = (rainElsewhere - placeKey - known + (known to left)).entries.toList().takeLast(MAX_RAIN_PLACES)
+        .associate { it.key to it.value },
+      precipitationOnsetMillis = rain.onsetMillis,
+      precipitationEndMillis = rain.endMillis,
+      rainEpisodeActive = rain.episodeActive,
+      rainEpisodeClearSinceMillis = rain.episodeClearSinceMillis,
+      rainEpisodeEtaMillis = rain.episodeEtaMillis,
+    )
+  }
 
   companion object {
     /** Oltre questi identificativi si dimenticano i piu' vecchi: le allerte scadono comunque. */
     const val MAX_OFFICIAL_IDS = 60
     const val MAX_ROUTINE_KEYS = 40
+    const val MAX_RAIN_PLACES = 4
     /** Un ciclo senza posizione ne' localita' salvate. */
     const val NO_PLACE = "none"
   }
 }
+
+/** Che pioggia si e' gia' annunciata in un posto: gli stessi campi di [NotificationLedger]. */
+data class RainMemory(
+  val onsetMillis: Long? = null,
+  val endMillis: Long? = null,
+  val episodeActive: Boolean = false,
+  val episodeClearSinceMillis: Long? = null,
+  val episodeEtaMillis: Long? = null,
+)
 
 /**
  * La gravita' mostrata in tendina per una famiglia di allerte e fin quando ricordarla (UTC).

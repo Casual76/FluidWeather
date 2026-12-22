@@ -6,6 +6,7 @@ import dev.pampa.fluidweather.core.data.NotificationLedgerStore.Codec.toLedger
 import dev.pampa.fluidweather.core.data.NotificationLedgerStore.Codec.write
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.OfficialLineageMark
+import dev.pampa.fluidweather.core.model.RainMemory
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -19,7 +20,12 @@ class NotificationLedgerCodecTest {
       officialLineages = mapOf(
         "METEOALARM|toscana|rain warning|20619" to OfficialLineageMark(rank = 3, untilMillis = 1_781_604_000_000L, notificationId = 41_234),
         "NWS|urn:A" to OfficialLineageMark(rank = 2, untilMillis = 1_781_600_000_000L),
+        "METEOALARM|it009|wind|20619" to OfficialLineageMark(2, 1_781_600_000_000L, null, rankUntilMillis = 1_781_590_000_000L, shown = -77),
       ),
+      officialAlertsUnverified = true,
+      nowcastShownUntilMillis = 1_781_521_200_000L,
+      rainPlaceKey = "gps",
+      rainElsewhere = mapOf("place-7" to RainMemory(1L, null, true, null, 5L), "place-8" to RainMemory()),
     )
     val prefs = mutablePreferencesOf()
     prefs.write(ledger)
@@ -27,6 +33,7 @@ class NotificationLedgerCodecTest {
     assertEquals(ledger.officialLineages, read.officialLineages)
     assertEquals(ledger.officialAlertIds, read.officialAlertIds)
     assertEquals("place-7", read.lastCyclePlaceKey)
+    assertEquals(ledger, read)
   }
 
   @Test

@@ -286,7 +286,8 @@ class BackgroundCycle(
     epoch?.checkCurrent()
     if (point == null) {
       val outcome = CycleOutcome(texts.cycleNoPosition(), null, null, emptyList(), GpsCycle(epoch?.observed))
-      record(now, outcome, epoch)
+      // Il polso chiede solo «qui»: se manca, non vuol dire che manchino le localita' salvate.
+      if (!gpsOnly) record(now, outcome, epoch)
       return outcome
     }
     val (key, latitude, longitude) = point

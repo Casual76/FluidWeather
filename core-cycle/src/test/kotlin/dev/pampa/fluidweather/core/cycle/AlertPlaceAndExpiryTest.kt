@@ -158,7 +158,7 @@ class AlertPlaceAndExpiryTest {
     val longer = alert.copy(id = "a2", expiresMillis = now + 9 * hour, msgType = "Update")
     val second = decide(alerts = listOf(longer), ledger = first.ledger)
     assertTrue("non suona di nuovo", second.notifications.isEmpty())
-    val refreshed = second.extendedOfficialAlerts.single()
+    val refreshed = second.refreshed.single()
     assertEquals(first.notifications.single().id, refreshed.id)
     assertEquals(longer.expiresMillis, refreshed.expiresAtMillis)
     assertTrue(refreshed.onlyAlertOnce)
@@ -166,17 +166,34 @@ class AlertPlaceAndExpiryTest {
     BackgroundCycle.deliverDecision(second, deliver = { error("niente da consegnare") }, cancel = {}, refresh = { seen += it.id })
     assertEquals(listOf(refreshed.id), seen)
     // Al giro dopo non c'e' piu' niente da aggiornare.
-    assertTrue(decide(alerts = listOf(longer), ledger = second.ledger).extendedOfficialAlerts.isEmpty())
+    assertTrue(decide(alerts = listOf(longer), ledger = second.ledger).refreshed.isEmpty())
   }
 
   @Test fun `la pioggia annunciata altrove non zittisce quella di qui`() {
-    val inRome = decide(hours = starting, place = "Roma").ledger.copy(lastCyclePlaceKey = "place-7")
+    val inRome = decide(hours = starting, place = "Roma", ledger = NotificationLedger().forPlace("place-7")).ledger
     assertTrue(decide(hours = starting, ledger = inRome.forPlace("place-7"), place = "Roma").notifications.isEmpty())
     val here = inRome.forPlace("gps")
     assertNull(here.precipitationOnsetMillis)
     assertEquals(1, decide(hours = starting, ledger = here).notifications.size)
-    // Un giro senza posizione in mezzo non fa ripetere l'annuncio.
-    assertEquals(inRome.precipitationOnsetMillis, inRome.copy(lastCyclePlaceKey = NotificationLedger.NO_PLACE).forPlace("gps").precipitationOnsetMillis)
+    // Un giro senza posto in mezzo non cambia il posto della memoria: a Roma si tace ancora, qui no.
+    val lost = inRome.copy(lastCyclePlaceKey = NotificationLedger.NO_PLACE)
+    assertEquals(inRome.precipitationOnsetMillis, lost.forPlace("place-7").precipitationOnsetMillis)
+    assertNull(lost.forPlace("gps").precipitationOnsetMillis)
+  }
+
+  @Test fun `tornando in un posto si ritrova quello che vi si era gia' detto`() {
+    val here = decide(hours = starting, ledger = NotificationLedger().forPlace("gps")).ledger.copy(rainEpisodeActive = true)
+    val away = here.forPlace("place-7")
+    assertFalse(away.rainEpisodeActive)
+    val back = away.copy(precipitationEndMillis = now).forPlace("gps")
+    assertEquals(here.precipitationOnsetMillis, back.precipitationOnsetMillis)
+    assertTrue(back.rainEpisodeActive)
+    assertNull(back.precipitationEndMillis)
+    assertEquals(now, back.forPlace("place-7").precipitationEndMillis)
+    // Il registro di prima conosceva solo il posto dell'ultimo giro.
+    val old = NotificationLedger(precipitationOnsetMillis = now, lastCyclePlaceKey = "place-7")
+    assertNull(old.forPlace("gps").precipitationOnsetMillis)
+    assertEquals(now, old.forPlace("place-7").precipitationOnsetMillis)
   }
 
   @Test fun `il riepilogo parla del giorno del posto e scade alla sua mezzanotte`() {
