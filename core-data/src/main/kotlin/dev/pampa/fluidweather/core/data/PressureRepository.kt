@@ -4,6 +4,7 @@ import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.SampleSource
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -60,14 +61,27 @@ class PressureRepository(private val dao: PressureDao, private val clock: () -> 
   /**
    * Rimette al loro posto le letture prese con l'ora sbagliata: accanto a ognuna c'e' il tempo dall'accensione, che il
    * quadrante non tocca. Il telefono e' acceso da [bootedAtMillis] ed e' la sua accensione [bootCount]; per quelle di prima fa
-   * fede una loro lettura con la data buona. Le altre restano dove sono, e nessuno le legge.
+   * fede quello che dice la maggior parte delle loro letture. Se non e' chiaro restano dove sono, e nessuno le legge.
    */
   suspend fun redate(bootedAtMillis: Long, bootCount: Int?) {
     if (bootCount != null) dao.redate(bootCount, bootedAtMillis, DataAge.CLOCK_SKEW_MILLIS)
     for (boot in dao.bootsAfter(until())) {
-      dao.bootedAt(boot, until())?.let { dao.redate(boot, it, DataAge.CLOCK_SKEW_MILLIS) }
+      bootedAt(boot)?.let { dao.redate(boot, it, DataAge.CLOCK_SKEW_MILLIS) }
     }
   }
+
+  private suspend fun bootedAt(bootCount: Int): Long? {
+    val guesses = dao.bootGuesses(bootCount, until())
+    val best = guesses.maxByOrNull { it.readings }?.bootedAtMillis ?: return null
+    val agreeing = guesses.filter { abs(it.bootedAtMillis - best) <= DataAge.CLOCK_SKEW_MILLIS }.sumOf { it.readings }
+    return best.takeIf { agreeing * 2 > guesses.sumOf { it.readings } }
+  }
+
+  /**
+   * Toglie le letture ancora «di domani» dopo [redate], quando l'ora del telefono e' confermata: non si sa piu' di quando sono, e
+   * arrivato quel giorno si mescolerebbero a quelle buone.
+   */
+  suspend fun dropFuture() = dao.deleteNewerThan(until())
 
   /** I campioni di una raffica, per id: serve a ritentare una stima di taratura gia' raccolta. */
   suspend fun samplesOfBurst(burstId: String): List<PressureSample> =

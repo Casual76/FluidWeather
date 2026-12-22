@@ -183,4 +183,43 @@ class FutureRowsTest {
     assertEquals(lost.map { it.timestampMillis }.sorted(), archive.allSamples().map { it.timestampMillis })
     assertEquals(emptyList<PressureSample>(), archive.samplesSince(0L))
   }
+
+  /** Avanti di un'ora per un po', poi un riavvio con l'ora giusta: fanno fede i dieci giorni buoni, non le ultime letture. */
+  @Test fun `le letture buone di un'accensione non seguono quelle sbagliate`() = runBlocking {
+    val archive = PressureRepository(db.pressureDao(), clock)
+    val hour = 60 * minute
+    for ((ahead, lasted) in listOf(hour to 3 * hour, hour to 30 * minute, 40 * minute to hour, day to 26 * hour)) {
+      archive.clear()
+      val booted6 = now - 10 * day
+      val times = (1L..960L).map { booted6 + it * 15 * minute }.filter { it < now - 2 * minute }
+      archive.record(times.map { aboard(6, it, booted6, error = if (it > now - lasted) ahead else 0L) })
+      archive.redate(now - 2 * minute, bootCount = 7)
+      assertEquals("$ahead per $lasted", times, archive.allSamples().map { it.timestampMillis })
+    }
+  }
+
+  @Test fun `se non e' chiaro quando e' cominciata un'accensione non si muove niente`() = runBlocking {
+    val archive = PressureRepository(db.pressureDao(), clock)
+    val booted = now - 3 * day
+    val rows = listOf(aboard(6, now - 2 * day, booted), aboard(6, now - day, booted, error = -60 * minute), aboard(6, now - 60 * minute, booted, error = year))
+    archive.record(rows)
+    archive.redate(now - minute, bootCount = 7)
+    assertEquals(rows.map { it.timestampMillis }, archive.allSamples().map { it.timestampMillis })
+  }
+
+  /** Lasciate li', arrivato quel giorno si mescolerebbero a quelle buone. */
+  @Test fun `le righe di domani che non si possono piu' ridatare escono`() = runBlocking {
+    val archive = PressureRepository(db.pressureDao(), clock)
+    archive.record(written.map { reading(it) })
+    archive.dropFuture()
+    assertEquals(visible, archive.allSamples().map { it.timestampMillis })
+    var time = now + day
+    val history = NowcastHistoryStore(db.nowcastHistoryDao()) { time }
+    history.record(NowcastVerdictRecord(time, 0.9, 0.9, 0.9, "ALLERTA"))
+    time = now
+    history.record(NowcastVerdictRecord(time, 0.1, 0.1, 0.1, "QUIETE"))
+    history.dropFuture()
+    time = now + day
+    assertEquals(listOf(now), history.since(0L).map { it.timestampMillis })
+  }
 }

@@ -436,6 +436,10 @@ class AppGraph internal constructor(
 
   private suspend fun redateReadings() {
     provenClock.bootedAtMillis()?.let { pressureRepository.redate(it, bootCount()) }
+    if (provenClock.confirmed()) {
+      pressureRepository.dropFuture()
+      nowcastHistoryStore.dropFuture()
+    }
   }
 
   /** Quante volte si e' acceso questo telefono. */

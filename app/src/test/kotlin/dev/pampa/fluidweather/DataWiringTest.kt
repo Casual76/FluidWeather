@@ -1,8 +1,13 @@
 package dev.pampa.fluidweather
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.WorkManager
@@ -24,6 +29,7 @@ import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.NotificationSettings
+import dev.pampa.fluidweather.core.model.NowcastVerdictRecord
 import dev.pampa.fluidweather.core.model.PendingCalibrationBurst
 import dev.pampa.fluidweather.core.model.PendingPrediction
 import dev.pampa.fluidweather.core.model.Place
@@ -61,6 +67,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSensor
+import org.robolectric.shadows.ShadowSystemClock
 
 /** Il lavoro del riepilogo sul grafo vero: di tutta l'app gli serve solo questo. */
 internal class SummaryApplication : Application(), CycleRuntime {
@@ -282,6 +290,53 @@ class DataWiringTest {
     phone = now
     round()
     assertTrue(graph.rainEventStore.pendingCount() > 0)
+  }
+
+  // --- Quello che il grafo deve attaccare ---
+
+  private fun withBarometer(clock: () -> Long = System::currentTimeMillis): AppGraph {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    shadowOf(app.getSystemService(Context.SENSOR_SERVICE) as SensorManager).addSensor(ShadowSensor.newInstance(Sensor.TYPE_PRESSURE))
+    Settings.Global.putInt(app.contentResolver, Settings.Global.BOOT_COUNT, 7)
+    return AppGraph(app, null, clock = clock)
+  }
+
+  /** La raffica in sospeso ha la data dell'anno prossimo: prima di riprovarci il grafo rimette a posto le letture. */
+  @Test fun laTaraturaRidataLaRafficaAncheSenzaUnCiclo() = runBlocking {
+    ShadowSystemClock.advanceBy(Duration.ofHours(10))
+    var phone = now
+    graph = withBarometer { phone }
+    val bootedAt = now - SystemClock.elapsedRealtime()
+    val year = 365 * day
+    val hours = (-24..24).map { FusedHour(now + it * hour, mapOf(FusionVariables.PRESSURE_MSL to FusedValue(1013.0, emptyList())), null) }
+    graph.weatherSnapshotStore.write(WeatherSnapshot(WeatherSnapshot.GPS_KEY, 43.8, 11.2, now, emptyList(), FusedForecast(hours, emptyMap()), null))
+    val burst = PendingCalibrationBurst("avanti", now + year - 5 * hour - 10 * 60_000L, now + year - 5 * hour)
+    graph.pressureRepository.record((0 until 600).map {
+      val at = burst.startedAtMillis - year + it * 1_000L
+      PressureSample(at + year, 1014.0, SampleSource.CALIBRATION, burst.burstId, altitudeMeters = 0.0, latitude = 43.8, longitude = 11.2,
+        activity = ActivityKind.STILL, activityConfidence = 90, elapsedRealtimeNanos = (at - bootedAt) * 1_000_000L, bootCount = 7)
+    } + reading(now + year))
+    graph.nowcastHistoryStore.record(NowcastVerdictRecord(now + year, 0.9, 0.9, 0.9, "ALLERTA"))
+    graph.calibrationStore.clear()
+    graph.calibrationStore.setPendingBurst(burst)
+    graph.provenClock.heard(now)
+    assertTrue(graph.calibrationController.retryPendingEstimate())
+    assertEquals(1.0, graph.calibrationStore.current()!!.biasHpa, 0.3)
+    // Quello che resta «di domani» non si sa piu' di quando sia, e con l'ora confermata esce.
+    assertFalse(graph.pressureRepository.hasFutureSamples())
+    assertEquals(600, graph.pressureRepository.allSamples().size)
+    phone = now + 2 * year
+    assertEquals(emptyList<NowcastVerdictRecord>(), graph.nowcastHistoryStore.since(now + hour))
+  }
+
+  /** Finche' nessuno conferma l'ora, «di domani» potrebbe essere il telefono di adesso: non si toglie niente. */
+  @Test fun senzaUnServizioCheConfermiLeLettureDiDomaniRestano() = runBlocking {
+    graph = withBarometer()
+    graph.pressureRepository.record(listOf(reading(now + day)))
+    graph.provenClock.heard(now - 2 * day)
+    graph.calibrationStore.setPendingBurst(PendingCalibrationBurst("niente", now - hour, now - hour))
+    graph.calibrationController.retryPendingEstimate()
+    assertEquals(1, graph.pressureRepository.allSamples().size)
   }
 
   /** P3-5 · Il ritardo della sveglia non e' un nuovo tentativo: lo e' solo il lavoro che riparte. */

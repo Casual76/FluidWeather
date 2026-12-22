@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
+import kotlin.math.roundToLong
 
 /**
  * L'ora di cui si puo' fidare chi cancella per eta'.
@@ -47,6 +48,16 @@ class ProvenClock(
    * l'ha fatto. Null se in questo avvio non ha risposto.
    */
   fun serviceNow(from: String? = null): Long? = (if (from == null) last else said[from])?.let { (millis, up) -> millis + uptime() - up }
+
+  /**
+   * Di quanto il telefono e' avanti sui servizi, o su [from]; negativo se e' indietro. Al minuto, perche' qualche secondo di
+   * differenza c'e' sempre e balla a ogni risposta. Zero se in questo avvio non ha risposto nessuno.
+   */
+  fun phoneAheadMillis(from: String? = null): Long =
+    serviceNow(from)?.let { ((clock() - it) / 60_000.0).roundToLong() * 60_000L } ?: 0L
+
+  /** Vero se in questo avvio un servizio ha detto la stessa ora del telefono. */
+  fun confirmed(): Boolean = serviceNow() != null && abs(phoneAheadMillis()) <= TOLERANCE_MILLIS
 
   /** Quando si e' acceso il telefono; null se la sua ora non e' confermata, e allora non si puo' dire. */
   fun bootedAtMillis(): Long? {
