@@ -37,12 +37,19 @@ il terreno: al massimo ventiquattro volte al giorno (`LocationBudget`). Chi viag
 usa sedici, una ogni otto o dieci minuti; poi si passa a una l'ora, e fra l'una e l'altra gli avvisi tornano alla prima
 localita' salvata, col suo nome.
 
-La quota misurata viene dal GPS, e vale entro trecento metri da dove e' stata presa. Altrove si usa il dislivello del
-terreno: `elevation` di Open-Meteo, un modello a novanta metri, arriva gia' con la previsione. Solo il dislivello, mai il
-valore: il GPS conta dall'ellissoide, che in Italia sta piu' di quaranta metri sotto il mare. Dove non si sa neanche
-quello, cioe' senza rete o in montagna con una posizione di sole celle, la pagina Pressione lo dice, il modello non usa il
-livello del mare e il salto di pressione della salita non conta come tempo: meglio nessun avviso che uno inventato. La
-taratura si tocca solo con una quota misurata li': dieci metri sono 1,2 hPa.
+La quota misurata viene dal GPS, e vale entro trecento metri da dove e' stata presa: due posti piu' lontani di cosi' sono
+due posti, se le posizioni sono abbastanza precise da dirlo. Di un posto dove si torna si ricorda; dopo trenta giorni senza
+tornarci la si dimentica, coordinate comprese. Altrove si usa il dislivello del terreno: `elevation` di Open-Meteo, un modello
+a novanta metri, arriva gia' con la previsione. Solo il dislivello, mai il valore: il GPS conta dall'ellissoide, che in Italia
+sta piu' di quaranta metri sotto il mare. E mai per il tempo: il terreno e' la strada, non il piano a cui si sta.
+
+Mentre ci si sposta il barometro non distingue una salita da un temporale. Da un posto all'altro, e finche' si cammina, il
+tempo e' quello che vede la previsione; appena ci si ferma torna a dirlo il barometro. Un crollo improvviso che nessuna
+previsione aspetta, percio', chi e' fermo lo vede subito e chi cammina quando si ferma: meglio nessun avviso che uno
+inventato. Dove la quota non si sa, cioe' senza rete o con una posizione di sole celle, la pagina Pressione lo dice, il numero
+e' quello della previsione e il modello non usa il livello del mare. La taratura si tocca solo con una quota misurata li':
+dieci metri sono 1,2 hPa. Senza «Consenti sempre», ad app chiusa, il barometro non sa dove si e': riconosce le salite solo da
+quanto sono piu' rapide del tempo previsto.
 
 ```bash
 ./gradlew.bat --no-daemon :app:assembleDebug testDebugUnitTest :core-model:test :nowcast:test :testbench:test
