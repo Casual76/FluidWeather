@@ -30,6 +30,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+/** Un motore che non misura niente: qui le raffiche sono gia' in archivio. */
+internal fun idleSamplingEngine(): SamplingEngine {
+  val type = Class.forName("sun.misc.Unsafe")
+  val unsafe = type.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+  return type.getMethod("allocateInstance", Class::class.java).invoke(unsafe, SamplingEngine::class.java) as SamplingEngine
+}
+
 /** B1 · Una ritaratura fatta senza rete (dieci minuti fermo) non si butta: aspetta il riferimento. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -56,7 +63,7 @@ class CalibrationRetryTest {
   @After fun close() = db.close()
 
   private fun saved(at: Long) = CalibrationRecord(biasHpa = 3.0, confidence = 0.9, calibratedAtMillis = at, sampleCount = 600,
-    localMslHpa = 1016.0, referenceMslHpa = 1013.0, altitudeMeters = 0.0, segmentCount = 1, spreadHpa = 0.1)
+    localMslHpa = 1016.0, referenceMslHpa = 1013.0, altitudeMeters = 0.0, segmentCount = 1, spreadHpa = 0.1, measuredAtMillis = at)
 
   private val asked = mutableListOf<Long>()
 
@@ -64,9 +71,7 @@ class CalibrationRetryTest {
     present: Double? = 1009.0,
     past: ((Long) -> Double?)? = null,
   ): CalibrationController {
-    val type = Class.forName("sun.misc.Unsafe")
-    val unsafe = type.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
-    val engine = type.getMethod("allocateInstance", Class::class.java).invoke(unsafe, SamplingEngine::class.java) as SamplingEngine
+    val engine = idleSamplingEngine()
     fun sample(at: Long, msl: Double?) = msl?.let { CalibrationReferenceSample(at, it, 15.0, 43.8, 11.2) }
     val reference: suspend (Long?) -> CalibrationReferenceSample? = { sample(now, present) }
     val scope = CoroutineScope(Dispatchers.Unconfined)
@@ -87,6 +92,12 @@ class CalibrationRetryTest {
     assertFalse(controller().retryPendingEstimate())
     assertEquals(3.0, store.current()!!.biasHpa, 0.0)
     assertNull(store.pendingBurst.first())
+  }
+
+  /** La taratura della raffica porta la data della raffica: e' quella che dice se una piu' nuova la supera. */
+  @Test fun laTaraturaRiuscitaSaQuandoSiEMisurato() = runBlocking {
+    assertTrue(controller().retryPendingEstimate())
+    assertEquals(burst.endedAtMillis, store.current()!!.measuredAtMillis)
   }
 
   @Test fun senzaReteLaRafficaRestaInSospesoELaTaraturaVecchiaAlSuoPosto() = runBlocking {

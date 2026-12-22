@@ -150,16 +150,16 @@ fun EngineAccuracyScreen(deps: EngineAccuracyDependencies, onBack: () -> Unit) {
   var sawRunningCalibration by remember { mutableStateOf(false) }
   var baselineCaptured by remember { mutableStateOf(false) }
   var baselineCalibratedAt by remember { mutableStateOf<Long?>(null) }
-  LaunchedEffect(calibrationLoaded, progress, outcome, calibration?.calibratedAtMillis) {
+  LaunchedEffect(calibrationLoaded, progress, outcome, calibration?.measuredAtMillis) {
     if (!calibrationLoaded) return@LaunchedEffect
     if (progress != null) {
       if (!baselineCaptured) {
-        baselineCalibratedAt = calibration?.calibratedAtMillis
+        baselineCalibratedAt = calibration?.measuredAtMillis
         baselineCaptured = true
       }
       sawRunningCalibration = true
     } else if (sawRunningCalibration) {
-      val completedAt = calibration?.calibratedAtMillis
+      val completedAt = calibration?.measuredAtMillis
       when {
         outcome == CalibrationOutcome.OK && completedAt != null && completedAt != baselineCalibratedAt -> {
           baselineCalibratedAt = completedAt
@@ -309,9 +309,9 @@ fun EngineAccuracyScreen(deps: EngineAccuracyDependencies, onBack: () -> Unit) {
                   modifier = Modifier.fluidSweepOrigin(controller = sweep, key = "retry_calibration_estimate"),
                   onClick = {
                     scope.launch {
-                      val before = calibration?.calibratedAtMillis
+                      val before = calibration?.measuredAtMillis
                       deps.calibrationController.retryPendingEstimate()
-                      val after = deps.calibrationStore.current()?.calibratedAtMillis
+                      val after = deps.calibrationStore.current()?.measuredAtMillis
                       if (after != null && after != before) {
                         baselineCalibratedAt = after
                         sawRunningCalibration = false

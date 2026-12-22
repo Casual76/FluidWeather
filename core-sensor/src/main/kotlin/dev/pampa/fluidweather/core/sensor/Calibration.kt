@@ -267,7 +267,8 @@ class CalibrationController(
         }
         return CalibrationOutcome.NO_REFERENCE
       }
-      val record = CalibrationMath.estimateSegments(segments, references, System.currentTimeMillis())
+      val endedAt = System.currentTimeMillis()
+      val record = CalibrationMath.estimateSegments(segments, references, endedAt)?.copy(measuredAtMillis = endedAt)
       if (record == null) {
         writeStore { store.setOutcome(CalibrationOutcome.TOO_FEW) }
         return CalibrationOutcome.TOO_FEW
@@ -297,10 +298,11 @@ class CalibrationController(
     val guard = wipeGuard
     val observed = guard?.snapshotGeneration()
     val pending = runCatching { store.pendingBurst.first() }.getOrNull() ?: return false
-    // Una taratura finita dopo questa raffica la supera: non c'e' piu' niente da ritentare. Una piu' vecchia e' proprio
-    // quella che l'utente ha voluto rifare.
+    // Una taratura misurata dopo questa raffica la supera: non c'e' piu' niente da ritentare. Una piu' vecchia e' proprio
+    // quella che l'utente ha voluto rifare, anche se intanto un giro in background l'ha ritoccata; e se non si sa quando e'
+    // stata misurata, o la data e' nel futuro (telefono allora avanti), vince la raffica.
     val saved = runCatching { store.current() }.getOrNull()
-    if (saved != null && saved.calibratedAtMillis >= pending.endedAtMillis) {
+    if (saved?.measuredAtMillis?.let { it in pending.endedAtMillis..System.currentTimeMillis() } == true) {
       if (guard != null && observed != null) {
         guard.writeIfUnchanged(observed) { runCatching { store.setPendingBurst(null) } }
       } else {
@@ -337,6 +339,7 @@ class CalibrationController(
       ?: (if (saved == null) runCatching { reference(observed) }.getOrNull() else null)
       ?: return false
     val record = CalibrationMath.estimateSegments(segments, listOf(target), System.currentTimeMillis())
+      ?.copy(measuredAtMillis = pending.endedAtMillis)
       ?: return false
     val writeRecord: suspend () -> Boolean = {
       try {
