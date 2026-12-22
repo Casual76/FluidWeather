@@ -72,6 +72,7 @@ Ordine ottimizzato per procedere senza attese mentre `[Fluid engine v4]` prepara
 - [x] **D-17 (2026-12-21, Alessio, sostituisce D-07):** il nowcast resta sul **modello v3** (`NowcastEngine.v3(analogPolicy = OFF)`), in uso dall'8/12.
 - [x] **D-18 (2026-12-21, Alessio):** l'app chiede la posizione in background («Consenti sempre»), con una richiesta a parte, facoltativa e spiegata. Senza permesso il barometro in background resta muto e l'app lo dice; un avviso su un altro posto porta il nome di quel posto, mai «dove sei».
 - [x] **D-19 (2026-12-21, Alessio):** via a tutti e cinque i lotti dell'[elenco unico](docs/reviews/2026-12-21-elenco-unico.md): prima 1 e 2, poi 3, 4 e 5 senza un nuovo via. Autore e revisore diversi, nessun rilascio.
+- [x] **D-20 (2026-12-22, Alessio):** l'avviso «Pioggia in arrivo» **suona anche se il barometro non è d'accordo** coi servizi meteo; a zittirlo può essere solo il radar. Sullo schermo resta la percentuale corretta dal barometro. Misura del revisore: col barometro che zittisce si evitavano 24 avvisi falsi e se ne perdevano 58 giusti.
 
 ---
 
