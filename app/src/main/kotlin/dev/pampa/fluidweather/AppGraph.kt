@@ -562,10 +562,12 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     reference = { observedWipeGen -> calibrationReference(observedWipeGen) },
     scope = applicationScope,
     wipeGuard = wipeGuard,
+    pastReference = ::calibrationReference,
   )
 
   /**
-   * La pressione al mare dei provider adesso, per il punto del telefono: il riferimento.
+   * La pressione al mare dei provider ad [atMillis], per il punto del telefono: il riferimento. Le ore fuse coprono anche
+   * le ultime ventiquattro.
    *
    * Porta con se' **il suo dove**, non solo il suo quanto: la taratura confronta ogni tratto fermo
    * col riferimento piu' vicino nel tempo e nello spazio, e senza coordinate non potrebbe.
@@ -574,7 +576,10 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
    * un wipe concorrente annulla sia la lettura GPS sia l'eventuale `snapshotRefresher.refresh(...)`
    * senza mai salvare uno snapshot con coordinate pre-wipe nella nuova generazione.
    */
-  private suspend fun calibrationReference(observedWipeGeneration: Long?): CalibrationReferenceSample? {
+  private suspend fun calibrationReference(
+    observedWipeGeneration: Long?,
+    atMillis: Long = System.currentTimeMillis(),
+  ): CalibrationReferenceSample? {
     val observed = observedWipeGeneration ?: wipeGuard.snapshotGeneration()
     if (wipeGuard.generation() != observed) return null
     val epoch = WeatherWipeEpoch(wipeGuard, observed)
@@ -608,11 +613,11 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
         weatherSnapshotStore.read(WeatherSnapshot.GPS_KEY)?.takeIf { it.ageMillis(now) <= REFERENCE_MAX_AGE_MILLIS }
       } ?: return@withContext null
       if (!epoch.isCurrent()) return@withContext null
-      val hour = snapshot.fused.nearestHour(now)?.first ?: return@withContext null
-      if (abs(hour.timestampMillis - now) > 90 * 60_000L) return@withContext null
+      val hour = snapshot.fused.nearestHour(atMillis)?.first ?: return@withContext null
+      if (abs(hour.timestampMillis - atMillis) > 90 * 60_000L) return@withContext null
       val msl = hour.values[FusionVariables.PRESSURE_MSL]?.value ?: return@withContext null
       CalibrationReferenceSample(
-        atMillis = now,
+        atMillis = atMillis,
         mslHpa = msl,
         temperatureCelsius = hour.values[FusionVariables.TEMPERATURE]?.value,
         latitude = here?.latitude ?: snapshot.latitude,

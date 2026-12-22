@@ -180,7 +180,7 @@
   <string name="calib_done_text">Barometro tarato.</string>
   <string name="calib_no_barometer">Questo dispositivo non ha il barometro.</string>
   <string name="calib_no_readings">Nessuna lettura dal barometro.</string>
-  <string name="calib_no_reference">Manca la pressione di riferimento per la tua posizione. Letture salvate. Verifica il permesso di posizione e la connessione, poi riprova la stima.</string>
+  <string name="calib_no_reference">Manca la pressione di riferimento per la tua posizione. Letture salvate: controlla il permesso di posizione e la connessione, poi riprova la stima entro un giorno. Dopo, rifai la taratura.</string>
   <string name="calib_running_text">%1$s di %2$s — puoi usare il telefono normalmente</string>
   <string name="calib_running_title">Taratura del barometro in corso</string>
   <string name="calib_start_failed">Impossibile avviare la taratura: %1$s</string>

@@ -180,7 +180,7 @@
   <string name="calib_done_text">Barometer calibrated.</string>
   <string name="calib_no_barometer">This device has no barometer.</string>
   <string name="calib_no_readings">No reading from the barometer.</string>
-  <string name="calib_no_reference">No reference pressure for your location. Readings saved. Check location access and your connection, then retry the estimate.</string>
+  <string name="calib_no_reference">No reference pressure for your location. Readings saved: check location access and your connection, then retry the estimate within a day. After that, calibrate again.</string>
   <string name="calib_running_text">%1$s of %2$s — you can use the phone normally</string>
   <string name="calib_running_title">Barometer calibration in progress</string>
   <string name="calib_start_failed">Could not start the calibration: %1$s</string>
