@@ -38,6 +38,8 @@ internal object WeatherSummaryPolicy {
     // A freshly reevaluated uncertainty is a valid shared result, including a transition
     // that has already passed. Preserve it without authorizing wet/dry certainty or an ETA.
     if (rain.state == PrecipitationState.UNCERTAIN) return true
+    // Senza un'osservazione ne' un quarto d'ora il titolo puo' venire dalle ore di tutta l'app ([WeatherBrief.rainNow]).
+    if (rain.state == PrecipitationState.UNAVAILABLE) return brief.rainNow != null
     val signals = rain.evidence.filter { it.precipitationState != null }
     // Aggregate limits also describe excluded sources. An expired radar or a rejected
     // foreign model must not veto fresh contributing evidence selected by the evaluator.

@@ -283,14 +283,17 @@ object NextHoursRainPolicy {
 
   /**
    * Il brief col titolo del primo tratto di [near]: resta il suo finche' dicono lo stesso. Titolo, riepilogo, widget e Aria lo
-   * leggono tutti da [WeatherBriefPresentation.headline].
+   * leggono tutti da [WeatherBriefPresentation.headline]. Se il brief non sa niente bastano le ore per dire «prevista» o
+   * «possibile», ma non «asciutto»: un dato che manca non lo diventa mai.
    */
   fun agreed(brief: WeatherBrief?, now: Long, timeline: NextHoursTimeline?): WeatherBrief? {
-    val known = brief?.precipitation?.state != PrecipitationState.UNAVAILABLE || forecast(brief, now).kind != RainForecastKind.NONE
-    if (brief == null || timeline == null || !known) return brief
+    if (brief == null || timeline == null) return brief
+    val shown = near(brief, now, timeline).now
+    val unknown = brief.precipitation.state == PrecipitationState.UNAVAILABLE && forecast(brief, now).kind == RainForecastKind.NONE
+    if (unknown && shown == NextHoursState.DRY) return brief
     val own = WeatherBriefPresentation.headline(brief)
     val radarSees = brief.precipitation.evidence.any { it.type == WeatherEvidenceType.RADAR_ESTIMATE && it.precipitationState == PrecipitationState.WET }
-    return brief.copy(rainNow = when (near(brief, now, timeline).now) {
+    return brief.copy(rainNow = when (shown) {
       NextHoursState.WET -> own.takeIf { it.isWet } ?: if (radarSees) BriefRainHeadline.RADAR_WET else BriefRainHeadline.MODEL_WET
       NextHoursState.DRY -> own.takeIf { it.isDry } ?: BriefRainHeadline.MODEL_DRY
       NextHoursState.UNCERTAIN -> own.takeIf { it == BriefRainHeadline.CONFLICT } ?: BriefRainHeadline.POSSIBLE

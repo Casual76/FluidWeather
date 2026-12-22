@@ -105,8 +105,10 @@ class NextHoursPolicyTest {
     assertEquals(BriefRainHeadline.WET, title(brief(PrecipitationState.WET, model, radar), 95.0))
     assertEquals(BriefRainHeadline.POSSIBLE, title(brief(PrecipitationState.WET, model), 15.0))
     assertEquals(BriefRainHeadline.POSSIBLE, title(brief(PrecipitationState.DRY, model), 45.0))
-    // Senza niente su adesso ne' sulla prossima ora il titolo resta «non disponibile».
+    // Senza un quarto d'ora le ore bastano per la pioggia, non per l'asciutto.
     val nothing = brief(PrecipitationState.UNAVAILABLE).copy(timeline = emptyList())
-    assertEquals(BriefRainHeadline.UNAVAILABLE, title(nothing, 95.0))
+    assertEquals(BriefRainHeadline.MODEL_WET, title(nothing, 95.0))
+    assertEquals(BriefRainHeadline.POSSIBLE, title(nothing, 45.0))
+    assertEquals(BriefRainHeadline.UNAVAILABLE, title(nothing, 15.0))
   }
 }

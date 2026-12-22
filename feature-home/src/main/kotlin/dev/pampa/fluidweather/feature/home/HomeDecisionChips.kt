@@ -179,22 +179,22 @@ object HomeDecisionChips {
     }.sortedBy { it.timestampMillis }
 
     // 1. Pioggia / Ombrello / Finestra asciutta (prossime 6 ore), dalla stessa risposta di titolo, frase e notifiche ([RainOutlook]).
-    // Se di adesso non si sa niente: nessun «piove adesso» ne' finestra asciutta, al piu' la pioggia prevista piu' avanti.
+    // Se il brief di adesso non sa niente bastano le ore per la pioggia, non per promettere una finestra asciutta.
     val outlook = state.rainOutlook ?: RainOutlook.of(state.nextHours, usableHours, nowMillis)
     val ahead = outlook.stretches.filter { it.startMillis > nowMillis }
-    when {
-      state.weatherBrief?.precipitation?.state == PrecipitationState.UNAVAILABLE && state.nextHours == null ->
-        rainAhead(outlook.copy(stretches = ahead))?.let { chips += it }
-      outlook.now == RainLevel.LIKELY -> {
+    val known = state.weatherBrief?.precipitation?.state != PrecipitationState.UNAVAILABLE || state.nextHours != null
+    when (outlook.now) {
+      RainLevel.LIKELY -> {
         val headline = WeatherBriefPresentation.headline(state.weatherBrief)
         chips += DecisionChipSpec.RainNow(seen = headline == BriefRainHeadline.WET || headline == BriefRainHeadline.RADAR_WET)
         // Se dopo la pioggia attuale si apre una finestra asciutta entro 6 h, segnalala!
-        dryWindow(ahead.dropWhile { it.level != RainLevel.DRY })?.let { chips += it }
+        if (known) dryWindow(ahead.dropWhile { it.level != RainLevel.DRY })?.let { chips += it }
       }
-      outlook.now == RainLevel.POSSIBLE || outlook.now == RainLevel.DRY -> rainAhead(outlook)?.let { rain ->
+      RainLevel.POSSIBLE, RainLevel.DRY -> rainAhead(outlook)?.let { rain ->
         chips += rain
-        dryWindow(outlook.stretches)?.let { chips += it }
+        if (known) dryWindow(outlook.stretches)?.let { chips += it }
       }
+      RainLevel.UNKNOWN -> if (!known) rainAhead(outlook)?.let { chips += it }
     }
 
     // 2. Comfort termico (percepiti) o raffiche forti.

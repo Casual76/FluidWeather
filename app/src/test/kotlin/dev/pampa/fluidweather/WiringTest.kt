@@ -17,14 +17,19 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.pampa.fluidweather.core.model.AccumulationAnchor
+import dev.pampa.fluidweather.core.model.ForecastBundle
 import dev.pampa.fluidweather.core.model.FusedForecast
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.LastFix
+import dev.pampa.fluidweather.core.model.MinutePoint
 import dev.pampa.fluidweather.core.model.NotificationSettings
 import dev.pampa.fluidweather.core.model.Place
+import dev.pampa.fluidweather.core.model.PrecipitationAccumulation
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.weather.ProviderRegistry
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.feature.settings.NotificationsDependencies
 import dev.pampa.fluidweather.feature.settings.NotificationsSettingsScreen
@@ -124,6 +129,28 @@ class WiringTest {
     }
     // Il testo sa che una localita' salvata c'e'.
     await("il testo per chi ha una localita'") { shown("prima località salvata") }
+  }
+
+  /** Il riquadro della pioggia prende le ore corrette e il grafico: e' lo stato di adesso, non quello caricato. */
+  @Test fun laHomeMostraLoStatoDiAdesso() {
+    whileOpen()
+    val now = System.currentTimeMillis()
+    val start = now - Math.floorMod(now, hour)
+    val quarter = now - Math.floorMod(now, 900_000L)
+    val hours = (-24..48).map { h ->
+      val wet = h in 0..5
+      FusedHour(start + h * hour, mapOf(FusionVariables.TEMPERATURE to FusedValue(15.0, emptyList()),
+        FusionVariables.PRECIP_PROBABILITY to FusedValue(if (wet) 95.0 else 5.0, emptyList()), FusionVariables.PRECIPITATION to FusedValue(if (wet) 2.0 else 0.0, emptyList())),
+        if (wet) WeatherKind.RAIN else WeatherKind.CLOUDY)
+    }
+    val bundle = ForecastBundle(ProviderRegistry.OPEN_METEO, now, 43.8, 11.2, emptyList(), minutely = (-4..24).map { MinutePoint(quarter + it * 900_000L, 0.0) },
+      minutelyPrecipitation = PrecipitationAccumulation(900_000L, AccumulationAnchor.PRECEDING))
+    runBlocking { graph.weatherSnapshotStore.write(WeatherSnapshot(WeatherSnapshot.GPS_KEY, 43.8, 11.2, now, emptyList(), FusedForecast(hours, emptyMap()), bundle)) }
+    scene { FluidWeatherNavHost(graph, startAtOnboarding = false) }
+    // Il quarto d'ora dice zero: senza le ore il titolo sarebbe «non prevista adesso», e il grafico non ci sarebbe.
+    await("il titolo delle ore") { shown(app.getString(R.string.home_rain_model_wet)) }
+    await("il grafico") { compose.onAllNodes(hasTestTag("home_next_hours"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+    assertFalse(shown(app.getString(R.string.home_rain_model_dry)))
   }
 
   private fun notifications() = scene {
