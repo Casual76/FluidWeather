@@ -242,19 +242,17 @@ class RainHourFusionTest {
 
   // ------------------------------------------------------------- fusi a mezz'ora e fornitore scelto
 
-  /** Piove [mm] solo fra le 14 e le 15 locali. Open-Meteo conta le ore del posto, MET Norway quelle UTC. */
+  /** Piove [mm] in un'ora sola, quella UTC che comincia dopo le 14 locali: alle 14 a Roma, alle 14:30 a Delhi, alle 14:45 a Kathmandu. */
   private fun local(zone: ZoneId, mm: Double, pop: Double, kind: WeatherKind): Triple<Long, ForecastBundle, ForecastBundle> {
     val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
-    fun fallen(from: Long) = mm * (minOf(from + hour, start + 15 * hour) - maxOf(from, start + 14 * hour)).coerceAtLeast(0) / hour
-    fun row(t: Long, rain: Double) = HourlyPoint(t, temperatureC = 25.0, precipitationMm = rain, kind = if (rain > 0) kind else WeatherKind.PARTLY_CLOUDY)
-    val openMeteo = ForecastBundle(ProviderRegistry.OPEN_METEO, start, latitude, longitude, (-24..72).map { i ->
-      val rain = fallen(start + (i - 1) * hour)
-      row(start + i * hour, rain).copy(precipitationProbabilityPercent = if (rain > 0) pop else 5.0)
-    }, zoneId = zone.id, hourlyPrecipitation = PrecipitationAccumulation(hour, AccumulationAnchor.PRECEDING))
-    val utc = start - Math.floorMod(start, hour)
-    val metNorway = ForecastBundle(ProviderRegistry.MET_NORWAY, start, latitude, longitude, (0..72).map { i -> row(utc + i * hour, fallen(utc + i * hour)) },
+    val first = Math.ceilDiv(start, hour) * hour
+    fun row(i: Int, wet: Boolean) = HourlyPoint(first + i * hour, temperatureC = 25.0, precipitationMm = if (wet) mm else 0.0, kind = if (wet) kind else WeatherKind.PARTLY_CLOUDY)
+    val openMeteo = ForecastBundle(ProviderRegistry.OPEN_METEO, start, latitude, longitude,
+      (-24..72).map { i -> row(i, i == 15).copy(precipitationProbabilityPercent = if (i == 15) pop else 5.0) },
+      zoneId = zone.id, hourlyPrecipitation = PrecipitationAccumulation(hour, AccumulationAnchor.PRECEDING))
+    val metNorway = ForecastBundle(ProviderRegistry.MET_NORWAY, start, latitude, longitude, (0..72).map { i -> row(i, i == 14) },
       hourlyPrecipitation = PrecipitationAccumulation(hour, AccumulationAnchor.FOLLOWING))
-    return Triple(start, openMeteo, metNorway)
+    return Triple(first, openMeteo, metNorway)
   }
 
   @Test
@@ -266,7 +264,7 @@ class RainHourFusionTest {
       }
       val rain = today(1.5, 45.0, WeatherKind.RAIN)
       assertEquals(id, 24, rain.hours.size)
-      assertTrue(id, rain.hours.all { java.time.Instant.ofEpochMilli(it.timestampMillis).atZone(zone).minute == 0 })
+      assertEquals("$id: la giornata e' coperta", 25.0, rain.maxC!!, 0.0)
       assertEquals(id, 1.5, rain.precipitationMm, 1e-6)
       // Sotto i due millimetri il giorno resta poco nuvoloso, e un temporale solo possibile per un'ora non lo cambia.
       assertEquals(id, WeatherKind.PARTLY_CLOUDY, rain.kind)
@@ -275,7 +273,7 @@ class RainHourFusionTest {
   }
 
   @Test
-  fun `il grafico comincia a bagnarsi alle 14 in ogni fuso`() = runTest {
+  fun `il grafico comincia a bagnarsi quando piove, in ogni fuso`() = runTest {
     for (id in listOf("Europe/Rome", "Asia/Kolkata", "Asia/Kathmandu")) {
       val (start, openMeteo, metNorway) = local(ZoneId.of(id), 4.0, 90.0, WeatherKind.RAIN)
       val now = start + 13 * hour + 10 * 60_000L

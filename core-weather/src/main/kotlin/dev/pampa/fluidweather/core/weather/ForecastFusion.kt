@@ -7,12 +7,9 @@ import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.HorizonBucket
-import dev.pampa.fluidweather.core.model.WeatherZones
 import dev.pampa.fluidweather.core.model.WeightedQuantiles
 import dev.pampa.fluidweather.core.model.WetBulbTemperature
 import dev.pampa.fluidweather.core.model.fusedHoursStart
-import java.time.Instant
-import java.time.ZoneId
 
 /**
  * La fusione: per ogni ora e variabile, media pesata delle opinioni disponibili, con i pesi
@@ -61,10 +58,9 @@ class ForecastFusion(private val scoreboard: ProviderScoreboard) {
       }
     }
 
-    // Le ore sono quelle dell'orologio del posto. Dove il fuso ha la mezz'ora c'e' chi conta le ore locali e chi quelle UTC:
-    // tenendole tutte e due la giornata avrebbe quarantotto ore, e il doppio della pioggia.
-    val zone = bundles.firstNotNullOfOrNull { WeatherZones.validId(it.zoneId) }?.let(ZoneId::of)
-    val timeline = bundles.flatMap { bundle -> bundle.hourly.map { localHourStart(it.timestampMillis, zone) } }
+    // Una riga per ora: due fornitori con le etichette a mezz'ora l'uno dall'altro farebbero una giornata di quarantotto ore,
+    // col doppio della pioggia.
+    val timeline = bundles.flatMap { bundle -> bundle.hourly.map { it.timestampMillis } }
       .filter { it >= fusedHoursStart(nowMillis) }
       .distinct()
       .sorted()
@@ -182,11 +178,6 @@ class ForecastFusion(private val scoreboard: ProviderScoreboard) {
       val count = if (family != null) familyCounts[family] ?: 1 else 1
       if (count > 1) c.copy(weight = c.weight * CORRELATED_FAMILY_FACTOR) else c
     }
-  }
-
-  private fun localHourStart(timestampMillis: Long, zone: ZoneId?): Long {
-    val offset = zone?.rules?.getOffset(Instant.ofEpochMilli(timestampMillis))?.totalSeconds ?: return timestampMillis
-    return timestampMillis - Math.floorMod(timestampMillis + offset * 1_000L, HOUR_MILLIS)
   }
 
   private companion object {

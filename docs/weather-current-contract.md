@@ -87,9 +87,11 @@ Ogni client dichiara in `hourlyPrecipitation` l'intervallo coperto da una sua ri
 dall'ora T all'ora dopo per millimetri, probabilità e condizione, e chi legge le ore fuse non deve più saperlo.
 Per la pioggia di adesso vale `hourContaining`, non l'ora più vicina.
 
-Le ore fuse cominciano dove cominciano quelle dell'orologio del posto: a Delhi e Kathmandu alla mezza o ai tre quarti UTC.
-Una riga a cavallo si divide in proporzione (`rainMmFrom`), quindi i millimetri del giorno contano una volta sola; per
-probabilità e condizione vale la riga che copre la metà dell'ora. Se il primo fornitore non copre un'ora, condizione e vento
+Fusi a mezz'ora (India, Nepal, Australia centrale, Terranova): con `timezone=auto` Open-Meteo etichetta le righe orarie 30 o
+45 minuti lontano dal loro istante vero, che è l'ora intera UTC (misurato dal vivo il 22/12/2026 contro `timezone=UTC`;
+quarti d'ora e `current` sono giusti). `OpenMeteoClient` le riporta al loro posto e la fusione tiene una riga per ora, sulle
+ore intere UTC: a Delhi un'ora va dalle 14:30 alle 15:30. Una riga a cavallo di due ore (Meteosource) si divide in
+proporzione in `rainMmFrom`; per probabilità e condizione vale la riga che copre la metà dell'ora. Se il primo fornitore non copre un'ora, condizione e vento
 ripiegano sugli altri come i numeri.
 
 Istantanee: la chiave opzionale `rainHour` = `starts` dichiara questa convenzione. Un file senza chiave è di prima, e in

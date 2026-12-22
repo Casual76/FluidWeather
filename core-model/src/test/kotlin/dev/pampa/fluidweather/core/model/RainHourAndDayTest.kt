@@ -85,8 +85,8 @@ class RainHourAndDayTest {
   }
 
   @Test
-  fun `dove l'ora del posto comincia alla mezza i millimetri si dividono, non si raddoppiano`() {
-    // MET Norway conta le ore UTC: a Delhi l'ora del posto prende meta' di una riga e meta' della dopo.
+  fun `una riga a cavallo di due ore si divide, non si raddoppia`() {
+    // Meteosource scrive le date nell'ora del posto: a Delhi le sue righe stanno a cavallo delle ore degli altri.
     val rows = (0..5).map { HourlyPoint(midnight + it * hour, precipitationMm = if (it == 2) 3.0 else 0.0, precipitationProbabilityPercent = 10.0 * it) }
     val source = bundle(PrecipitationAccumulation(hour, AccumulationAnchor.FOLLOWING), rows)
     val local = (0..4).map { midnight + it * hour + hour / 2 }

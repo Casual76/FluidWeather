@@ -153,7 +153,7 @@ data class ForecastBundle(
 
   /**
    * I millimetri caduti nell'ora che comincia a [startMillis]: di ogni riga la parte che cade in quell'ora, perche' un passo
-   * puo' durare tre ore, o cominciare a meta' della nostra (MET Norway conta le ore UTC, a Delhi l'ora comincia alle :30).
+   * puo' durare tre ore, o cominciare a meta' della nostra (Meteosource, dove il fuso ha la mezz'ora).
    * Null se le righe non la coprono tutta.
    */
   fun rainMmFrom(startMillis: Long): Double? {
