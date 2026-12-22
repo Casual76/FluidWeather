@@ -1,0 +1,92 @@
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+<entry>
+    <cap:geocode>
+      <valueName>NUTS3</valueName>
+      <value>HR035</value>
+    </cap:geocode>
+    <link title="Splitsko-dalmatinska" href="https://meteoalarm.org?geocode=EMMA_ID:HR027" hreflang="en"/>
+    <cap:areaDesc>Splitsko-dalmatinska</cap:areaDesc>
+    <cap:event>Yellow rain warning</cap:event>
+    <cap:sent>2026-12-21T09:46:11+00:00</cap:sent>
+    <cap:expires>2026-12-22T04:59:59+00:00</cap:expires>
+    <cap:effective>2026-12-21T09:46:11+00:00</cap:effective>
+    <cap:onset>2026-12-21T23:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.191.0.HR.261221104611_1_004_yellow_HR027</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-croatia/37684d53-8da2-4677-bef3-b023bd82bfa9"/>
+    <link title="Croatia" rel="related" href="https://meteoalarm.org?region=HR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T09:46:11Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-croatia/37684d53-8da2-4677-bef3-b023bd82bfa9?index_info=1&amp;index_area=0&amp;index_geocode=1</id>
+    <title>Yellow Rain Warning issued for Croatia - Splitsko-dalmatinska</title>
+    <updated>2026-12-21T09:46:11Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>NUTS3</valueName>
+      <value>HR033</value>
+    </cap:geocode>
+    <link title="Zadarska" href="https://meteoalarm.org?geocode=EMMA_ID:HR023" hreflang="en"/>
+    <cap:areaDesc>Zadarska</cap:areaDesc>
+    <cap:event>Yellow rain warning</cap:event>
+    <cap:sent>2026-12-21T09:46:11+00:00</cap:sent>
+    <cap:expires>2026-12-21T22:59:59+00:00</cap:expires>
+    <cap:effective>2026-12-21T09:46:11+00:00</cap:effective>
+    <cap:onset>2026-12-21T09:46:10+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.191.0.HR.261221104611_1_001_yellow_HR023</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-croatia/c47a6cc5-3ffa-4abb-a213-75acd99668c9"/>
+    <link title="Croatia" rel="related" href="https://meteoalarm.org?region=HR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T09:46:11Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-croatia/c47a6cc5-3ffa-4abb-a213-75acd99668c9?index_info=1&amp;index_area=0&amp;index_geocode=1</id>
+    <title>Yellow Rain Warning issued for Croatia - Zadarska</title>
+    <updated>2026-12-21T09:46:11Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>HR805</value>
+    </cap:geocode>
+    <link title="Middle Dalmatia region" href="https://meteoalarm.org?geocode=EMMA_ID:HR805" hreflang="en"/>
+    <cap:areaDesc>Middle Dalmatia region</cap:areaDesc>
+    <cap:event>Yellow wind warning</cap:event>
+    <cap:sent>2026-12-20T07:11:14+00:00</cap:sent>
+    <cap:expires>2026-12-21T11:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-20T07:11:14+00:00</cap:effective>
+    <cap:onset>2026-12-20T23:01:01+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.191.0.HR.261220081114_0_yellow_HR805</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-croatia/def6b011-5dd0-4bc6-b7dd-79ea12bcafdd"/>
+    <link title="Croatia" rel="related" href="https://meteoalarm.org?region=HR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-20T07:11:14Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-croatia/def6b011-5dd0-4bc6-b7dd-79ea12bcafdd?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Wind Warning issued for Croatia - Middle Dalmatia region</title>
+    <updated>2026-12-20T07:11:14Z</updated>
+  </entry>
+</feed>

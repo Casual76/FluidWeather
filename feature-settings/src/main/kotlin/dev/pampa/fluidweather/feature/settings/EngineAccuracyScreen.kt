@@ -77,6 +77,8 @@ import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.core.ui.stageText
 import dev.pampa.fluidweather.core.ui.BackgroundAccessIntents
 import dev.pampa.fluidweather.core.ui.rememberBackgroundAccess
+import dev.pampa.fluidweather.core.ui.rememberLocationAccess
+import dev.pampa.fluidweather.core.ui.remedy
 import dev.pampa.fluidweather.core.weather.NowcastUseCase
 import dev.pampa.fluidweather.strings.TimeFormats
 
@@ -135,6 +137,7 @@ fun EngineAccuracyScreen(deps: EngineAccuracyDependencies, onBack: () -> Unit) {
     samplingBlocked = base?.samplingBlocked == true,
   )
   val access = rememberBackgroundAccess()
+  val location = rememberLocationAccess().remedy()
   val sweep = rememberFluidSweepController()
   val haptics = rememberFluidHaptics()
 
@@ -206,7 +209,7 @@ fun EngineAccuracyScreen(deps: EngineAccuracyDependencies, onBack: () -> Unit) {
     // Il campionamento vive in background, e sui telefoni che mettono le app a dormire muore li'.
     // Prima l'esenzione si offriva solo in MASSIMA: i due Samsung dei genitori, in BILANCIATA,
     // non l'avevano mai vista (2026-09-26). Ora si offre sempre, finche' non e' fatta.
-    if (access.fixable || readiness.stage == ReadinessStage.BLOCKED) {
+    if (access.fixable || location != null || readiness.stage == ReadinessStage.BLOCKED) {
       item { FluidSectionHeader(title = stringResource(R.string.bg_access_title)) }
       item {
         FluidListGroup {
@@ -234,6 +237,10 @@ fun EngineAccuracyScreen(deps: EngineAccuracyDependencies, onBack: () -> Unit) {
               subtitle = stringResource(R.string.bg_access_samsung_desc),
               onClick = { BackgroundAccessIntents.openSamsungSleepingApps(context) },
             )
+          }
+          if (location != null) {
+            FluidListDivider()
+            LocationRemedyRow(location)
           }
         }
       }

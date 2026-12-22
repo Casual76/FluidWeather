@@ -1,0 +1,191 @@
+package dev.pampa.fluidweather.core.cycle
+
+import dev.pampa.fluidweather.core.model.AppNotification
+import dev.pampa.fluidweather.core.model.FusedHour
+import dev.pampa.fluidweather.core.model.FusedValue
+import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.NotificationLedger
+import dev.pampa.fluidweather.core.model.NotificationSettings
+import dev.pampa.fluidweather.core.model.OfficialAlert
+import dev.pampa.fluidweather.core.model.OfficialAlertSource
+import dev.pampa.fluidweather.core.model.PrecipitationState
+import dev.pampa.fluidweather.core.model.ResolvedWeatherZone
+import dev.pampa.fluidweather.core.model.RoutineOccurrence
+import dev.pampa.fluidweather.core.model.RoutineWindow
+import dev.pampa.fluidweather.core.model.RoutineWindowAssessment
+import dev.pampa.fluidweather.core.model.WeatherEvidence
+import dev.pampa.fluidweather.core.model.WeatherEvidenceType
+import dev.pampa.fluidweather.core.model.WeatherInterval
+import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.model.WeatherZoneSource
+import dev.pampa.fluidweather.core.weather.ShortRangeRainStep
+import dev.pampa.fluidweather.core.weather.ShortRangeSourceWeights
+import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
+import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
+import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
+import java.time.DayOfWeek
+import java.time.LocalTime
+import java.time.ZoneId
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** C1, C5, C12 · Un avviso dice di che posto parla, con l'ora di quel posto, e sa quando smette di essere vero. */
+class AlertPlaceAndExpiryTest {
+
+  private val rome: ZoneId = ZoneId.of("Europe/Rome")
+  private val tokyo: ZoneId = ZoneId.of("Asia/Tokyo")
+  private val hour = 3_600_000L
+
+  /** 2026-06-15 12:00 a Roma, 19:00 a Tokyo. */
+  private val now = 1_781_517_600_000L
+
+  private fun rain(offset: Int, probability: Double) = FusedHour(
+    now + offset * hour,
+    mapOf(
+      FusionVariables.PRECIP_PROBABILITY to FusedValue(probability, emptyList()),
+      FusionVariables.PRECIPITATION to FusedValue(if (probability > 50) 1.5 else 0.0, emptyList()),
+    ),
+    if (probability > 50) WeatherKind.RAIN else null,
+  )
+
+  private val starting = listOf(rain(0, 5.0), rain(1, 90.0), rain(2, 90.0))
+  private val ending = listOf(rain(0, 90.0), rain(1, 5.0), rain(2, 5.0))
+  private val episode = listOf(30, 45, 90).map {
+    ShortRangeRainStep(now + it * 60_000L, it, 85.0, 1.0, null, ShortRangeSourceWeights(0.33, 0.33, 0.34), emptySet())
+  }
+
+  private val alert = OfficialAlert(
+    id = "a1", source = OfficialAlertSource.METEOALARM, event = "Orange Thunderstorm Warning", severity = "Moderate",
+    headline = "Orange Thunderstorm Warning issued for Italy - Lazio", description = null, instruction = null,
+    areaDescription = "Lazio", sender = null, onsetMillis = now, expiresMillis = now + 5 * hour, link = null,
+  )
+
+  private fun decide(
+    hours: List<FusedHour> = emptyList(),
+    alerts: List<OfficialAlert> = emptyList(),
+    steps: List<ShortRangeRainStep> = emptyList(),
+    routines: List<RoutineWindowAssessment> = emptyList(),
+    verdict: NowcastVerdict? = null,
+    ledger: NotificationLedger = NotificationLedger(),
+    place: String? = null,
+    placeZone: ZoneId = rome,
+  ) = AlertPolicy.decide(
+    AlertInputs(
+      now, rome, NotificationSettings(officialAlerts = true, dailyOrdinaryBudget = 0), ledger, verdict, hours, alerts,
+      shortRangeSteps = steps, routineAssessments = routines, placeName = place, placeZone = placeZone,
+    ),
+    ItalianTexts,
+  )
+
+  private val gym: RoutineWindowAssessment
+    get() {
+      val interval = WeatherInterval(now + hour, now + 2 * hour)
+      val occurrence = RoutineOccurrence(
+        RoutineWindow("r", "Palestra", DayOfWeek.entries.toSet(), LocalTime.of(13, 0), LocalTime.of(14, 0)),
+        interval, ResolvedWeatherZone(rome, WeatherZoneSource.PLACE),
+      )
+      return RoutineWindowAssessment(
+        occurrence, now, PrecipitationState.WET, hour, 2.5, 80.0, 16.0, 19.0,
+        listOf(WeatherEvidence(sourceId = "fused", type = WeatherEvidenceType.MODEL, effectiveInterval = interval)), emptySet(), interval,
+      )
+    }
+
+  private fun everyKind(place: String?): List<AppNotification> = listOf(
+    decide(hours = starting, place = place), decide(hours = ending, place = place), decide(steps = episode, place = place),
+    decide(routines = listOf(gym), place = place), decide(alerts = listOf(alert), place = place),
+  ).map { it.notifications.single() }
+
+  @Test fun `ogni avviso su un altro posto ne porta il nome e non dice mai dove sei`() {
+    for (notification in everyKind("Roma")) {
+      assertTrue(notification.title, notification.title.endsWith(" · Roma"))
+      assertFalse(notification.text, "dove sei" in notification.text)
+    }
+    for (notification in everyKind(null)) assertFalse(notification.title, "Roma" in notification.title)
+    assertTrue("dove sei" in decide(hours = starting).notifications.single().text)
+  }
+
+  @Test fun `un nome salvato con caratteri nascosti non rigira il titolo`() {
+    val title = decide(hours = starting, place = "Ro\u202Ema\n").notifications.single().title
+    assertTrue(title, title.endsWith(" · Roma"))
+  }
+
+  @Test fun `gli orari sono quelli del posto, la fascia silenziosa quella del telefono`() {
+    val onset = decide(hours = starting, place = "Tokyo", placeZone = tokyo).notifications.single()
+    assertTrue(onset.text, "20:00" in onset.text)
+    val official = decide(alerts = listOf(alert), place = "Tokyo", placeZone = tokyo).notifications.single()
+    assertTrue(official.text, "00:00" in official.text)
+
+    // Le 19 di Tokyo cadono nella fascia 18-20, ma il telefono e' a Roma e sono le 12.
+    val quiet = AlertPolicy.decide(
+      AlertInputs(
+        now, rome, NotificationSettings(quietHoursEnabled = true, quietStartHour = 18, quietEndHour = 20), NotificationLedger(),
+        null, starting, emptyList(), placeName = "Tokyo", placeZone = tokyo,
+      ),
+      ItalianTexts,
+    )
+    assertEquals(1, quiet.notifications.size)
+  }
+
+  @Test fun `ogni avviso scade quando smette di essere vero`() {
+    val (onset, end, episodeOnset, routine, official) = everyKind(null)
+    assertEquals(now + 2 * hour, onset.expiresAtMillis)
+    assertEquals(now + 2 * hour, end.expiresAtMillis)
+    assertTrue(episodeOnset.expiresAtMillis!! in (now + hour)..(now + 2 * hour))
+    assertEquals(now + 2 * hour, routine.expiresAtMillis)
+    assertEquals(alert.expiresMillis, official.expiresAtMillis)
+
+    fun barometer(window: String) = decide(
+      verdict = NowcastVerdict(listOf(WindowVerdict(window, 0.9, 0.8, 0.95, emptyList())), AlertLevel.ALLERTA),
+    ).notifications.single().expiresAtMillis
+    assertEquals(now + hour, barometer("0-1h"))
+    assertEquals(now + 3 * hour, barometer("1-3h"))
+    assertEquals(now + 6 * hour, barometer("3-6h"))
+  }
+
+  @Test fun `il livello viene per primo, poi area e scadenza, poi il testo originale`() {
+    val official = decide(alerts = listOf(alert)).notifications.single()
+    assertEquals("ORANGE · THUNDERSTORM", official.title)
+    assertEquals("Lazio · Scade: 17:00", official.text)
+    assertTrue(official.bigText!!.startsWith("Lazio · Scade: 17:00\n\nOrange Thunderstorm Warning issued for Italy - Lazio"))
+  }
+
+  @Test fun `un'allerta prolungata aggiorna in silenzio la notifica che c'e' gia'`() = runTest {
+    val first = decide(alerts = listOf(alert))
+    val longer = alert.copy(id = "a2", expiresMillis = now + 9 * hour, msgType = "Update")
+    val second = decide(alerts = listOf(longer), ledger = first.ledger)
+    assertTrue("non suona di nuovo", second.notifications.isEmpty())
+    val refreshed = second.extendedOfficialAlerts.single()
+    assertEquals(first.notifications.single().id, refreshed.id)
+    assertEquals(longer.expiresMillis, refreshed.expiresAtMillis)
+    assertTrue(refreshed.onlyAlertOnce)
+    val seen = mutableListOf<Int>()
+    BackgroundCycle.deliverDecision(second, deliver = { error("niente da consegnare") }, cancel = {}, refresh = { seen += it.id })
+    assertEquals(listOf(refreshed.id), seen)
+    // Al giro dopo non c'e' piu' niente da aggiornare.
+    assertTrue(decide(alerts = listOf(longer), ledger = second.ledger).extendedOfficialAlerts.isEmpty())
+  }
+
+  @Test fun `la pioggia annunciata altrove non zittisce quella di qui`() {
+    val inRome = decide(hours = starting, place = "Roma").ledger.copy(lastCyclePlaceKey = "place-7")
+    assertTrue(decide(hours = starting, ledger = inRome.forPlace("place-7"), place = "Roma").notifications.isEmpty())
+    val here = inRome.forPlace("gps")
+    assertNull(here.precipitationOnsetMillis)
+    assertEquals(1, decide(hours = starting, ledger = here).notifications.size)
+    // Un giro senza posizione in mezzo non fa ripetere l'annuncio.
+    assertEquals(inRome.precipitationOnsetMillis, inRome.copy(lastCyclePlaceKey = NotificationLedger.NO_PLACE).forPlace("gps").precipitationOnsetMillis)
+  }
+
+  @Test fun `il riepilogo parla del giorno del posto e scade alla sua mezzanotte`() {
+    // Le 20:00 di Roma del 15 sono le 3 del 16 a Tokyo.
+    val evening = now + 8 * hour
+    val hours = (0..23).map { rain(8 + it, 5.0).copy(values = mapOf(FusionVariables.TEMPERATURE to FusedValue(10.0 + it, emptyList()))) }
+    fun compose(zone: ZoneId) = DailySummary.compose(evening, zone, hours, null, null, "Tokyo", ItalianTexts)!!
+    assertTrue(compose(tokyo).text, "max 30°" in compose(tokyo).text)
+    assertTrue(compose(rome).text, "max 13°" in compose(rome).text)
+    assertEquals(evening + 21 * hour, compose(tokyo).expiresAtMillis)
+  }
+}

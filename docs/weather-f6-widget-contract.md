@@ -52,7 +52,10 @@ source-limit copy comes from WeatherBriefFormatter. It introduces no rain thresh
 
 ## Behavior and identity
 
-The cached GPS snapshot remains first choice, saved first non-GPS place is the fallback. The
+The widget asks the same question as the background cycle (`AppGraph.storedGps`): the GPS snapshot is
+first choice only while the last fix still means "here" (permission granted, at most three hours old, no
+car or bike since). After that it shows the first saved non-GPS place, with its name, because that is the
+one the cycle is refreshing. With no saved place it keeps the last GPS weather, with its age. The
 actual Place identity is retained (GPS gets its snapshot coordinates); saved identity/name is never
 replaced by GPS identity. Wrong-key, invalid-coordinate or >2km foreign saved snapshots are dropped.
 The exact accepted snapshot point, not a rounded name/key-derived point, goes to cachedBrief.

@@ -7,6 +7,7 @@ import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.rainLevel
 import dev.pampa.fluidweather.feature.home.HomeUiState
+import dev.pampa.fluidweather.feature.home.leadOfficialAlert
 import kotlin.math.round
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.Json
@@ -160,7 +161,7 @@ internal data class SharedWeatherPayload(
       summary: String?,
       nowMillis: Long,
     ): SharedWeatherPayload {
-      val leadAlert = state.officialAlerts.firstOrNull()
+      val leadAlert = state.leadOfficialAlert(nowMillis)
       val hour = state.rainHours.hourContaining(nowMillis)
       val pop = hour?.values?.get(FusionVariables.PRECIP_PROBABILITY)?.value
         ?.takeIf { it.isFinite() }

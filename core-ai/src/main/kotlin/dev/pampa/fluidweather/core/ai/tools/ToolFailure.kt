@@ -7,6 +7,10 @@ internal enum class ToolFailure(private val english: String, private val italian
   SEARCH_EMPTY("No matching place was found.", "Nessuna località corrispondente trovata."),
   NOT_SAVED("No matching saved place was found.", "Nessuna località salvata corrispondente trovata."),
   OBSERVATION_MISSING("No matching observation was found.", "Nessuna osservazione corrispondente trovata."),
+  OBSERVATION_NO_POSITION(
+    "Not recorded: I don't know where you are right now. Open the app with location on and report it there.",
+    "Non registrata: adesso non so dove sei. Apri l'app con la posizione attiva e segnalala da lì.",
+  ),
   ALERTS_UNAVAILABLE("Official alerts are unavailable right now.", "Le allerte ufficiali non sono disponibili adesso.");
 
   fun text(ctx: ToolContext): String = if (ctx.locale.language == "it") italian else english

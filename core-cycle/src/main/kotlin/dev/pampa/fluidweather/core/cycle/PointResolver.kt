@@ -25,6 +25,10 @@ data class ResolvedPoint(
   val latitude: Double,
   val longitude: Double,
   val source: PointSource,
+  /** Il nome della localita' salvata; null = e' dove sei. Chi parla di questo punto altrove lo deve nominare. */
+  val placeName: String? = null,
+  /** Il fuso della localita' salvata, se noto. */
+  val zoneId: String? = null,
 )
 
 /**
@@ -84,7 +88,9 @@ internal object PointResolver {
       }
     }
     val saved = firstSavedPlace?.takeUnless { it.isGps } ?: return null
-    return ResolvedPoint(WeatherSnapshot.keyFor(saved.id), saved.latitude, saved.longitude, PointSource.SAVED_PLACE)
+    return ResolvedPoint(
+      WeatherSnapshot.keyFor(saved.id), saved.latitude, saved.longitude, PointSource.SAVED_PLACE, saved.name, saved.zoneId,
+    )
   }
 
   private fun ageOf(fix: FixSample, nowMillis: Long): Long = nowMillis - fix.fixedAtMillis

@@ -30,7 +30,9 @@ import dev.pampa.fluidweather.core.cycle.CycleTrigger
 import dev.pampa.fluidweather.core.cycle.DailySummaryAlarm
 import dev.pampa.fluidweather.core.cycle.InAppAlertBus
 import dev.pampa.fluidweather.core.cycle.PlaceContextResolver
+import dev.pampa.fluidweather.core.cycle.ResolvedPoint
 import dev.pampa.fluidweather.core.cycle.SystemNotifier
+import dev.pampa.fluidweather.core.cycle.resolveStoredGps
 import dev.pampa.fluidweather.account.FluidWeatherBackupGateway
 import dev.pampa.fluidweather.account.FluidWeatherBackupSource
 import dev.pampa.fluidweather.account.FluidWeatherSyncService
@@ -456,6 +458,11 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     climatology = localClimatology,
     throttle = rainMaintenanceStore,
     homePoint = { weatherSnapshotStore.read(WeatherSnapshot.GPS_KEY)?.let { it.latitude to it.longitude } },
+  )
+
+  /** Il telefono e' ancora dove l'ha visto l'ultimo fix? Una risposta sola per orologio e widget, la stessa del ciclo. */
+  suspend fun storedGps(nowMillis: Long = System.currentTimeMillis()): ResolvedPoint? = resolveStoredGps(
+    nowMillis, locationProvider.hasPermission(), lastFixStore.current(), latestActivityStore.lastInTransitMillis(),
   )
 
   val officialAlertsClient = OfficialAlertsClient(providerHttp)

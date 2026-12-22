@@ -1,0 +1,62 @@
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+<entry>
+    <cap:geocode>
+      <valueName>FIPS</valueName>
+      <value>EI27</value>
+    </cap:geocode>
+    <link title="Cork, Waterford" href="https://meteoalarm.org?geocode=EMMA_ID:IE009" hreflang="en"/>
+    <cap:areaDesc>Cork, Waterford</cap:areaDesc>
+    <cap:event>Yellow Wind</cap:event>
+    <cap:sent>2026-12-20T06:19:51+00:00</cap:sent>
+    <cap:expires>2026-12-20T06:30:00+00:00</cap:expires>
+    <cap:effective>2026-12-19T08:58:22+00:00</cap:effective>
+    <cap:onset>2026-12-19T21:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.1.372.0.261220061951.8cce6111-0eea-4877-bc51-e6a5b431a135</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-ireland/9986adbf-5d3f-403e-9313-392a842aaa4b"/>
+    <link title="Ireland" rel="related" href="https://meteoalarm.org?region=IE" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-20T06:19:51Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-ireland/9986adbf-5d3f-403e-9313-392a842aaa4b?index_info=0&amp;index_area=0&amp;index_geocode=1</id>
+    <title>Yellow Wind Warning issued for Ireland - Cork, Waterford</title>
+    <updated>2026-12-20T06:19:51Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>FIPS</valueName>
+      <value>EI06</value>
+    </cap:geocode>
+    <link title="Clare, Donegal, Galway, Kerry, Mayo, Sligo" href="https://meteoalarm.org?geocode=EMMA_ID:IE018" hreflang="en"/>
+    <cap:areaDesc>Clare, Donegal, Galway, Kerry, Mayo, Sligo</cap:areaDesc>
+    <cap:event>Yellow Wind</cap:event>
+    <cap:sent>2026-12-19T08:49:03+00:00</cap:sent>
+    <cap:expires>2026-12-20T05:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-18T10:47:37+00:00</cap:effective>
+    <cap:onset>2026-12-19T17:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.1.372.0.261219084903.53010837-00b0-469f-abdf-0fe03e4f4ede</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-ireland/cf3973bc-619b-4317-89f4-06b680c01fc0"/>
+    <link title="Ireland" rel="related" href="https://meteoalarm.org?region=IE" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-19T08:49:03Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-ireland/cf3973bc-619b-4317-89f4-06b680c01fc0?index_info=0&amp;index_area=0&amp;index_geocode=5</id>
+    <title>Yellow Wind Warning issued for Ireland - Clare, Donegal, Galway, Kerry, Mayo, Sligo</title>
+    <updated>2026-12-19T08:49:03Z</updated>
+  </entry>
+</feed>

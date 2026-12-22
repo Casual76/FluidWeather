@@ -252,7 +252,8 @@ object WeatherToolCards {
   ): ToolCard? {
     val cleanPlace = cleanText(place, 120) ?: return null
     val ranked = alerts.mapNotNull { alert ->
-      val severity = alertSeverity(alert.severity) ?: return@mapNotNull null
+      // Il livello, non la sola `severity`: nei feed veri un'allerta arancione arriva anche come `Moderate`.
+      val severity = alertSeverity(alert.severityRank().toString()) ?: return@mapNotNull null
       val event = cleanText(alert.event, 160) ?: return@mapNotNull null
       val source = cleanText(alert.sender?.takeIf { it.isNotBlank() }?.let { "${alert.source.label} · $it" } ?: alert.source.label, 120)
         ?: return@mapNotNull null

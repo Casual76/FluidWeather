@@ -15,6 +15,7 @@ class NotificationLedgerCodecTest {
   fun `le famiglie di allerte tornano indietro con e senza l'id ereditato`() {
     val ledger = NotificationLedger(
       officialAlertIds = listOf("ma-1@Toscana"),
+      lastCyclePlaceKey = "place-7",
       officialLineages = mapOf(
         "METEOALARM|toscana|rain warning|20619" to OfficialLineageMark(rank = 3, untilMillis = 1_781_604_000_000L, notificationId = 41_234),
         "NWS|urn:A" to OfficialLineageMark(rank = 2, untilMillis = 1_781_600_000_000L),
@@ -25,6 +26,7 @@ class NotificationLedgerCodecTest {
     val read = prefs.toLedger()
     assertEquals(ledger.officialLineages, read.officialLineages)
     assertEquals(ledger.officialAlertIds, read.officialAlertIds)
+    assertEquals("place-7", read.lastCyclePlaceKey)
   }
 
   @Test

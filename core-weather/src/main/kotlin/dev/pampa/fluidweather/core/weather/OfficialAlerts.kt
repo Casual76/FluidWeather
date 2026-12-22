@@ -1,9 +1,9 @@
 package dev.pampa.fluidweather.core.weather
 
 import dev.pampa.fluidweather.core.model.OfficialAlert
+import dev.pampa.fluidweather.core.model.OfficialAlertLevel
 import dev.pampa.fluidweather.core.model.OfficialAlertSource
 import java.io.StringReader
-import java.text.Normalizer
 import java.time.OffsetDateTime
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlinx.serialization.json.JsonArray
@@ -35,9 +35,9 @@ data class CapResolution(
  * chiaro".
  *
  * Meteoalarm nel feed ATOM "legacy" non porta poligoni ma nomi di area (regioni in Italia,
- * dipartimenti in Francia, Landkreise in Germania): il punto si abbina per NOME, coi
- * candidati che il geocoder del telefono da' per quel punto. E' una corrispondenza onesta ma
- * non perfetta; le allerte a scala nazionale ("Italy") passano sempre. Se una voce porta un
+ * dipartimenti in Francia, Landkreise in Germania): il punto si abbina per NOME, coi nomi
+ * amministrativi che il geocoder da' nella lingua del paese ([MeteoalarmAreas]). Chi non si
+ * riconosce e' [AlertCoverage.UNKNOWN], mai «nessuna allerta». Se una voce porta un
  * `<cap:polygon>`, vince il poligono.
  *
  * Perche' non l'API EDR di Meteoalarm (`api.meteoalarm.org/edr/v1`): verificato il 2026-12-08,
@@ -117,18 +117,22 @@ class OfficialAlertsClient(
     )
     val point = if (latitude != null && longitude != null && latitude.isFinite() && longitude.isFinite()) latitude to longitude else null
     val entries = MeteoalarmFeedParser.parse(xml.value, latitude = point?.first, longitude = point?.second)
-    val hasArea = areaCandidates.any { MeteoalarmFeedParser.tokens(it).isNotEmpty() }
-    val notices = entries.filterNot { it.alert.msgType.equals("Cancel", ignoreCase = true) }
-    // Nessuna voce in un feed integro vale per tutto il paese. Una voce senza
-    // poligono richiede invece il nome dell'area per escludere un avviso locale.
-    val canLocate = hasArea || notices.all { it.polygonMatched != null }
-    val alerts = entries.filter { parsed ->
-      // Un `Cancel` passa sempre al risolutore, che ne ricava cosa ritirare.
-      parsed.alert.msgType.equals("Cancel", ignoreCase = true) ||
-        (parsed.polygonMatched ?: MeteoalarmFeedParser.matchesArea(parsed.alert.areaDescription, areaCandidates))
-    }.map { it.alert }
-    return AreaFeed(alerts, if (canLocate) AlertCoverage.COVERED else AlertCoverage.UNKNOWN, xml.downloadedAtMillis)
+    val here = entries.filter { it.polygonMatched ?: MeteoalarmAreas.matches(it.alert.areaDescription, areaCandidates) }
+    val warnings = entries.filter { it.alert.isWarning(clock()) }
+    // Il silenzio del feed vale solo se si sa dov'e' il punto: nessuna voce per tutto il paese, un'area
+    // riconosciuta, o un nome che si sa escludere. Un'area mai vista resta un dubbio, non un «no».
+    val located = here.any { it in warnings } || MeteoalarmAreas.canRuleOut(
+      countryCode, warnings.filter { it.polygonMatched == null }.map { it.alert.areaDescription }, areaCandidates,
+    ) || warnings.all { it.polygonMatched != null }
+    // Un `Cancel` passa sempre al risolutore, che ne ricava cosa ritirare.
+    val alerts = entries.filter { it in here || it.alert.isCancel() }.map { it.alert }
+    return AreaFeed(alerts, if (located) AlertCoverage.COVERED else AlertCoverage.UNKNOWN, xml.downloadedAtMillis)
   }
+
+  private fun OfficialAlert.isCancel() = msgType.equals("Cancel", ignoreCase = true)
+
+  private fun OfficialAlert.isWarning(nowMillis: Long) =
+    !isCancel() && level != OfficialAlertLevel.GREEN && isActive(nowMillis)
 
   companion object {
     private val NWS_COUNTRIES = setOf("US", "PR", "GU", "VI", "AS", "MP")
@@ -140,6 +144,7 @@ class OfficialAlertsClient(
 /**
  * Risolutore del ciclo di vita CAP 1.2 (`msgType`, `references`, scadenze):
  * - un `Cancel` cancella tutti gli ID citati in `references` e non entra mai tra le allerte attive;
+ * - una voce verde di Meteoalarm («niente da temere») vale come un `Cancel` della sua famiglia;
  * - un `Update` sostituisce gli ID citati in `references` cosi' l'utente vede solo l'ultima versione;
  * - le allerte gia' scadute (`expiresMillis <= nowMillis`) vengono filtrate;
  * - ordina le allerte attive per gravita' decrescente (`Extreme > Severe > Moderate > Minor`).
@@ -175,7 +180,7 @@ object CapLifecycleResolver {
       val baseId = baseIdentifier(alert.id)
       val type = alert.msgType?.trim()?.lowercase()
       // Tutte le chiavi candidate: una catena NWS puo' essere nota sotto un qualsiasi suo anello.
-      if (type == "cancel") {
+      if (type == "cancel" || alert.level == OfficialAlertLevel.GREEN) {
         cancelledAlertIds += alert.id
         cancelledLineages += alert.lineageKeyCandidates()
         continue
@@ -402,32 +407,6 @@ object MeteoalarmFeedParser {
     }
   }
 
-  /**
-   * Se un'area del feed corrisponde a uno dei nomi che il geocoder da' per il punto (regione,
-   * provincia, comune). Confronto per parole normalizzate (minuscole, senza accenti, senza le
-   * particelle): "Emilia e Romagna" del feed e "Emilia-Romagna" del geocoder sono lo stesso
-   * posto, "Trentino Alto Adige" e "Trentino-Alto Adige/Südtirol" pure.
-   */
-  fun matchesArea(areaDescription: String?, candidates: List<String>): Boolean {
-    val area = tokens(areaDescription ?: return false)
-    if (area.isEmpty()) return false
-    return candidates.any { candidate ->
-      val words = tokens(candidate)
-      words.isNotEmpty() && (area.all { it in words } || words.all { it in area })
-    }
-  }
-
-  private val particles = setOf("e", "di", "del", "della", "dei", "degli", "and", "of", "the", "de", "du", "des", "la", "le", "les")
-
-  internal fun tokens(text: String): Set<String> {
-    val normalized = Normalizer.normalize(text, Normalizer.Form.NFD)
-      .replace(Regex("\\p{M}+"), "")
-      .lowercase()
-    return normalized.split(Regex("[^a-z0-9]+"))
-      .filter { it.isNotBlank() && it !in particles }
-      .toSet()
-  }
-
   private fun Element.cap(name: String): String? =
     getElementsByTagNameNS(CAP, name).item(0)?.textContent?.trim()?.takeIf { it.isNotEmpty() }
 
@@ -521,7 +500,7 @@ object MeteoalarmFeeds {
     "LV" to "latvia",
     "LT" to "lithuania",
     "ME" to "montenegro",
-    "MK" to "north-macedonia",
+    "MK" to "republic-of-north-macedonia",
     "BA" to "bosnia-herzegovina",
     "MD" to "moldova",
     "IL" to "israel",
@@ -529,6 +508,10 @@ object MeteoalarmFeeds {
   )
 
   fun slugFor(countryCode: String): String? = slugs[countryCode.uppercase()]
+
+  /** La lingua in cui il feed del paese scrive i nomi delle aree; null dove Meteoalarm non arriva. */
+  fun areaLanguage(countryCode: String): String? =
+    slugFor(countryCode)?.let { MeteoalarmAreas.languageFor(countryCode) }
 }
 
 /** ISO-8601 con offset ("2026-09-02T00:58:00-05:00", "…Z") -> epoch millis; altrimenti null. */

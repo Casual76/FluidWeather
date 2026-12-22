@@ -57,6 +57,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -109,7 +110,10 @@ import dev.pampa.fluidweather.core.ui.SkyState
 import dev.pampa.fluidweather.core.ui.WeatherAccent
 import dev.pampa.fluidweather.core.ui.WeatherScene
 import dev.pampa.fluidweather.core.ui.BackgroundAccessIntents
+import dev.pampa.fluidweather.core.ui.alwaysLocationLabel
+import dev.pampa.fluidweather.core.ui.rememberAlwaysLocationProposal
 import dev.pampa.fluidweather.core.ui.rememberBackgroundAccess
+import dev.pampa.fluidweather.core.ui.rememberLocationAccess
 import dev.pampa.fluidweather.core.ui.deviceGlassTier
 import dev.pampa.fluidweather.core.ui.toSceneQuality
 import java.time.LocalTime
@@ -159,6 +163,8 @@ private fun OnboardingPage.title(barometer: Boolean): String = stringResource(
     OnboardingPage.FINISH -> if (barometer) R.string.onb_calibration_title else R.string.onb_ready_title
   },
 )
+
+private enum class LocationStep { ASK, PRECISE, ALWAYS, DONE }
 
 /** Su un tablet le pagine restano della misura di un telefono, centrate: righe da 1100dp non si leggono. */
 private val PageMaxWidth = 560.dp
@@ -227,7 +233,17 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
   }
   fun granted(permission: String): Boolean =
     context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
-  val locationGranted = remember(permissionEpoch) { granted(Manifest.permission.ACCESS_FINE_LOCATION) }
+  // La pagina della posizione fa una domanda alla volta: la posizione, quella precisa a chi ha dato
+  // l'approssimativa, «Consenti sempre». Le ultime due sono facoltative e chi dice di no va avanti.
+  var approximateIsFine by rememberSaveable { mutableStateOf(false) }
+  val location = rememberLocationAccess()
+  val locationStep = when {
+    !location.access.granted -> LocationStep.ASK
+    !location.access.precise && !approximateIsFine -> LocationStep.PRECISE
+    !location.access.always -> LocationStep.ALWAYS
+    else -> LocationStep.DONE
+  }
+  val alwaysProposal = rememberAlwaysLocationProposal(location)
   val notificationsGranted = remember(permissionEpoch) {
     Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || granted(Manifest.permission.POST_NOTIFICATIONS)
   }
@@ -305,10 +321,42 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
   }
 
   @Composable
+  fun locationActions(): StageActions? = when (locationStep) {
+    LocationStep.ASK -> StageActions(
+      GlassAction(
+        stringResource(if (location.canAsk) R.string.onb_allow_location else R.string.location_open_settings),
+        onClick = location::request,
+      ),
+      GlassAction(stringResource(R.string.onb_later), onClick = ::next),
+      locationStep,
+    )
+    LocationStep.PRECISE -> StageActions(
+      GlassAction(stringResource(R.string.onb_use_precise)) {
+        // Si chiede una volta sola: qualunque sia la risposta, si va avanti.
+        approximateIsFine = true
+        location.requestPrecise()
+      },
+      GlassAction(stringResource(R.string.onb_approximate_ok)) { approximateIsFine = true },
+      locationStep,
+    )
+    LocationStep.ALWAYS -> StageActions(
+      GlassAction(alwaysLocationLabel()) {
+        alwaysProposal.answered()
+        location.requestAlways()
+      },
+      GlassAction(stringResource(R.string.onb_later)) {
+        alwaysProposal.answered()
+        next()
+      },
+      locationStep,
+    )
+    LocationStep.DONE -> null
+  }
+
+  @Composable
   fun actionsOf(page: OnboardingPage): StageActions {
+    if (page == OnboardingPage.LOCATION) locationActions()?.let { return it }
     val grant: Pair<String, () -> Unit>? = when {
-      page == OnboardingPage.LOCATION && !locationGranted ->
-        stringResource(R.string.onb_allow_location) to { launcher.launch(Manifest.permission.ACCESS_FINE_LOCATION) }
       page == OnboardingPage.NOTIFICATIONS && !notificationsGranted ->
         stringResource(R.string.onb_allow_notifications) to {
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -346,7 +394,13 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
   val mayCome = if (deps.backup == null) null else {
     StageActions(GlassAction(nextLabel) {}, GlassAction(stringResource(R.string.onb_restore_backup, expectedDate), loading = true) {})
   }
-  val title = pages[pagerState.targetPage].title(deps.barometerAvailable)
+  @Composable
+  fun titleOf(page: OnboardingPage) = if (page == OnboardingPage.LOCATION && locationStep == LocationStep.ALWAYS) {
+    stringResource(R.string.location_always_title)
+  } else {
+    page.title(deps.barometerAvailable)
+  }
+  val title = titleOf(pages[pagerState.targetPage])
 
   Column(
     Modifier
@@ -379,10 +433,14 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, onFin
         }
         OnboardingPage.LOCATION -> Page(
           eyebrow = stringResource(if (deps.barometerAvailable) R.string.onb_step_location else R.string.onb_step_location_of_two),
-          title = pages[index].title(deps.barometerAvailable),
-          body = stringResource(R.string.onb_location_text),
+          title = titleOf(pages[index]),
+          body = when (locationStep) {
+            LocationStep.PRECISE -> stringResource(R.string.onb_location_approximate_text)
+            LocationStep.ALWAYS -> stringResource(R.string.onb_location_always_text, alwaysLocationLabel())
+            else -> stringResource(R.string.onb_location_text)
+          },
         ) {
-          PermissionGranted(locationGranted)
+          PermissionGranted(locationStep == LocationStep.DONE)
         }
         OnboardingPage.NOTIFICATIONS -> Page(
           eyebrow = stringResource(if (deps.barometerAvailable) R.string.onb_step_notifications else R.string.onb_step_notifications_of_two),
@@ -523,8 +581,8 @@ private val LeastPage = 120.dp
 private val PageSide = 28.dp
 private val ActionsAbove = 12.dp
 
-/** Le azioni di una pagina del primo avvio. */
-internal class StageActions(val primary: GlassAction, val secondary: GlassAction? = null)
+/** Le azioni di una pagina del primo avvio. [question] cambia quando la stessa pagina chiede un'altra cosa. */
+internal class StageActions(val primary: GlassAction, val secondary: GlassAction? = null, val question: Any? = null)
 
 /** Dove stanno i tasti in questa finestra. Dalla coda della pagina non tornano fermi in fondo. */
 private class StageChoice(var inPage: Boolean)
@@ -574,7 +632,7 @@ internal fun OnboardingStage(
     // Fermi in fondo, la riga cambia senso al tocco, con la pagina d'arrivo: la pausa parte da li'. In coda ogni pagina ha i
     // suoi, e il momento nuovo e' quando la pagina arriva: tornando indietro la pagina dopo resta scorsa in fondo, e il suo
     // «Più tardi» puo' stare proprio sotto il dito.
-    moment = if (inPage) index to (pagerState.settledPage == index) else index,
+    moment = Triple(index, actions[index].question, inPage && pagerState.settledPage == index),
     // Mentre una pagina scorre la riga e' gia' quella d'arrivo: i tocchi non contano, e non vibrano.
     ready = { !pagerState.isScrollInProgress },
   )

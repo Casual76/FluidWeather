@@ -7,6 +7,11 @@
         android:name=".DailySummaryReceiver"
         android:exported="false" />
 
+    <!-- Toglie dalla tendina gli avvisi scaduti. -->
+    <receiver
+        android:name=".NotificationExpiryReceiver"
+        android:exported="false" />
+
     <!-- Gli allarmi muoiono col riavvio/aggiornamento e si spostano col cambio d'ora o fuso. -->
     <receiver
         android:name=".CycleBootReceiver"

@@ -21,6 +21,10 @@ firma dell’APK del telefono, compreso il suffisso `.debug` nelle prove.
   appena finita l’attesa. Solo se serve parte un giro manuale GPS senza località di ripiego.
 - Una posizione assente è distinta da una posizione valida senza meteo. In particolare un giro a
   più di 2 km dal fix non fornisce né meteo né allerte per quel fix.
+- Un giro in cui la posizione non arriva non manda niente: al polso resta l’ultimo meteo, col suo posto e la
+  sua ora, fino alla sua scadenza. Vale solo se il permesso c’è, sul telefono c’è ancora un’ultima posizione
+  e un meteo è già stato consegnato. A permesso tolto parte subito «posizione assente», che svuota il meteo;
+  a dati cancellati vale il ritiro descritto sotto.
 - La previsione scade a `staleAfterMillis`. Un’osservazione usata nella testata può scadere prima,
   a `current.staleAfterMillis`. Un controllo delle allerte vale solo nello stato `ok` e nell’intervallo
   da `alertsCheckedAtMillis` incluso ad `alertsValidUntilMillis` escluso. Il primo è il download o la

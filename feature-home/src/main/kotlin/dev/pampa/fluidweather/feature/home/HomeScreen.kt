@@ -149,6 +149,8 @@ import dev.pampa.fluidweather.core.ui.AnimatedWeatherIcon
 import dev.pampa.fluidweather.core.ui.BlackSheet
 import dev.pampa.fluidweather.core.ui.BlackSheetNote
 import dev.pampa.fluidweather.core.ui.BlackSheetSectionTitle
+import dev.pampa.fluidweather.core.ui.GlassAction
+import dev.pampa.fluidweather.core.ui.GlassActionRow
 import dev.pampa.fluidweather.core.ui.GlassTile
 import dev.pampa.fluidweather.core.ui.GridReorder
 import dev.pampa.fluidweather.core.ui.HomeWidget
@@ -164,8 +166,11 @@ import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
 import dev.pampa.fluidweather.core.ui.WeatherAccent
 import dev.pampa.fluidweather.core.ui.WeatherColors
+import dev.pampa.fluidweather.core.ui.alwaysLocationLabel
 import dev.pampa.fluidweather.core.ui.deviceGlassTier
 import dev.pampa.fluidweather.core.ui.isPowerSaveActive
+import dev.pampa.fluidweather.core.ui.rememberAlwaysLocationProposal
+import dev.pampa.fluidweather.core.ui.rememberLocationAccess
 import dev.pampa.fluidweather.core.ui.toGlassCeiling
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
@@ -173,6 +178,7 @@ import dev.pampa.fluidweather.strings.TimeFormats
 import java.time.ZoneId
 import kotlinx.coroutines.launch
 import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.strings.displayTitle
 import androidx.compose.ui.res.stringResource
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.strings.labelRes
@@ -769,6 +775,7 @@ private fun HomeShell(
       OfficialAlertsSheet(
         visible = officialAlertsOpen && state.officialAlerts.isNotEmpty(),
         alerts = state.officialAlerts,
+        zone = state.placeZone(),
         onDetentChange = { detent -> officialAlertsLarge = detent == FluidSheetDetent.Large },
         onDismiss = {
           officialAlertsLarge = false
@@ -852,6 +859,7 @@ private fun HomeTwoPanes(
 private const val HEADER_KEY = "header"
 private const val OFFICIAL_ALERTS_KEY = "official_alerts"
 private const val ALERT_KEY = "alert"
+private const val LOCATION_PROPOSAL_KEY = "location_proposal"
 private const val ROUTINES_KEY = "routines"
 private const val SHARED_WITH_YOU_KEY = "shared_with_you"
 
@@ -908,6 +916,9 @@ private fun HomeGrid(
   val sidePadding = if (wide) 24.dp else 14.dp
   val columns = gridShape.second
   val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+  // Chi ha gia' l'app non ripassa dal primo avvio: «Consenti sempre» glielo si propone qui, una volta sola.
+  val location = rememberLocationAccess()
+  val alwaysProposal = rememberAlwaysLocationProposal(location)
   LazyVerticalGrid(
     columns = GridCells.Fixed(columns),
     state = gridState,
@@ -969,12 +980,15 @@ private fun HomeGrid(
         collapse = collapse,
         onOpenSummary = onOpenSummary,
         onOpenWidget = onOpenWidget,
+        onOpenOfficialAlerts = onOpenOfficialAlerts,
       )
     }
-    if (state.officialAlerts.isNotEmpty()) {
+    if (state.officialAlerts.isNotEmpty() && !state.hasSevereAlert) {
       item(key = OFFICIAL_ALERTS_KEY, span = { GridItemSpan(maxLineSpan) }) {
-        OfficialAlertBanner(alerts = state.officialAlerts, onClick = onOpenOfficialAlerts)
+        OfficialAlertBanner(alerts = state.officialAlerts, zone = state.placeZone(), onClick = onOpenOfficialAlerts)
       }
+    } else if (state.officialAlerts.isEmpty() && state.officialAlertsUnverified) {
+      item(key = OFFICIAL_ALERTS_KEY, span = { GridItemSpan(maxLineSpan) }) { OfficialAlertsUnverifiedRow() }
     }
     item(key = ROUTINES_KEY, span = { GridItemSpan(maxLineSpan) }) {
       HomeRoutineWindows(state.weatherBrief?.routines.orEmpty(), state.routineReadError, onOpenRoutines)
@@ -988,7 +1002,18 @@ private fun HomeGrid(
     val verdict = state.verdict.takeIf { state.barometerApplies }
     if (verdict != null && verdict.level != AlertLevel.QUIETE) {
       item(key = ALERT_KEY, span = { GridItemSpan(maxLineSpan) }) {
-        BarometerAlertRow(verdict)
+        BarometerAlertRow(verdict, onClick = { onOpenWidget(HomeWidget.PRESSURE) })
+      }
+    }
+    if (alwaysProposal.visible) {
+      item(key = LOCATION_PROPOSAL_KEY, span = { GridItemSpan(maxLineSpan) }) {
+        AlwaysLocationCard(
+          onAllow = {
+            alwaysProposal.answered()
+            location.requestAlways()
+          },
+          onRefuse = alwaysProposal.answered,
+        )
       }
     }
 
@@ -1090,13 +1115,14 @@ private fun widgetIconTint(widget: HomeWidget): Color = when (widget) {
 // ------------------------------------------------------------------------------------ testata
 
 @Composable
-private fun HomeHeader(
+internal fun HomeHeader(
   state: HomeUiState,
   headerWeather: HomeHeaderWeather,
   gridState: LazyGridState,
   collapse: HeaderCollapseState,
   onOpenSummary: () -> Unit,
   onOpenWidget: (HomeWidget) -> Unit,
+  onOpenOfficialAlerts: () -> Unit,
 ) {
   val headerLifecycle = LocalLifecycleOwner.current.lifecycle
   var chipNowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -1114,6 +1140,10 @@ private fun HomeHeader(
   }
   Column(Modifier.fillMaxWidth()) {
     HomeWeatherHero(state, headerWeather, gridState, collapse)
+    // Arancione e rossa vengono prima di tutto il resto.
+    if (state.hasSevereAlert) {
+      OfficialAlertBanner(state.officialAlerts, placeZone, Modifier.padding(bottom = 12.dp), onOpenOfficialAlerts)
+    }
     if (decisionChips.isNotEmpty()) {
       HomeDecisionChipRow(
         chips = decisionChips,
@@ -1318,14 +1348,7 @@ internal fun CompactHeader(
 
 /** Ordina le allerte ufficiali per gravita' CAP / MeteoAlarm / NWS decrescente (stabile a parita'). */
 internal fun sortOfficialAlerts(alerts: List<OfficialAlert>): List<OfficialAlert> =
-  alerts.sortedBy { alertSeverityRank(it.severity) }
-
-private fun alertSeverityRank(severity: String?): Int = when (severity?.trim()?.lowercase()) {
-  "extreme", "red" -> 0
-  "severe", "orange" -> 1
-  "moderate", "yellow" -> 2
-  else -> 3
-}
+  alerts.sortedByDescending { it.severityRank() }
 
 /**
  * Vero se [url] punta a un bollettino web leggibile in HTTPS (esclude l'endpoint JSON `api.weather.gov`
@@ -1340,16 +1363,16 @@ internal fun isReadableOfficialBulletinLink(url: String): Boolean {
 
 /** Banner delle allerte ufficiali (MeteoAlarm / NWS) in Home: un tocco apre il bollettino completo. */
 @Composable
-private fun OfficialAlertBanner(alerts: List<OfficialAlert>, onClick: () -> Unit) {
+internal fun OfficialAlertBanner(alerts: List<OfficialAlert>, zone: ZoneId, modifier: Modifier = Modifier, onClick: () -> Unit) {
   val ordered = remember(alerts) { sortOfficialAlerts(alerts) }
   val lead = ordered.firstOrNull() ?: return
-  val accent = WeatherColors.alertSeverity(lead.severity)
+  val accent = WeatherColors.alertLevel(lead.level)
   val openLabel = stringResource(R.string.a11y_open_widget, stringResource(R.string.home_official_alerts_title))
   GlassTile(
     onClick = onClick,
     onClickLabel = openLabel,
     accent = accent,
-    modifier = Modifier.testTag("home_official_alert_banner"),
+    modifier = modifier.testTag("home_official_alert_banner"),
   ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       FluidIcon(
@@ -1360,31 +1383,31 @@ private fun OfficialAlertBanner(alerts: List<OfficialAlert>, onClick: () -> Unit
       )
       Spacer(Modifier.width(10.dp))
       Column(Modifier.weight(1f)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          Text(
-            text = lead.event,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-          )
-          if (ordered.size > 1) {
-            Spacer(Modifier.width(8.dp))
-            FluidGlassBadge(
-              text = pluralStringResource(R.plurals.home_official_alert_more, ordered.size - 1, ordered.size - 1),
-              color = accent,
-            )
-          }
-        }
-        val subtitle = lead.headline ?: lead.areaDescription ?: lead.source.label
+        // Livello e pericolo vanno a capo ma non si tagliano: quattro righe bastano anche al testo doppio.
         Text(
-          text = subtitle,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
-          maxLines = 2,
+          text = lead.displayTitle(LocalContext.current),
+          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+          color = MaterialTheme.colorScheme.onSurface,
+          maxLines = 4,
           overflow = TextOverflow.Ellipsis,
         )
+        Text(
+          text = listOfNotNull(
+            lead.areaDescription ?: lead.source.label,
+            lead.expiresMillis?.let { stringResource(R.string.home_official_alert_until, TimeFormats.dayTime(it, zone)) },
+          ).joinToString(" · "),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
+          maxLines = 3,
+          overflow = TextOverflow.Ellipsis,
+        )
+        if (ordered.size > 1) {
+          Spacer(Modifier.height(6.dp))
+          FluidGlassBadge(
+            text = pluralStringResource(R.plurals.home_official_alert_more, ordered.size - 1, ordered.size - 1),
+            color = accent,
+          )
+        }
       }
       Spacer(Modifier.width(6.dp))
       FluidIcon(
@@ -1397,16 +1420,29 @@ private fun OfficialAlertBanner(alerts: List<OfficialAlert>, onClick: () -> Unit
   }
 }
 
+/** Il servizio c'e' ma il posto non si riconosce fra le sue aree: si dice, invece di lasciar credere che sia tutto tranquillo. */
 @Composable
-private fun OfficialAlertsSheet(
+internal fun OfficialAlertsUnverifiedRow() {
+  val uriHandler = LocalUriHandler.current
+  GlassTile(onClick = { runCatching { uriHandler.openUri("https://meteoalarm.org") } }) {
+    Text(
+      text = stringResource(R.string.home_official_alerts_unverified),
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
+    )
+  }
+}
+
+@Composable
+internal fun OfficialAlertsSheet(
   visible: Boolean,
   alerts: List<OfficialAlert>,
+  zone: ZoneId,
   onDetentChange: (FluidSheetDetent) -> Unit,
   onDismiss: () -> Unit,
 ) {
   val ordered = remember(alerts) { sortOfficialAlerts(alerts) }
   val uriHandler = LocalUriHandler.current
-  val zone = remember { ZoneId.systemDefault() }
   BlackSheet(
     title = stringResource(R.string.home_official_alerts_title),
     onDismiss = onDismiss,
@@ -1415,7 +1451,7 @@ private fun OfficialAlertsSheet(
   ) {
     ordered.forEachIndexed { index, alert ->
       if (index > 0) Spacer(Modifier.height(12.dp))
-      val accent = WeatherColors.alertSeverity(alert.severity)
+      val accent = WeatherColors.alertLevel(alert.level)
       Row(verticalAlignment = Alignment.CenterVertically) {
         FluidIcon(
           imageVector = FluidIcons.Warning,
@@ -1425,7 +1461,7 @@ private fun OfficialAlertsSheet(
         )
         Spacer(Modifier.width(8.dp))
         Text(
-          text = alert.event,
+          text = alert.displayTitle(LocalContext.current),
           style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
           color = Color.White,
         )
@@ -1479,23 +1515,29 @@ private fun OfficialAlertsSheet(
   }
 }
 
-/** La riga d'allerta del barometro: compare solo quando il barometro ha qualcosa da dire. */
+/**
+ * L'avviso del barometro: compare solo quando ha qualcosa da dire e apre la pagina Pressione. Vetro neutro e azzurro
+ * pioggia, mai i colori dei livelli: quelli dicono «allerta ufficiale».
+ */
 @Composable
-private fun BarometerAlertRow(verdict: NowcastVerdict) {
+internal fun BarometerAlertRow(verdict: NowcastVerdict, onClick: () -> Unit) {
   val strongest = verdict.windows.maxByOrNull { it.probability }
-  val alertAccent = if (verdict.level == AlertLevel.ALLERTA) WeatherColors.Danger else WeatherColors.Warning
-  GlassTile(accent = alertAccent) {
+  GlassTile(
+    onClick = onClick,
+    onClickLabel = stringResource(R.string.a11y_open_widget, stringResource(HomeWidget.PRESSURE.titleRes)),
+    modifier = Modifier.fluidTutorialAnchor("home_alert").testTag("home_barometer_alert"),
+  ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       FluidIcon(
         imageVector = FluidIcons.Speed,
         contentDescription = null,
-        tint = alertAccent,
+        tint = WeatherColors.RainLight,
         size = 20.dp,
       )
       Spacer(Modifier.size(10.dp))
       Column(Modifier.weight(1f)) {
         Text(
-          text = if (verdict.level == AlertLevel.ALLERTA) stringResource(R.string.notif_nowcast_title) else stringResource(R.string.level_watch),
+          text = stringResource(if (verdict.level == AlertLevel.ALLERTA) R.string.notif_nowcast_title else R.string.home_barometer_watch),
           style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
           color = MaterialTheme.colorScheme.onSurface,
         )
@@ -1507,6 +1549,40 @@ private fun BarometerAlertRow(verdict: NowcastVerdict) {
           )
         }
       }
+      Spacer(Modifier.width(6.dp))
+      FluidIcon(
+        imageVector = FluidIcons.ChevronRight,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+        size = 18.dp,
+      )
+    }
+  }
+}
+
+@Composable
+internal fun AlwaysLocationCard(onAllow: () -> Unit, onRefuse: () -> Unit) {
+  val option = alwaysLocationLabel()
+  GlassTile(modifier = Modifier.testTag("home_always_location")) {
+    Text(
+      text = stringResource(R.string.location_always_title),
+      style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+      color = MaterialTheme.colorScheme.onSurface,
+    )
+    Spacer(Modifier.height(4.dp))
+    Text(
+      text = stringResource(R.string.location_always_offer, option),
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
+    )
+    Spacer(Modifier.height(12.dp))
+    FluidGlassContainer(Modifier.fillMaxWidth()) {
+      GlassActionRow(
+        primary = GlassAction(option, onClick = onAllow),
+        secondary = GlassAction(stringResource(R.string.location_always_refuse), onClick = onRefuse),
+        modifier = Modifier.fillMaxWidth(),
+        grip = FluidPressGrip.YieldsToScroll,
+      )
     }
   }
 }

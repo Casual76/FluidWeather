@@ -1,5 +1,8 @@
 package dev.pampa.fluidweather.feature.report
 
+import android.Manifest
+import android.location.Location
+import android.location.LocationManager
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.BackEventCompat
@@ -98,6 +101,13 @@ class ReportActionsTest {
     FluidGlassDiagnostics.resetForTesting()
     FluidGlassContainerDiagnostics.resetForTesting()
     FluidGlassDiagnostics.forceShaderVerdictsForTesting(accept = true)
+    // Una segnalazione normale sa dov'e': senza posizione la conferma dice un'altra cosa (ReportLocationTest).
+    val app = RuntimeEnvironment.getApplication()
+    shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+    shadowOf(app.getSystemService(LocationManager::class.java)).setLastKnownLocation(
+      LocationManager.GPS_PROVIDER,
+      Location(LocationManager.GPS_PROVIDER).apply { latitude = 43.8; longitude = 11.2; time = System.currentTimeMillis() },
+    )
   }
 
   @After fun stop() {

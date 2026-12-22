@@ -1,7 +1,6 @@
 package dev.pampa.fluidweather.core.ai.tools
 
 import dev.pampa.fluidweather.core.ai.data.AiDataSources
-import dev.pampa.fluidweather.core.ai.data.PlaceResolver
 import dev.pampa.fluidweather.core.data.DataWipeGuard
 import dev.pampa.fluidweather.core.model.DistanceUnit
 import dev.pampa.fluidweather.core.model.PrecipitationUnit
@@ -23,7 +22,6 @@ import kotlinx.coroutines.CancellationException
  */
 class WeatherActionExecutor(
   private val sources: AiDataSources,
-  private val resolver: PlaceResolver,
   private val clock: () -> Long = System::currentTimeMillis,
   private val onOpen: (OpenTarget) -> Unit = {},
   private val wipeGuard: DataWipeGuard? = null,
@@ -98,9 +96,12 @@ class WeatherActionExecutor(
         } catch (_: Exception) {
           null
         }
-        if (!validateInsideGuard()) return ActionOutcome.UNAVAILABLE
+        // L'osservazione vale come verita' del posto in cui si guarda: senza sapere dov'e' non si registra, e una
+        // posizione di ore fa e' un altro posto.
+        if (here == null || !here.isFreshAt(clock()) || !validateInsideGuard()) return ActionOutcome.UNAVAILABLE
+        // Il nome e' di quelle coordinate, non della localita' aperta in Home.
         val placeName = try {
-          resolver.selected()?.name
+          sources.placeContext.resolve(here.latitude, here.longitude)?.locality
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (_: Exception) {
@@ -110,8 +111,8 @@ class WeatherActionExecutor(
         val recorded = sources.observations.recordIfUnchanged(
           condition = action.condition,
           timestampMillis = clock(),
-          latitude = here?.latitude,
-          longitude = here?.longitude,
+          latitude = here.latitude,
+          longitude = here.longitude,
           placeName = placeName,
           expectedWipeGeneration = observedGen,
           validateInsideGuard = validateInsideGuard,

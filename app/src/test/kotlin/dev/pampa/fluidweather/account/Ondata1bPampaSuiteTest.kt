@@ -9,6 +9,8 @@ import dev.antigravity.fluidengine.account.ShareKind
 import dev.antigravity.fluidengine.account.SharedItem
 import dev.antigravity.fluidengine.foundation.lab.FluidLab
 import dev.pampa.fluidweather.core.data.DataWipeGuard
+import dev.pampa.fluidweather.core.model.OfficialAlert
+import dev.pampa.fluidweather.core.model.OfficialAlertSource
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.feature.home.HomeUiState
@@ -87,6 +89,22 @@ class Ondata1bPampaSuiteTest {
     // Troncamento sicuro su coppie surrogate (emoji) senza spezzare il code point.
     val emojiTruncated = SharedWeatherPayload.sanitizeText("🌧️🌧️🌧️🌧️", maxChars = 2)
     assertFalse("Nessun surrogate spaiato", emojiTruncated.any { Character.isHighSurrogate(it) && emojiTruncated.last() == it })
+  }
+
+  @Test
+  fun `la cartolina racconta l'allerta piu' grave ancora valida`() {
+    fun alert(color: String, expires: Long) = OfficialAlert(
+      id = color, source = OfficialAlertSource.METEOALARM, event = "$color Wind Warning", severity = "Moderate",
+      headline = "$color Wind Warning issued for Italy - Toscana", description = null, instruction = null, areaDescription = "Toscana",
+      sender = null, onsetMillis = null, expiresMillis = expires, link = null,
+    )
+    fun summary(vararg alerts: OfficialAlert) = SharedWeatherPayload.fromHomeState(
+      HomeUiState(officialAlerts = alerts.toList()), Place.gps(), "Firenze", "Sereno", fixedNowMillis,
+    ).summary
+    val later = fixedNowMillis + 3_600_000L
+    assertEquals("Orange Wind Warning issued for Italy - Toscana", summary(alert("Yellow", later), alert("Orange", later)))
+    assertEquals("Yellow Wind Warning issued for Italy - Toscana", summary(alert("Red", fixedNowMillis - 1), alert("Yellow", later)))
+    assertEquals("Sereno", summary(alert("Red", fixedNowMillis - 1)))
   }
 
   @Test

@@ -64,6 +64,8 @@ import dev.pampa.fluidweather.core.weather.haversineKm
 import dev.pampa.fluidweather.feature.home.PAMPA_PLACE_DEDUP_KM
 import kotlinx.coroutines.Dispatchers
 import dev.pampa.fluidweather.core.weather.RainNorms
+import dev.pampa.fluidweather.core.weather.AlertCoverage
+import dev.pampa.fluidweather.core.weather.CapResolution
 import dev.pampa.fluidweather.lab.WeatherLabPages
 import dev.pampa.fluidweather.nowcast.verdict.ModelVersions
 import kotlinx.coroutines.launch
@@ -321,13 +323,13 @@ private fun FluidWeatherRoutes(
           fetchOfficialAlerts = { lat, lon, _ ->
             withContext(Dispatchers.Default) {
               if (!graph.notificationSettingsStore.current().officialAlerts) {
-                emptyList()
+                CapResolution(emptyList(), coverage = AlertCoverage.OFF)
               } else {
                 val ctx = graph.placeContextResolver.resolve(lat, lon)
                 if (ctx == null) {
                   null
                 } else {
-                  graph.officialAlertsClient.forPoint(lat, lon, ctx.countryCode, ctx.areaCandidates)
+                  graph.officialAlertsClient.forPointResolved(lat, lon, ctx.countryCode, ctx.areaCandidates)
                 }
               }
             }
@@ -717,6 +719,7 @@ private fun FluidWeatherRoutes(
           savedLocations = graph.savedLocationsRepository,
           nowcastHistory = graph.nowcastHistoryStore,
           cachedWeatherBriefs = graph.weatherBriefService,
+          gpsIsCurrent = { graph.storedGps() != null },
           mainActivity = ComponentName(context, MainActivity::class.java),
           // Ondata 2c-3 · La famiglia Widget 4.0 legge radar e barometro in cache dallo stesso runtime del widget.
           familyRuntime = context.applicationContext as? AppWidgetRuntime,
@@ -743,6 +746,9 @@ private fun FluidWeatherRoutes(
           locationProvider = graph.locationProvider,
           assistant = graph.aiAssistant,
           crashLog = graph.crashLog,
+          lastFixStore = graph.lastFixStore,
+          ledgerStore = graph.notificationLedgerStore,
+          savedLocations = graph.savedLocationsRepository,
         )
       }
       DiagnosticsScreen(

@@ -44,15 +44,18 @@ import dev.antigravity.fluidengine.ui.fluid.share.FluidShareItem
 import dev.antigravity.fluidengine.ui.fluid.share.FluidShareSheet
 import dev.pampa.fluidweather.core.data.DataWipeGuard
 import dev.pampa.fluidweather.core.model.DayPhase
+import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.ui.AnimatedWeatherIcon
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.feature.home.HomeUiState
+import dev.pampa.fluidweather.feature.home.leadOfficialAlert
 import dev.pampa.fluidweather.feedback.FeedbackStorageBarrier
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.TimeFormats
+import dev.pampa.fluidweather.strings.displayTitle
 import dev.pampa.fluidweather.strings.labelRes
 import java.io.File
 import java.time.ZoneId
@@ -243,7 +246,7 @@ internal fun HomeForecastShareHost(
             }
           },
           precipPct = builtPayload.precipPct,
-          alertHeadline = st.officialAlerts.firstOrNull()?.event,
+          alert = st.leadOfficialAlert(request.requestedAtMillis),
           updatedText = stringResource(R.string.share_card_footer_time, TimeFormats.dayTime(builtPayload.atMillis, zone)),
         )
       }
@@ -358,7 +361,7 @@ private fun ForecastSharePostcard(
   night: Boolean,
   rangeText: String?,
   precipPct: Int?,
-  alertHeadline: String?,
+  alert: OfficialAlert?,
   updatedText: String,
 ) {
   FluidShareImageFrame(signature = "FluidWeather") {
@@ -406,11 +409,11 @@ private fun ForecastSharePostcard(
           color = WeatherColors.RainLight,
         )
       }
-      if (!alertHeadline.isNullOrBlank()) {
+      if (alert != null) {
         Text(
-          text = alertHeadline,
+          text = alert.displayTitle(LocalContext.current),
           style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-          color = WeatherColors.Warning,
+          color = WeatherColors.alertLevel(alert.level),
         )
       }
       Spacer(Modifier.height(4.dp))

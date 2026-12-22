@@ -297,6 +297,7 @@ class NotificationLedgerStore(private val context: Context) {
         summaryEpochDay = this[Keys.SummaryDay],
         lastCycleAtMillis = this[Keys.CycleAt],
         lastCycleNote = this[Keys.CycleNote],
+        lastCyclePlaceKey = this[Keys.CyclePlaceKey],
         officialLineages = lineages,
         ordinarySentEpochDay = this[Keys.OrdinarySentDay],
         ordinarySentCount = this[Keys.OrdinarySentCount] ?: 0,
@@ -332,6 +333,7 @@ class NotificationLedgerStore(private val context: Context) {
       set(Keys.SummaryDay, ledger.summaryEpochDay)
       set(Keys.CycleAt, ledger.lastCycleAtMillis)
       set(Keys.CycleNote, ledger.lastCycleNote)
+      set(Keys.CyclePlaceKey, ledger.lastCyclePlaceKey)
       set(Keys.OrdinarySentDay, ledger.ordinarySentEpochDay)
       this[Keys.OrdinarySentCount] = ledger.ordinarySentCount.coerceAtLeast(0)
       this[Keys.RainEpisodeActive] = ledger.rainEpisodeActive
@@ -358,6 +360,7 @@ class NotificationLedgerStore(private val context: Context) {
     val SummaryDay = longPreferencesKey("ledger_summary_day")
     val CycleAt = longPreferencesKey("ledger_cycle_at")
     val CycleNote = stringPreferencesKey("ledger_cycle_note")
+    val CyclePlaceKey = stringPreferencesKey("ledger_cycle_place")
     val OrdinarySentDay = longPreferencesKey("ledger_ordinary_sent_day")
     val OrdinarySentCount = intPreferencesKey("ledger_ordinary_sent_count")
     val RainEpisodeActive = booleanPreferencesKey("ledger_rain_episode_active")

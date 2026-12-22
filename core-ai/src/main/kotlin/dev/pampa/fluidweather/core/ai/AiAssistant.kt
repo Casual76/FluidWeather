@@ -52,7 +52,6 @@ class AiAssistant(
   val registry = AllTools.registry(resolver)
   val actionExecutor: WeatherActionExecutor = WeatherActionExecutor(
     sources = dataSources,
-    resolver = resolver,
     wipeGuard = wipeGuard,
   )
 

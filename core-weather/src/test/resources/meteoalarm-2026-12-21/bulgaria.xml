@@ -1,0 +1,62 @@
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+<entry>
+    <cap:geocode>
+      <valueName>NUTS3</valueName>
+      <value>BG412</value>
+    </cap:geocode>
+    <link title="Sofia-region" href="https://meteoalarm.org?geocode=EMMA_ID:BG018" hreflang="en"/>
+    <cap:areaDesc>Sofia-region</cap:areaDesc>
+    <cap:event>Fog</cap:event>
+    <cap:sent>2026-12-20T10:00:00+00:00</cap:sent>
+    <cap:expires>2026-12-20T12:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-19T22:00:01+00:00</cap:effective>
+    <cap:onset>2026-12-19T22:00:01+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.100.0.BG.261220120000.201226094502Z0321</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-bulgaria/8ead2288-bb2e-46b3-a0de-091a5fec23ac"/>
+    <link title="Bulgaria" rel="related" href="https://meteoalarm.org?region=BG" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-20T10:00:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-bulgaria/8ead2288-bb2e-46b3-a0de-091a5fec23ac?index_info=1&amp;index_area=10&amp;index_geocode=0</id>
+    <title>Yellow Fog Warning issued for Bulgaria - Sofia-region</title>
+    <updated>2026-12-20T10:00:00Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>NUTS3</valueName>
+      <value>BG422</value>
+    </cap:geocode>
+    <link title="Haskovo" href="https://meteoalarm.org?geocode=EMMA_ID:BG005" hreflang="en"/>
+    <cap:areaDesc>Haskovo</cap:areaDesc>
+    <cap:event>Strong wind!</cap:event>
+    <cap:sent>2026-12-21T10:00:00+00:00</cap:sent>
+    <cap:expires>2026-12-22T22:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-21T22:00:01+00:00</cap:effective>
+    <cap:onset>2026-12-21T22:00:01+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.100.0.BG.261221120000.211226114514Z1021</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-bulgaria/78b1a892-df31-4c96-a7ef-d13a6ae44d5c"/>
+    <link title="Bulgaria" rel="related" href="https://meteoalarm.org?region=BG" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T10:00:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-bulgaria/78b1a892-df31-4c96-a7ef-d13a6ae44d5c?index_info=1&amp;index_area=12&amp;index_geocode=0</id>
+    <title>Yellow Wind Warning issued for Bulgaria - Haskovo</title>
+    <updated>2026-12-21T10:00:00Z</updated>
+  </entry>
+</feed>

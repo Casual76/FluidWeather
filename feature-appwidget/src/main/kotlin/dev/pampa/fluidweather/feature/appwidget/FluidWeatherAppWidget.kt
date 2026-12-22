@@ -77,13 +77,19 @@ internal object AppWidgetSizes {
   }
 }
 
+/**
+ * Il posto del widget e' quello del ciclo in background: «qui» finche' la posizione vale ancora ([gpsIsCurrent]),
+ * poi la prima localita' salvata, che e' quella che il ciclo sta aggiornando, col suo nome. Senza localita'
+ * salvate resta l'ultimo meteo di qui, con la sua eta'.
+ */
 internal suspend fun resolveWidgetPlace(
   snapshotStore: WeatherSnapshotStore,
   savedLocations: SavedLocationsRepository,
+  gpsIsCurrent: suspend () -> Boolean,
 ): AppWidgetPlace? {
-  widgetLocalRead { snapshotStore.read(WeatherSnapshot.GPS_KEY) }
+  val here = widgetLocalRead { snapshotStore.read(WeatherSnapshot.GPS_KEY) }
     ?.takeIf { widgetSnapshotMatches(Place.gps(), it) }?.let { snapshot ->
-      return AppWidgetPlace(
+      AppWidgetPlace(
         Place.gps().copy(
           latitude = snapshot.latitude,
           longitude = snapshot.longitude,
@@ -92,11 +98,15 @@ internal suspend fun resolveWidgetPlace(
         snapshot,
       )
     }
-  val saved = widgetLocalRead { savedLocations.places.first().firstOrNull { !it.isGps } } ?: return null
+  if (here != null && widgetLocalRead { gpsIsCurrent() } == true) return here
+  val saved = widgetLocalRead { savedLocations.places.first().firstOrNull { !it.isGps } } ?: return here
   val snapshot = widgetLocalRead { snapshotStore.read(WeatherSnapshot.keyFor(saved.id)) }
     ?.takeIf { widgetSnapshotMatches(saved, it) }
   return AppWidgetPlace(saved, snapshot)
 }
+
+internal suspend fun resolveWidgetPlace(runtime: AppWidgetRuntime): AppWidgetPlace? =
+  resolveWidgetPlace(runtime.snapshotStore, runtime.savedLocations, runtime::gpsIsCurrent)
 
 private data class WidgetRenderBundle(
   val models: Map<AppWidgetTier, AppWidgetModel>,
@@ -195,15 +205,15 @@ class FluidWeatherAppWidget : GlanceAppWidget() {
     widgetId: String,
   ): WidgetRenderBundle {
     if (!runtime.ensureStorageRecovered()) return emptyFallbackBundle(context, runtime)
-    val fallback = resolveWidgetPlace(runtime.snapshotStore, runtime.savedLocations)
+    val fallback = resolveWidgetPlace(runtime)
     val read = widgetLocalRead {
       readAppWidgetBrief(runtime.cachedWeatherBriefs) {
-        resolveWidgetPlace(runtime.snapshotStore, runtime.savedLocations)
+        resolveWidgetPlace(runtime)
       }
     }
     val readToken = runtime.cachedWeatherBriefs.cachedInputUpdates.value
     val place = read?.first ?: fallback?.takeIf {
-      resolveWidgetPlace(runtime.snapshotStore, runtime.savedLocations) == it
+      resolveWidgetPlace(runtime) == it
     }
     val brief = read?.second
     val verdict = widgetLocalRead { runtime.nowcastHistory.since(0L).lastOrNull() }
@@ -218,7 +228,7 @@ class FluidWeatherAppWidget : GlanceAppWidget() {
       .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
     val stable = place != null &&
-      resolveWidgetPlace(runtime.snapshotStore, runtime.savedLocations) == place &&
+      resolveWidgetPlace(runtime) == place &&
       readToken == runtime.cachedWeatherBriefs.cachedInputUpdates.value
     val targetPlaceId = place?.place?.id.takeIf { stable }
     target.setData(AppDeepLink.uri(AppDestination.Home(targetPlaceId)))

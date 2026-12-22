@@ -1,0 +1,62 @@
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>PL2403</value>
+    </cap:geocode>
+    <link title="Śląskie Province Cieszyński County" href="https://meteoalarm.org?geocode=EMMA_ID:PL2403" hreflang="en"/>
+    <cap:areaDesc>Śląskie Province Cieszyński County</cap:areaDesc>
+    <cap:event>Yellow Fog warning</cap:event>
+    <cap:sent>2026-12-21T21:39:00+00:00</cap:sent>
+    <cap:expires>2026-12-22T08:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-21T21:39:00+00:00</cap:effective>
+    <cap:onset>2026-12-21T21:40:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Expected</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.616.0.PL.Sk20261221213921005.PL2403</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-poland/d5980e19-dafc-463e-998b-1a75eb2e5f1a"/>
+    <link title="Poland" rel="related" href="https://meteoalarm.org?region=PL" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T21:39:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-poland/d5980e19-dafc-463e-998b-1a75eb2e5f1a?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Fog Warning issued for Poland - Śląskie Province Cieszyński County</title>
+    <updated>2026-12-21T21:39:00Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>PL1215</value>
+    </cap:geocode>
+    <link title="Małopolskie Province Suski County" href="https://meteoalarm.org?geocode=EMMA_ID:PL1215" hreflang="en"/>
+    <cap:areaDesc>Małopolskie Province Suski County</cap:areaDesc>
+    <cap:event>Yellow Fog warning</cap:event>
+    <cap:sent>2026-12-21T21:39:00+00:00</cap:sent>
+    <cap:expires>2026-12-22T08:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-21T21:39:00+00:00</cap:effective>
+    <cap:onset>2026-12-21T21:40:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Expected</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.616.0.PL.Sk20261221213921005.PL1215</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-poland/190eaf61-253c-43a3-b5ce-ddc7758403d0"/>
+    <link title="Poland" rel="related" href="https://meteoalarm.org?region=PL" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T21:39:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-poland/190eaf61-253c-43a3-b5ce-ddc7758403d0?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Fog Warning issued for Poland - Małopolskie Province Suski County</title>
+    <updated>2026-12-21T21:39:00Z</updated>
+  </entry>
+</feed>

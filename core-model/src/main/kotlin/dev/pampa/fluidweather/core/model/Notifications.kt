@@ -98,6 +98,8 @@ data class NotificationLedger(
   /** L'ultimo ciclo in background: quando e cosa ha fatto, per la diagnostica. */
   val lastCycleAtMillis: Long? = null,
   val lastCycleNote: String? = null,
+  /** Dove ha lavorato quel ciclo (chiave dell'istantanea meteo, o [NO_PLACE]); null = non si sa ancora. */
+  val lastCyclePlaceKey: String? = null,
   /**
    * Famiglie di allerte ufficiali gia' annunciate ([OfficialAlert.lineageKey] -> gravita' e scadenza):
    * un `Update` della stessa famiglia con gravita' uguale o minore non suona di nuovo, un'escalation si'.
@@ -121,10 +123,22 @@ data class NotificationLedger(
   /** Il posto (chiave dell'istantanea meteo) di quella massima: il confronto con ieri vale solo nello stesso posto. */
   val lastSummaryPlaceKey: String? = null,
 ) {
+  /** La memoria della pioggia vale nel suo posto: quella annunciata a Roma non deve zittire quella di qui. */
+  fun forPlace(placeKey: String): NotificationLedger =
+    if (lastCyclePlaceKey == null || lastCyclePlaceKey == NO_PLACE || lastCyclePlaceKey == placeKey) this else copy(
+      precipitationOnsetMillis = null,
+      precipitationEndMillis = null,
+      rainEpisodeActive = false,
+      rainEpisodeClearSinceMillis = null,
+      rainEpisodeEtaMillis = null,
+    )
+
   companion object {
     /** Oltre questi identificativi si dimenticano i piu' vecchi: le allerte scadono comunque. */
     const val MAX_OFFICIAL_IDS = 60
     const val MAX_ROUTINE_KEYS = 40
+    /** Un ciclo senza posizione ne' localita' salvate. */
+    const val NO_PLACE = "none"
   }
 }
 
@@ -165,6 +179,8 @@ data class AppNotification(
    * rientra da arancione a giallo): suona solo se non c'era.
    */
   val onlyAlertOnce: Boolean = false,
+  /** Quando smette di essere vera (UTC): da li' in poi la tendina la toglie. Null = resta finche' la si chiude. */
+  val expiresAtMillis: Long? = null,
 )
 
 /**
@@ -177,6 +193,35 @@ enum class NotificationUrgency { INFO, WATCH, ALARM, CLEAR }
 enum class OfficialAlertSource(val label: String) {
   NWS("National Weather Service (NOAA)"),
   METEOALARM("Meteoalarm"),
+}
+
+/**
+ * I livelli di Meteoalarm col loro colore, uno solo per app, orologio e cartolina. Le tinte sono quelle
+ * di Meteoalarm schiarite quanto basta per leggersi sul vetro scuro; [GREEN] vuol dire «niente da temere».
+ */
+enum class OfficialAlertLevel(val argb: Long, internal val rank: Int) {
+  GREEN(0xFF6FD58C, 1),
+  YELLOW(0xFFFFD60A, 2),
+  ORANGE(0xFFFF9F0A, 3),
+  RED(0xFFFF6961, 4),
+}
+
+/** I pericoli di Meteoalarm, dalla parola che il feed scrive nel titolo («Orange [title] Warning issued for…»). */
+enum class OfficialAlertHazard(internal val title: String) {
+  WIND("Wind"),
+  SNOW_ICE("Snow-ice"),
+  THUNDERSTORM("Thunderstorm"),
+  FOG("Fog"),
+  HIGH_TEMPERATURE("High-temperature"),
+  LOW_TEMPERATURE("Low-temperature"),
+  COASTAL_EVENT("Coastalevent"),
+  FOREST_FIRE("Forest-fire"),
+  AVALANCHE("Avalanches"),
+  RAIN("Rain"),
+  FLOOD("Flooding"),
+  RAIN_FLOOD("Rain-flood"),
+  MARINE("Marine-hazard"),
+  DROUGHT("Drought"),
 }
 
 /**
@@ -203,13 +248,47 @@ data class OfficialAlert(
   /** Geocodici ufficiali (es. `EMMA_ID`, `UGC`, `SAME`, `FIPS`). */
   val geocodes: Map<String, String> = emptyMap(),
 ) {
-  /** Rango numerico di gravita' CAP: Extreme=4, Severe=3, Moderate=2, Minor=1, Unknown=0. */
-  fun severityRank(): Int = when (severity?.trim()?.lowercase()) {
-    "extreme", "red", "rosso" -> 4
-    "severe", "orange", "arancione" -> 3
-    "moderate", "yellow", "giallo" -> 2
-    "minor", "green", "verde" -> 1
-    else -> 0
+  /**
+   * Il titolo che Meteoalarm compone uguale per tutti i paesi. Serve accanto a `severity`: nei feed veri
+   * un'allerta arancione arriva anche con `Moderate`, e una verde («niente da temere») pure.
+   */
+  private val meteoalarmTitle: MatchResult?
+    get() = headline?.takeIf { source == OfficialAlertSource.METEOALARM }?.let(METEOALARM_TITLE::find)
+
+  private val titleLevel: OfficialAlertLevel?
+    get() = meteoalarmTitle?.let { OfficialAlertLevel.valueOf(it.groupValues[1].uppercase()) }
+
+  /** Il pericolo come lo classifica Meteoalarm; null per NWS o per una parola nuova: vale [event]. */
+  val hazard: OfficialAlertHazard?
+    get() = meteoalarmTitle?.let { match ->
+      OfficialAlertHazard.entries.firstOrNull { it.title.equals(match.groupValues[2], ignoreCase = true) }
+    }
+
+  /** Il livello da mostrare: senza una gravita' dichiarata vale il piu' basso dei tre, mai «niente da temere». */
+  val level: OfficialAlertLevel
+    get() = when (severityRank()) {
+      4 -> OfficialAlertLevel.RED
+      3 -> OfficialAlertLevel.ORANGE
+      else -> titleLevel ?: OfficialAlertLevel.YELLOW
+    }
+
+  /**
+   * Rango numerico di gravita' CAP: Extreme=4, Severe=3, Moderate=2, Minor=1, Unknown=0. Fra `severity` e
+   * il colore del titolo vale il piu' grave, tranne il verde, che smentisce la gravita'.
+   */
+  fun severityRank(): Int {
+    val declared = when (severity?.trim()?.lowercase()) {
+      "extreme", "red", "rosso" -> 4
+      "severe", "orange", "arancione" -> 3
+      "moderate", "yellow", "giallo" -> 2
+      "minor", "green", "verde" -> 1
+      else -> 0
+    }
+    return when (val title = titleLevel) {
+      null -> declared
+      OfficialAlertLevel.GREEN -> title.rank
+      else -> maxOf(title.rank, declared)
+    }
   }
 
   /** Vero per allerte di sicurezza critica (`Severe`/`Extreme`) che scavalcano budget e quiet hours. */
@@ -254,6 +333,7 @@ data class OfficialAlert(
     /** Il registro salva le famiglie in righe `chiave<TAB>...`: niente separatori ne' caratteri invisibili dentro. */
     fun clean(text: String) = text.replace(LINEAGE_UNSAFE, " ").trim()
 
+    val METEOALARM_TITLE = Regex("^(Green|Yellow|Orange|Red) (\\S+) Warning\\b", RegexOption.IGNORE_CASE)
     val LINEAGE_SEPARATORS = Regex("[\\s\\-–—:,]+")
     val LINEAGE_UNSAFE = Regex("[\\p{Cc}\\p{Cf}|]+")
     /** I livelli scritti nell'evento (colori Meteoalarm in inglese e italiano): cambiano con l'escalation. */
