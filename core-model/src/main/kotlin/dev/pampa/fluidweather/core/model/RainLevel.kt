@@ -20,6 +20,9 @@ object RainLevels {
   /** Mezzo millimetro in media fra i modelli: piove per quasi tutti, anche se la percentuale e' piu' prudente. */
   const val SURE_MM: Double = 0.5
 
+  /** Un millimetro in un'ora: da qui una pioggia sentita solo come «possibile» merita un secondo avviso. */
+  const val STRONG_MM: Double = 1.0
+
   fun of(probabilityPercent: Double?, mm: Double?, kind: WeatherKind? = null): RainLevel {
     val probability = probabilityPercent?.takeIf { it.isFinite() }
     val amount = mm?.takeIf { it.isFinite() }
@@ -33,6 +36,9 @@ object RainLevels {
       else -> RainLevel.DRY
     }
   }
+
+  /** Probabile gia' per i millimetri: qui la percentuale, e il barometro che la corregge, non decidono niente. */
+  fun likelyByAmount(probabilityPercent: Double?, mm: Double?): Boolean = of(probabilityPercent?.let { 0.0 }, mm) == RainLevel.LIKELY
 }
 
 val FusedHour.rainLevel: RainLevel
