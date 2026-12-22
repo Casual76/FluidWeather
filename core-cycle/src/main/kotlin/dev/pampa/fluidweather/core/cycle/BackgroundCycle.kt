@@ -548,8 +548,12 @@ class BackgroundCycle(
           yesterdayMaxTempC = yesterdayMax,
           current = snapshot?.context?.current,
         )
-        summaryMissing = summary == null
-        if (summary != null) {
+        // L'ora l'ha scelta l'utente, e vale anche in fascia silenziosa. Un nuovo tentativo no: aspetta che finisca.
+        val local = Instant.ofEpochMilli(now).atZone(zone())
+        val chosen = local.toLocalDate().atTime(settings.summaryHour, settings.summaryMinute).atZone(zone()).toInstant().toEpochMilli()
+        val disturbs = settings.isQuietHour(local.hour) && now - chosen > SUMMARY_ON_TIME_MILLIS
+        summaryMissing = summary == null || disturbs
+        if (summary != null && !disturbs) {
           val enriched = enrichDailySummaryWithAria(summary, now, morningAriaEnricher)
           val posted = if (epoch != null) epoch.write { deliver(enriched) } else deliver(enriched)
           if (posted) {
@@ -833,6 +837,9 @@ class BackgroundCycle(
     /** Un'istantanea piu' vecchia di cosi' non si mostra nemmeno come ripiego. */
 
     private const val LOCATION_TIMEOUT_MILLIS = 15_000L
+
+    /** Quanto puo' ritardare il primo scatto del riepilogo per un telefono che dorme: oltre, e' un nuovo tentativo. */
+    private const val SUMMARY_ON_TIME_MILLIS = 15 * 60_000L
 
     /**
      * Il tetto del lavoro di [afterCycle]: sono fino a otto richieste del giudice e due della
