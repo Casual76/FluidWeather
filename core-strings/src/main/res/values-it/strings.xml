@@ -686,8 +686,9 @@
   <string name="moon_waxing_crescent">Falce crescente</string>
   <string name="moon_waxing_gibbous">Gibbosa crescente</string>
   <string name="notif_channels">Canali</string>
-  <string name="notif_end_text">Smette verso le %1$s.</string>
+  <string name="notif_end_text">Dovrebbe smettere verso le %1$s.</string>
   <string name="notif_end_title">%1$s in esaurimento</string>
+  <string name="notif_ended_text">Dovrebbe aver già smesso.</string>
   <string name="notif_health_desc">Controlla permessi, limiti batteria, canali e Live Update di Android 16</string>
   <string name="notif_health_title">Le notifiche non arrivano?</string>
   <string name="notif_no_cycle">Nessun ciclo in background ancora eseguito.</string>
@@ -698,6 +699,10 @@
   <string name="notif_official_area">Area: </string>
   <string name="notif_official_source">Fonte: </string>
   <string name="notif_official_verbatim">\nTesto riportato com\'è stato emesso, senza reinterpretazione.</string>
+  <string name="notif_onset_possible_now">Da un momento all’altro.</string>
+  <string name="notif_onset_possible_text">Verso le %1$s dove sei.</string>
+  <string name="notif_onset_possible_text_elsewhere">Verso le %1$s.</string>
+  <string name="notif_onset_possible_title">%1$s possibile</string>
   <string name="notif_onset_text">Inizia verso le %1$s dove sei.</string>
   <string name="notif_onset_text_elsewhere">Inizia verso le %1$s.</string>
   <string name="notif_onset_title">%1$s in arrivo</string>
@@ -725,6 +730,7 @@
   <string name="notif_action_follow_rain">Segui la pioggia</string>
   <string name="notif_routine_title">%1$s · pioggia in vista</string>
   <string name="notif_routine_rain_text">Pioggia prevista durante %1$s (%2$s)</string>
+  <string name="notif_episode_now_text">Probabile adesso (%1$d%%)</string>
   <string name="notif_episode_eta_text">Prevista verso le %1$s (%2$d%%)</string>
   <string name="notif_episode_eta_end_text">Prevista tra le %1$s e le %2$s (%3$d%%)</string>
   <string name="notif_quiet_hours">Fascia silenziosa</string>

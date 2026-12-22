@@ -94,13 +94,11 @@ data class WeatherSnapshot(
 ) {
   val providersResponding: Int get() = fetches.count { it.ok }
 
-  private val correctedHours: List<FusedHour> by lazy { rain?.applyTo(fused.hours) ?: fused.hours }
-
   /**
    * **Le ore di questo posto, per chiunque le mostri o decida qualcosa**: quelle fuse, con la pioggia corretta da radar e
-   * barometro finche' la correzione vale. [fused] resta com'e' uscita dai modelli: serve a chi li giudica.
+   * barometro finche' le loro letture valgono. [fused] resta com'e' uscita dai modelli: serve a chi li giudica.
    */
-  fun hoursAt(nowMillis: Long): List<FusedHour> = if (rain?.isValidAt(nowMillis) == true) correctedHours else fused.hours
+  fun hoursAt(nowMillis: Long): List<FusedHour> = rain?.applyTo(fused.hours, nowMillis) ?: fused.hours
 
   /** Le prossime due ore a passi, con le stesse percentuali di [hoursAt]. */
   fun nextHoursAt(nowMillis: Long): NextHoursTimeline? =
@@ -548,8 +546,13 @@ class WeatherSnapshotStore(
   private var revision = 0L
   private val updatesState = MutableStateFlow<Map<String, Long>>(emptyMap())
   private val changesState = MutableStateFlow<Map<String, Long>>(emptyMap())
-  /** Content revision tokens; independent of source/download timestamps. */
+  /** Content revision tokens; independent of source/download timestamps. Fermo se cambia solo quanto vale una lettura. */
   val changes: StateFlow<Map<String, Long>> = changesState
+  private val revisionsState = MutableStateFlow<Map<String, Long>>(emptyMap())
+  /** Come [changes], ma scatta anche quando una lettura uguale allunga la correzione: per chi tiene una copia dell'istantanea. */
+  val revisions: StateFlow<Map<String, Long>> = revisionsState
+  /** Quando si e' scritta l'ultima volta la correzione di un posto. */
+  private val rainWrittenAt = mutableMapOf<String, Long>()
 
   /** placeKey -> fetchedAtMillis dell'ultima istantanea scritta, per chi vuole reagire. */
   val updates: StateFlow<Map<String, Long>> = updatesState
@@ -582,7 +585,7 @@ class WeatherSnapshotStore(
       snapshot.copy(rain = stored(snapshot.placeKey)?.rain?.takeIf { it.isNear(snapshot) }).also {
         memory[snapshot.placeKey] = it
         updatesState.value = updatesState.value + (snapshot.placeKey to snapshot.fetchedAtMillis)
-        changesState.value = changesState.value + (snapshot.placeKey to ++revision)
+        changed(snapshot.placeKey)
       }
     }
   }
@@ -595,15 +598,29 @@ class WeatherSnapshotStore(
   suspend fun correctRain(placeKey: String, point: GeoPoint, change: (RainCorrection) -> RainCorrection): WeatherSnapshot? = committing {
     val snapshot = stored(placeKey) ?: return@committing null
     val previous = snapshot.rain
-    val changed = change(previous?.copy(point = point) ?: RainCorrection(0L, point))
-    if (!changed.isNear(snapshot)) return@committing snapshot
-    val next = changed.takeIf { it.radar != null || it.verdict != null }
-    if (next == previous || next != null && previous != null && next.saysTheSameAs(previous, snapshot.fused.hours)) return@committing snapshot
-    if (next == null) rainFileFor(placeKey).delete() else replace(rainFileFor(placeKey), next.encode())
+    val held = previous?.copy(point = point) ?: RainCorrection(0L, point)
+    val changed = change(held)
+    // Un giro che non ha letto niente non conferma niente.
+    if (changed == held || !changed.isNear(snapshot)) return@committing snapshot
+    val next = (if (previous == null) changed else changed.after(previous, snapshot.fused.hours))
+      .takeIf { it.radar != null || it.verdict != null || it.past.isNotEmpty() }
+    if (next == previous) return@committing snapshot
+    val confirmed = next?.confirmedBy != null
+    // Una conferma cambia solo la scadenza: sul disco basta che non resti troppo indietro.
+    if (!confirmed || changed.atMillis - (rainWrittenAt[placeKey] ?: 0L) >= CONFIRM_WRITE_MILLIS) {
+      if (next == null) rainFileFor(placeKey).delete() else replace(rainFileFor(placeKey), next.encode())
+      rainWrittenAt[placeKey] = changed.atMillis
+    }
     snapshot.copy(rain = next).also {
       memory[placeKey] = it
-      changesState.value = changesState.value + (placeKey to ++revision)
+      changed(placeKey, sameNumbers = confirmed)
     }
+  }
+
+  private fun changed(placeKey: String, sameNumbers: Boolean = false) {
+    val token = placeKey to ++revision
+    revisionsState.value += token
+    if (!sameNumbers) changesState.value += token
   }
 
   /** L'istantanea in memoria o sul disco, con la sua correzione. Si chiama col lucchetto in mano. */
@@ -614,9 +631,9 @@ class WeatherSnapshotStore(
     snapshot.copy(rain = rain?.takeIf { it.isNear(snapshot) })
   }
 
-  /** Come per il brief: oltre due chilometri radar e barometro parlano di un altro posto. */
+  /** Dove vale l'istantanea valgono anche radar e barometro: lo stesso raggio di [WeatherSnapshotRefresher]. */
   private fun RainCorrection.isNear(snapshot: WeatherSnapshot): Boolean =
-    snapshot.distanceKmTo(point.latitude, point.longitude) <= LocalPrecipitationEvaluator.MAX_DISTANCE_KM
+    snapshot.distanceKmTo(point.latitude, point.longitude) <= WeatherSnapshotRefresher.MAX_DISTANCE_KM
 
   /** Never truncate the last valid file when replacement fails. */
   private suspend fun replace(target: File, bytes: ByteArray) {
@@ -690,6 +707,8 @@ class WeatherSnapshotStore(
         memory.clear()
         updatesState.value = emptyMap()
         changesState.value = emptyMap()
+        revisionsState.value = emptyMap()
+        rainWrittenAt.clear()
         diskReadable = false
         check(directory.deleteRecursively()) { "Could not clear snapshot directory" }
         diskReadable = true
@@ -702,6 +721,11 @@ class WeatherSnapshotStore(
 
   /** Un file a parte: in sorveglianza la correzione cambia ogni pochi minuti, e l'istantanea pesa centinaia di volte di piu'. */
   private fun rainFileFor(placeKey: String): File = File(directory, "$placeKey.rain")
+
+  private companion object {
+    /** Meno di [RainCorrection.VERDICT_VALID_MILLIS]: chi riparte dal disco trova una correzione che vale ancora. */
+    const val CONFIRM_WRITE_MILLIS: Long = 30 * 60_000L
+  }
 }
 
 /**

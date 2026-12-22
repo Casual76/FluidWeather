@@ -54,8 +54,10 @@ class AlertPlaceAndExpiryTest {
 
   private val starting = listOf(rain(0, 5.0), rain(1, 90.0), rain(2, 90.0))
   private val ending = listOf(rain(0, 90.0), rain(1, 5.0), rain(2, 5.0))
-  private val episode = listOf(30, 45, 90).map {
-    ShortRangeRainStep(now + it * 60_000L, it, 85.0, 1.0, null, ShortRangeSourceWeights(0.33, 0.33, 0.34), emptySet())
+  /** Pioggia da mezz'ora a un'ora e mezza, a passi da cinque minuti come quelli veri. */
+  private val episode = (0..120 step 5).map {
+    val wet = it in 30..90
+    ShortRangeRainStep(now + it * 60_000L, it, if (wet) 85.0 else 5.0, if (wet) 1.0 else 0.0, null, ShortRangeSourceWeights(0.33, 0.33, 0.34), emptySet())
   }
 
   private val alert = OfficialAlert(
@@ -198,11 +200,9 @@ class AlertPlaceAndExpiryTest {
 
   /** Un episodio lasciato aperto non deve zittire la pioggia di due giorni dopo, qui o in un altro posto. */
   @Test fun `una pioggia che nessuno guarda da ore non resta aperta`() {
-    fun step(from: Long, minutes: Int) =
-      ShortRangeRainStep(from + minutes * 60_000L, minutes, 85.0, 1.0, null, ShortRangeSourceWeights(0.33, 0.33, 0.34), emptySet())
     fun radar(at: Long, ledger: NotificationLedger) = AlertPolicy.decide(
       AlertInputs(at, rome, NotificationSettings(dailyOrdinaryBudget = 0), ledger, null, emptyList(), emptyList(),
-        shortRangeSteps = listOf(30, 45, 90).map { step(at, it) }), ItalianTexts,
+        shortRangeSteps = episode.map { it.copy(timestampMillis = at + it.leadMinutes * 60_000L) }), ItalianTexts,
     )
     val first = radar(now, NotificationLedger().forPlace("gps", now))
     assertEquals(1, first.notifications.size)

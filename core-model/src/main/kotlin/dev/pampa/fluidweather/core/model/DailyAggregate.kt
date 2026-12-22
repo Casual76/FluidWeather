@@ -56,8 +56,12 @@ object DailyAggregate {
    * Un fenomeno importante vince sul tempo piu' frequente, a qualunque ora: temporale o neve con un'ora probabile o due
    * possibili, pioggia da [RAINY_DAY_MM] o da [RAINY_DAY_HOURS]. Altrimenti parla la condizione piu' frequente di giorno.
    * Un'ora che i numeri dicono asciutta non conta, anche se un fornitore ci mette l'icona.
+   *
+   * Contano le ore dei modelli, piu' la pioggia vista dal radar: radar e barometro correggono solo le ore vicine, e a dati
+   * fermi l'icona di oggi cambierebbe col passare del tempo.
    */
-  fun kindOf(hours: List<FusedHour>, zone: ZoneId): WeatherKind? {
+  fun kindOf(day: List<FusedHour>, zone: ZoneId): WeatherKind? {
+    val hours = day.map { it.beforeSensors ?: it }
     fun mm(hour: FusedHour) = hour.values[FusionVariables.PRECIPITATION]?.value?.takeIf(Double::isFinite) ?: 0.0
     fun likely(group: List<FusedHour>) = group.count { it.rainLevel == RainLevel.LIKELY }
     /** Nel gruppo parla la condizione che porta piu' acqua; a parita', quella che dura di piu'. */

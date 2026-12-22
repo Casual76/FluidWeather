@@ -100,7 +100,7 @@ quelle precedenti restano nel database e non pesano più. La classifica della pi
 e non cambia.
 
 Radar e barometro non toccano le ore fuse salvate: stanno accanto, in `WeatherSnapshot.rain` (file `<posto>.rain`), e chi
-mostra la pioggia legge `hoursAt(adesso)`. Vedi `weather-quality-rain-contract.md`.
+mostra la pioggia legge `hoursAt(adesso)`; le ore gia finite restano come si leggevano allora. Vedi `weather-quality-rain-contract.md`.
 
 Le ore fuse cominciano ventiquattro ore prima di adesso (`fusedHoursStart`). Chi mostra il futuro parte da adesso con
 `overlapping`; massima, minima e icona leggono il giorno intero.

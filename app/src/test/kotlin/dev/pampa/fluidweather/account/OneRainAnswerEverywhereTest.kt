@@ -8,6 +8,7 @@ import android.location.LocationManager
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import dev.pampa.fluidweather.FluidWeatherApp
+import dev.pampa.fluidweather.core.ai.grounding.sharedWeatherFacts
 import dev.pampa.fluidweather.core.ai.tools.ActionSink
 import dev.pampa.fluidweather.core.ai.tools.DailyForecastTool
 import dev.pampa.fluidweather.core.ai.tools.HourlyForecastTool
@@ -15,7 +16,13 @@ import dev.pampa.fluidweather.core.ai.tools.ToolContext
 import dev.pampa.fluidweather.core.cycle.CycleTrigger
 import dev.pampa.fluidweather.core.model.*
 import dev.pampa.fluidweather.core.weather.*
+import dev.pampa.fluidweather.core.weather.radar.GeographicCoverage
+import dev.pampa.fluidweather.core.weather.radar.NearestEcho
+import dev.pampa.fluidweather.core.weather.radar.RadarReading
+import dev.pampa.fluidweather.core.weather.radar.RadarSample
+import dev.pampa.fluidweather.core.weather.radar.RadarTrend
 import dev.pampa.fluidweather.feature.appwidget.AppWidgetModelBuilder
+import dev.pampa.fluidweather.feature.appwidget.AppWidgetRefreshBus
 import dev.pampa.fluidweather.feature.appwidget.AppWidgetTier
 import dev.pampa.fluidweather.feature.home.DecisionChipSpec
 import dev.pampa.fluidweather.feature.home.HomeDecisionChips
@@ -28,6 +35,7 @@ import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
 import dev.pampa.fluidweather.pampai.StorageGuardToken
+import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.UnitFormatter
 import dev.pampa.fluidweather.wear.FakeWatchTransport
 import dev.pampa.fluidweather.wear.WatchPhone
@@ -95,15 +103,27 @@ class OneRainAnswerEverywhereTest {
     }
   }
 
-  private fun snapshot(now: Long, rain: RainCorrection? = null): WeatherSnapshot {
+  private fun snapshot(now: Long, rain: RainCorrection? = null, hours: List<FusedHour> = models(now)): WeatherSnapshot {
     val quarter = now - Math.floorMod(now, 900_000L)
     val context = ForecastBundle(ProviderRegistry.OPEN_METEO, now, point.latitude, point.longitude,
       hourly = models(now).map { HourlyPoint(it.timestampMillis, temperatureC = 20.0, pressureMslHpa = 1024.0, precipitationMm = 0.0) },
       minutely = (-12..24).map { MinutePoint(quarter + it * 900_000L, 0.0, 10.0) }, zoneId = rome.id,
       hourlyPrecipitation = PrecipitationAccumulation(hour, AccumulationAnchor.PRECEDING),
       minutelyPrecipitation = PrecipitationAccumulation(900_000L, AccumulationAnchor.PRECEDING))
-    return WeatherSnapshot(WeatherSnapshot.GPS_KEY, point.latitude, point.longitude, now, emptyList(), FusedForecast(models(now), emptyMap()), context,
+    return WeatherSnapshot(WeatherSnapshot.GPS_KEY, point.latitude, point.longitude, now, emptyList(), FusedForecast(hours, emptyMap()), context,
       zoneId = rome.id, rain = rain)
+  }
+
+  /** Il radar vede piovere qui: al posto delle tile della rete, la lettura passa dalla stessa strada di produzione. */
+  private fun radarSeesRain() {
+    val loader: suspend (Double, Double) -> RadarSample = { _, _ ->
+      val now = System.currentTimeMillis()
+      RadarSample.Ok(RadarReading(frameTimeMillis = now - 5 * 60_000L, frameAgeMin = 5, boxKm = 30, atPointDbz = 40, nearest = NearestEcho(0.0, 0, 40), searchedKm = 30.0,
+        areaRainingPct = 60, maxDbz = 40, trend = RadarTrend.STEADY, trendDbzPer10Min = 0.0, motion = null, eta = null, nowcastAtPoint = emptyList(), coverage = 1.0,
+        confidence = 0.9, notes = emptyList(), geographicCoverage = GeographicCoverage.SUPPORTED, sampledAtMillis = now, manifestDownloadedAtMillis = now,
+        tilesDownloadedAtMillis = now, coverageDownloadedAtMillis = now, complete = true))
+    }
+    WeatherBriefService::class.java.getDeclaredField("radarLoader").apply { isAccessible = true }.set(graph.weatherBriefService, loader)
   }
 
   @Before fun setUp() = runBlocking {
@@ -125,9 +145,11 @@ class OneRainAnswerEverywhereTest {
 
   private fun HomeUiState.pops() = fusedHours.associate { it.timestampMillis to it.values.getValue(FusionVariables.PRECIP_PROBABILITY).value }
 
+  /** Lo stato della Home aperta, com'e' adesso. */
+  private val seen = AtomicReference<HomeUiState>()
+
   /** La Home vera: stato caricato da `rememberHomeState` con le dipendenze dell'app. */
   private fun home(ready: (HomeUiState) -> Boolean): HomeUiState {
-    val seen = AtomicReference<HomeUiState>()
     val deps = homeDependencies(graph)
     compose.setContent {
       val state = rememberHomeState(deps, Place.gps()).state.value
@@ -185,9 +207,16 @@ class OneRainAnswerEverywhereTest {
     val todayMax = state.fusedHours.overlapping(now).filter { dayOf(it.timestampMillis) == dayOf(now) }.maxOf { pops.getValue(it.timestampMillis) }
     if (todayMax >= RainLevels.POSSIBLE_PERCENT) assertTrue("${summary.text} senza $todayMax", "${todayMax.roundToInt()}%" in summary.text)
 
-    // Per l'app la pioggia e' solo possibile: nessun avviso la da' per certa, ne' per tutti ne' per la finestra.
-    assertTrue("$pops", (0..2).all { shown(it) < RainLevels.LIKELY_PERCENT })
-    assertEquals(listOf(summary), outcome.delivered)
+    // La memoria della pioggia sa in che citta' e'.
+    assertEquals("gps@43.77,11.25", runBlocking { graph.notificationLedgerStore.current() }.rainPlaceKey)
+
+    // Il barometro da solo non zittisce l'inizio dei modelli, ma l'avviso dice il livello che si legge sullo schermo. E la
+    // finestra personale, che per l'app non e' da pioggia, tace.
+    val onset = outcome.delivered.single { it != summary }
+    assertEquals(NotificationChannelKind.PRECIPITATION, onset.channel)
+    assertTrue(onset.text, "%02d:00".format(time(current + hour).hour) in onset.text)
+    val level = state.fusedHours.hourContaining(current + hour)!!.rainLevel
+    assertEquals("$pops", if (level == RainLevel.LIKELY) "Pioggia in arrivo" else "Pioggia possibile", onset.title)
 
     // Widget, dallo stesso archivio che legge il sistema: percentuale e titolo.
     val stored = alongside { app.snapshotStore.read(WeatherSnapshot.GPS_KEY) }
@@ -234,16 +263,90 @@ class OneRainAnswerEverywhereTest {
   }
 
   @Test
+  fun `una lettura uguale si allunga anche nella Home aperta, e i widget non si ridisegnano`() {
+    runBlocking { graph.weatherSnapshotStore.write(snapshot(System.currentTimeMillis())) }
+    home { it.verdict != null && it.rain != null }
+    fun redraws() = AppWidgetRefreshBus.revision.value
+    fun correct(probability: Double) = alongside {
+      graph.weatherSnapshotStore.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withBarometer(System.currentTimeMillis(), NowcastVerdict(
+        listOf("0-1h", "1-3h", "3-6h").map { w -> WindowVerdict(w, probability, probability, probability, emptyList()) }, AlertLevel.QUIETE), 24.0) }
+    }!!.rain!!
+    fun pause() { val until = System.currentTimeMillis() + 1_500L; compose.waitUntil(10_000) { System.currentTimeMillis() > until } }
+    // Una lettura diversa ridisegna: il collegamento coi widget c'e'.
+    val still = redraws()
+    correct(0.95)
+    compose.waitUntil(30_000) { redraws() > still }
+    pause()
+    val drawn = redraws()
+    val again = correct(0.95)
+    compose.waitUntil(30_000) { seen.get().rain?.confirmedBy?.atMillis == again.confirmedBy!!.atMillis }
+    pause()
+    assertEquals(drawn, redraws())
+  }
+
+  @Test
+  fun `il radar letto dal ciclo entra nelle ore di tutti`() {
+    radarSeesRain()
+    val started = System.currentTimeMillis()
+    runBlocking {
+      graph.lastFixStore.record(LastFix(point.latitude, point.longitude, started))
+      graph.weatherSnapshotStore.write(snapshot(started))
+      graph.backgroundCycle.run(CycleTrigger.MANUAL)
+      val stored = app.snapshotStore.read(WeatherSnapshot.GPS_KEY)!!
+      val brief = app.cachedWeatherBriefs.cachedBrief(Place.gps(), point, stored)
+      val now = System.currentTimeMillis()
+      assertEquals(40, stored.rain!!.radar!!.atPointDbz)
+      // Per i modelli e il barometro adesso e' al piu' possibile: a dire «probabile» e' il radar.
+      assertEquals(RainLevel.LIKELY, stored.hoursAt(now).hourContaining(now)!!.rainLevel)
+      val widget = AppWidgetModelBuilder.of(stored, "Firenze", null, now, AppWidgetTier.MEDIUM, rome, brief)
+      assertEquals(BriefRainHeadline.RADAR_WET, widget.headline)
+      assertTrue("${widget.rainProbabilityPercent}", widget.rainProbabilityPercent!! >= 60)
+    }
+  }
+
+  @Test
+  fun `il radar letto dalla Home aperta entra nelle ore di tutti`() {
+    radarSeesRain()
+    val started = System.currentTimeMillis()
+    runBlocking { graph.weatherSnapshotStore.write(snapshot(started)) }
+    // Il brief arriva due volte, subito e poi col radar: si aspetta il secondo.
+    val loaded = home { state -> state.verdict != null && state.rain?.radar != null && state.weatherBrief!!.precipitation.evidence.any { it.type == WeatherEvidenceType.RADAR_ESTIMATE } }
+    val now = System.currentTimeMillis()
+    val stored = alongside { app.snapshotStore.read(WeatherSnapshot.GPS_KEY) }!!
+    assertEquals(40, stored.rain!!.radar!!.atPointDbz)
+    assertEquals(RainLevel.LIKELY, stored.hoursAt(now).hourContaining(now)!!.rainLevel)
+    assertEquals(loaded.atTime(now).fusedHours, stored.hoursAt(now))
+    assertEquals(DecisionChipSpec.RainNow(seen = true), HomeDecisionChips.evaluate(loaded.atTime(now), now, rome).first())
+  }
+
+  /** I modelli sono certi, il quarto d'ora di Open-Meteo dice zero: il titolo di Aria e' quello delle ore, come in Home. */
+  @Test
+  fun `il titolo di Aria segue le ore`() {
+    val now = System.currentTimeMillis()
+    val sure = models(now).map { hour ->
+      if (now !in hour.timestampMillis until hour.timestampMillis + this.hour) hour
+      else hour.copy(values = hour.values + (FusionVariables.PRECIP_PROBABILITY to FusedValue(95.0, emptyList())) + (FusionVariables.PRECIPITATION to FusedValue(2.0, emptyList())))
+    }
+    runBlocking { graph.weatherSnapshotStore.write(snapshot(now, hours = sure)) }
+    compose.setContent { }
+    // Aria legge l'orologio dopo aver chiesto il brief: qui il suo istante e' fisso, e si mette poco piu' avanti.
+    val told = aria(System.currentTimeMillis() + 10_000L) { resolver, context -> sharedWeatherFacts(resolver.resolve(null, null)!!, resolver, context) }
+    assertTrue(told, app.getString(R.string.home_rain_model_wet) in told)
+    assertTrue(told, app.getString(R.string.home_rain_model_dry) !in told)
+  }
+
+  @Test
   fun `senza una correzione valgono per tutti i modelli, anche quando quella di prima e' scaduta`() {
     val now = System.currentTimeMillis()
-    val old = now - RainCorrection.VALID_MILLIS - 60_000L
+    val old = now - RainCorrection.VERDICT_VALID_MILLIS - 60_000L
     val models = models(now)
     val verdict = NowcastVerdict(listOf("0-1h", "1-3h", "3-6h").map { WindowVerdict(it, 0.1, 0.1, 0.1, emptyList()) }, AlertLevel.QUIETE)
     val snapshot = snapshot(now, RainCorrection(old, point).withBarometer(old, verdict, 24.0))
-    assertEquals(models, snapshot.hoursAt(now))
+    // Di un'ora finita mentre valeva resta il numero di allora: qui contano quelle da adesso in poi.
+    assertEquals(models.overlapping(now), snapshot.hoursAt(now).overlapping(now))
     val brief = runBlocking { graph.weatherBriefService.cachedBrief(Place.gps(), point, snapshot) }
     val state = HomeUiState(weatherBrief = brief).withSnapshot(snapshot, now).atTime(now)
-    assertEquals(models, state.fusedHours)
+    assertEquals(models.overlapping(now), state.fusedHours.overlapping(now))
     state.nextHours!!.steps.forEach { step ->
       val own = models.single { it.timestampMillis == step.hourMillis }.values.getValue(FusionVariables.PRECIP_PROBABILITY).value
       assertTrue(abs(own - step.probabilityPercent) < 1e-9)

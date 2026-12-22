@@ -19,10 +19,18 @@ import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.model.*
 import dev.pampa.fluidweather.core.ui.HomeWidget
 import dev.pampa.fluidweather.core.weather.*
+import dev.pampa.fluidweather.core.weather.radar.Eta
+import dev.pampa.fluidweather.core.weather.radar.GeographicCoverage
+import dev.pampa.fluidweather.core.weather.radar.Motion
+import dev.pampa.fluidweather.core.weather.radar.NearestEcho
+import dev.pampa.fluidweather.core.weather.radar.RadarReading
+import dev.pampa.fluidweather.core.weather.radar.RadarSample
+import dev.pampa.fluidweather.core.weather.radar.RadarTrend
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
 import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.strings.TimeFormats
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -94,7 +102,7 @@ class HomeOneRainAnswerTest {
     assertEquals(listOf(DecisionChipSpec.RainPossible(at(17)), DecisionChipSpec.DryWindow(at(14, 20), at(17))), chips(at(14, 20), 17 to 40.0))
     assertEquals(emptyList<DecisionChipSpec>(), chips(at(14, 20), 17 to 24.0))
     // Piove adesso e dopo e' solo possibile: niente finestra asciutta.
-    assertEquals(listOf(DecisionChipSpec.RainNow), chips(at(14, 20), *(14..20).map { it to if (it == 14) 90.0 else 40.0 }.toTypedArray()))
+    assertEquals(listOf(DecisionChipSpec.RainNow()), chips(at(14, 20), *(14..20).map { it to if (it == 14) 90.0 else 40.0 }.toTypedArray()))
   }
 
   @Test
@@ -111,10 +119,14 @@ class HomeOneRainAnswerTest {
   }
 
   @Test
-  fun `se il brief e le ore non vanno d'accordo la pioggia e' possibile, non probabile`() {
+  fun `un quarto d'ora a zero non smentisce le ore, e «piove adesso» lo dice solo chi la vede`() {
     val now = at(14)
     val state = HomeUiState(dataAtMillis = now, fusedHours = (0..24).map { h -> fused(at(h), if (h == 14) 80.0 else 5.0) }, weatherBrief = dryBrief(now))
-    assertEquals(listOf(DecisionChipSpec.RainPossible(null)), HomeDecisionChips.evaluate(state.atTime(now), now, rome))
+    fun first(s: HomeUiState) = HomeDecisionChips.evaluate(s.atTime(now), now, rome).first()
+    assertEquals(DecisionChipSpec.RainNow(seen = false), first(state))
+    val radar = WeatherEvidence("radar", WeatherEvidenceType.RADAR_ESTIMATE, precipitationState = PrecipitationState.WET)
+    val seen = dryBrief(now).let { it.copy(precipitation = it.precipitation.copy(state = PrecipitationState.WET, evidence = listOf(radar), limits = emptySet())) }
+    assertEquals(DecisionChipSpec.RainNow(seen = true), first(state.copy(weatherBrief = seen)))
   }
 
   @Test
@@ -139,12 +151,12 @@ class HomeOneRainAnswerTest {
   }
   private fun string(id: Int, vararg args: Any) = compose.activity.getString(id, *args)
 
-  /** Le frasi del riquadro in quest'ordine: titolo, riassunto delle due ore (se c'e'), primo tratto. */
+  /** Le frasi del riquadro in quest'ordine: titolo, riassunto delle due ore (se c'e'). */
   private fun box(state: HomeUiState, now: Long): List<String?> {
     show { HomeRainOverview(state.weatherBrief, "Bologna", nowMillis = now, showCurrent = false, nextHours = state.nextHours) }
     fun text(tag: String) = compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().singleOrNull()?.config
       ?.let { it.getOrNull(SemanticsProperties.Text)?.joinToString { t -> t.text } ?: it.getOrNull(SemanticsProperties.ContentDescription)?.joinToString() }
-    return listOf(text("home_rain_headline"), text("home_next_hours_summary"), text("home_next_hours_readout"))
+    return listOf(text("home_rain_headline"), text("home_next_hours_summary"))
   }
 
   @Test
@@ -159,6 +171,56 @@ class HomeOneRainAnswerTest {
     compose.onNodeWithTag("home_next_hours_bars").assertExists()
     compose.onNodeWithTag("home_rain_probability").assertContentDescriptionContains("45%", substring = true)
     compose.onNodeWithTag("home_rain_gap_key").assertDoesNotExist()
+  }
+
+  /** Tutti i modelli 95% e 2 mm dalle 14 alle 19; l'ultimo quarto d'ora di Open-Meteo dice zero. */
+  @Test
+  fun `una pioggia certa non diventa possibile perche' manca il quarto d'ora`() {
+    fun state(now: Long) = HomeUiState(loading = false, dataAtMillis = now - 60_000L, snapshotZoneId = rome.id, weatherBrief = dryBrief(now),
+      fusedHours = (0..30).map { h -> if (h in 14..18) fused(at(h), 95.0, 2.0, WeatherKind.RAIN) else fused(at(h)) }).atTime(now)
+    // Un'ora prima l'app dice da quando.
+    val before = state(at(13, 20))
+    assertEquals(at(14), before.nextHours!!.steps[before.nextHours.firstWetIndex!!].timestampMillis)
+    assertEquals(DecisionChipSpec.UmbrellaFrom(at(14)), HomeDecisionChips.evaluate(before, at(13, 20), rome).first())
+    // E quando ci si arriva non se lo rimangia.
+    val now = at(14, 20)
+    val home = state(now)
+    val (title, summary) = box(home, now)
+    assertEquals(string(R.string.home_rain_model_wet), title)
+    assertTrue("$summary", summary!!.startsWith(string(R.string.next_hours_all_wet)))
+    assertEquals(NextHoursState.WET to 95.0, home.nextHours!!.steps.first().let { it.state to it.probabilityPercent })
+    assertEquals(DecisionChipSpec.RainNow(seen = false), HomeDecisionChips.evaluate(home, now, rome).first())
+  }
+
+  @Test
+  fun `la frase dice fino a quando piove, non una finestra asciutta che finisce col grafico`() {
+    val now = at(14, 20)
+    val home = HomeUiState(loading = false, dataAtMillis = now - 60_000L, snapshotZoneId = rome.id, weatherBrief = dryBrief(now),
+      fusedHours = (0..30).map { h -> if (h == 14) fused(at(h), 95.0, 2.0, WeatherKind.RAIN) else fused(at(h)) }).atTime(now)
+    val summary = box(home, now)[1]!!
+    assertTrue(summary, summary.startsWith(string(R.string.next_hours_wet_until, TimeFormats.time(at(15), ZoneId.systemDefault()))))
+    assertEquals(DecisionChipSpec.DryWindow(at(15), at(21)), HomeDecisionChips.evaluate(home, now, rome).last())
+  }
+
+  @Test
+  fun `l'arrivo visto dal radar si dice una volta, con l'ora del grafico`() {
+    val now = at(14, 5)
+    val moving = Motion(30.0, 270.0, 90.0, 4, 20.0, agreement = true, atSearchEdge = false, dxPxPer10Min = 1.0, dyPxPer10Min = 0.0)
+    val reading = RadarReading(frameTimeMillis = now - 5 * 60_000L, frameAgeMin = 5, boxKm = 30, atPointDbz = 0, nearest = NearestEcho(20.0, 270, 38), searchedKm = 30.0,
+      areaRainingPct = 20, maxDbz = 40, trend = RadarTrend.STEADY, trendDbzPer10Min = 0.0, motion = moving, eta = Eta(arrivesInMin = 40, expectedDbz = 38, endsInMin = null, horizonMin = 60),
+      nowcastAtPoint = emptyList(), coverage = 1.0, confidence = 0.9, notes = emptyList(), geographicCoverage = GeographicCoverage.SUPPORTED, sampledAtMillis = now, complete = true)
+    val spot = GeoPoint(44.49, 11.34)
+    val bundle = ForecastBundle(ProviderRegistry.OPEN_METEO, now, spot.latitude, spot.longitude, emptyList(), zoneId = rome.id,
+      minutely = (-4..12).map { MinutePoint(at(14) + it * 900_000L, 0.0) }, minutelyPrecipitation = PrecipitationAccumulation(900_000L, AccumulationAnchor.PRECEDING))
+    val snapshot = WeatherSnapshot("place-7", spot.latitude, spot.longitude, now, emptyList(), FusedForecast((0..30).map { fused(at(it)) }, emptyMap()), bundle, zoneId = rome.id,
+      rain = RainCorrection(now, spot).withRadar(now, reading))
+    val brief = LocalPrecipitationEvaluator().evaluate(Place(7L, "Bologna", null, spot.latitude, spot.longitude, rome.id), spot, snapshot, RadarSample.Ok(reading), now)
+    assertEquals(at(14, 40), brief.precipitation.arrivalAtMillis)
+    val home = HomeUiState(loading = false, weatherBrief = brief).withSnapshot(snapshot, now).atTime(now)
+    val summary = box(home, now)[1]!!
+    assertTrue(summary, summary.startsWith(string(R.string.next_hours_rain_later, "14:40")))
+    compose.onNodeWithTag("home_rain_transition").assertDoesNotExist()
+    assertEquals(DecisionChipSpec.UmbrellaFrom(at(14, 40)), HomeDecisionChips.evaluate(home, now, rome).first())
   }
 
   @Test
@@ -197,11 +259,13 @@ class HomeOneRainAnswerTest {
       assertEquals(where, when (level) { NextHoursState.WET -> true; else -> false }, headline.isWet)
       assertEquals(where, when (level) { NextHoursState.DRY -> true; else -> false }, headline.isDry)
       // «Piove adesso» solo sotto un titolo bagnato, «finestra asciutta» da adesso solo sotto uno asciutto.
-      assertEquals(where, level == NextHoursState.WET && state != PrecipitationState.UNCERTAIN, DecisionChipSpec.RainNow in chips)
+      assertEquals(where, level == NextHoursState.WET, chips.any { it is DecisionChipSpec.RainNow })
+      // Il livello e l'inizio sono quelli delle ore, qualunque cosa dica il quarto d'ora: puo' solo togliere l'asciutto.
+      assertEquals(where, first >= 60.0, level == NextHoursState.WET)
+      assertEquals(where, if (first < 60.0 && then >= 60.0) at(15) else null, chips.filterIsInstance<DecisionChipSpec.UmbrellaFrom>().singleOrNull()?.atMillis)
+      assertEquals(where, if (first >= 60.0) at(14, 20) else if (then >= 60.0) at(15) else null, home.nextHours.firstWetIndex?.let { home.nextHours.steps[it].timestampMillis })
       if (chips.any { it is DecisionChipSpec.DryWindow && it.startMillis <= now }) assertEquals(where, NextHoursState.DRY, level)
       if (DecisionChipSpec.RainPossible(null) in chips) assertEquals(where, NextHoursState.UNCERTAIN, level)
-      // Un «dalle» e' sempre nel futuro.
-      chips.filterIsInstance<DecisionChipSpec.UmbrellaFrom>().forEach { assertEquals(where, at(15), it.atMillis) }
       checked++
     }
     assertEquals(36, checked)
@@ -218,7 +282,7 @@ class HomeOneRainAnswerTest {
       val home = HomeUiState(dataAtMillis = now, fusedHours = hours, snapshotZoneId = rome.id, weatherBrief = dryBrief(now),
         rain = RainCorrection(now, GeoPoint(44.5, 11.3)).withBarometer(now, verdict, 24.0)).atTime(now)
       val shown = home.fusedHours.first { it.timestampMillis == at(15) }.values.getValue(FusionVariables.PRECIP_PROBABILITY).value
-      if (h in 13..15) assertTrue("alle $h il barometro abbassa le 15: $shown", shown < 60.0)
+      if (h in 14..15) assertTrue("alle $h il barometro abbassa le 15: $shown", shown < 60.0)
       // Il grafico e' fatto delle stesse ore, non di quelle dei modelli.
       home.nextHours!!.steps.groupBy { it.hourMillis }.forEach { (start, steps) ->
         val own = home.fusedHours.first { it.timestampMillis == start }.values.getValue(FusionVariables.PRECIP_PROBABILITY).value
@@ -226,7 +290,8 @@ class HomeOneRainAnswerTest {
       }
       HomeDecisionChips.evaluate(home, now, rome).first()
     }
-    assertEquals(List(3) { DecisionChipSpec.UmbrellaFrom(at(15)) } + List(3) { DecisionChipSpec.RainPossible(null) }, seen)
+    // Quando il barometro la abbassa la parola cambia, l'ora no.
+    assertEquals(List(2) { DecisionChipSpec.UmbrellaFrom(at(15)) } + DecisionChipSpec.RainPossible(at(15)) + List(3) { DecisionChipSpec.RainPossible(null) }, seen)
   }
 
   @Test

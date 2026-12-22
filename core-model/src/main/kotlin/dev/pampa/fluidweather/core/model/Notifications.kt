@@ -93,8 +93,10 @@ data class NotificationLedger(
   /** L'inizio e la fine di precipitazione gia' annunciati (ora dell'evento, non dell'avviso). */
   val precipitationOnsetMillis: Long? = null,
   val precipitationEndMillis: Long? = null,
-  /** L'ultimo ciclo che ha visto piovere (o la pioggia probabile), finche' la fine non e' stata detta; null = niente da dire. */
+  /** L'ultimo ciclo che ha visto piovere (o la pioggia probabile), finche' non si arriva all'asciutto; null = non piove. */
   val rainOpenAtMillis: Long? = null,
+  /** La fine di quella pioggia e' gia' stata detta: se cambia si corregge in silenzio, non si annuncia di nuovo. */
+  val rainEndSaid: Boolean = false,
   /** Gli identificativi delle allerte ufficiali gia' notificate, dalla piu' vecchia. */
   val officialAlertIds: List<String> = emptyList(),
   /** Il giorno (epoch day locale) dell'ultimo riepilogo inviato. */
@@ -123,7 +125,7 @@ data class NotificationLedger(
   val rainEpisodeEtaMillis: Long? = null,
   /** Di quale posto e' la memoria della pioggia qui sopra; non cambia nei giri senza posto. */
   val rainPlaceKey: String? = null,
-  /** L'ultimo giro che ha guardato la pioggia di quel posto. */
+  /** L'ultimo giro che ha potuto guardare la pioggia di quel posto: quelli senza posizione o senza dati non contano. */
   val rainSeenAtMillis: Long? = null,
   /** La stessa memoria per gli altri posti: tornandoci la si ritrova. */
   val rainElsewhere: Map<String, RainMemory> = emptyMap(),
@@ -140,25 +142,29 @@ data class NotificationLedger(
   /**
    * La memoria della pioggia vale nel suo posto: quella annunciata a Roma non deve zittire quella di qui, e
    * tornando qui la stessa pioggia non deve suonare di nuovo. Una pioggia ancora aperta che nessuno guarda da
-   * [RAIN_OPEN_MILLIS] e' finita chissa' quando: tenerla aperta zittirebbe la prossima.
+   * [RAIN_OPEN_MILLIS] e' finita chissa' quando: tenerla aperta zittirebbe la prossima. [samePlace] dice se due chiavi sono
+   * lo stesso posto: quella del GPS porta le coordinate, e in viaggio il telefono arriva altrove.
    */
-  fun forPlace(placeKey: String, nowMillis: Long): NotificationLedger {
+  fun forPlace(placeKey: String, nowMillis: Long, samePlace: (String, String) -> Boolean = { a, b -> a == b }): NotificationLedger {
     // Un registro scritto prima di [rainPlaceKey] conosce solo il posto dell'ultimo giro.
     val known = rainPlaceKey ?: lastCyclePlaceKey?.takeIf { it != NO_PLACE } ?: placeKey
+    val here = samePlace(known, placeKey)
+    val back = rainElsewhere.keys.lastOrNull { samePlace(it, placeKey) }
     val left = RainMemory(
       precipitationOnsetMillis, precipitationEndMillis, rainEpisodeActive, rainEpisodeClearSinceMillis, rainEpisodeEtaMillis,
-      rainOpenAtMillis, seenAtMillis = rainSeenAtMillis ?: lastCycleAtMillis,
+      rainOpenAtMillis, seenAtMillis = rainSeenAtMillis ?: lastCycleAtMillis, endSaid = rainEndSaid,
     )
-    val rain = (if (known == placeKey) left else rainElsewhere[placeKey] ?: RainMemory()).stillOpenAt(nowMillis)
+    val rain = (if (here) left else back?.let(rainElsewhere::get) ?: RainMemory()).stillOpenAt(nowMillis)
     return copy(
       rainPlaceKey = placeKey,
-      rainSeenAtMillis = nowMillis,
-      rainElsewhere = if (known == placeKey) rainElsewhere else {
-        (rainElsewhere - placeKey - known + (known to left)).entries.toList().takeLast(MAX_RAIN_PLACES).associate { it.key to it.value }
+      rainElsewhere = if (here) rainElsewhere else {
+        (rainElsewhere - setOfNotNull(back, known) + (known to left)).entries.toList().takeLast(MAX_RAIN_PLACES).associate { it.key to it.value }
       },
       precipitationOnsetMillis = rain.onsetMillis,
       precipitationEndMillis = rain.endMillis,
       rainOpenAtMillis = rain.openAtMillis,
+      rainEndSaid = rain.endSaid,
+      rainSeenAtMillis = rain.seenAtMillis,
       rainEpisodeActive = rain.episodeActive,
       rainEpisodeClearSinceMillis = rain.episodeClearSinceMillis,
       rainEpisodeEtaMillis = rain.episodeEtaMillis,
@@ -184,14 +190,15 @@ data class RainMemory(
   val episodeClearSinceMillis: Long? = null,
   val episodeEtaMillis: Long? = null,
   val openAtMillis: Long? = null,
-  /** L'ultimo giro in quel posto. */
+  /** L'ultimo giro che ha guardato la pioggia in quel posto. */
   val seenAtMillis: Long? = null,
+  val endSaid: Boolean = false,
 ) {
   /** Inizio e fine sono ore precise e valgono sempre; una pioggia in corso vale solo se la si e' vista da poco. */
   internal fun stillOpenAt(nowMillis: Long): RainMemory {
     val seen = maxOf(seenAtMillis ?: return this, episodeEtaMillis ?: Long.MIN_VALUE)
     if (nowMillis - seen <= NotificationLedger.RAIN_OPEN_MILLIS) return this
-    return copy(episodeActive = false, episodeClearSinceMillis = null, episodeEtaMillis = null, openAtMillis = null)
+    return copy(episodeActive = false, episodeClearSinceMillis = null, episodeEtaMillis = null, openAtMillis = null, endSaid = false)
   }
 }
 

@@ -27,8 +27,13 @@ interface NotificationTexts {
   fun onsetTitle(kind: WeatherKind?): String
   /** [here] falso = il giro e' su una localita' salvata: il posto lo dice il titolo, mai «dove sei». */
   fun onsetText(time: String, here: Boolean): String
+  /** Quando sullo schermo la pioggia e' solo «possibile». [time] null = gia' da adesso. */
+  fun onsetPossibleTitle(kind: WeatherKind?): String
+  fun onsetPossibleText(time: String?, here: Boolean): String
   fun endTitle(kind: WeatherKind?): String
+  /** Una previsione, non un fatto. */
   fun endText(time: String): String
+  fun endedText(): String
   /** «Arancione · Temporali»: il livello per primo, poi il pericolo. */
   fun officialTitle(alert: OfficialAlert): String
   fun officialUntil(untilMillis: Long, zone: ZoneId): String
@@ -78,6 +83,7 @@ interface NotificationTexts {
   fun episodeEtaText(startTime: String, probabilityPercent: Int): String = "Prevista verso le $startTime ($probabilityPercent%)"
   fun episodeEtaEndText(startTime: String, endTime: String, probabilityPercent: Int): String =
     "Prevista tra le $startTime e le $endTime ($probabilityPercent%)"
+  fun episodeNowText(probabilityPercent: Int): String = "Probabile adesso ($probabilityPercent%)"
   fun liveRainTitle(): String = "Sto seguendo la pioggia"
   fun liveRainApproaching(etaMinutes: Int): String = "Pioggia in arrivo tra $etaMinutes min"
   fun liveRainApproachingSoon(): String = "Pioggia in arrivo"
@@ -111,9 +117,19 @@ class ResourceNotificationTexts(
   override fun onsetText(time: String, here: Boolean) =
     s(if (here) R.string.notif_onset_text else R.string.notif_onset_text_elsewhere, time)
 
+  override fun onsetPossibleTitle(kind: WeatherKind?) = s(R.string.notif_onset_possible_title, s(kind.precipitationNounRes()))
+
+  override fun onsetPossibleText(time: String?, here: Boolean) = when {
+    time == null -> s(R.string.notif_onset_possible_now)
+    here -> s(R.string.notif_onset_possible_text, time)
+    else -> s(R.string.notif_onset_possible_text_elsewhere, time)
+  }
+
   override fun endTitle(kind: WeatherKind?) = s(R.string.notif_end_title, s(kind.precipitationNounRes()))
 
   override fun endText(time: String) = s(R.string.notif_end_text, time)
+
+  override fun endedText() = s(R.string.notif_ended_text)
 
   override fun officialTitle(alert: OfficialAlert) = alert.displayTitle(context)
 
@@ -216,6 +232,7 @@ class ResourceNotificationTexts(
     s(R.string.notif_episode_eta_text, startTime, probabilityPercent)
   override fun episodeEtaEndText(startTime: String, endTime: String, probabilityPercent: Int) =
     s(R.string.notif_episode_eta_end_text, startTime, endTime, probabilityPercent)
+  override fun episodeNowText(probabilityPercent: Int) = s(R.string.notif_episode_now_text, probabilityPercent)
   override fun liveRainTitle() = s(R.string.live_rain_title)
   override fun liveRainApproaching(etaMinutes: Int) = s(R.string.live_rain_approaching, etaMinutes)
   override fun liveRainApproachingSoon() = s(R.string.live_rain_approaching_soon)

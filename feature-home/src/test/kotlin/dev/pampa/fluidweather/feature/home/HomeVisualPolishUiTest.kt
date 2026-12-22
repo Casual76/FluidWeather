@@ -327,7 +327,7 @@ class HomeVisualPolishUiTest {
   fun decisionChipsRenderAsInteractiveGlassPillsAndOpenTargetWidget() {
     var openedWidget: HomeWidget? = null
     val chips = listOf(
-      DecisionChipSpec.RainNow,
+      DecisionChipSpec.RainNow(),
       DecisionChipSpec.WindGusts(52.0),
     )
     compose.setContent {

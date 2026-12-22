@@ -8,10 +8,10 @@ import dev.pampa.fluidweather.core.model.RainLevels
 import dev.pampa.fluidweather.core.model.WeatherEvidenceType
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.model.hourContaining
-import dev.pampa.fluidweather.core.model.rainLevel
 import dev.pampa.fluidweather.core.weather.radar.EtaEstimator
 import dev.pampa.fluidweather.core.weather.radar.RadarObservations
 import dev.pampa.fluidweather.core.weather.radar.RadarReading
+import dev.pampa.fluidweather.nowcast.truth.RainWindow
 import dev.pampa.fluidweather.nowcast.truth.RainWindows
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import kotlin.math.exp
@@ -26,7 +26,7 @@ data class ShortRangeSourceWeights(
 /**
  * Un punto fuso a breve scadenza (0..6 h) che integra onestamente tre sorgenti indipendenti:
  * - **Advezione radar** (`RADAR_ESTIMATE`, peso massimo in 0..60 min, decadenza esponenziale);
- * - **Barometro locale** (`MEASUREMENT`, finestre 0-1 h / 1-3 h / 3-6 h quando pronto);
+ * - **Barometro locale** (`MEASUREMENT`, sulle prime tre ore dal suo verdetto, sfumando: vedi [ShortRangeRainFusion]);
  * - **NWP multi-modello** (`MODEL`, peso crescente verso 3-6 h con banda di incertezza P10/P50/P90).
  */
 data class ShortRangeRainStep(
@@ -41,13 +41,17 @@ data class ShortRangeRainStep(
   val kind: WeatherKind? = null,
   /** Dove comincia l'ora dei modelli che copre il passo. */
   val hourMillis: Long? = null,
-  /** Che cosa dicono i modelli da soli di quell'ora. */
-  val modelLevel: RainLevel = RainLevel.UNKNOWN,
-  /** Falso se nessuna fonte ha dato una percentuale: [probabilityPercent] serve solo a disegnare, e non si scrive. */
+  /** Che percentuale sarebbe con modelli e radar da soli. */
+  val percentWithoutBarometer: Double = probabilityPercent,
+  /** Falso se i modelli non danno una percentuale: [probabilityPercent] serve solo a disegnare, e non si scrive. */
   val hasProbability: Boolean = true,
 ) {
   /** Lo stesso livello che avrebbe un'ora con questi numeri. */
-  val level: RainLevel get() = RainLevels.of(probabilityPercent.takeIf { hasProbability }, rateMmPerHour, kind)
+  val level: RainLevel get() = level(probabilityPercent)
+
+  val levelWithoutBarometer: RainLevel get() = level(percentWithoutBarometer)
+
+  private fun level(percent: Double) = RainLevels.of(percent.takeIf { hasProbability }, rateMmPerHour, kind)
 }
 
 /**
@@ -60,11 +64,28 @@ object ShortRangeRainFusion {
   private const val HORIZON_MINUTES: Int = 360
   private const val RADAR_DECAY_MINUTES: Double = 55.0
 
+  /** Dove il barometro ha finito di sfumare. */
+  const val BAROMETER_MINUTES: Int = 180
+
+  /** Quanto pesa il barometro: sale nella prima ora e poi sfuma fino a niente, senza gradini mentre un'ora si avvicina. */
+  private fun barometerWeight(lead: Double): Double =
+    if (lead <= 60.0) 0.45 + 0.25 * lead / 60.0 else (0.70 * (BAROMETER_MINUTES - lead) / (BAROMETER_MINUTES - 60.0)).coerceAtLeast(0.0)
+
+  /** La percentuale del barometro, passando a poco a poco dalla finestra 0-1 h a quella 1-3 h. */
+  private fun barometerPercent(verdict: NowcastVerdict, lead: Double): Double? {
+    fun of(window: RainWindow) = verdict.forWindow(window.label)?.probability?.takeIf { it.isFinite() }?.coerceIn(0.0, 1.0)
+    val near = of(RainWindows.ZERO_ONE) ?: return of(RainWindows.ONE_THREE)?.times(100.0)
+    val far = of(RainWindows.ONE_THREE) ?: near
+    return 100.0 * (near + (far - near) * ((lead - 30.0) / 90.0).coerceIn(0.0, 1.0))
+  }
+
   fun fuse(
     nowMillis: Long,
     fusedHours: List<FusedHour>,
     radar: RadarReading? = null,
     verdict: NowcastVerdict? = null,
+    /** Quando il barometro ha detto la sua: i suoi anticipi si contano da li'. */
+    verdictAtMillis: Long = nowMillis,
     barometerHistoryHours: Double = 0.0,
     stepMinutes: Int = 15,
     horizonMinutes: Int = HORIZON_MINUTES,
@@ -96,12 +117,14 @@ object ShortRangeRainFusion {
       // 1) Contributo radar advezione (solo se radar usabile e lead <= 120 min).
       val radarProb: Double?
       val radarRawWeight: Double
+      var radarSeesRain = false
       if (usableRadar != null && lead <= 120) {
         val rainingAtStep = when {
           usableRadar.rainingNow && radarEta?.endAtMillis != null -> ts < radarEta.endAtMillis
           !usableRadar.rainingNow && radarEta?.arrivalAtMillis != null -> ts >= radarEta.arrivalAtMillis
           else -> usableRadar.rainingNow
         }
+        radarSeesRain = rainingAtStep && usableRadar.rainingNow
         val dbzSignal = if (rainingAtStep) {
           val effectiveDbz = if (usableRadar.rainingNow) usableRadar.atPointDbz else usableRadar.nearest?.maxDbz ?: usableRadar.maxDbz
           (0.65 + ((effectiveDbz - EtaEstimator.RAIN_DBZ).coerceIn(0, 35) / 100.0)).coerceIn(0.65, 0.98)
@@ -117,33 +140,11 @@ object ShortRangeRainFusion {
         radarRawWeight = 0.0
       }
 
-      // 2) Contributo barometro calibrato (finestre 0-1h, 1-3h, 3-6h).
-      val baroProb: Double?
-      val baroRawWeight: Double
-      if (usableBarometer != null) {
-        val winLabel = when {
-          lead < 60 -> RainWindows.ZERO_ONE.label
-          lead < 180 -> RainWindows.ONE_THREE.label
-          else -> RainWindows.THREE_SIX.label
-        }
-        val wv = usableBarometer.forWindow(winLabel)
-        if (wv != null && wv.probability.isFinite()) {
-          baroProb = (wv.probability.coerceIn(0.0, 1.0)) * 100.0
-          val horizonProfile = when {
-            lead < 60 -> 0.45
-            lead < 180 -> 0.70
-            else -> 0.55
-          }
-          baroRawWeight = baroStrength * horizonProfile
-          evidence += WeatherEvidenceType.MEASUREMENT
-        } else {
-          baroProb = null
-          baroRawWeight = 0.0
-        }
-      } else {
-        baroProb = null
-        baroRawWeight = 0.0
-      }
+      // 2) Contributo del barometro calibrato.
+      val baroLead = ((ts - verdictAtMillis) / 60_000.0).coerceAtLeast(0.0)
+      val baroProb = usableBarometer?.takeIf { barometerWeight(baroLead) > 0.0 }?.let { barometerPercent(it, baroLead) }
+      val baroRawWeight = if (baroProb != null) baroStrength * barometerWeight(baroLead) else 0.0
+      if (baroProb != null) evidence += WeatherEvidenceType.MEASUREMENT
 
       // 3) Contributo NWP multi-modello (cresce da 0,35 a t=0 fino a 1,0 oltre 2 h).
       val hour = fusedHours.hourContaining(maxOf(ts, nowMillis))
@@ -171,8 +172,14 @@ object ShortRangeRainFusion {
         val wRadar = radarRawWeight / totalWeight
         val wBaro = baroRawWeight / totalWeight
         val wNwp = nwpRawWeight / totalWeight
+        // Finche' pesa piu' dei modelli comanda il radar: la pioggia che vede qui e' pioggia.
+        val radarLeads = radarProb != null && radarRawWeight >= nwpRawWeight
+        val floor = if (radarSeesRain && radarLeads) RainLevels.LIKELY_PERCENT else 0.0
         val fusedPop = ((radarProb ?: 0.0) * wRadar + (baroProb ?: 0.0) * wBaro + (nwpDerivedPop ?: 0.0) * wNwp)
-          .coerceIn(0.0, 100.0)
+          .coerceIn(floor, 100.0)
+        val others = radarRawWeight + nwpRawWeight
+        val popWithoutBarometer = if (others <= 0.0) fusedPop else
+          (((radarProb ?: 0.0) * radarRawWeight + (nwpDerivedPop ?: 0.0) * nwpRawWeight) / others).coerceIn(floor, 100.0)
 
         // Intensita' mm/h fusa tra radar (se al punto / in arrivo) e NWP.
         val radarStepRate = if (radarProb != null && radarRateNow != null) {
@@ -184,15 +191,16 @@ object ShortRangeRainFusion {
         } else {
           null
         }
-        val rate = when {
-          // Dove il radar pesa ormai poco la sua coda non basta a fare una pioggia: «probabile, 17%» non si dice.
-          nwpRate != null && fusedPop < RainLevels.POSSIBLE_PERCENT -> nwpRate
-          radarStepRate != null && nwpRate != null -> {
-            val rw = radarRawWeight / (radarRawWeight + nwpRawWeight)
-            radarStepRate * rw + nwpRate * (1.0 - rw)
+        val rate = if (radarStepRate == null || nwpRate == null) radarStepRate ?: nwpRate else {
+          val rw = radarRawWeight / (radarRawWeight + nwpRawWeight)
+          val blend = radarStepRate * rw + nwpRate * (1.0 - rw)
+          when {
+            // Qui il radar non vede piovere: i millimetri dei modelli non bastano piu' da soli a dire «probabile».
+            radarLeads && radarStepRate == 0.0 -> minOf(blend, (if (nwpPop == null) RainLevels.MEASURABLE_MM else RainLevels.SURE_MM) - 0.01)
+            // E dove pesa ormai poco la sua coda non basta a fare una pioggia: «probabile, 17%» non si dice.
+            popWithoutBarometer < RainLevels.POSSIBLE_PERCENT -> minOf(blend, nwpRate)
+            else -> blend
           }
-          radarStepRate != null -> radarStepRate
-          else -> nwpRate
         }
         steps += ShortRangeRainStep(
           timestampMillis = ts,
@@ -204,8 +212,9 @@ object ShortRangeRainFusion {
           evidence = evidence,
           kind = hour?.kind,
           hourMillis = hour?.timestampMillis,
-          modelLevel = hour?.rainLevel ?: RainLevel.UNKNOWN,
-          hasProbability = nwpPop != null || radarProb != null || baroProb != null,
+          percentWithoutBarometer = popWithoutBarometer,
+          // I soli millimetri dei modelli non sono una percentuale, e mescolati col barometro ne farebbero una che non ha detto nessuno.
+          hasProbability = nwpPop != null || nwpRate == null,
         )
       }
       lead += safeStep

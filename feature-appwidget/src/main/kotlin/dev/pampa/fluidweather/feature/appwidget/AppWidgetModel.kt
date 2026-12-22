@@ -110,7 +110,7 @@ object AppWidgetModelBuilder {
     // A missing new current block must not erase existing forecast data after an upgrade.
     // This fallback stays explicitly labelled a model forecast in the launcher.
     val fused = snapshot?.hoursAt(nowMillis).orEmpty()
-    val agreed = NextHoursRainPolicy.agreed(brief, NextHoursRainPolicy.shown(brief, nowMillis, snapshot?.nextHoursAt(nowMillis)))
+    val agreed = NextHoursRainPolicy.agreed(brief, nowMillis, snapshot?.nextHoursAt(nowMillis))
     val forecast = WeatherGlanceSummary.forecastHour(fused, nowMillis, zone)
     val kind = current?.kind ?: WeatherGlanceSummary.forecastKind(fused, nowMillis, zone)
     val range = fused.todayRange(nowMillis, zone, snapshot?.context?.current)

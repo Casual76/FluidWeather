@@ -12,7 +12,7 @@ import kotlin.math.roundToInt
 
 /**
  * Esito puro della macchina a stati a isteresi per gli episodi di pioggia (Ondata 2b):
- * - **Ingresso episodio:** probabilita' fusa (radar + barometro + NWP) >= [entryThresholdPercent]
+ * - **Ingresso episodio:** probabilita' fusa (radar + NWP, e il barometro se la alza: da solo non zittisce) >= [entryThresholdPercent]
  *   (70% di base, fino a 85% con feedback «Troppo frequente») oppure intensita' >= [RainLevels.SURE_MM],
  *   entro le prossime 2 ore: mai per una pioggia che il resto dell'app chiama «possibile».
  * - **Uscita episodio (isteresi):** probabilita' < [EXIT_PROBABILITY_PERCENT] (40%), accumulo
@@ -67,7 +67,7 @@ object RainEpisodeTracker {
     val candidates: List<Triple<Long, Double, Double>> = if (shortRangeSteps.isNotEmpty()) {
       shortRangeSteps
         .filter { it.timestampMillis in nowMillis - NextHoursTimelineModel.STEP_MINUTES * 60_000L + 1..horizonEnd }
-        .map { Triple(maxOf(it.timestampMillis, nowMillis), it.probabilityPercent, it.rateMmPerHour?.takeIf { r -> r.isFinite() } ?: 0.0) }
+        .map { Triple(maxOf(it.timestampMillis, nowMillis), maxOf(it.probabilityPercent, it.percentWithoutBarometer), it.rateMmPerHour?.takeIf { r -> r.isFinite() } ?: 0.0) }
     } else {
       fusedHours.overlapping(nowMillis, horizonEnd)
         .mapNotNull { h ->

@@ -62,7 +62,10 @@ class Ondata2bNotificationsAndBatteryTest {
     override fun onsetTitle(kind: WeatherKind?) = "Pioggia in arrivo"
     override fun onsetText(time: String, here: Boolean) = "Inizia verso le $time"
     override fun endTitle(kind: WeatherKind?) = "Pioggia in esaurimento"
-    override fun endText(time: String) = "Smette verso le $time"
+    override fun endText(time: String) = "Dovrebbe smettere verso le $time"
+    override fun endedText() = "Dovrebbe aver già smesso"
+    override fun onsetPossibleTitle(kind: WeatherKind?) = "Pioggia possibile"
+    override fun onsetPossibleText(time: String?, here: Boolean) = "Verso le $time"
     override fun officialTitle(alert: OfficialAlert) = alert.event
     override fun officialUntil(untilMillis: Long, zone: ZoneId) = "Scade: $untilMillis"
     override fun officialSource() = "Fonte: "
