@@ -62,6 +62,7 @@ import dev.pampa.fluidweather.core.ui.GlassActionTags
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.labelRes
 import java.time.Duration
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -90,7 +91,11 @@ class ReportActionsTest {
     var broken = false
     private var next = 1L
     private fun write() { if (broken) throw SQLiteFullException() }
+    /** Una scrittura che aspetta: null, subito. */
+    var held: CompletableDeferred<Unit>? = null
+    fun skipIds(count: Long) { next += count }
     override suspend fun insert(observation: ObservationEntity): Long {
+      held?.await()
       write()
       val id = next++
       rows.value += observation.copy(id = id)
@@ -449,6 +454,12 @@ class ReportActionsTest {
     onScreen = true
     advance(1_500)
     assertTrue(reads(R.string.report_failed))
+    // Anche girandolo di nuovo, a messaggio gia' letto.
+    onScreen = false
+    advance(100)
+    onScreen = true
+    advance(1_500)
+    assertTrue(reads(R.string.report_failed) && reads(R.string.common_retry))
     dao.broken = false
     press(GlassActionTags.Primary)
     advance(3_000)
@@ -480,5 +491,98 @@ class ReportActionsTest {
     assertTrue(dao.rows.value.isEmpty())
     compose.onNodeWithTag(GlassActionTags.Secondary).assertDoesNotExist()
     assertEquals("ordine dei modificatori", 0L, FluidGlassContainerDiagnostics.totalOrderWarnings)
+  }
+
+  /** Il processo muore durante l'invio: al ritorno il foglio guarda in archivio e dice com'e' andata, senza mandarne un'altra. */
+  private fun killedWhileSending(saved: Boolean) {
+    var onScreen by mutableStateOf(true)
+    scene(earlier = 3, setContent = { sheet ->
+      compose.setContent {
+        val holder = rememberSaveableStateHolder()
+        if (onScreen) holder.SaveableStateProvider("sheet", sheet)
+      }
+    })
+    // Una segnalazione uguale di ieri non e' quella appena mandata.
+    dao.rows.value = listOf(ObservationEntity(1L, 1_700_000_000_000L, ObservedCondition.RAIN.name, null, null, null))
+    dao.skipIds(1)
+    advance(100)
+    pickRain()
+    if (!saved) dao.held = CompletableDeferred()
+    press(GlassActionTags.Primary)
+    advance(32)
+    onScreen = false
+    advance(100)
+    Class.forName("dev.pampa.fluidweather.feature.report.ReportScreenKt").getDeclaredField("sending").apply { isAccessible = true }.set(null, null)
+    dao.held = null
+    onScreen = true
+    advance(1_500)
+  }
+
+  @Test fun aReportSavedJustBeforeTheProcessDiedIsConfirmed() {
+    killedWhileSending(saved = true)
+    assertTrue(reads(R.string.report_thanks))
+    assertEquals(2, dao.rows.value.size)
+    press(GlassActionTags.Primary)
+    advance(1_500)
+    assertEquals("il tasto principale adesso e' «Un'altra»", 2, dao.rows.value.size)
+  }
+
+  @Test fun aReportLostWithTheProcessSaysSo() {
+    killedWhileSending(saved = false)
+    assertTrue(reads(R.string.report_failed) && reads(R.string.common_retry))
+    press(GlassActionTags.Primary)
+    advance(3_000)
+    assertEquals(2, dao.rows.value.size)
+    assertTrue(reads(R.string.report_thanks))
+  }
+
+  /** Chiuso il foglio mentre parte e riaperto subito, e' un foglio nuovo: segue la segnalazione che sta ancora partendo. */
+  private var session by mutableStateOf(1)
+  private fun reopenedWhileSending(broken: Boolean) {
+    scene(setContent = { sheet -> compose.setContent { androidx.compose.runtime.key(session) { sheet() } } })
+    pickRain()
+    dao.held = CompletableDeferred()
+    press(GlassActionTags.Primary)
+    advance(200)
+    session = 2
+    advance(1_500)
+    compose.onNodeWithTag(GlassActionTags.Primary).assertIsNotEnabled()
+    dao.broken = broken
+    dao.held!!.complete(Unit)
+    advance(1_500)
+  }
+
+  @Test fun reopeningTheSheetWhileSendingSaysItWasSaved() {
+    reopenedWhileSending(broken = false)
+    assertTrue(reads(R.string.report_thanks))
+    assertEquals(1, dao.rows.value.size)
+  }
+
+  @Test fun reopeningTheSheetWhileSendingSaysItWasNotSaved() {
+    reopenedWhileSending(broken = true)
+    assertTrue(reads(R.string.report_failed) && reads(R.string.common_retry))
+    // Detto una volta: chi chiude il foglio e lo riapre ricomincia da capo.
+    session = 3
+    advance(1_500)
+    assertTrue(!reads(R.string.report_failed))
+    dao.broken = false
+    pickRain()
+    press(GlassActionTags.Primary)
+    advance(3_000)
+    assertEquals(listOf(ObservedCondition.RAIN.name), dao.rows.value.map { it.condition })
+  }
+
+  /** Salvata a foglio chiuso, la dice l'elenco: chi lo riapre piu' tardi trova la domanda, non la conferma di allora. */
+  @Test fun aReportSavedWhileTheSheetWasClosedDoesNotReopenIt() {
+    var open by mutableStateOf(true)
+    scene(setContent = { sheet -> compose.setContent { if (open) sheet() } })
+    pickRain()
+    press(GlassActionTags.Primary)
+    open = false
+    advance(3_000)
+    assertEquals(1, dao.rows.value.size)
+    open = true
+    advance(1_500)
+    assertTrue(!reads(R.string.report_thanks) && reads(R.string.report_question))
   }
 }
