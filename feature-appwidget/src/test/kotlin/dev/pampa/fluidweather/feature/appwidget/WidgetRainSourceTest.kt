@@ -82,6 +82,33 @@ class WidgetRainSourceTest {
     assertEquals(RainAnswer.YES to midnight + 14 * hour, WidgetFamily.models(earlier).first.compactRain.let { it.answer to it.atMillis })
   }
 
+  /** Pioviggine incerta adesso e temporale certo fra quaranta minuti, col barometro contrario. */
+  @Test
+  fun `un temporale fra quaranta minuti e' un si', e la condizione va d'accordo col titolo`() {
+    val at = midnight + 14 * hour + 20 * 60_000L
+    fun models(change: (Int) -> Triple<Double, Double, WeatherKind>?, p: Double?): Pair<WidgetFamilyModels, AppWidgetModel> {
+      val base = snapshot()
+      val hours = (0..70).map { h -> val (pop, mm, kind) = change(h) ?: Triple(5.0, 0.0, WeatherKind.CLOUDY)
+        FusedHour(midnight + h * hour, mapOf(FusionVariables.TEMPERATURE to FusedValue(20.0, emptyList()), FusionVariables.PRECIP_PROBABILITY to FusedValue(pop, emptyList()),
+          FusionVariables.PRECIPITATION to FusedValue(mm, emptyList())), kind) }
+      val snapshot = base.copy(fetchedAtMillis = at, fused = FusedForecast(hours, emptyMap()),
+        context = base.context!!.copy(fetchedAtMillis = at, current = ProviderCurrent(at, 20.0, WeatherKind.CLOUDY, 0.0, 900_000L, at)),
+        rain = p?.let { RainCorrection(at, point).withBarometer(at, NowcastVerdict(listOf("0-1h", "1-3h", "3-6h").map { w -> WindowVerdict(w, it, it, it, emptyList()) }, AlertLevel.QUIETE), 24.0) })
+      return WidgetFamily.models(WidgetFamilyInputs.empty(at, rome).copy(snapshot = snapshot, brief = LocalPrecipitationEvaluator().evaluate(Place.gps(), point, snapshot, null, at)))
+    }
+    fun storm(h: Int) = when (h) { 14 -> Triple(65.0, 0.3, WeatherKind.DRIZZLE); in 15..17 -> Triple(95.0, 9.0, WeatherKind.THUNDERSTORM); else -> null }
+    for (p in listOf(0.05, 0.3)) {
+      val (family, main) = models(::storm, p)
+      assertEquals(RainAnswer.YES to midnight + 15 * hour, family.compactRain.let { it.answer to it.atMillis })
+      assertEquals(BriefRainHeadline.POSSIBLE, main.headline)
+    }
+    // Il titolo dice che piove: il «tempo attuale» del fornitore, nuvoloso, non lo contraddice.
+    val (_, raining) = models({ h -> if (h in 14..17) Triple(95.0, 2.0, WeatherKind.RAIN) else null }, null)
+    assertTrue(raining.headline.isWet)
+    assertEquals(WeatherKind.RAIN, raining.kind)
+    assertEquals(WeatherKind.CLOUDY, models({ null }, null).second.kind)
+  }
+
   @Test
   fun `l'ultimo giorno a cui manca la sera non si mostra`() {
     val days = AppWidgetModelBuilder.of(snapshot(), "Firenze", null, now, AppWidgetTier.LARGE, rome).days

@@ -25,6 +25,8 @@ data class RoutineWindowAssessment(
   val limits: Set<WeatherEvidenceLimit> = emptySet(),
   /** For an ongoing occurrence, only the remaining portion is evaluated as a future forecast. */
   val assessedInterval: WeatherInterval = occurrence.interval,
+  /** Che cosa dice della pioggia tutta l'app nelle ore di questa finestra: il livello piu' alto. */
+  val rainLevel: RainLevel = RainLevel.UNKNOWN,
 ) {
   init {
     require(assessedInterval.startMillis >= occurrence.interval.startMillis && assessedInterval.endMillis <= occurrence.interval.endMillis)

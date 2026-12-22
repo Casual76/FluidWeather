@@ -163,6 +163,11 @@ data class FusedHour(
    * modelli non davano: allora quest'ora conta com'e'. Ci si decide l'icona del giorno, che non cambia con l'orologio.
    */
   val beforeSensors: FusedHour? = null,
+  /**
+   * L'ora in corso con la pioggia che il radar ci ha gia' visto cadere, millimetri compresi. Conta nella giornata
+   * ([DailyAggregate]); i valori qui sopra restano quelli di adesso, che puo' essere gia' asciutto. Finita l'ora, sono questi.
+   */
+  val soFar: FusedHour? = null,
 )
 
 data class FusedForecast(

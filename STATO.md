@@ -75,6 +75,7 @@ Ordine ottimizzato per procedere senza attese mentre `[Fluid engine v4]` prepara
 - [x] **D-20 (2026-12-22, Alessio):** l'avviso «Pioggia in arrivo» **suona anche se il barometro non è d'accordo** coi servizi meteo; a zittirlo può essere solo il radar. Sullo schermo resta la percentuale corretta dal barometro. Misura del revisore: col barometro che zittisce si evitavano 24 avvisi falsi e se ne perdevano 58 giusti.
 - [x] **D-21 (2026-12-22, Alessio, guardando le immagini):** cielo della Home **più profondo dietro le scritte, con le nuvole più chiare altrove**: «coperto» e «neve» non devono sembrare un temporale. Scartati il velo nero, il filtro di colore e il cielo di prima.
 - [x] **D-22 (2026-12-22, Alessio):** sole e luna passano **accanto ai numeri e restano sempre visibili**, anche a mezzogiorno, pure se la posizione è un po' meno fedele.
+- [x] **D-23 (2026-12-22, Alessio):** «I tuoi momenti» e «Dal Laboratorio» hanno il titolo **dentro la tessera**, come le altre tessere della Home; niente capsula sul cielo.
 
 ---
 

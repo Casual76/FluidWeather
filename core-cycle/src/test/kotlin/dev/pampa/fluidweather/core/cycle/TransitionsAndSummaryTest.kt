@@ -24,6 +24,7 @@ import dev.pampa.fluidweather.core.weather.ProviderFetch
 import dev.pampa.fluidweather.core.weather.ProviderRegistry
 import dev.pampa.fluidweather.core.weather.ProviderScoreboard
 import dev.pampa.fluidweather.core.weather.RainOutlook
+import dev.pampa.fluidweather.core.weather.RainStretch
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
@@ -115,6 +116,15 @@ class TransitionsAndSummaryTest {
     assertEquals(TransitionKind.ONSET, transition.kind)
     assertEquals(noon + 3_600_000L, transition.atMillis)
     assertEquals(WeatherKind.RAIN, transition.weatherKind)
+  }
+
+  @Test
+  fun `dopo un'ora abbassata dal barometro la pioggia sicura e' un inizio`() {
+    val now = 1_781_517_600_000L
+    fun stretch(from: Int, to: Int, level: RainLevel, percent: Double, mm: Double, kind: WeatherKind) =
+      RainStretch(now + from * 60_000L, now + to * 60_000L, level, RainLevel.LIKELY, percent, kind, mm)
+    val outlook = RainOutlook(now, listOf(stretch(0, 40, RainLevel.POSSIBLE, 40.0, 0.3, WeatherKind.DRIZZLE), stretch(40, 220, RainLevel.LIKELY, 62.0, 9.0, WeatherKind.THUNDERSTORM)))
+    assertEquals(PrecipitationTransition(TransitionKind.ONSET, now + 40 * 60_000L, WeatherKind.THUNDERSTORM), PrecipitationTransitions.next(outlook))
   }
 
   @Test

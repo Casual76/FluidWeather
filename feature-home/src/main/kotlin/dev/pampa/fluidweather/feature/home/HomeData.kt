@@ -302,11 +302,10 @@ internal fun HomeUiState.forPlace(placeId: Long, nowMillis: Long): HomeUiState {
 
 internal fun HomeUiState.headerWeather(nowMillis: Long): HomeHeaderWeather {
   val current = weatherBrief?.current
-  if (current?.temperatureC != null && current.kind != null) return HomeHeaderWeather(current.temperatureC, current.kind)
   val hour = fusedHours.nearestHourToday(nowMillis, placeZone)
   return HomeHeaderWeather(
     current?.temperatureC ?: if (hour == null) temperatureC else hour.values[FusionVariables.TEMPERATURE]?.value,
-    current?.kind ?: if (hour == null) kind else fusedHours.kindAt(nowMillis),
+    NextHoursRainPolicy.conditionNow(weatherBrief, current?.kind, if (hour == null) kind else fusedHours.kindAt(nowMillis)),
   )
 }
 
@@ -627,7 +626,8 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
     }
   }
 
-  val briefController = remember(deps) { HomeBriefController(deps.weatherBriefService::brief, generation = deps.dataGeneration) }
+  val briefController = remember(deps) { HomeBriefController(deps.weatherBriefService::brief, generation = deps.dataGeneration,
+    cachedRadar = deps.weatherBriefService::cachedRadarSample) }
   LaunchedEffect(deps, place, lifecycle, active, wiped) {
     if (!active || wiped) return@LaunchedEffect
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {

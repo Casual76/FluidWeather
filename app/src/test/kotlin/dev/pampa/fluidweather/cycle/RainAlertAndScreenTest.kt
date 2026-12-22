@@ -95,6 +95,9 @@ class RainAlertAndScreenTest {
         val from = chips.filterIsInstance<DecisionChipSpec.UmbrellaFrom>().singleOrNull()?.atMillis
         val maybe = chips.filterIsInstance<DecisionChipSpec.RainPossible>().singleOrNull()
         assertEquals(where, rainsNow, headline.isWet)
+        // Una pioggia certa (95%, 2 mm) entro due ore lo schermo la dice, anche se il barometro e' contrario. La smentisce solo il radar.
+        val certain = Hour.SURE in listOf(first, then) || later == Hour.SURE && now + 2 * hour >= at(16)
+        if (certain && dbz != 0) assertTrue("$where: $chips", rainsNow || from != null)
         home.nextHours?.let { chart ->
           assertEquals(where, rainsNow, chart.now == NextHoursState.WET)
           if (from != null && from < at(16, minute)) assertEquals(where, from, chart.steps[chart.firstWetIndex!!].timestampMillis)
@@ -114,6 +117,7 @@ class RainAlertAndScreenTest {
             if (title.endsWith("possibile")) {
               possible++
               assertTrue(all, from != change.atMillis && !rainsNow)
+              assertTrue(all, !certain || dbz == 0)
               if (change.atMillis > now) assertTrue(all, clock in plan.notification.text) else assertTrue(all, headline == BriefRainHeadline.POSSIBLE || headline == BriefRainHeadline.CONFLICT)
               // La stessa ora anche sullo schermo, dove la pioggia possibile non c'era gia' prima.
               if (maybe?.atMillis != null) assertEquals(all, maybe.atMillis, change.atMillis) else assertTrue(all, maybe != null || from != null)
@@ -137,9 +141,8 @@ class RainAlertAndScreenTest {
           }
           else -> {
             silent++
-            // Se lo schermo promette una pioggia probabile fra poco l'avviso c'e', salvo che per modelli e radar piova gia'.
-            val already = home.rainOutlook!!.stretches.first().levelWithoutBarometer == RainLevel.LIKELY
-            assertTrue(all, from == null || from - now > PrecipitationTransitions.LEAD_MILLIS || already)
+            // Se lo schermo promette una pioggia probabile fra poco l'avviso c'e'.
+            assertTrue(all, from == null || from - now > PrecipitationTransitions.LEAD_MILLIS)
           }
         }
         checked++
@@ -154,7 +157,7 @@ class RainAlertAndScreenTest {
     assertEquals("Pioggia possibile", texts.onsetPossibleTitle(WeatherKind.RAIN))
     assertEquals("Verso le 15:00 dove sei.", texts.onsetPossibleText("15:00", here = true))
     assertEquals("Verso le 15:00.", texts.onsetPossibleText("15:00", here = false))
-    assertEquals("Da un momento all’altro.", texts.onsetPossibleText(null, here = true))
+    assertEquals("Anche adesso.", texts.onsetPossibleText(null, here = true))
     assertEquals("Probabile adesso (95%)", texts.episodeNowText(95))
     assertEquals("Dovrebbe smettere verso le 15:00.", texts.endText("15:00"))
     assertEquals("Dovrebbe aver già smesso.", texts.endedText())

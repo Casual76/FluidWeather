@@ -9,6 +9,7 @@ import dev.pampa.fluidweather.core.model.NotificationSettings
 import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.OfficialAlertSource
 import dev.pampa.fluidweather.core.model.PrecipitationState
+import dev.pampa.fluidweather.core.model.RainLevel
 import dev.pampa.fluidweather.core.model.ResolvedWeatherZone
 import dev.pampa.fluidweather.core.model.RoutineOccurrence
 import dev.pampa.fluidweather.core.model.RoutineWindow
@@ -92,7 +93,7 @@ class AlertPlaceAndExpiryTest {
       )
       return RoutineWindowAssessment(
         occurrence, now, PrecipitationState.WET, hour, 2.5, 80.0, 16.0, 19.0,
-        listOf(WeatherEvidence(sourceId = "fused", type = WeatherEvidenceType.MODEL, effectiveInterval = interval)), emptySet(), interval,
+        listOf(WeatherEvidence(sourceId = "fused", type = WeatherEvidenceType.MODEL, effectiveInterval = interval)), emptySet(), interval, RainLevel.LIKELY,
       )
     }
 

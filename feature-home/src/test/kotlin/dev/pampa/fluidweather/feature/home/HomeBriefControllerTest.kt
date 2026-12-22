@@ -3,7 +3,11 @@ package dev.pampa.fluidweather.feature.home
 import dev.pampa.fluidweather.core.model.*
 import dev.pampa.fluidweather.core.ui.forRendering
 import dev.pampa.fluidweather.core.weather.*
+import dev.pampa.fluidweather.core.weather.radar.GeographicCoverage
+import dev.pampa.fluidweather.core.weather.radar.NearestEcho
+import dev.pampa.fluidweather.core.weather.radar.RadarReading
 import dev.pampa.fluidweather.core.weather.radar.RadarSample
+import dev.pampa.fluidweather.core.weather.radar.RadarTrend
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -27,10 +31,11 @@ class HomeBriefControllerTest {
   private fun model(p: Place, g: GeoPoint?, s: WeatherSnapshot?, now: Long = noon) =
     evaluator.evaluate(p, g, s, null, now)
 
+  /** Col quarto d'ora asciutto: se piovesse la condizione seguirebbe il titolo della pioggia. */
   private fun headerState() = HomeUiState(
     latitude = point.latitude, longitude = point.longitude,
     temperatureC = 7.0, kind = WeatherKind.CLEAR,
-    weatherBrief = model(place, point, snapshot()),
+    weatherBrief = model(place, point, snapshot(0.0)),
   )
 
   @Test fun `a wet GPS brief cannot leak into the sky or Aria after moving`() {
@@ -75,6 +80,26 @@ class HomeBriefControllerTest {
     // La temperatura e' dell'istante piu' vicino; la pioggia delle 13 comincia alle 13, alle 12:30 non piove ancora.
     assertEquals(HomeHeaderWeather(14.0, WeatherKind.CLEAR), state.forPlace(place.id, noon + 1_800_001).headerWeather(noon + 1_800_001))
     assertEquals(7.0, state.temperatureC!!, 0.0)
+  }
+
+  /** A ogni rilettura il brief esce due volte, subito e col radar: se la lettura di prima vale ancora dicono la stessa cosa. */
+  @Test fun `rereading keeps the last valid radar on screen`() = runTest {
+    val clock = { noon + testScheduler.currentTime }
+    fun seen(frameAt: Long) = RadarSample.Ok(RadarReading(frameTimeMillis = frameAt, frameAgeMin = 5, boxKm = 30, atPointDbz = 40, nearest = NearestEcho(0.0, 0, 40),
+      searchedKm = 30.0, areaRainingPct = 60, maxDbz = 40, trend = RadarTrend.STEADY, trendDbzPer10Min = 0.0, motion = null, eta = null, nowcastAtPoint = emptyList(),
+      coverage = 1.0, confidence = 0.9, notes = emptyList(), geographicCoverage = GeographicCoverage.SUPPORTED, sampledAtMillis = noon, manifestDownloadedAtMillis = noon,
+      tilesDownloadedAtMillis = noon, coverageDownloadedAtMillis = noon, complete = true))
+    fun titles(cached: RadarSample?): List<BriefRainHeadline> {
+      val values = mutableListOf<WeatherBrief?>()
+      val controller = HomeBriefController({ p, g, s -> delay(800); evaluator.evaluate(p, g, s, seen(clock() - 300_000L), clock()) }, clock,
+        StandardTestDispatcher(testScheduler), cachedRadar = { cached })
+      val job = backgroundScope.launch { controller.consume(HomeBriefInput(place, point, snapshot(0.0)), { snapshot(0.0) }, values::add) }
+      runCurrent(); advanceTimeBy(130_000L); runCurrent(); job.cancel()
+      return values.map { WeatherBriefPresentation.headline(it) }
+    }
+    assertEquals(1, titles(seen(noon - 300_000L)).distinct().size)
+    // Un fotogramma troppo vecchio non si usa: subito si dice cio' che dicono i modelli.
+    assertEquals(2, titles(seen(noon - 30 * 60_000L)).distinct().size)
   }
 
   @Test fun `immediate current expires while the radar request is still in flight`() = runTest {
@@ -148,7 +173,7 @@ class HomeBriefControllerTest {
     assertEquals(forecast, state.forPlace(place.id, noon + 1_800_000L).headerWeather(noon + 1_800_000L))
     assertEquals(forecast, state.forPlace(place.id, noon - 1).headerWeather(noon - 1))
     assertEquals(forecast, state.forPlace(place.id + 1, noon).headerWeather(noon))
-    val gps = state.copy(weatherBrief = model(Place.gps(), point, snapshot().copy(placeKey = WeatherSnapshot.GPS_KEY)))
+    val gps = state.copy(weatherBrief = model(Place.gps(), point, snapshot(0.0).copy(placeKey = WeatherSnapshot.GPS_KEY)))
     assertEquals(HomeHeaderWeather(10.0, WeatherKind.CLOUDY), gps.forPlace(Place.GPS_ID, noon).headerWeather(noon))
     assertEquals(forecast, gps.copy(latitude = 45.0).forPlace(Place.GPS_ID, noon).headerWeather(noon))
     assertEquals(forecast, gps.copy(latitude = null).forPlace(Place.GPS_ID, noon).headerWeather(noon))
