@@ -22,7 +22,7 @@
   <string name="a11y_selected">Selezionato</string>
   <string name="a11y_sun_arc">Arco del sole: alba %1$s, tramonto %2$s</string>
   <string name="a11y_widget_tile">%1$s. Tocca per aprire la pagina completa.</string>
-  <string name="about_alerts">Allerte ufficiali dei servizi meteorologici nazionali, riportate senza reinterpretazione</string>
+  <string name="about_alerts">Allerte ufficiali dei servizi meteorologici nazionali, riportate senza reinterpretazione. Centri delle città tedesche: GeoNames, CC BY 4.0</string>
   <string name="about_barometer_desc">Il sensore del telefono, con le formule di Mass &amp; Madaus, Meeus e Montenbruck</string>
   <string name="about_engine_desc">Le fondamenta condivise delle app Pampa</string>
   <string name="about_maps">Base cartografica del radar: OpenFreeMap, © OpenMapTiles, dati © contributori di OpenStreetMap (ODbL); disegnata con MapLibre (BSD-2-Clause)</string>
@@ -30,7 +30,7 @@
   <string name="about_moon_desc">Immagine del lato visibile: NASA/GSFC Scientific Visualization Studio, Lunar Reconnaissance Orbiter (pubblico dominio)</string>
   <string name="about_notice">Avviso</string>
   <string name="about_openmeteo_extra">Open-Meteo Air Quality e Geocoding</string>
-  <string name="about_openmeteo_extra_desc">Qualità dell\'aria (CAMS) e ricerca delle località, CC BY 4.0</string>
+  <string name="about_openmeteo_extra_desc">Qualità dell\'aria (CAMS) e ricerca delle località, CC BY 4.0. Quota del terreno prodotta con Copernicus WorldDEM-90 © DLR e.V. 2010-2014 e © Airbus Defence and Space GmbH 2014-2018, fornito in ambito COPERNICUS da Unione europea ed ESA; tutti i diritti riservati</string>
   <string name="about_rainviewer">%1$s · radar composito, uso non commerciale</string>
   <string name="about_replay_desc">Le pagine del primo avvio, permessi e scelte comprese</string>
   <string name="about_replay_onboarding">Rivedi la presentazione</string>
