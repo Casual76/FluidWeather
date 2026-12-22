@@ -99,11 +99,11 @@ class BackgroundPlaceTest {
   private val settings = NotificationSettingsStore(app)
   private lateinit var places: SavedLocationsRepository
 
-  /** Piove dalla prossima ora ovunque si chieda. */
+  /** Piove dalla prossima ora ovunque si chieda; le ore passate completano la giornata. */
   private val rounds = object : RoundSource {
     override suspend fun refresh(latitude: Double, longitude: Double, registerPredictions: Boolean): WeatherRound {
       val descriptor = ProviderRegistry.all.first()
-      val hours = (0..30).map {
+      val hours = (-24..30).map {
         val wet = it >= 1
         FusedHour(
           now + it * hour,

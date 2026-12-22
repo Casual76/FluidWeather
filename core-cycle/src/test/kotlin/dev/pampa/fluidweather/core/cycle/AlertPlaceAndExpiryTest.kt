@@ -182,10 +182,11 @@ class AlertPlaceAndExpiryTest {
   @Test fun `il riepilogo parla del giorno del posto e scade alla sua mezzanotte`() {
     // Le 20:00 di Roma del 15 sono le 3 del 16 a Tokyo.
     val evening = now + 8 * hour
-    val hours = (0..23).map { rain(8 + it, 5.0).copy(values = mapOf(FusionVariables.TEMPERATURE to FusedValue(10.0 + it, emptyList()))) }
+    // Le due giornate intere (la massima di un giorno a meta' non si dice): i gradi sono le ore da `now`.
+    val hours = (-12..28).map { rain(it, 5.0).copy(values = mapOf(FusionVariables.TEMPERATURE to FusedValue(it.toDouble(), emptyList()))) }
     fun compose(zone: ZoneId) = DailySummary.compose(evening, zone, hours, null, null, "Tokyo", ItalianTexts)!!
-    assertTrue(compose(tokyo).text, "max 30°" in compose(tokyo).text)
-    assertTrue(compose(rome).text, "max 13°" in compose(rome).text)
+    assertTrue(compose(tokyo).text, "max 28°" in compose(tokyo).text)
+    assertTrue(compose(rome).text, "max 11°" in compose(rome).text)
     assertEquals(evening + 21 * hour, compose(tokyo).expiresAtMillis)
   }
 }
