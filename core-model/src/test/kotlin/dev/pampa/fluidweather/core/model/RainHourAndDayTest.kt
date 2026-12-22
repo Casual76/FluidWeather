@@ -209,6 +209,19 @@ class RainHourAndDayTest {
   }
 
   @Test
+  fun `la giornata tiene la pioggia gia' caduta e la percentuale dei modelli`() {
+    fun rain(pop: Double, mm: Double, kind: WeatherKind) = fused(midnight + 14 * hour, pop = pop, mm = mm, kind = kind)
+    fun today(at14: FusedHour) = DailyAggregate.of(day { if (it == 14) at14 else null }, rome, null, null, day, 1).single()
+    val models = rain(5.0, 0.0, WeatherKind.CLEAR)
+    // Il radar ha visto cadere 9 mm, adesso e' asciutto.
+    val stopped = today(rain(3.0, 0.0, WeatherKind.CLEAR).copy(beforeSensors = models, soFar = rain(92.0, 9.0, WeatherKind.RAIN)))
+    assertEquals(Triple(WeatherKind.RAIN, 92.0, 9.0), Triple(stopped.kind, stopped.precipitationProbabilityMaxPercent, stopped.precipitationMm))
+    // Il barometro abbassa quest'ora al 41%: «Oggi» resta all'80 dei modelli. Se la alza, «Oggi» non sta sotto l'ora.
+    assertEquals(80.0, today(rain(41.0, 0.3, WeatherKind.RAIN).copy(beforeSensors = rain(80.0, 0.3, WeatherKind.RAIN))).precipitationProbabilityMaxPercent!!, 0.0)
+    assertEquals(55.0, today(rain(55.0, 0.0, WeatherKind.CLEAR).copy(beforeSensors = models)).precipitationProbabilityMaxPercent!!, 0.0)
+  }
+
+  @Test
   fun `la neve vince come il temporale, e il temporale vince sulla neve`() {
     assertEquals(WeatherKind.SNOW, kindWith(7..7 to wet(WeatherKind.SNOW, 62.0, 0.4)))
     assertEquals(WeatherKind.THUNDERSTORM,
