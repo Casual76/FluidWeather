@@ -24,6 +24,15 @@ data class DaySummary(
 )
 
 /**
+ * La previsione arriva alla fine di [date]? Quasi sempre si ferma a meta' dell'ultimo giorno: di quel giorno non si sa la
+ * massima ne' quanto piovera', e nessun elenco lo mostra.
+ */
+fun List<FusedHour>.reachEndOf(date: LocalDate, zone: ZoneId): Boolean {
+  val end = (maxOfOrNull { it.timestampMillis } ?: return false) + FUSED_HOUR_MILLIS
+  return date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() <= end
+}
+
+/**
  * L'aggregato giornaliero delle ore fuse, uno solo per tutta l'app: lo disegnava la pagina del
  * giornaliero (fase 9) e adesso lo legge anche l'assistente (fase 19), e due copie della stessa
  * aritmetica sarebbero due modi di sbagliare. Puro: il fuso e le coordinate arrivano da fuori.
@@ -80,6 +89,7 @@ object DailyAggregate {
       .toSortedMap()
       .entries
       .filter { it.key >= fromDate }
+      .filter { it.key == fromDate || hours.reachEndOf(it.key, zone) }
       .take(maxDays)
     return byDay.mapNotNull { (date, dayHours) ->
       val sorted = dayHours.sortedBy { it.timestampMillis }

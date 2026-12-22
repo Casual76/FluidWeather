@@ -38,6 +38,8 @@ import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.hourContaining
+import dev.pampa.fluidweather.core.model.reachEndOf
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.feature.home.*
@@ -59,10 +61,10 @@ fun PrecipitationPage(state: HomeUiState) {
 @Composable
 internal fun PrecipitationForecastSamples(state: HomeUiState, compact: Boolean = false) {
   val now = System.currentTimeMillis()
-  // Dall'ora in corso: la pioggia delle 14 e' quella che cade fino alle 15.
-  val start = now - Math.floorMod(now, ForecastRainSamples.HOUR)
-  val upcoming = state.rainHours.filter { it.timestampMillis >= start }
   val zone = state.placeZone
+  // Dall'ora in corso: la pioggia delle 14 e' quella che cade fino alle 15.
+  val start = state.fusedHours.hourContaining(now)?.timestampMillis ?: (now - Math.floorMod(now, ForecastRainSamples.HOUR))
+  val upcoming = state.fusedHours.filter { it.timestampMillis >= start }
   val locale = LocalConfiguration.current.locales[0]
   val next6 = ForecastRainSamples.slots(upcoming, start, start + 6 * ForecastRainSamples.HOUR)
   if (compact) {
@@ -73,21 +75,27 @@ internal fun PrecipitationForecastSamples(state: HomeUiState, compact: Boolean =
     return
   }
 
-  // Every original position remains reachable; only one small window is composed at a time.
+  // Every original position remains reachable; only one small window is composed at a time. «Oggi» e' il giorno intero, come
+  // nella pagina dei giorni: cio' che resta lo dice «Prossime 6 ore».
+  val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+  val midnight = today.atStartOfDay(zone).toInstant().toEpochMilli()
   val end = upcoming.maxOfOrNull { it.timestampMillis }?.plus(ForecastRainSamples.HOUR) ?: start
-  val all = ForecastRainSamples.slots(upcoming, start, end)
-  val days = all.groupBy { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() }.toSortedMap()
+  val all = ForecastRainSamples.slots(state.fusedHours, state.fusedHours.map { it.timestampMillis }.filter { it >= midnight }.minOrNull() ?: start, end)
+  val days = all.groupBy { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() }
+    .filterKeys { it == today || state.fusedHours.reachEndOf(it, zone) }.toSortedMap()
   var selectedDay by rememberSaveable(state.locationName) { mutableStateOf<String?>(null) }
-  var window by rememberSaveable(selectedDay, state.locationName) { mutableIntStateOf(0) }
   var hoursExpanded by rememberSaveable(state.locationName) { mutableStateOf(false) }
   var sourcesExpanded by rememberSaveable(state.locationName) { mutableStateOf(false) }
   val day = days.keys.firstOrNull { it.toString() == selectedDay }
   val daySlots = day?.let { days[it] }.orEmpty()
   val windows = daySlots.chunked(6)
+  // Di oggi si apre la finestra di adesso; il mattino e' una pagina indietro.
+  var window by rememberSaveable(selectedDay, state.locationName) {
+    mutableIntStateOf(windows.indexOfFirst { slots -> slots.any { it.at == start } }.coerceAtLeast(0))
+  }
   val page = window.coerceIn(0, (windows.size - 1).coerceAtLeast(0))
   val slots = if (day == null) next6 else windows[page]
   val period = if (day == null) stringResource(R.string.precip_next_6h) else TimeFormats.longDate(day, locale)
-  val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
 
   if (days.isNotEmpty()) LazyRow(
     modifier = Modifier.fillMaxWidth().testTag("precip_day_selector"),

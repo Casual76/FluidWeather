@@ -3,7 +3,6 @@ package dev.pampa.fluidweather.feature.appwidget
 import dev.pampa.fluidweather.core.model.DailyAggregate
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.FusedHour
-import dev.pampa.fluidweather.core.model.dayRange
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -37,14 +36,11 @@ data class AppWidgetDay(
   val iconRes: Int,
 )
 
-/** Forecast-only future local days, with the app's one rule for the icon and for the extrema (unknown when incomplete). */
+/** The next local days, exactly as the home lists them. */
 internal fun widgetDays(hours: List<FusedHour>, now: Long, zone: ZoneId): List<AppWidgetDay> {
-  val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-  return hours.groupBy { Instant.ofEpochMilli(it.timestampMillis).atZone(zone).toLocalDate() }
-    .filterKeys { it > today }.toSortedMap().entries.take(5).map { (date, samples) ->
-      val (minC, maxC) = samples.dayRange(date, zone)
-      AppWidgetDay(date, minC, maxC, DailyAggregate.kindOf(samples, zone).appWidgetIconRes(DayPhase.DAY))
-    }
+  val tomorrow = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(1)
+  return DailyAggregate.of(hours, zone, null, null, tomorrow, 5)
+    .map { AppWidgetDay(it.date, it.minC, it.maxC, it.kind.appWidgetIconRes(DayPhase.DAY)) }
 }
 
 /** One shared Celsius domain; incomplete days never contribute invented endpoints. */
