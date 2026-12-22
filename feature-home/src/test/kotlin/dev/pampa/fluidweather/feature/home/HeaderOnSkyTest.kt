@@ -39,6 +39,7 @@ import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.ui.Celestial
 import dev.pampa.fluidweather.core.ui.SceneQuality
 import dev.pampa.fluidweather.core.ui.SkyAtmosphereInput
 import dev.pampa.fluidweather.core.ui.SkyAtmospherePolicy
@@ -143,7 +144,7 @@ class HeaderOnSkyTest {
               Box(Modifier.alpha(if (ink) 1f else 0f).padding(horizontal = 14.dp)) {
                 val home = remember {
                   HomeUiState(locationName = PLACE, loading = false, maxC = 9.0, minC = 7.0, dataAtMillis = now - 3 * 3_600_000L,
-                    phase = state.phase)
+                    night = !Celestial.sunUp(now, 44.5, 11.34, zone))
                 }
                 HomeWeatherHero(home, HomeHeaderWeather(DEGREES.toDouble(), sky.kind), rememberLazyGridState(), collapse)
               }

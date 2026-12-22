@@ -144,7 +144,6 @@ import dev.antigravity.fluidengine.ui.fluidphysics.rememberFluidMorphMenuState
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.model.AirQualityNow
 import dev.pampa.fluidweather.core.model.AppearanceSettings
-import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.GlassLevel
 import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.OfficialAlertSource
@@ -660,7 +659,7 @@ private fun HomeShell(
           onTap = { scope.launch { if (reducedMotion) gridState.scrollToItem(0) else gridState.animateScrollToItem(0) } },
           hidden = assistant?.active == true,
           kind = headerWeather.kind,
-          night = state.phase == DayPhase.NIGHT,
+          night = state.night,
           modifier = Modifier.align(Alignment.TopCenter).fluidGlassModalObscured(),
         )
         }
@@ -1213,7 +1212,6 @@ internal fun HomeWeatherHero(
   // cominciano dove l'occhio le cerca.
   val window = LocalWindowInfo.current.containerSize
   val landscape = window.width > window.height
-  val isNight = state.phase == DayPhase.NIGHT
   val bottomPadding = with(LocalDensity.current) { HeroBottom.toPx() }
   Box(
     contentAlignment = Alignment.TopCenter,
@@ -1305,7 +1303,7 @@ internal fun HomeWeatherHero(
             AnimatedWeatherIcon(
               kind = headerWeather.kind,
               size = if (landscape) 28.dp else 34.dp,
-              night = isNight,
+              night = state.night,
             )
           }
           if (conditionLabel.isNotEmpty()) {
