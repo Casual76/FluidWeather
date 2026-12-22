@@ -57,12 +57,16 @@ class SameDayEverywhereTest {
 
   @After fun restoreZone() = TimeZone.setDefault(device)
 
-  /** 18° a mezzanotte, 33° alle 15; temporale fra le 15 e le 18; domani sole con una pioviggine all'alba. */
-  private fun temperature(h: Int) = Math.floorMod(h, 24).let { if (it <= 15) 18.0 + it else 48.0 - it }
-  private fun mm(h: Int) = if (h in 15..17) 6.0 else if (h == 29) 0.3 else 0.0
-  private fun pop(h: Int) = if (h in 15..17) 88.0 else if (h == 29) 45.0 else if (h == 22) 31.6 else 4.0
+  /**
+   * 18° a mezzanotte, 33° alle 15, due gradi in piu' ogni giorno; temporale fra le 15 e le 18 di oggi e di dopodomani;
+   * domani sole con una pioviggine all'alba.
+   */
+  private fun temperature(h: Int) = 2.0 * Math.floorDiv(h, 24) + Math.floorMod(h, 24).let { if (it <= 15) 18.0 + it else 48.0 - it }
+  private fun stormy(h: Int) = h in 15..17 || h in 63..65
+  private fun mm(h: Int) = if (stormy(h)) 6.0 else if (h == 29) 0.3 else 0.0
+  private fun pop(h: Int) = if (stormy(h)) 88.0 else if (h == 29) 45.0 else if (h == 22) 31.6 else 4.0
   private fun kind(h: Int) = when {
-    h in 15..17 -> WeatherKind.THUNDERSTORM
+    stormy(h) -> WeatherKind.THUNDERSTORM
     h == 29 -> WeatherKind.DRIZZLE
     Math.floorMod(h, 24) in 7..20 -> WeatherKind.PARTLY_CLOUDY
     else -> WeatherKind.CLEAR
@@ -109,7 +113,7 @@ class SameDayEverywhereTest {
     val days = DailyAggregate.of(home.fusedHours, home.placeZone, latitude, longitude, day, 10, home.providerCurrent)
     assertEquals("$where, giornaliero", min to max, degrees(days.first().minC) to degrees(days.first().maxC))
     assertEquals(where, day, days.first().date)
-    assertEquals(where, listOf(WeatherKind.THUNDERSTORM, WeatherKind.PARTLY_CLOUDY), days.take(2).map { it.kind })
+    assertEquals(where, listOf(WeatherKind.THUNDERSTORM, WeatherKind.PARTLY_CLOUDY, WeatherKind.THUNDERSTORM), days.take(3).map { it.kind })
     val card = SharedWeatherPayload.fromHomeState(home, place, "Firenze", null, now)
     assertEquals("$where, cartolina", min to max, degrees(card.minC) to degrees(card.maxC))
     assertTrue("$where: ${card.tempC} fuori da ${card.minC}–${card.maxC}", card.tempC!! in card.minC!!..card.maxC!!)
