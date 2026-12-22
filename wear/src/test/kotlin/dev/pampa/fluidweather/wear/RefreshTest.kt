@@ -44,6 +44,12 @@ class RefreshTest {
     assertEquals(RefreshState.NoPosition, refresh.state.value)
     advanceTimeBy(3_001)
     assertEquals(RefreshState.Idle, refresh.state.value)
+    // Anche se nel frattempo il meteo e' scaduto: il motivo si dice lo stesso.
+    refresh.request()
+    runCurrent()
+    data.value = weather.copy(generatedAtMillis = now + 2, positionMissed = true, location = place.copy(current = null))
+    runCurrent()
+    assertEquals(RefreshState.NoPosition, refresh.state.value)
   }
 
   @Test fun responseWithoutWeatherEndsTheWaitSilently() = runTest {
