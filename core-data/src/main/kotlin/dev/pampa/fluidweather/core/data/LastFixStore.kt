@@ -40,7 +40,7 @@ class LastFixStore(private val context: Context, private val clock: () -> Long =
     val latitude = preferences[Latitude] ?: return@map null
     val longitude = preferences[Longitude] ?: return@map null
     val fixedAt = preferences[FixedAt] ?: return@map null
-    LastFix(latitude, longitude, fixedAt).takeIf { fixedAt <= until() }
+    LastFix(latitude, longitude, fixedAt, preferences[Accuracy]).takeIf { fixedAt <= until() }
   }.distinctUntilChanged()
 
   suspend fun current(): LastFix? = fixes.first()
@@ -60,7 +60,11 @@ class LastFixStore(private val context: Context, private val clock: () -> Long =
       preferences[Latitude] = fix.latitude
       preferences[Longitude] = fix.longitude
       preferences[FixedAt] = fix.fixedAtMillis
-      if (stored != fix.fixedAtMillis) preferences -= StillAt
+      if (stored != fix.fixedAtMillis) {
+        preferences -= StillAt
+        preferences -= Accuracy
+      }
+      fix.accuracyMeters?.let { preferences[Accuracy] = it }
     }
   }
 
@@ -105,6 +109,7 @@ class LastFixStore(private val context: Context, private val clock: () -> Long =
     val Latitude = doublePreferencesKey("last_fix_latitude")
     val Longitude = doublePreferencesKey("last_fix_longitude")
     val FixedAt = longPreferencesKey("last_fix_at")
+    val Accuracy = doublePreferencesKey("last_fix_accuracy")
     val AskedAt = longPreferencesKey("last_fix_asked_at")
     val GpsAt = stringPreferencesKey("last_fix_gps_asks")
     val StillAt = longPreferencesKey("last_fix_still_at")

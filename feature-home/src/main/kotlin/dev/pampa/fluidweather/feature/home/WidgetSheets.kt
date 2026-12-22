@@ -83,7 +83,7 @@ internal fun WidgetPageBody(shown: HomeWidget, state: HomeUiState, deps: HomeDep
     HomeWidget.HOURLY -> Unit
     HomeWidget.DAILY -> DailyPage(state)
     HomeWidget.PRECIPITATION -> PrecipitationPage(state)
-    HomeWidget.PRESSURE -> PressurePage(state, deps)
+    HomeWidget.PRESSURE -> PressurePage(state, { since, temperature -> deps.nowcast.clean(since, temperature) })
     HomeWidget.AIR_QUALITY -> AirQualityPage(state)
     HomeWidget.SUN -> SunPage(state)
     HomeWidget.MOON -> MoonPage(state)

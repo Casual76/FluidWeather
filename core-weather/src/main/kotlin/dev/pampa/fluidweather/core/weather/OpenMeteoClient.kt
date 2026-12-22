@@ -113,6 +113,9 @@ class OpenMeteoClient(
       hourlyPrecipitation = PrecipitationAccumulation(3_600_000L, AccumulationAnchor.PRECEDING),
       minutelyPrecipitation = PrecipitationAccumulation(900_000L, AccumulationAnchor.PRECEDING),
       minutelyPossiblyInterpolated = true,
+      // `latitude` e `longitude` della risposta sono il centro della cella; `elevation` no, e' del punto chiesto: verificato
+      // il 22/12/2026 su documentazione, codice e dal vero (sul Monte Bianco 4792 m, con la cella a un chilometro).
+      elevationMeters = root["elevation"].double()?.takeIf { it.isFinite() && it in -500.0..9_000.0 },
     )
   }
 

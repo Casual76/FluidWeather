@@ -46,6 +46,8 @@ data class AlertInputs(
   val cancelledOfficialLineages: Set<String> = emptySet(),
   /** L'area di cui [officialAlerts] dice tutto ([dev.pampa.fluidweather.core.weather.CapResolution.area]); null se il controllo e' fallito. */
   val officialArea: String? = null,
+  /** Quando si e' scaricato quel controllo: due letture della stessa copia non sono due controlli. */
+  val officialCheckedAtMillis: Long? = null,
   /** La localita' salvata su cui e' fatto il giro; null = dove sei. Se c'e', ogni notifica la nomina. */
   val placeName: String? = null,
   /** Il fuso degli orari scritti nelle notifiche: quello del posto. Fascia silenziosa e budget restano in [zone]. */
@@ -176,6 +178,10 @@ data class AlertDecision(
   val cancelOfficialNotificationIds: List<Int> = emptyList(),
   /** Avvisi gia' dati che valgono ancora ma sono cambiati: chi li ha in tendina li aggiorna in silenzio, scadenza compresa. */
   val refreshed: List<AppNotification> = emptyList(),
+  /** Famiglie che non ci sono piu', con la loro notifica: si toglie, e si ricorda se era ancora in tendina. */
+  val withdrawn: Map<String, Int> = emptyMap(),
+  /** Allerte tolte perche' non c'erano piu', e ricomparse: tornano in tendina senza suonare. */
+  val restored: List<PlannedNotification> = emptyList(),
 )
 
 /**
@@ -206,8 +212,8 @@ data class AlertDecision(
  *    pioggia non consuma il budget. Le allerte ufficiali `Severe`/`Extreme` passano sempre;
  *  - allerte ufficiali: si annuncia una famiglia ([OfficialAlert.lineageKey]) una volta; un `Update`
  *    con un id nuovo tace finche' la gravita' non sale, e allora sostituisce la notifica; se scende la
- *    aggiorna in silenzio, e solo se e' ancora li'. La ritira un `Cancel`, o un controllo riuscito della
- *    stessa area che non la trova piu'. Al massimo [MAX_OFFICIAL_PER_ROUND] per giro (le altre al giro
+ *    aggiorna in silenzio, e solo se e' ancora li'. La ritira un `Cancel`, o il secondo controllo di fila della
+ *    stessa area che non la trova piu'; se ricompare, torna in silenzio. Al massimo [MAX_OFFICIAL_PER_ROUND] per giro (le altre al giro
  *    dopo: non e' un bollettino, e' una tendina).
  */
 object AlertPolicy {
@@ -359,6 +365,8 @@ object AlertPolicy {
     var cancelPrecipitation = false
     val cancelOfficialIds = mutableListOf<Int>()
     val refreshed = mutableListOf<AppNotification>()
+    val withdrawn = linkedMapOf<String, Int>()
+    val restored = mutableListOf<PlannedNotification>()
 
     val zonedNow = Instant.ofEpochMilli(inputs.nowMillis).atZone(inputs.zone)
     val todayEpochDay = zonedNow.toLocalDate().toEpochDay()
@@ -713,8 +721,7 @@ object AlertPolicy {
       // controllata: di quella di un altro posto questo feed non dice niente.
       val area = inputs.officialArea?.let { remoteLine(it, MAX_REMOTE_LINE) }
       val cancelledLineages = lineages.keys.filter { key ->
-        key !in liveKeys &&
-          (inputs.cancelledOfficialLineages.any { cancelsLineage(it, key) } || (area != null && lineages[key]?.area == area))
+        key !in liveKeys && inputs.cancelledOfficialLineages.any { cancelsLineage(it, key) }
       }
       // L'id ereditato e quello della chiave: il secondo, se mai usato, non resta orfano.
       cancelledLineages.forEach { key ->
@@ -722,6 +729,13 @@ object AlertPolicy {
         cancelOfficialIds += officialNotificationId(key)
       }
       lineages = lineages - cancelledLineages.toSet()
+      val checkedAt = inputs.officialCheckedAtMillis ?: nowMillis
+      val missing = lineages.filter { (key, mark) -> key !in liveKeys && area != null && mark.area == area && mark.withdrawn == null }
+      val gone = missing.filterValues { mark -> mark.missedAtMillis?.let { checkedAt > it } == true }
+      gone.forEach { (key, mark) -> withdrawn[key] = officialNotificationId(key, mark) }
+      lineages = lineages + missing.mapValues { (key, mark) ->
+        if (key in gone) mark.copy(withdrawn = false) else mark.copy(missedAtMillis = mark.missedAtMillis ?: checkedAt)
+      }
       var knownIds = baseLedger.officialAlertIds
 
       // La famiglia gia' nota dell'allerta sotto una qualsiasi delle sue chiavi (catene NWS), o la sua chiave.
@@ -807,9 +821,15 @@ object AlertPolicy {
         } else if (mark != null) {
           // Silenzio. Ma la tendina, se la notifica c'e' ancora, deve dire quello che vale adesso: livello sceso, scadenza
           // allungata o accorciata, inizio, una finestra in piu'. Chi l'ha chiusa non la rivede.
-          if (mark.shown != shown) refreshed += notification.copy(urgency = NotificationUrgency.INFO, onlyAlertOnce = true)
+          val silent = notification.copy(urgency = NotificationUrgency.INFO, onlyAlertOnce = true)
           // Se avrebbe dovuto suonare e aspetta, il livello annunciato resta quello: suonera' dopo.
-          lineages = lineages + (key to if (rings) mark.copy(shown = shown, area = now.area) else now)
+          val kept = if (rings) mark.copy(shown = shown, area = now.area, missedAtMillis = null, withdrawn = null) else now
+          if (mark.withdrawn == true) {
+            restored += PlannedNotification(silent, LedgerMutation.OfficialAlertSent(if (rings) emptyList() else voices.map { it.id }, key, kept))
+            continue
+          }
+          if (mark.shown != shown) refreshed += silent
+          lineages = lineages + (key to kept)
           if (!rings) knownIds = (knownIds - voices.map { it.id }.toSet() + voices.map { it.id }).takeLast(NotificationLedger.MAX_OFFICIAL_IDS)
         }
       }
@@ -826,6 +846,8 @@ object AlertPolicy {
       cancelPrecipitationAlert = cancelPrecipitation,
       cancelOfficialNotificationIds = cancelOfficialIds.distinct(),
       refreshed = refreshed,
+      withdrawn = withdrawn,
+      restored = restored,
     )
   }
 }

@@ -4,11 +4,14 @@ import android.Manifest
 import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationManager
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -30,6 +33,9 @@ import dev.antigravity.fluidengine.net.EngineHttp
 import dev.antigravity.fluidengine.net.EngineHttpResponse
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.account.ForecastSharePostcard
+import dev.pampa.fluidweather.account.SharedForecastBody
+import dev.pampa.fluidweather.account.SharedWeatherPayload
+import dev.pampa.fluidweather.account.SharedWeatherType
 import dev.pampa.fluidweather.core.data.LatestActivity
 import dev.pampa.fluidweather.core.model.AccumulationAnchor
 import dev.pampa.fluidweather.core.model.ActivityKind
@@ -38,6 +44,7 @@ import dev.pampa.fluidweather.core.model.FusedForecast
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.GroundPoint
 import dev.pampa.fluidweather.core.model.LastFix
 import dev.pampa.fluidweather.core.model.MinutePoint
 import dev.pampa.fluidweather.core.model.NotificationSettings
@@ -46,6 +53,8 @@ import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.OfficialAlertSource
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.PrecipitationAccumulation
+import dev.pampa.fluidweather.core.model.PressureSample
+import dev.pampa.fluidweather.core.model.SampleSource
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.sensor.Movement
 import dev.pampa.fluidweather.core.ui.AppDestination
@@ -57,6 +66,7 @@ import dev.pampa.fluidweather.feature.settings.NotificationsDependencies
 import dev.pampa.fluidweather.feature.settings.NotificationsSettingsScreen
 import dev.pampa.fluidweather.navigation.FluidWeatherNavHost
 import dev.pampa.fluidweather.navigation.reportDependencies
+import dev.pampa.fluidweather.navigation.widgetShowcaseDependencies
 import dev.pampa.fluidweather.strings.R
 import java.io.IOException
 import java.time.Duration
@@ -77,6 +87,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSensor
 
 /**
  * I collegamenti: pezzi gia' provati uno per uno che, staccati dall'app, non fanno niente senza che nessuna prova se ne
@@ -172,6 +183,20 @@ class WiringTest {
     assertTrue(shown("Inizia: "))
   }
 
+  /** Anche chi riceve la previsione nell'app: sono le stesse condizioni d'uso. */
+  @Test fun chiRiceveLaPrevisioneVedeFonteEdEmissione() {
+    val now = 1_781_517_600_000L
+    val payload = SharedWeatherPayload(
+      type = SharedWeatherType.ALERT, place = "Firenze", lat = null, lon = null, atMillis = now, summary = "Vento forte",
+      alertSource = "EUMETNET – MeteoAlarm", alertSentMillis = now - hour,
+    )
+    scene { Column { SharedForecastBody(payload, ZoneId.of("Europe/Rome")) } }
+    compose.mainClock.advanceTimeBy(100)
+    assertTrue(shown("Vento forte"))
+    assertTrue(shown("EUMETNET – MeteoAlarm · Emessa: "))
+    assertTrue(shown("11:00"))
+  }
+
   /** Chi ha gia' l'app non ripassa dal primo avvio: «Consenti sempre» lo trova in Home. */
   @Test fun laHomeProponeConsentiSempreAChiHaGiaLApp() {
     whileOpen()
@@ -264,6 +289,18 @@ class WiringTest {
     await("di nuovo le Informazioni") { shown(app.getString(R.string.about_replay_onboarding)) && !shown(app.getString(R.string.onb_welcome_title)) }
   }
 
+  @Test fun laPaginaDeiDatiParlaDiQuestoAndroid() {
+    scene { FluidWeatherNavHost(graph, startAtOnboarding = false, request = AppRequest(AppDestination.Screen(AppScreen.SETTINGS), 1L)) }
+    val row = hasText(app.getString(R.string.data_title)) and hasClickAction()
+    await("la riga") {
+      runCatching { compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(row) }
+      compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty()
+    }
+    compose.onAllNodes(row).onLast().performSemanticsAction(SemanticsActions.OnClick)
+    await("la posizione ad app chiusa") { shown(app.getString(R.string.data_privacy_location)) }
+    assertFalse(shown(app.getString(R.string.data_privacy_location_old_android)))
+  }
+
   private fun notifications() = scene {
     NotificationsSettingsScreen(
       NotificationsDependencies(graph.notificationSettingsStore, graph.notificationLedgerStore, graph.systemNotifier, {}, { "" }), onBack = {},
@@ -308,6 +345,56 @@ class WiringTest {
     assertEquals(emptyList<Long>(), asks.gpsAtMillis)
   }
 
+  /** Col barometro: la quota gia' misurata li' si ritrova, e dove si sa il terreno il GPS resta spento. */
+  @Test fun colBarometroLaQuotaVieneDaiCampioniOBastaIlTerreno() {
+    whileOpen()
+    graph.applicationScope.cancel()
+    shadowOf(app.getSystemService(Context.SENSOR_SERVICE) as SensorManager).addSensor(ShadowSensor.newInstance(Sensor.TYPE_PRESSURE))
+    graph = AppGraph(app)
+    assertTrue(graph.barometer.isAvailable)
+    val manager = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    for (name in listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)) shadowOf(manager).setProviderEnabled(name, true)
+    val now = System.currentTimeMillis()
+
+    /** Li' da mezz'ora, e nel frattempo il giro del meteo c'e' stato. */
+    fun ask(latitude: Double) = runBlocking {
+      graph.lastFixStore.clear()
+      graph.lastFixStore.record(LastFix(latitude, 11.2, now - 30 * 60_000L, 30.0))
+      shadowOf(manager).setLastKnownLocation(LocationManager.NETWORK_PROVIDER, Location(LocationManager.NETWORK_PROVIDER).apply {
+        this.latitude = latitude; longitude = 11.2; accuracy = 30f; time = now - 6 * 60_000L
+        elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+      })
+      graph.applicationScope.async { graph.locationProvider.routineFix(Movement()) }
+    }
+    fun gps() = runBlocking { graph.lastFixStore.asks() }.gpsAtMillis
+
+    runBlocking {
+      graph.pressureRepository.record(listOf(PressureSample(
+        now - hour, 1_005.8, SampleSource.PERIODIC, altitudeMeters = 60.0, latitude = 43.8, longitude = 11.2, verticalAccuracyMeters = 8.0,
+      )))
+      graph.barometerBaselineStore.observeGround(GroundPoint(43.9, 11.2, 800.0, errorMeters = 30.0))
+      graph.barometerBaselineStore.observeGround(GroundPoint(44.0, 11.2, 800.0, errorMeters = 1_000.0))
+    }
+    for ((latitude, altitude) in listOf(43.8 to 60.0, 43.9 to null)) {
+      val fix = ask(latitude)
+      await("la posizione") { fix.isCompleted }
+      assertEquals(altitude, runBlocking { fix.await() }!!.altitudeMeters)
+      assertEquals(emptyList<Long>(), gps())
+    }
+    val rough = ask(44.0)
+    await("con sole celle il terreno non basta: il GPS") { gps().isNotEmpty() }
+    rough.cancel()
+  }
+
+  /** Il terreno della previsione vale quanto la posizione da cui e' stata chiesta. */
+  @Test fun ilTerrenoSaQuantoEraPrecisaLaPosizione() = runBlocking {
+    val now = System.currentTimeMillis()
+    graph.lastFixStore.record(LastFix(43.8, 11.2, now, accuracyMeters = 25.0))
+    val forecast = ForecastBundle(ProviderRegistry.OPEN_METEO, now, 43.8, 11.2, emptyList(), elevationMeters = 59.0)
+    graph.nowcastUseCase.evaluate(WeatherSnapshot(WeatherSnapshot.GPS_KEY, 43.8, 11.2, now, emptyList(), FusedForecast(emptyList(), emptyMap()), forecast), now)
+    assertEquals(listOf(GroundPoint(43.8, 11.2, 59.0, 25.0)), graph.barometerBaselineStore.current().grounds)
+  }
+
   /** L'app vera, senza avviarla: la domanda che fanno i widget. */
   @Test fun iWidgetNonChiamanoQuiUnaPosizioneScaduta() = runBlocking {
     whileOpen()
@@ -324,6 +411,7 @@ class WiringTest {
     assertFalse(real.gpsIsCurrent())
     graph.notificationLedgerStore.update { it.copy(lastCycleAtMillis = now - 12 * 60_000L, lastCyclePlaceKey = WeatherSnapshot.GPS_KEY) }
     assertTrue("un ridisegno fra due giri non salta altrove", real.gpsIsCurrent())
+    assertTrue("ne' nella galleria", widgetShowcaseDependencies(graph, app).gpsIsCurrent())
     graph.notificationLedgerStore.update { it.copy(lastCycleAtMillis = now - 40 * 60_000L) }
     assertFalse("i giri si sono fermati", real.gpsIsCurrent())
     graph.notificationLedgerStore.update { it.copy(lastCycleAtMillis = now, lastCyclePlaceKey = "place-7") }

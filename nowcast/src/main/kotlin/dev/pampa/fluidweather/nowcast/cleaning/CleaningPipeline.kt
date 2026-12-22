@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.nowcast.cleaning
 
 import dev.pampa.fluidweather.core.model.DeviceCalibration
+import dev.pampa.fluidweather.core.model.GroundPoint
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.nowcast.acquisition.AggregatedPoint
 import dev.pampa.fluidweather.nowcast.acquisition.BurstAggregator
@@ -10,8 +11,6 @@ import dev.pampa.fluidweather.nowcast.tide.TidalSummary
 import dev.pampa.fluidweather.nowcast.tide.TideEstimator
 import dev.pampa.fluidweather.nowcast.tide.ZeroTide
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.max
 
 /** Un punto sopravvissuto alla pulizia, nelle due valute: alla stazione e al livello del mare. */
@@ -35,11 +34,20 @@ data class CleanPoint(
    * incertezza invece di leggere il gradino come una tendenza.
    */
   val levelStep: Boolean = false,
+  val altitudeSource: AltitudeSource = AltitudeSource.MEASURED,
+  /** Con quali altri punti si confronta il livello. */
+  val datum: Datum = Datum.SEA,
+  internal val stay: Int = 0,
+  /** [altitudeMeters] e' del GPS, e non copiata da un campione di prima. */
+  internal val fromGps: Boolean = false,
   /** Orologio monotono del sensore quando disponibile (usato da Kalman e pendenze contro salti NTP). */
   val elapsedRealtimeNanos: Long? = null,
   /** Contatore di boot (`Settings.Global.BOOT_COUNT`) per distinguere stesso boot da riavvio. */
   val bootCount: Int? = null,
-)
+) {
+  /** Il righello e' cambiato per un salto inspiegato, non perche' si e' cambiato posto. */
+  internal val leapt: Boolean get() = datum.id < 0
+}
 
 data class CleaningResult(
   val cleaned: List<CleanPoint>,
@@ -57,19 +65,30 @@ data class CleaningResult(
   val latest: FilteredPoint? get() = filtered.lastOrNull()
 
   /**
-   * Se la quota con cui si e' ridotto l'ultimo punto e' quella di dove sta il telefono: misurata li', senza gradini di
-   * pressione inspiegati ne' spostamenti da allora. Se no la tendenza regge ([Measurement.newDatum]), ma il valore al
-   * livello del mare puo' sbagliare di decine di hPa, e non deve insegnare niente a nessuno.
+   * Da dove viene la quota dell'ultimo punto. Sconosciuta, il livello e' quello che la pressione segnava prima di arrivare
+   * li': la tendenza regge, il valore e' una stima e non deve insegnare niente a nessuno.
    */
-  val altitudeKnown: Boolean
+  val altitudeSource: AltitudeSource
     get() {
-      val here = cleaned.lastOrNull() ?: return false
-      for (point in cleaned.asReversed()) {
-        if (point.altitudeMeters != null) return samePlace(point.latitude, point.longitude, here.latitude, here.longitude)
-        if (point.levelStep) return false
-      }
-      return false
+      val here = cleaned.lastOrNull() ?: return AltitudeSource.UNKNOWN
+      if (!here.leapt) return here.altitudeSource
+      // Dopo un salto che nessuno spiega (un piano diverso) vale solo una quota misurata da allora.
+      val since = cleaned.asReversed().takeWhile { it.datum == here.datum }
+      return if (since.any { it.altitudeMeters != null }) AltitudeSource.MEASURED else AltitudeSource.UNKNOWN
     }
+
+  val altitudeKnown: Boolean get() = altitudeSource != AltitudeSource.UNKNOWN
+
+  /** I punti a quota misurata dell'ultimo posto dove la si e' misurata. */
+  val measuredHere: List<CleanPoint>
+    get() = cleaned.filter { it.altitudeMeters != null }.let { points -> points.filter { it.stay == points.last().stay } }
+
+  /**
+   * La lettura di adesso, se si puo' confrontare col riferimento per tarare: solo a quota misurata qui, non ricordata ne'
+   * presa dal terreno, e senza salti. Cento metri sbagliati sono dodici hPa, e la taratura li inseguirebbe in silenzio.
+   */
+  val calibrationPoint: CleanPoint?
+    get() = cleaned.lastOrNull()?.takeIf { here -> here.datum == Datum.SEA && measuredHere.lastOrNull()?.stay == here.stay }
 
   /**
    * L'ampiezza in ore della serie pulita: sono le "13 ore di storia" della barra del barometro.
@@ -96,18 +115,6 @@ data class CleaningResult(
     }
     return counts
   }
-}
-
-private const val KM_PER_DEGREE = 111.195
-
-/** Oltre, la quota di prima e' quella di un altro posto. Le posizioni approssimate ballano di due chilometri. */
-private const val SAME_ALTITUDE_KM = 3.0
-
-/** Se la quota di un punto vale anche per l'altro; senza coordinate si presume di si'. */
-private fun samePlace(latitude: Double?, longitude: Double?, otherLatitude: Double?, otherLongitude: Double?): Boolean {
-  val north = ((latitude ?: return true) - (otherLatitude ?: return true)) * KM_PER_DEGREE
-  val east = ((longitude ?: return true) - (otherLongitude ?: return true)) * KM_PER_DEGREE * cos(Math.toRadians(latitude))
-  return hypot(north, east) <= SAME_ALTITUDE_KM
 }
 
 /**
@@ -167,14 +174,16 @@ class CleaningPipeline(
   private val stepPersistenceMillis: Long = 10 * 60_000L,
   private val stepAgreementHpa: Double = 0.6,
   /** La quota di riduzione si sposta solo quando la mediana mobile si sposta *davvero*. */
-  private val altitudeStepMeters: Double = 15.0,
-  private val altitudeMedianWindowMillis: Long = 45 * 60_000L,
+  altitudeStepMeters: Double = 15.0,
+  altitudeMedianWindowMillis: Long = 45 * 60_000L,
   /**
    * Lo stadio 3. Null spegne la de-tidalizzazione (utile nei test e nei confronti A/B del
    * banco di prova); il default e' la cascata fit locale -> prior climatologico -> zero.
    */
   private val tideEstimator: TideEstimator? = TideEstimator(),
 ) {
+
+  private val altitudeTracker = AltitudeTracker(altitudeStepMeters, altitudeMedianWindowMillis)
 
   fun process(
     samples: List<PressureSample>,
@@ -187,6 +196,10 @@ class CleaningPipeline(
      * passarla e' quello che rende la serie *la stessa* fra un refresh e il successivo.
      */
     referenceAltitudeMeters: Double? = null,
+    /** Dove quella quota e' stata misurata; null se non si sa. */
+    referencePlace: Pair<Double, Double>? = null,
+    /** Il terreno dei posti di cui si e' chiesta la previsione. */
+    grounds: List<GroundPoint> = emptyList(),
     /**
      * Le coordinate del posto, per quando i campioni non ne hanno.
      *
@@ -212,9 +225,9 @@ class CleaningPipeline(
     val aggregation = aggregator.aggregate(samples)
     val screening = screener.screen(aggregation.points)
 
-    val reduced = reduce(screening.accepted, calibration, temperatureCelsius, referenceAltitudeMeters)
+    val reduced = reduce(screening.accepted, calibration, temperatureCelsius, referenceAltitudeMeters, referencePlace, grounds)
     val rejected = screening.rejected.toMutableList()
-    val cleaned = screenJumps(reduced, rejected)
+    val cleaned = markLeaps(screenJumps(reduced, rejected))
 
     val located = if (latitude == null || longitude == null) {
       cleaned
@@ -225,13 +238,13 @@ class CleaningPipeline(
       ?: if (tideEstimator != null && located.isNotEmpty()) tideEstimator.estimate(located, allowFit = allowWindowTideFit) else ZeroTide
 
     val filtered = kalman.filter(
-      cleaned.mapIndexed { index, it ->
+      cleaned.map {
         Measurement(
           timestampMillis = it.timestampMillis,
           valueHpa = it.seaLevelPressureHpa - tide.tideAt(it.timestampMillis),
           noiseSigmaHpa = it.noiseSigmaHpa,
           levelStep = it.levelStep,
-          newDatum = index > 0 && it.levelStep && isNewDatum(cleaned[index - 1], it),
+          datum = it.datum,
           monotonicNanos = it.elapsedRealtimeNanos,
           bootCount = it.bootCount,
         )
@@ -290,31 +303,36 @@ class CleaningPipeline(
     calibration: DeviceCalibration,
     temperatureCelsius: Double?,
     referenceAltitudeMeters: Double?,
+    referencePlace: Pair<Double, Double>? = null,
+    grounds: List<GroundPoint> = emptyList(),
   ): List<Pair<AggregatedPoint, CleanPoint>> {
     val temperature = temperatureCelsius ?: SeaLevel.STANDARD_TEMPERATURE_CELSIUS
-    val track = altitudeTrack(points, referenceAltitudeMeters, referenceAltitudeMeters ?: medianAltitude(points))
+    val altitudes = points.map(::usableAltitude)
+    val track = altitudeTracker.track(points, altitudes, referenceAltitudeMeters, referencePlace, grounds)
     return points.mapIndexed { index, point ->
+      val (stay, source, datum) = track.stays[index]
       val station = point.pressureHpa - calibration.biasHpa
       point to CleanPoint(
         timestampMillis = point.timestampMillis,
         stationPressureHpa = station,
-        seaLevelPressureHpa = SeaLevel.reduce(station, track[index], temperature),
+        seaLevelPressureHpa = SeaLevel.reduce(station, track.meters[index], temperature),
         noiseSigmaHpa = measurementSigma(point),
-        altitudeMeters = usableAltitude(point),
-        reductionAltitudeMeters = track[index],
+        altitudeMeters = altitudes[index],
+        reductionAltitudeMeters = track.meters[index],
         latitude = point.latitude,
         longitude = point.longitude,
         // La quota di riduzione che si sposta e' un gradino annunciato: il filtro non deve leggerlo come tendenza, e
-        // non c'e' bisogno che lo indovini. Lo e' anche un posto nuovo di cui la quota non si sa.
-        levelStep = index > 0 &&
-          (track[index] != track[index - 1] || (usableAltitude(point) == null && !samePlace(points[index - 1], point))),
+        // non c'e' bisogno che lo indovini. Lo e' anche un cambio di righello.
+        levelStep = index > 0 && (track.meters[index] != track.meters[index - 1] || datum != track.stays[index - 1].third),
+        altitudeSource = source,
+        datum = datum,
+        stay = stay,
+        fromGps = altitudes[index] != null && point.verticalAccuracyMeters != null,
         elapsedRealtimeNanos = point.elapsedRealtimeNanos,
         bootCount = point.bootCount,
       )
     }
   }
-
-  private fun samePlace(a: AggregatedPoint, b: AggregatedPoint) = samePlace(a.latitude, a.longitude, b.latitude, b.longitude)
 
   /**
    * L'incertezza da consegnare al filtro, che non e' il MAD.
@@ -328,51 +346,6 @@ class CleaningPipeline(
   private fun measurementSigma(point: AggregatedPoint): Double {
     val floor = if (point.sampleCount >= MIN_BURST_SAMPLES) BURST_SIGMA_FLOOR_HPA else SINGLE_SIGMA_FLOOR_HPA
     return max(MAD_TO_SIGMA * point.spreadHpa, floor)
-  }
-
-  /**
-   * La quota di riduzione punto per punto: mediana mobile centrata piu' isteresi.
-   *
-   * La mediana toglie il ballonzolamento del GPS senza inseguirlo; l'isteresi fa in modo che la
-   * quota si sposti solo quando si e' spostata davvero, cosi' due giri consecutivi riducono la
-   * stessa serie allo stesso modo. I punti senza quota ereditano quella corrente: erano il caso
-   * peggiore, perche' prima prendevano la mediana dell'intera finestra scorrevole e quindi
-   * cambiavano valore a ogni refresh, traslando tutta la curva.
-   */
-  private fun altitudeTrack(
-    points: List<AggregatedPoint>,
-    reference: Double?,
-    fallback: Double,
-  ): DoubleArray {
-    if (points.isEmpty()) return DoubleArray(0)
-    val track = DoubleArray(points.size)
-    // Il seme e la quota di casa quando c'e' (persistita, quindi identica fra un giro e l'altro),
-    // altrimenti la mediana del primo intorno. Mai la mediana dell'intera finestra: quella
-    // e' una media fra posti diversi, e puo' cadere a meta' strada fra due quote vere,
-    // bloccando l'isteresi esattamente sul confine.
-    var current = reference ?: windowMedianAltitude(points, 0) ?: fallback
-    for (index in points.indices) {
-      val local = windowMedianAltitude(points, index)
-      if (local != null && abs(local - current) > altitudeStepMeters) current = local
-      track[index] = current
-    }
-    return track
-  }
-
-  private fun windowMedianAltitude(points: List<AggregatedPoint>, index: Int): Double? {
-    val centre = points[index].timestampMillis
-    val altitudes = mutableListOf<Double>()
-    var i = index
-    while (i >= 0 && centre - points[i].timestampMillis <= altitudeMedianWindowMillis) {
-      usableAltitude(points[i])?.let { altitudes += it }
-      i--
-    }
-    i = index + 1
-    while (i < points.size && points[i].timestampMillis - centre <= altitudeMedianWindowMillis) {
-      usableAltitude(points[i])?.let { altitudes += it }
-      i++
-    }
-    return median(altitudes)
   }
 
   private fun usableAltitude(point: AggregatedPoint): Double? {
@@ -457,26 +430,42 @@ class CleaningPipeline(
     return tooFast || (delta > maxStepHpa && dtMillis <= maxStepWindowMillis)
   }
 
-  /** Un gradino con la quota misurata di qua e di la' lascia vedere il tempo; senza, o se e' troppo grande, no. */
-  private fun isNewDatum(previous: CleanPoint, step: CleanPoint): Boolean =
-    previous.reductionAltitudeMeters == step.reductionAltitudeMeters || isTooMuchForWeather(previous, step)
+  /**
+   * Un salto troppo grande per essere tempo, confermato dai punti dopo, e' un altro piano: ha un righello suo, o le scale
+   * sembrerebbero un temporale. Finisce quando si torna al livello di prima. A chi non si e' mosso i salti piu' piccoli, e
+   * quelli che il GPS smentisce, restano tempo: un derecho ne fa di sette hPa in mezz'ora, e deve vederlo.
+   */
+  private fun markLeaps(cleaned: List<CleanPoint>): List<CleanPoint> {
+    var leap: Datum? = null
+    var leaps = 0
+    // L'ultimo punto nel suo righello.
+    var level = cleaned.firstOrNull() ?: return cleaned
+    return cleaned.mapIndexed { index, point ->
+      val previous = cleaned[(index - 1).coerceAtLeast(0)]
+      val moved = previous.stay != point.stay
+      val away = abs(point.seaLevelPressureHpa - level.seaLevelPressureHpa)
+      when {
+        previous.datum != point.datum -> leap = null
+        !moved && !point.levelStep -> Unit
+        leap != null && away < MIN_LEAP_HPA && away <= abs(point.seaLevelPressureHpa - previous.seaLevelPressureHpa) -> leap = null
+        isTooMuchForWeather(previous, point) && (moved || leap != null || isLeap(previous, point)) ->
+          leap = Datum(--leaps, point.datum.id, Double.POSITIVE_INFINITY)
+      }
+      if (leap == null) level = point
+      leap?.let { point.copy(datum = it) } ?: point
+    }
+  }
+
+  /** Deve saltare anche il barometro, non solo la quota con cui lo si riduce, e il GPS non deve dire «sei sempre li'». */
+  private fun isLeap(previous: CleanPoint, point: CleanPoint): Boolean =
+    abs(point.seaLevelPressureHpa - previous.seaLevelPressureHpa) >= MIN_LEAP_HPA &&
+      abs(point.stationPressureHpa - previous.stationPressureHpa) >= MIN_LEAP_HPA &&
+      !(point.fromGps && abs(point.altitudeMeters!! - previous.reductionAltitudeMeters) < SAME_FLOOR_METERS)
 
   private fun agree(values: List<Double>): Boolean =
     values.isNotEmpty() && (values.max() - values.min()) <= stepAgreementHpa
 
-  private fun medianAltitude(points: List<AggregatedPoint>): Double =
-    median(points.mapNotNull { usableAltitude(it) }) ?: 0.0
-
-  private fun median(values: List<Double>): Double? {
-    if (values.isEmpty()) return null
-    val sorted = values.sorted()
-    val middle = sorted.size / 2
-    return if (sorted.size % 2 == 1) {
-      sorted[middle]
-    } else {
-      (sorted[middle - 1] + sorted[middle]) / 2.0
-    }
-  }
+  private fun medianAltitude(points: List<AggregatedPoint>): Double = CalibrationMath.median(points.mapNotNull { usableAltitude(it) }) ?: 0.0
 
   private companion object {
     /** MAD -> sigma per rumore gaussiano. */
@@ -490,6 +479,12 @@ class CleaningPipeline(
 
     /** Una lettura sola: nessuna mediana la difende, e vale tre volte meno. */
     const val SINGLE_SIGMA_FLOOR_HPA = 0.15
+
+    /** Centoventi metri. Il tempo piu' violento misurato, l'occhio dell'uragano Milton, in un'ora ne muove altrettanti. */
+    const val MIN_LEAP_HPA = 15.0
+
+    /** Meta' di [MIN_LEAP_HPA]: il GPS non sbaglia tanto. */
+    const val SAME_FLOOR_METERS = 60.0
 
     /** Oltre 25 m di errore verticale dichiarato il fix non deve spostare la quota di riduzione. */
     const val MAX_USABLE_VERTICAL_ACCURACY_METERS = 25.0

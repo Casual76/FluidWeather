@@ -32,12 +32,17 @@ chiede a parte e che e' facoltativo: senza, dopo tre ore gli avvisi passano alla
 o si fermano se non ce n'e' nessuna. Su Android 8 e 9 quell'opzione non esiste: chi consente la posizione la consente
 anche ad app chiusa. I giri che partono da soli la chiedono al massimo una volta l'ora a telefono fermo e una ogni
 cinque minuti in movimento, alle celle e al Wi-Fi. Il GPS si accende solo se quelli tacciono e la posizione e' persa (in
-viaggio lo e' dopo dieci minuti), o in un posto di cui il barometro non sa ancora la quota: al massimo ventiquattro
-volte al giorno (`LocationBudget`).
+viaggio lo e' dopo dieci minuti), o se dopo venti minuti in un posto nuovo il barometro non ne sa ancora ne' la quota ne'
+il terreno: al massimo ventiquattro volte al giorno (`LocationBudget`). Chi viaggia dove la rete non da' la posizione ne
+usa sedici, una ogni otto o dieci minuti; poi si passa a una l'ora, e fra l'una e l'altra gli avvisi tornano alla prima
+localita' salvata, col suo nome.
 
-La quota viene dal GPS: Android non la promette dalla rete. In un posto gia' visto si riusa quella dei campioni in
-archivio. Dove non si sa, la pagina Pressione lo dice, il modello non usa il livello del mare e la taratura non si tocca:
-dieci metri sono 1,2 hPa. Il salto di pressione della salita non conta come tempo: la tendenza riparte da li'.
+La quota misurata viene dal GPS, e vale entro trecento metri da dove e' stata presa. Altrove si usa il dislivello del
+terreno: `elevation` di Open-Meteo, un modello a novanta metri, arriva gia' con la previsione. Solo il dislivello, mai il
+valore: il GPS conta dall'ellissoide, che in Italia sta piu' di quaranta metri sotto il mare. Dove non si sa neanche
+quello, cioe' senza rete o in montagna con una posizione di sole celle, la pagina Pressione lo dice, il modello non usa il
+livello del mare e il salto di pressione della salita non conta come tempo: meglio nessun avviso che uno inventato. La
+taratura si tocca solo con una quota misurata li': dieci metri sono 1,2 hPa.
 
 ```bash
 ./gradlew.bat --no-daemon :app:assembleDebug testDebugUnitTest :core-model:test :nowcast:test :testbench:test

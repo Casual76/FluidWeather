@@ -103,17 +103,35 @@ class PressureKalmanFilterTest {
   }
 
   @Test
-  fun `un livello che riparte da un'altra quota porta con se' la storia e non tocca la tendenza`() {
+  fun `in un posto di cui non si sa la quota il livello riparte da dov'era`() {
     val base = (0..8).map { i -> measurement(i * 15, 1013.0 - i * 0.25) }
     // Tre ore di viaggio e ottocento metri di salita: novanta hPa che non sono tempo.
     val mountain = (9..14).map { i ->
-      Measurement(start + (i * 15 + 180) * 60_000L, 920.0 - i * 0.25, 0.0, newDatum = i == 9)
+      Measurement(start + (i * 15 + 180) * 60_000L, 920.0 - i * 0.25, 0.0, levelStep = i == 9, datum = Datum(1, slackHpa = Double.POSITIVE_INFINITY))
     }
     val output = filter.filter(base + mountain)
     assertTrue("${output.map { it.trendHpaPerHour }}", output.drop(4).all { abs(it.trendHpaPerHour + 1.0) < 0.3 })
     assertEquals("la differenza col passato e' quella della tendenza", 5 * 0.25, output[9].levelHpa - output.last().levelHpa, 0.2)
-    assertEquals(output[9].levelHpa + 3.25, output[8].levelHpa, 0.4)
-    assertEquals(8 * 0.25, output.first().levelHpa - output[8].levelHpa, 0.2)
+    assertEquals("un'ora in piu' alla stessa tendenza", output[8].levelHpa - 3.25, output[9].levelHpa, 0.4)
+    assertEquals("la storia non si riscrive", 1013.0, output.first().levelHpa, 0.0)
+
+    // Tornando si ritrova il righello di prima: quel che manca e' il tempo che e' passato.
+    val back = (15..20).map { i -> measurement(i * 15 + 360, 1003.0) }
+    assertEquals(1003.0, filter.filter(base + mountain + back).last().levelHpa, 0.2)
+    // Se e' ignoto il primo posto, il livello e' quello misurato dopo, per tutta la serie.
+    val later = filter.filter(mountain + back)
+    assertEquals(1003.0, later.last().levelHpa, 0.2)
+    assertEquals("quattro ore e mezza prima, a un hPa l'ora", 1007.5, later.first().levelHpa, 0.3)
+  }
+
+  @Test
+  fun `di un dislivello noto solo l'errore e' quota, il resto e' tempo`() {
+    val base = (0..8).map { i -> measurement(i * 15, 1013.0) }
+    fun after(value: Double) = filter.filter(base + (9..14).map { i ->
+      Measurement(start + (i * 15 + 45) * 60_000L, value, 0.0, levelStep = i == 9, datum = Datum(1, slackHpa = 1.2))
+    }).last().levelHpa
+    assertEquals("dieci metri di errore non sono un calo", 1013.0, after(1012.0), 0.1)
+    assertEquals("cinque hPa si'", 1013.0 - 3.8, after(1008.0), 0.2)
   }
 
   @Test

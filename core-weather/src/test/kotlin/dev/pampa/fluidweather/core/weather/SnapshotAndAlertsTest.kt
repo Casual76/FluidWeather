@@ -79,7 +79,7 @@ class SnapshotAndAlertsTest {
     val old = snapshot()
     assertNull(WeatherSnapshotCodec.decode(WeatherSnapshotCodec.encode(old))!!.zoneId)
     val original = old.copy(zoneId = "Europe/Rome",
-      context = old.context!!.copy(zoneId = "Europe/Rome", fetchedAtMillis = now - 60_000),
+      context = old.context!!.copy(zoneId = "Europe/Rome", fetchedAtMillis = now - 60_000, elevationMeters = 59.0),
       contextCarriedFromMillis = now - 60_000)
     val decoded = WeatherSnapshotCodec.decode(WeatherSnapshotCodec.encode(original))!!
     assertEquals(original, decoded)

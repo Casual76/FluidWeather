@@ -265,8 +265,12 @@ data class OfficialLineageMark(
   val rankUntilMillis: Long? = null,
   /** L'impronta di cio' che c'e' in tendina: se cambia (scadenza, inizio, testo) la si aggiorna in silenzio. */
   val shown: Int? = null,
-  /** L'area dell'ultimo controllo che l'ha trovata: se li' un controllo riuscito non la trova piu', e' ritirata. */
+  /** L'area dell'ultimo controllo che l'ha trovata: solo un controllo di quell'area puo' dire che non c'e' piu'. */
   val area: String? = null,
+  /** Il primo controllo riuscito che non l'ha trovata; il feed puo' sbagliare un giro, e si toglie solo al secondo. */
+  val missedAtMillis: Long? = null,
+  /** Tolta dalla tendina perche' non c'era piu'. True se era li': se torna, torna; false se l'aveva gia' chiusa chi legge. */
+  val withdrawn: Boolean? = null,
 )
 
 /** Un'azione interattiva della notifica (mappata su `FluidNotifyAction` da `SystemNotifier`). */

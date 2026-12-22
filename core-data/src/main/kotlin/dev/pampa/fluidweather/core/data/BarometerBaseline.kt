@@ -8,7 +8,9 @@ import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.pampa.fluidweather.core.model.GroundPoint
 import kotlin.math.abs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -18,6 +20,8 @@ import kotlinx.coroutines.flow.map
 data class BarometerBaseline(
   /** La quota con cui ridurre al mare, stabile fra un giro e l'altro. Null = ancora ignota. */
   val referenceAltitudeMeters: Double? = null,
+  /** Dove l'ha misurata: altrove non vale. Null se non si sa. */
+  val referencePlace: Pair<Double, Double>? = null,
   /** La media del livello sui 30 giorni: il metro dell'anomalia. Null = storia troppo corta. */
   val normalHpa: Double? = null,
   val normalUpdatedAtMillis: Long = 0L,
@@ -42,6 +46,8 @@ data class BarometerBaseline(
   val tideUpdatedAtMillis: Long = 0L,
   /** Ultimo tentativo di stima marea (riuscito o fallito): impedisce di ripetere il fit a ogni chiamata. */
   val tideAttemptedAtMillis: Long = 0L,
+  /** Il terreno degli ultimi posti di cui si e' chiesta la previsione stando li', dal piu' vecchio. */
+  val grounds: List<GroundPoint> = emptyList(),
 )
 
 private val Context.baselineStore: DataStore<Preferences> by preferencesDataStore(
@@ -73,6 +79,7 @@ class BarometerBaselineStore(private val store: DataStore<Preferences>) {
   val baseline: Flow<BarometerBaseline> = store.data.map { preferences ->
     BarometerBaseline(
       referenceAltitudeMeters = preferences[Keys.Altitude],
+      referencePlace = preferences[Keys.AltitudeLatitude]?.let { latitude -> preferences[Keys.AltitudeLongitude]?.let { latitude to it } },
       normalHpa = preferences[Keys.Normal],
       normalUpdatedAtMillis = preferences[Keys.NormalAt] ?: 0L,
       lastTemperatureC = preferences[Keys.Temperature],
@@ -85,6 +92,7 @@ class BarometerBaselineStore(private val store: DataStore<Preferences>) {
       tideB2 = preferences[Keys.TideB2],
       tideUpdatedAtMillis = preferences[Keys.TideAt] ?: 0L,
       tideAttemptedAtMillis = preferences[Keys.TideAttemptedAt] ?: 0L,
+      grounds = decodeGrounds(preferences[Keys.Grounds]),
     )
   }
 
@@ -93,9 +101,9 @@ class BarometerBaselineStore(private val store: DataStore<Preferences>) {
   /**
    * La quota osservata di recente entra piano se e' vicina a quella che conosciamo, di colpo se
    * e' lontana: un traslocco o una gita non devono essere inseguiti per giorni, e il
-   * ballonzolamento del GPS non deve essere inseguito per niente.
+   * ballonzolamento del GPS non deve essere inseguito per niente. [place] e' dove la si e' misurata.
    */
-  suspend fun observeAltitude(medianMeters: Double) {
+  suspend fun observeAltitude(medianMeters: Double, place: Pair<Double, Double>?) {
     store.edit { preferences ->
       val known = preferences[Keys.Altitude]
       preferences[Keys.Altitude] = when {
@@ -103,6 +111,21 @@ class BarometerBaselineStore(private val store: DataStore<Preferences>) {
         abs(medianMeters - known) > SNAP_METERS -> medianMeters
         else -> known + FOLLOW_RATE * (medianMeters - known)
       }
+      if (place != null) {
+        preferences[Keys.AltitudeLatitude] = place.first
+        preferences[Keys.AltitudeLongitude] = place.second
+      }
+    }
+  }
+
+  /** Il terreno di un posto: uno per punto, il piu' preciso, e solo gli ultimi [MAX_GROUNDS]. */
+  suspend fun observeGround(point: GroundPoint) {
+    store.edit { preferences ->
+      val known = decodeGrounds(preferences[Keys.Grounds])
+      val same = known.firstOrNull { point.isNear(it.latitude, it.longitude) }
+      val kept = if (same != null && same.errorMeters <= point.errorMeters) same else point
+      preferences[Keys.Grounds] = (known - listOfNotNull(same).toSet() + kept).takeLast(MAX_GROUNDS)
+        .joinToString("\n") { "${it.latitude}\t${it.longitude}\t${it.elevationMeters}\t${it.errorMeters}" }
     }
   }
 
@@ -155,6 +178,9 @@ class BarometerBaselineStore(private val store: DataStore<Preferences>) {
 
   private object Keys {
     val Altitude = doublePreferencesKey("reference_altitude_m")
+    val AltitudeLatitude = doublePreferencesKey("reference_altitude_latitude")
+    val AltitudeLongitude = doublePreferencesKey("reference_altitude_longitude")
+    val Grounds = stringPreferencesKey("grounds")
     val Normal = doublePreferencesKey("normal_hpa")
     val NormalAt = longPreferencesKey("normal_at")
     val Temperature = doublePreferencesKey("last_temperature_c")
@@ -181,5 +207,13 @@ class BarometerBaselineStore(private val store: DataStore<Preferences>) {
 
     /** La finestra della normale, la stessa del banco. */
     const val NORMAL_WINDOW_DAYS = 30
+
+    /** I posti di una settimana di viaggi: la finestra piu' lunga che si guarda. */
+    const val MAX_GROUNDS = 48
+
+    private fun decodeGrounds(text: String?): List<GroundPoint> = text.orEmpty().split('\n').mapNotNull { line ->
+      val parts = line.split('\t').map { it.toDoubleOrNull() ?: return@mapNotNull null }
+      if (parts.size == 4) GroundPoint(parts[0], parts[1], parts[2], parts[3]) else null
+    }
   }
 }

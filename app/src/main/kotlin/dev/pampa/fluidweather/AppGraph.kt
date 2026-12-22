@@ -248,6 +248,7 @@ class AppGraph internal constructor(
   val locationProvider = LocationProvider(
     context, lastFixStore, wipeGuard = wipeGuard, clock = clock,
     altitudeNear = if (barometer.isAvailable) pressureRepository::altitudeNear else null,
+    groundNear = { latitude, longitude -> barometerBaselineStore.current().grounds.any { it.isPrecise && it.isNear(latitude, longitude) } },
   )
   private val surveillanceController = SurveillanceController(context)
 
@@ -366,6 +367,7 @@ class AppGraph internal constructor(
     // Il livello di contesto (NONE contro NONE_NOCLIMA) chiede solo se la cella e' su disco: niente rete.
     climatologyAvailable = { latitude, longitude -> localClimatology.cached(latitude, longitude) != null },
     localClimate = { latitude, longitude -> localClimatology.cached(latitude, longitude) },
+    lastFix = lastFixStore::current,
     wipeGuard = wipeGuard,
   )
 

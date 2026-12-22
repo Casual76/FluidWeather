@@ -22,7 +22,7 @@
   <string name="a11y_selected">Selected</string>
   <string name="a11y_sun_arc">Sun arc: sunrise %1$s, sunset %2$s</string>
   <string name="a11y_widget_tile">%1$s. Tap to open the full page.</string>
-  <string name="about_alerts">Official alerts from national weather services, reported without reinterpretation</string>
+  <string name="about_alerts">Official alerts from national weather services, reported without reinterpretation. German city centres: GeoNames, CC BY 4.0</string>
   <string name="about_barometer_desc">The phone\'s sensor, with the formulas of Mass &amp; Madaus, Meeus and Montenbruck</string>
   <string name="about_engine_desc">The shared foundations of the Pampa apps</string>
   <string name="about_maps">Radar base map: OpenFreeMap, © OpenMapTiles, data © OpenStreetMap contributors (ODbL); drawn with MapLibre (BSD-2-Clause)</string>
@@ -30,7 +30,7 @@
   <string name="about_moon_desc">Near-side image: NASA/GSFC Scientific Visualization Studio, Lunar Reconnaissance Orbiter (public domain)</string>
   <string name="about_notice">Notice</string>
   <string name="about_openmeteo_extra">Open-Meteo Air Quality and Geocoding</string>
-  <string name="about_openmeteo_extra_desc">Air quality (CAMS) and place search, CC BY 4.0</string>
+  <string name="about_openmeteo_extra_desc">Air quality (CAMS) and place search, CC BY 4.0. Terrain altitude produced using Copernicus WorldDEM-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved</string>
   <string name="about_rainviewer">%1$s · composite radar, non-commercial use</string>
   <string name="about_replay_desc">The first-launch pages, permissions and choices included</string>
   <string name="about_replay_onboarding">Replay the introduction</string>
@@ -858,6 +858,8 @@
   <string name="precip_total">Total over the horizon</string>
   <string name="precip_windows_note">The windows are the phone barometer\'s verdict: independent of the providers, and interesting precisely when it disagrees.</string>
   <string name="pressure_altitude_source">from GPS, period average</string>
+  <string name="pressure_altitude_source_terrain">from a terrain model</string>
+  <string name="pressure_altitude_terrain">Altitude taken from a terrain model: the sea-level value may be off by a few hPa.</string>
   <string name="pressure_altitude_unknown">The altitude here is unknown: the sea-level value may be far off. The trend still holds.</string>
   <string name="pressure_altitude_used">Altitude used for the reduction</string>
   <string name="pressure_bias_note">Calibration compares sensor readings with reference pressure for your location. A constant offset changes the pressure level, not its trend.</string>
@@ -1588,6 +1590,7 @@
   <string name="widget_baro_change">Weather change ahead</string>
   <string name="widget_baro_storm">Stormy air</string>
   <string name="widget_baro_source_sensor">This phone\'s barometer</string>
+  <string name="widget_baro_source_no_altitude">Barometer, altitude unknown</string>
   <string name="widget_baro_source_providers">From the providers</string>
   <string name="widget_baro_empty">No pressure data</string>
   <string name="widget_baro_preview_value">1016</string>

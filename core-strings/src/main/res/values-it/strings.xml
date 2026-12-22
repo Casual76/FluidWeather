@@ -22,7 +22,7 @@
   <string name="a11y_selected">Selezionato</string>
   <string name="a11y_sun_arc">Arco del sole: alba %1$s, tramonto %2$s</string>
   <string name="a11y_widget_tile">%1$s. Tocca per aprire la pagina completa.</string>
-  <string name="about_alerts">Allerte ufficiali dei servizi meteorologici nazionali, riportate senza reinterpretazione</string>
+  <string name="about_alerts">Allerte ufficiali dei servizi meteorologici nazionali, riportate senza reinterpretazione. Centri delle città tedesche: GeoNames, CC BY 4.0</string>
   <string name="about_barometer_desc">Il sensore del telefono, con le formule di Mass &amp; Madaus, Meeus e Montenbruck</string>
   <string name="about_engine_desc">Le fondamenta condivise delle app Pampa</string>
   <string name="about_maps">Base cartografica del radar: OpenFreeMap, © OpenMapTiles, dati © contributori di OpenStreetMap (ODbL); disegnata con MapLibre (BSD-2-Clause)</string>
@@ -30,7 +30,7 @@
   <string name="about_moon_desc">Immagine del lato visibile: NASA/GSFC Scientific Visualization Studio, Lunar Reconnaissance Orbiter (pubblico dominio)</string>
   <string name="about_notice">Avviso</string>
   <string name="about_openmeteo_extra">Open-Meteo Air Quality e Geocoding</string>
-  <string name="about_openmeteo_extra_desc">Qualità dell\'aria (CAMS) e ricerca delle località, CC BY 4.0</string>
+  <string name="about_openmeteo_extra_desc">Qualità dell\'aria (CAMS) e ricerca delle località, CC BY 4.0. Quota del terreno prodotta con Copernicus WorldDEM-90 © DLR e.V. 2010-2014 e © Airbus Defence and Space GmbH 2014-2018, fornito in ambito COPERNICUS da Unione europea ed ESA; tutti i diritti riservati</string>
   <string name="about_rainviewer">%1$s · radar composito, uso non commerciale</string>
   <string name="about_replay_desc">Le pagine del primo avvio, permessi e scelte comprese</string>
   <string name="about_replay_onboarding">Rivedi la presentazione</string>
@@ -858,6 +858,8 @@
   <string name="precip_total">Totale sull\'orizzonte</string>
   <string name="precip_windows_note">Le finestre sono il verdetto del barometro del telefono: indipendente dai provider, e per questo interessante quando non è d\'accordo.</string>
   <string name="pressure_altitude_source">dal GPS, media del periodo</string>
+  <string name="pressure_altitude_source_terrain">dal modello del terreno</string>
+  <string name="pressure_altitude_terrain">Quota presa dal modello del terreno: il valore al livello del mare può sbagliare di qualche hPa.</string>
   <string name="pressure_altitude_unknown">Qui la quota non è nota: il valore al livello del mare può sbagliare di molto. La tendenza resta buona.</string>
   <string name="pressure_altitude_used">Quota usata per la riduzione</string>
   <string name="pressure_bias_note">La taratura confronta le letture del sensore con la pressione di riferimento per la tua posizione. Uno scarto costante cambia il livello della pressione, non la tendenza.</string>
@@ -1588,6 +1590,7 @@
   <string name="widget_baro_change">Cambio di tempo in vista</string>
   <string name="widget_baro_storm">Aria di tempesta</string>
   <string name="widget_baro_source_sensor">Barometro del telefono</string>
+  <string name="widget_baro_source_no_altitude">Barometro, quota ignota</string>
   <string name="widget_baro_source_providers">Dai provider</string>
   <string name="widget_baro_empty">Nessun dato di pressione</string>
   <string name="widget_baro_preview_value">1016</string>

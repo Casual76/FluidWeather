@@ -33,6 +33,8 @@ import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
 import dev.pampa.fluidweather.core.weather.ShortRangeRainStep
 import dev.pampa.fluidweather.core.weather.ShortRangeSourceWeights
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
+import dev.pampa.fluidweather.nowcast.cleaning.AltitudeSource
+import dev.pampa.fluidweather.nowcast.cleaning.CleanPoint
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
 import dev.pampa.fluidweather.nowcast.cleaning.FilteredPoint
 import dev.pampa.fluidweather.nowcast.tide.TidalSummary
@@ -327,8 +329,9 @@ class WidgetFamilyModelsTest {
     trendSigmaHpaPerHour = 0.05,
   )
 
-  private fun cleaning(vararg points: FilteredPoint) = CleaningResult(
-    cleaned = emptyList(),
+  private fun cleaning(vararg points: FilteredPoint, altitude: AltitudeSource = AltitudeSource.MEASURED) = CleaningResult(
+    cleaned = points.map { CleanPoint(it.timestampMillis, it.levelHpa, it.levelHpa, 0.05, null, latitude = null, longitude = null, altitudeSource = altitude) }
+      .sortedBy { it.timestampMillis },
     filtered = points.sortedBy { it.timestampMillis },
     rejected = emptyList(),
     discardedBursts = emptyList(),
@@ -474,6 +477,21 @@ class WidgetFamilyModelsTest {
     assertEquals(PressureSource.SENSOR, bothOld.source)
     assertTrue(bothOld.stale)
     assertEquals(PressureSource.SENSOR, BarometerWidgetModels.of(true, cleaning(filtered(95, 1020.0)), emptyList(), null, now).source)
+  }
+
+  /** Senza la quota del posto il valore al livello del mare puo' sbagliare di decine di hPa. */
+  @Test
+  fun `un barometro che non sa la quota lascia il posto ai provider, e senza di loro lo dice`() {
+    val hours = listOf(hour(-180, 1012.0), hour(0, 1010.0))
+    val blind = cleaning(filtered(185, 1052.0), filtered(5, 1050.0), altitude = AltitudeSource.UNKNOWN)
+    assertEquals(PressureSource.PROVIDERS, BarometerWidgetModels.of(true, blind, hours, now, now).source)
+    val alone = BarometerWidgetModels.of(true, blind, emptyList(), null, now)
+    assertEquals(PressureSource.SENSOR, alone.source)
+    assertTrue(alone.altitudeUnknown)
+    assertEquals("la tendenza vale lo stesso", -2.0, alone.delta3hHpa!!, 1e-9)
+    val ground = cleaning(filtered(5, 1015.0), altitude = AltitudeSource.TERRAIN)
+    assertFalse(BarometerWidgetModels.of(true, ground, hours, now, now).altitudeUnknown)
+    assertEquals(PressureSource.SENSOR, BarometerWidgetModels.of(true, ground, hours, now, now).source)
   }
 
   @Test

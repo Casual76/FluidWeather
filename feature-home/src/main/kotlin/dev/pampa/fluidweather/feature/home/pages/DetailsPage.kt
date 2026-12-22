@@ -191,6 +191,7 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
   if (fusedMsl != null && local != null) {
     StatRow(stringResource(R.string.details_pressure_gap), units.pressureDelta(local - fusedMsl), stringResource(R.string.details_gap_hint))
   }
+  if (local != null) state.cleaning?.let { AltitudeNote(it) }
   val (pressureCurve, pressureLabels) = curve(FusionVariables.PRESSURE_MSL)
   if (pressureCurve.size >= 2) {
     CurveWithLabels(units.pressureSeries(pressureCurve), pressureLabels, PageAmber, zone, " " + units.pressureSymbol(), height = 70.dp, decimals = units.pressureChartDecimals() + 1,

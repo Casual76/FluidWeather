@@ -110,7 +110,8 @@ L’impronta ignora l’ora di generazione. Fra due invii ordinari passano almen
 in attesa viene ricalcolata alla fine dell’intervallo finché il processo resta attivo. Alla ripartenza
 il telefono rilegge l’impronta su disco. Se ha già inviato i dati e il fix è disponibile, aspetta
 un giro completo per non perdere nowcast e allerte. Passano subito il primo invio, i cambi di
-disponibilità del fix o del meteo, i cambi delle allerte e la risposta a un aggiornamento dal polso.
+disponibilità del fix o del meteo, i cambi delle allerte e la risposta a un aggiornamento dal polso. Se quella
+risposta era «posizione non trovata», passa subito anche il giro dopo che la trova.
 Anche il passaggio da Firenze a Prato parte subito. L’impronta urgente confronta il nome della
 località con l’ultimo nome noto, conservato solo come hash. Un nome assente per un errore temporaneo
 del Geocoder non segnala uno spostamento.

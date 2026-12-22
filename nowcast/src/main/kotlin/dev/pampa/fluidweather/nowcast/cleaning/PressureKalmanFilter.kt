@@ -16,11 +16,10 @@ data class Measurement(
    */
   val levelStep: Boolean = false,
   /**
-   * Da qui il livello non si confronta con quello di prima: un altro posto di cui la quota non si sa, un piano diverso.
-   * Il filtro riparte da questa misura e ci riallinea la storia, cosi' chi fa la differenza con tre o dodici ore fa
-   * legge il tempo e non le scale: ottocento metri di salita sarebbero un crollo di novanta hPa.
+   * Il righello di [valueHpa]. Quando cambia, il filtro impara lo scarto di quello nuovo: chi fa la differenza con tre o
+   * dodici ore fa legge il tempo e non le scale. Ottocento metri di salita sarebbero un crollo di novanta hPa.
    */
-  val newDatum: Boolean = false,
+  val datum: Datum = Datum.SEA,
   /** Orologio monotono del sensore per proteggere il passo `dt` da salti NTP/manuali dell'orologio. */
   val monotonicNanos: Long? = null,
   /** Contatore di boot (`Settings.Global.BOOT_COUNT`): distingue stesso boot da riavvio. */
@@ -97,6 +96,8 @@ class PressureKalmanFilter(
     var lastBootCount = ordered.first().bootCount
     var consecutiveGated = 0
 
+    // Di quanto ogni righello sta sopra il primo.
+    val offsets = hashMapOf(ordered.first().datum.id to 0.0)
     val output = ArrayList<FilteredPoint>(ordered.size)
     output += FilteredPoint(lastMillis, level, trend, sqrt(p00), sqrt(p11))
 
@@ -129,18 +130,20 @@ class PressureKalmanFilter(
       p11 = np11
 
       val r = measurement.varianceFloor()
-      val innovation = measurement.valueHpa - level
-      if (measurement.newDatum) {
-        output.replaceAll { it.copy(levelHpa = it.levelHpa + innovation) }
-        // La tendenza resta quella di prima, meno sicura: del salto non sa niente (p01).
-        level = measurement.valueHpa
-        p00 = r
-        p01 = 0.0
-        p11 += stepTrendSigmaHpaPerHour * stepTrendSigmaHpaPerHour
-        consecutiveGated = 0
-        output += FilteredPoint(lastMillis, level, trend, sqrt(p00), sqrt(p11))
-        continue
+      val arrival = offsets[measurement.datum.id] == null
+      if (arrival) {
+        // Cio' che il dislivello puo' sbagliare e' quota, il resto e' tempo. Se non se ne sa niente, tutto e' quota: e una
+        // misura che dice solo lo scarto non insegna ne' il livello ne' la tendenza, che restano quelli previsti.
+        val slack = if (measurement.datum == Datum.SEA) ordered.first().datum.slackHpa else measurement.datum.slackHpa
+        val prior = offsets[measurement.datum.from] ?: 0.0
+        offsets[measurement.datum.id] = prior + (measurement.valueHpa - prior - level).coerceIn(-slack, slack)
+        if (slack.isInfinite()) {
+          consecutiveGated = 0
+          output += FilteredPoint(lastMillis, level, trend, sqrt(p00), sqrt(p11))
+          continue
+        }
       }
+      val innovation = measurement.valueHpa - offsets.getValue(measurement.datum.id) - level
       var announced = measurement.levelStep
 
       if (!announced) {
@@ -176,7 +179,9 @@ class PressureKalmanFilter(
 
       output += FilteredPoint(lastMillis, level, trend, sqrt(p00), sqrt(p11))
     }
-    return output
+    // Se il primo posto era ignoto e poi si e' misurata una quota, il livello del mare e' quello.
+    val sea = offsets[Datum.SEA.id] ?: 0.0
+    return if (sea == 0.0) output else output.map { it.copy(levelHpa = it.levelHpa + sea) }
   }
 
   private fun Measurement.varianceFloor(): Double {
