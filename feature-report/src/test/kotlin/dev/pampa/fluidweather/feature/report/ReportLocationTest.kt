@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.feature.report
 import android.Manifest
 import android.content.Context
 import android.location.Location
+import android.database.sqlite.SQLiteFullException
 import android.location.LocationManager
 import android.os.Looper
 import androidx.activity.ComponentActivity
@@ -39,6 +40,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -56,8 +58,11 @@ class ReportLocationTest {
   private val app = RuntimeEnvironment.getApplication()
   private val manager = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
   private val rows = MutableStateFlow(emptyList<ObservationEntity>())
+  /** Se c'e', la scrittura aspetta lui e poi non riesce. */
+  private var broken: CompletableDeferred<Unit>? = null
   private val dao = object : ObservationDao {
     override suspend fun insert(observation: ObservationEntity): Long {
+      broken?.let { it.await(); throw SQLiteFullException() }
       rows.value += observation.copy(id = 1)
       return 1
     }
@@ -114,6 +119,23 @@ class ReportLocationTest {
     advance(3_000)
     assertEquals(43.8, rows.value.single().latitude!!, 1e-6)
     assertTrue(shown(R.string.report_thanks))
+  }
+
+  /** Fra un tentativo e l'altro ci si puo' essere mossi: la posizione e' quella del tentativo riuscito. */
+  @Test fun dopoUnErroreLaPosizioneSiRilegge() {
+    val full = CompletableDeferred<Unit>()
+    broken = full
+    submit()
+    shadowOf(manager).simulateLocation(fix(ageMillis = 0))
+    advance(500)
+    shadowOf(manager).simulateLocation(fix(ageMillis = 0).apply { latitude = 45.0 })
+    full.complete(Unit)
+    advance(1_000)
+    assertTrue(shown(R.string.report_failed))
+    broken = null
+    compose.onNodeWithTag(GlassActionTags.Primary).performSemanticsAction(SemanticsActions.OnClick)
+    advance(3_000)
+    assertEquals(45.0, rows.value.single().latitude!!, 1e-6)
   }
 
   @Test fun chiudereIlFoglioDopoSegnalaNonPerdeLaSegnalazione() {

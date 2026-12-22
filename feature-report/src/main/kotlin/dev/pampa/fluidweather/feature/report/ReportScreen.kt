@@ -100,6 +100,7 @@ import dev.pampa.fluidweather.strings.labelRes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -120,6 +121,12 @@ private val Faint = Color.White.copy(alpha = 0.5f)
 private val ConditionShape = ContinuousCornerShape(FluidRadius.Group)
 private const val SubmitOriginKey = "report_submit"
 internal const val ReportActionsTag = "report_actions"
+
+/**
+ * L'ultima segnalazione partita. Vive fuori dal foglio: rifatto a meta' da una rotazione, il foglio nuovo la ritrova e non ne
+ * manda un'altra.
+ */
+private var sending: Deferred<Observation?>? = null
 
 /** Dove e quando: risolto una volta all'apertura, legato alla generazione di wipe corrente. */
 private data class ReportPlace(
@@ -205,7 +212,9 @@ internal fun ReportContent(deps: ReportDependencies) {
   val recent by deps.observations.recent(5).collectAsState(initial = emptyList())
   var selected by rememberSaveable { mutableStateOf<ObservedCondition?>(null) }
   var sent by rememberSaveable(stateSaver = SentSaver) { mutableStateOf<Observation?>(null) }
-  var submitting by remember { mutableStateOf(false) }
+  var submitting by rememberSaveable { mutableStateOf(false) }
+  // Chi ha premuto e' questo foglio: l'onda parte da qui. Dopo una rotazione c'e' solo da dire com'e' andata.
+  var pressedHere by remember { mutableStateOf(false) }
   // La scrittura che non e' riuscita, detta sotto il tasto che la ripete.
   var failure by remember { mutableStateOf<Int?>(null) }
   // La ricerca del posto non e' del foglio: chi ha gia' premuto «Segnala» lo puo' chiudere, e la segnalazione si salva.
@@ -229,9 +238,10 @@ internal fun ReportContent(deps: ReportDependencies) {
     if (submitting) return
     val condition = selected ?: return
     submitting = true
+    pressedHere = true
     failure = null
     val search = lookup
-    val saving = deps.saveScope.async {
+    sending = deps.saveScope.async {
       try {
         // Si aspetta la posizione (dieci secondi al massimo): senza, l'osservazione non serve a verificare niente.
         val here = search.await()
@@ -249,28 +259,33 @@ internal fun ReportContent(deps: ReportDependencies) {
         null
       }
     }
-    scope.launch {
-      val recorded = saving.await()
-      if (recorded != null) {
-        // Il tasto resta in scena durante il micro-affondo e il lancio dell'onda: il passaggio alla
-        // conferma scatta a meta' onda (`onMidpoint`), anche con reducedMotion.
-        sweep.triggerFromButton(
-          key = SubmitOriginKey,
-          palette = FluidSweepPalette.Emerald,
-          onMidpoint = {
-            sent = recorded
-            submitting = false
-          },
-          onFinished = { submitting = false },
-        )
-        haptics.play(FluidHapticEvent.Confirm)
-      } else {
-        submitting = false
+  }
+
+  LaunchedEffect(submitting) {
+    if (!submitting) return@LaunchedEffect
+    val saving = sending
+    val recorded = saving?.await()
+    fun settle() {
+      if (recorded != null) sent = recorded
+      submitting = false
+    }
+    when {
+      // Il processo e' ripartito: se e' stata salvata la dice l'elenco qui sotto.
+      saving == null -> settle()
+      recorded == null -> {
+        settle()
         failure = R.string.report_failed
         // Se nel frattempo i dati sono stati cancellati, la posizione letta prima non vale piu': il prossimo tentativo la rilegge.
         lookup = deps.saveScope.async { locate(deps) }
         haptics.play(FluidHapticEvent.Error)
       }
+      pressedHere -> {
+        // Il tasto resta in scena durante il micro-affondo e il lancio dell'onda: il passaggio alla
+        // conferma scatta a meta' onda (`onMidpoint`), anche con reducedMotion.
+        sweep.triggerFromButton(key = SubmitOriginKey, palette = FluidSweepPalette.Emerald, onMidpoint = ::settle)
+        haptics.play(FluidHapticEvent.Confirm)
+      }
+      else -> settle()
     }
   }
 
