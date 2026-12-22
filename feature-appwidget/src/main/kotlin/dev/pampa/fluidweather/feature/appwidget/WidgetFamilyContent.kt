@@ -491,7 +491,7 @@ internal fun BarometerContent(bundle: WidgetFamilyBundle, layoutSize: DpSize = L
     else -> null
   }
   val sourceText = when (model.source) {
-    PressureSource.SENSOR -> resources.getString(R.string.widget_baro_source_sensor)
+    PressureSource.SENSOR -> resources.getString(if (model.altitudeUnknown) R.string.widget_baro_source_no_altitude else R.string.widget_baro_source_sensor)
     PressureSource.PROVIDERS -> resources.getString(R.string.widget_baro_source_providers)
     null -> null
   }

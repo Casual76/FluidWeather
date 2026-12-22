@@ -857,6 +857,8 @@
   <string name="precip_total">Total over the horizon</string>
   <string name="precip_windows_note">The windows are the phone barometer\'s verdict: independent of the providers, and interesting precisely when it disagrees.</string>
   <string name="pressure_altitude_source">from GPS, period average</string>
+  <string name="pressure_altitude_source_terrain">from a terrain model</string>
+  <string name="pressure_altitude_terrain">Altitude taken from a terrain model: the sea-level value may be off by a few hPa.</string>
   <string name="pressure_altitude_unknown">The altitude here is unknown: the sea-level value may be far off. The trend still holds.</string>
   <string name="pressure_altitude_used">Altitude used for the reduction</string>
   <string name="pressure_bias_note">Calibration compares sensor readings with reference pressure for your location. A constant offset changes the pressure level, not its trend.</string>
@@ -1587,6 +1589,7 @@
   <string name="widget_baro_change">Weather change ahead</string>
   <string name="widget_baro_storm">Stormy air</string>
   <string name="widget_baro_source_sensor">This phone\'s barometer</string>
+  <string name="widget_baro_source_no_altitude">Barometer, altitude unknown</string>
   <string name="widget_baro_source_providers">From the providers</string>
   <string name="widget_baro_empty">No pressure data</string>
   <string name="widget_baro_preview_value">1016</string>

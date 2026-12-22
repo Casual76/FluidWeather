@@ -26,9 +26,9 @@ import dev.pampa.fluidweather.core.model.UnitMath
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
 import dev.pampa.fluidweather.core.ui.WeatherColors
-import dev.pampa.fluidweather.feature.home.HomeDependencies
 import dev.pampa.fluidweather.feature.home.HomeUiState
 import dev.pampa.fluidweather.feature.home.providerPressureNoteRes
+import dev.pampa.fluidweather.nowcast.cleaning.AltitudeSource
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
 import dev.pampa.fluidweather.nowcast.cleaning.RejectionReason
 import dev.pampa.fluidweather.nowcast.tide.TideSource
@@ -58,7 +58,7 @@ private val PeriodHours = listOf(12, 24, 72, 168)
  * stadio, e lo stato della taratura del dispositivo.
  */
 @Composable
-internal fun PressurePage(state: HomeUiState, deps: HomeDependencies) {
+internal fun PressurePage(state: HomeUiState, clean: suspend (sinceMillis: Long, temperatureC: Double?) -> CleaningResult?) {
   // Su una localita' lontana il barometro di questo telefono non parla di quel posto: archivio,
   // marea sottratta e taratura sarebbero una pagina su un altro luogo. Al suo posto la pressione
   // che i provider prevedono qui, dichiarata per quello che e'.
@@ -78,7 +78,7 @@ internal fun PressurePage(state: HomeUiState, deps: HomeDependencies) {
         // Dallo stesso posto da cui passa il verdetto: taratura, temperatura, quota di casa.
         // Prima questa pagina ricalcolava con i valori di default, e cambiare periodo spostava
         // il livello di tutta la curva senza che nei dati fosse cambiato niente.
-        deps.nowcast.clean(now - PeriodHours[period] * 3_600_000L, state.temperatureC)
+        clean(now - PeriodHours[period] * 3_600_000L, state.temperatureC)
       }
     }
   }
@@ -92,7 +92,9 @@ internal fun PressurePage(state: HomeUiState, deps: HomeDependencies) {
     PageNote(stringResource(R.string.pressure_no_series))
     state.latestRawPressureHpa?.let { StatRow(stringResource(R.string.pressure_last_raw), units.pressure(it, 1)) }
   } else {
-    SeaLevelNow(state.cleaning, latest.levelHpa)
+    BigStat(units.pressureValue(latest.levelHpa, 1), units.pressureSymbol(), stringResource(state.cleaning.tide.source.pressureCaptionRes()))
+    Spacer(Modifier.height(8.dp))
+    AltitudeNote(state.cleaning)
     val threeHoursAgo = state.cleaning.filtered
       .minByOrNull { abs(it.timestampMillis - (latest.timestampMillis - 3 * 3_600_000L)) }
       ?.takeIf { abs(it.timestampMillis - (latest.timestampMillis - 3 * 3_600_000L)) <= 45 * 60_000L }
@@ -154,7 +156,9 @@ internal fun PressurePage(state: HomeUiState, deps: HomeDependencies) {
       )
       StatRow(stringResource(R.string.pressure_points), "${shown.cleaned.size}", stringResource(R.string.pressure_of_aggregates, shown.cleaned.size + shown.rejected.size))
       val altitudes = shown.cleaned.mapNotNull { it.altitudeMeters }
-      if (altitudes.isNotEmpty()) {
+      if (shown.altitudeSource == AltitudeSource.TERRAIN) {
+        StatRow(stringResource(R.string.pressure_altitude_used), stringResource(R.string.pressure_meters, fmt0(shown.reductionAltitudeMeters)), stringResource(R.string.pressure_altitude_source_terrain))
+      } else if (altitudes.isNotEmpty()) {
         StatRow(stringResource(R.string.pressure_altitude_used), stringResource(R.string.pressure_meters, fmt0(altitudes.average())), stringResource(R.string.pressure_altitude_source))
       }
 
@@ -328,16 +332,16 @@ private fun PressureFluidChart(
   }
 }
 
-/** Il valore di adesso, e quanto fidarsene: ridotto con la quota di un altro posto puo' sbagliare di decine di hPa. */
+/** Quanto fidarsi del livello del mare di qui; niente se la quota e' misurata. */
 @Composable
-internal fun SeaLevelNow(cleaning: CleaningResult, levelHpa: Double) {
-  val units = rememberUnitFormatter()
-  BigStat(units.pressureValue(levelHpa, 1), units.pressureSymbol(), stringResource(cleaning.tide.source.pressureCaptionRes()))
-  Spacer(Modifier.height(8.dp))
-  if (!cleaning.altitudeKnown) {
-    PageNote(stringResource(R.string.pressure_altitude_unknown))
-    Spacer(Modifier.height(8.dp))
+internal fun AltitudeNote(cleaning: CleaningResult) {
+  val note = when (cleaning.altitudeSource) {
+    AltitudeSource.MEASURED -> return
+    AltitudeSource.TERRAIN -> R.string.pressure_altitude_terrain
+    AltitudeSource.UNKNOWN -> R.string.pressure_altitude_unknown
   }
+  PageNote(stringResource(note))
+  Spacer(Modifier.height(8.dp))
 }
 
 @Composable
