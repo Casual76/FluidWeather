@@ -18,9 +18,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** Fase della sessione Live Update «Segui la pioggia» (3 tappe su Android 16 `ProgressStyle`). */
+/** Fase della sessione Live Update «Segui la pioggia» (3 tappe su Android 16 `ProgressStyle`): si dice «piove» solo se qualcuno la vede. */
 enum class RainFollowStage {
   APPROACHING,
+  /** Per tutta l'app adesso e' solo possibile. */
+  POSSIBLE,
+  /** Prevista per adesso, ma nessuna fonte la vede. */
+  EXPECTED,
   RAINING,
   CLEARING,
 }
@@ -65,9 +69,8 @@ object RainFollowLiveBuilder {
     // Il chip sono minuti: «min» e' lo stesso in italiano e in inglese, e TalkBack non lo legge «metri».
     // Niente «~»: TalkBack lo leggerebbe «tilde»; l'approssimazione la dice gia' il testo («circa»).
     val chip = when {
-      snapshot.stage == RainFollowStage.APPROACHING && etaMin != null -> "$etaMin min"
-      snapshot.stage == RainFollowStage.RAINING && etaMin != null -> "$etaMin min"
-      else -> null
+      snapshot.stage == RainFollowStage.CLEARING || etaMin == null -> null
+      else -> "$etaMin min"
     }
     val time = etaMin?.let { FluidLiveTime.until(nowElapsedMillis + it * 60_000L) }
     val fullTitle = snapshot.locationName?.takeIf { it.isNotBlank() }?.let { "$title · $it" } ?: title
@@ -267,6 +270,8 @@ class RainFollowController(
     val eta = snapshot.etaMinutes?.coerceIn(1, 180)
     val line = when (snapshot.stage) {
       RainFollowStage.APPROACHING -> eta?.let { texts.liveRainApproaching(it) } ?: texts.liveRainApproachingSoon()
+      RainFollowStage.POSSIBLE -> texts.liveRainPossible()
+      RainFollowStage.EXPECTED -> eta?.let { texts.liveRainExpected(it) } ?: texts.liveRainExpectedNoEta()
       RainFollowStage.RAINING -> eta?.let { texts.liveRainOngoing(it) } ?: texts.liveRainOngoingNoEta()
       RainFollowStage.CLEARING -> texts.liveRainClearing()
     }

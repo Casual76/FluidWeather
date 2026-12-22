@@ -754,6 +754,7 @@
   <string name="live_rain_ongoing">Piove · schiarita tra circa %1$d min</string>
   <string name="live_rain_approaching_soon">Pioggia in arrivo</string>
   <string name="live_rain_ongoing_no_eta">Sta piovendo</string>
+  <string name="live_rain_expected">Pioggia prevista adesso · schiarita tra circa %1$d min</string>
   <string name="live_rain_clearing">Pioggia in esaurimento</string>
   <string name="live_rain_finished">La pioggia è passata</string>
   <string name="nowcast_alert_desc">Il barometro vede arrivare la pioggia: probabilità forte nelle prossime ore.</string>

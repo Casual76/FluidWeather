@@ -89,6 +89,9 @@ interface NotificationTexts {
   fun liveRainApproachingSoon(): String = "Pioggia in arrivo"
   fun liveRainOngoing(etaMinutes: Int): String = "Piove · schiarita tra ~$etaMinutes min"
   fun liveRainOngoingNoEta(): String = "Sta piovendo"
+  fun liveRainExpected(etaMinutes: Int): String = "Pioggia prevista adesso · schiarita tra ~$etaMinutes min"
+  fun liveRainExpectedNoEta(): String = "Pioggia prevista adesso"
+  fun liveRainPossible(): String = "Pioggia possibile adesso"
   fun liveRainClearing(): String = "Pioggia in esaurimento"
   fun liveRainFinished(): String = "La pioggia è passata"
 }
@@ -238,6 +241,9 @@ class ResourceNotificationTexts(
   override fun liveRainApproachingSoon() = s(R.string.live_rain_approaching_soon)
   override fun liveRainOngoing(etaMinutes: Int) = s(R.string.live_rain_ongoing, etaMinutes)
   override fun liveRainOngoingNoEta() = s(R.string.live_rain_ongoing_no_eta)
+  override fun liveRainExpected(etaMinutes: Int) = s(R.string.live_rain_expected, etaMinutes)
+  override fun liveRainExpectedNoEta() = s(R.string.home_rain_model_wet)
+  override fun liveRainPossible() = s(R.string.home_rain_model_possible)
   override fun liveRainClearing() = s(R.string.live_rain_clearing)
   override fun liveRainFinished() = s(R.string.live_rain_finished)
 }

@@ -14,6 +14,7 @@ import dev.pampa.fluidweather.core.ai.tools.DailyForecastTool
 import dev.pampa.fluidweather.core.ai.tools.HourlyForecastTool
 import dev.pampa.fluidweather.core.ai.tools.ToolContext
 import dev.pampa.fluidweather.core.cycle.CycleTrigger
+import dev.pampa.fluidweather.core.cycle.RainFollowStage
 import dev.pampa.fluidweather.core.model.*
 import dev.pampa.fluidweather.core.weather.*
 import dev.pampa.fluidweather.core.weather.radar.GeographicCoverage
@@ -37,6 +38,7 @@ import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
 import dev.pampa.fluidweather.pampai.StorageGuardToken
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.UnitFormatter
+import dev.pampa.fluidweather.strings.WeatherBriefFormatter
 import dev.pampa.fluidweather.wear.FakeWatchTransport
 import dev.pampa.fluidweather.wear.WatchPhone
 import dev.pampa.fluidweather.wear.contract.WatchWeatherCodec
@@ -355,6 +357,58 @@ class OneRainAnswerEverywhereTest {
     val told = aria(System.currentTimeMillis() + 10_000L) { resolver, context -> sharedWeatherFacts(resolver.resolve(null, null)!!, resolver, context) }
     assertTrue(told, app.getString(R.string.home_rain_model_wet) in told)
     assertTrue(told, app.getString(R.string.home_rain_model_dry) !in told)
+  }
+
+  /** Il fornitore dice «nuvoloso», e per l'app piove: la condizione si aggiusta una volta, e la leggono tutti. */
+  @Test
+  fun `la condizione di adesso e' una per cartolina, riepilogo, Aria, widget e orologio`() {
+    compose.setContent { }
+    for (radar in listOf(true, false)) for (provider in listOf(WeatherKind.CLOUDY, null)) {
+      val now = System.currentTimeMillis() + 5_000L
+      val wet = models(now).map { hour ->
+        val rainy = !radar && now in hour.timestampMillis until hour.timestampMillis + this.hour
+        hour.copy(kind = if (rainy) WeatherKind.RAIN else WeatherKind.CLOUDY, values = hour.values +
+          (FusionVariables.PRECIP_PROBABILITY to FusedValue(if (rainy) 95.0 else 5.0, emptyList())) + (FusionVariables.PRECIPITATION to FusedValue(if (rainy) 2.0 else 0.0, emptyList())))
+      }
+      if (radar) radarSeesRain()
+      val quarter = now - Math.floorMod(now, 900_000L)
+      val stored = snapshot(now, hours = wet).let { it.copy(context = it.context!!.copy(current = provider?.let { kind -> ProviderCurrent(quarter, 20.0, kind, null, null, now - 5_000L, false) })) }
+      val sample = alongside {
+        graph.lastFixStore.record(LastFix(point.latitude, point.longitude, now))
+        graph.weatherSnapshotStore.write(stored)
+        if (radar) (graph.weatherBriefService.radarSample(point.latitude, point.longitude) as RadarSample.Ok).reading.also { reading ->
+          graph.weatherSnapshotStore.correctRain(WeatherSnapshot.GPS_KEY, point) { it.withRadar(now, reading) }
+        }.let(RadarSample::Ok) else RadarSample.Unavailable("spento")
+      }
+      val seen = alongside { app.snapshotStore.read(WeatherSnapshot.GPS_KEY) }!!
+      val brief = LocalPrecipitationEvaluator().evaluate(Place.gps(), point, seen, sample, now)
+      val home = HomeUiState(weatherBrief = brief).withSnapshot(seen, now).atTime(now)
+      val where = "radar $radar, fornitore $provider, ${WeatherBriefPresentation.headline(home.weatherBrief)}"
+      assertTrue(where, WeatherBriefPresentation.headline(home.weatherBrief).isWet)
+      val watch = dev.pampa.fluidweather.wear.WatchWeatherComposer.compose(seen, null, dev.pampa.fluidweather.wear.WatchAlerts.Off, UnitPreferences.METRIC, "Firenze", now, rome, "it-IT",
+        alongside { graph.storedGps(now) }, brief)
+      assertEquals(where, listOf(WeatherKind.RAIN, WeatherKind.RAIN, WeatherKind.RAIN), listOf(
+        AppWidgetModelBuilder.of(seen, "Firenze", null, now, AppWidgetTier.MEDIUM, rome, brief).kind, watch.location!!.current!!.kind,
+        SharedWeatherPayload.fromHomeState(home, Place.gps(), "Firenze", null, now).kind))
+      if (provider == null) continue
+      val summary = WeatherBriefFormatter.document(app.resources, home.weatherBrief, "Firenze", units, Locale.ITALIAN, now).facts.first { it.id == "current" }.text
+      val told = aria(now) { resolver, context -> sharedWeatherFacts(resolver.resolve(null, null)!!, resolver, context) }
+      for (text in listOf(summary, told)) assertTrue("$where: $text", "20" in text && "ioggia" in text && "uvoloso" !in text)
+    }
+  }
+
+  /** Toccato «Segui la pioggia» sull'avviso: si parte da cio' che diceva, e nessuno dice «piove» senza averla vista. */
+  @Test
+  fun `Segui la pioggia parte dalle parole dell'avviso`() {
+    val now = System.currentTimeMillis()
+    fun first(word: OnsetWord?, minutes: Int, episode: Int = 5) = app.rainFollowStartSnapshot(NotificationLedger(rainEpisodeEtaMillis = now + episode * 60_000L,
+      rainOnset = word?.let { OnsetNotice(it, now + minutes * 60_000L, null) }), now).let { it.stage to it.etaMinutes }
+    assertEquals(RainFollowStage.APPROACHING to 40, first(OnsetWord.LIKELY, 40))
+    assertEquals(RainFollowStage.EXPECTED to null, first(OnsetWord.LIKELY, 0))
+    assertEquals(RainFollowStage.EXPECTED to null, first(OnsetWord.STRONG, -5))
+    assertEquals(RainFollowStage.POSSIBLE to null, first(OnsetWord.POSSIBLE, 0))
+    assertEquals("un registro di prima", RainFollowStage.APPROACHING to 5, first(null, 0))
+    assertEquals(RainFollowStage.EXPECTED to null, first(null, 0, episode = -5))
   }
 
   @Test

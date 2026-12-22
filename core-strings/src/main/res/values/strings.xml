@@ -754,6 +754,7 @@
   <string name="live_rain_ongoing">Raining · easing in about %1$d min</string>
   <string name="live_rain_approaching_soon">Rain on the way</string>
   <string name="live_rain_ongoing_no_eta">Raining now</string>
+  <string name="live_rain_expected">Rain expected now · easing in about %1$d min</string>
   <string name="live_rain_clearing">Rain clearing soon</string>
   <string name="live_rain_finished">Rain has passed</string>
   <string name="nowcast_alert_desc">The barometer sees rain coming: strong probability in the next hours.</string>

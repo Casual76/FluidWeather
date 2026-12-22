@@ -25,6 +25,7 @@ import dev.pampa.fluidweather.core.cycle.RainFollowStage
 import dev.pampa.fluidweather.core.cycle.WeatherNotifyChannels
 import dev.pampa.fluidweather.core.data.LatestActivityStore
 import dev.pampa.fluidweather.core.model.NotificationLedger
+import dev.pampa.fluidweather.core.model.OnsetWord
 import dev.pampa.fluidweather.core.sensor.CalibrationController
 import dev.pampa.fluidweather.core.sensor.SamplingEngine
 import dev.pampa.fluidweather.core.sensor.SamplingHealth
@@ -320,8 +321,8 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
             graph.applicationScope.launch {
               // Si parte da quello che l'avviso ha appena detto (l'inizio previsto nel registro), non da
               // un numero inventato; il giro successivo del ciclo aggiorna tappe e minuti.
-              val eta = runCatching { graph.notificationLedgerStore.current().rainEpisodeEtaMillis }.getOrNull()
-              graph.rainFollowController.start(rainFollowStartSnapshot(eta, System.currentTimeMillis()))
+              val ledger = runCatching { graph.notificationLedgerStore.current() }.getOrNull()
+              graph.rainFollowController.start(rainFollowStartSnapshot(ledger, System.currentTimeMillis()))
             }
           }
         }
@@ -330,9 +331,13 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
     }
   }
 
-  /** La prima tappa di «Segui la pioggia»: in arrivo se l'inizio previsto e' ancora davanti, altrimenti in corso. */
-  private fun rainFollowStartSnapshot(etaMillis: Long?, nowMillis: Long): RainFollowSnapshot {
-    val minutes = etaMillis?.let { ((it - nowMillis) / 60_000L).toInt() }?.takeIf { it > 0 }
+  /**
+   * La prima tappa di «Segui la pioggia»: in arrivo se l'inizio previsto e' ancora davanti, altrimenti prevista o possibile
+   * adesso, come diceva l'avviso. Che piova davvero lo dice poi il ciclo, se qualcuno la vede.
+   */
+  internal fun rainFollowStartSnapshot(ledger: NotificationLedger?, nowMillis: Long): RainFollowSnapshot {
+    // L'ora che si legge in tendina, che puo' essersi spostata da quando ha suonato.
+    val minutes = (ledger?.rainOnset?.atMillis ?: ledger?.rainEpisodeEtaMillis)?.let { ((it - nowMillis) / 60_000L).toInt() }?.takeIf { it > 0 }
     return if (minutes != null) {
       RainFollowSnapshot(
         stage = RainFollowStage.APPROACHING,
@@ -340,7 +345,8 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
         progress = (1f - (minutes / 120f).coerceIn(0f, 1f)) * 0.35f,
       )
     } else {
-      RainFollowSnapshot(stage = RainFollowStage.RAINING, etaMinutes = null, progress = 0.5f)
+      val stage = if (ledger?.rainOnset?.word == OnsetWord.POSSIBLE) RainFollowStage.POSSIBLE else RainFollowStage.EXPECTED
+      RainFollowSnapshot(stage = stage, etaMinutes = null, progress = 0.35f)
     }
   }
 
