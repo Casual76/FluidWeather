@@ -6,7 +6,14 @@ The public `HomeRainOverview(brief, locationName, modifier, nowMillis, onOpenSum
 
 ## One answer (21/12/2026)
 
-Title, sentence, chart, percentage, decision chips, the precipitation tile and page, and the hourly strip all read the same source: the two-hour timeline when it is shown, the fused hours after it. The percentage next to the chart is the highest one in that chart. `HomeUiState.rainHours` carries the chart's percentages into the hours around it, so one hour never has two numbers on the same screen. The title speaks about now ("Pioggia non prevista adesso"), the chart about later.
+Since 22/12/2026 the answer lives in one place, `WeatherSnapshot.rain` (`RainCorrection`): what this phone's radar and barometer know about the next two hours. The background cycle and the Home write it through `WeatherSnapshotStore.correctRain`, the only entry point; everybody reads `WeatherSnapshot.hoursAt(now)`. Home, hourly, daily and precipitation pages, widgets, watch, Aria, notifications, daily summary, personal windows and the shared card therefore show the same percentage for the same hour, whether or not a chart is on screen. `WeatherSnapshot.fused` stays what the models say and is read only by whoever judges the models.
+
+- The correction is computed at the instant of the reading, not when somebody looks, so the numbers do not drift between two screens. It holds for 45 minutes; after that, or without a reading, the models alone are valid for everybody. It never follows the phone more than two kilometres away.
+- Every fused hour has one value. The chart (`nextHoursAt`) is those same hours cut into five-minute steps; only a change seen by radar splits an hour, and the hour then carries the highest percentage.
+- Where radar sees rain the models did not foresee, the hour gets the rain icon. A fading radar echo never makes an hour «likely» while its percentage is below 25%.
+- `FusedHour.modelRainLevel` remembers what the models said. «Ombrello dalle …» and the onset notification use `rainStart`: the hour the models give, not the point where the correction fades, which would move with the clock.
+
+Title, sentence, chart and chips describe the same first stretch with the same level (`NextHoursRainPolicy.now`): if what is seen here and the hours disagree, that stretch is «possible» for all of them; rain seen by radar is rain. The chart summary is dropped when it would only repeat the title. The title speaks about now ("Pioggia non prevista adesso"), the chart about later.
 
 The thresholds live only in `RainLevels` (`core-model`) and are the same for widgets, watch, notifications and Aria:
 
@@ -17,11 +24,11 @@ The thresholds live only in `RainLevels` (`core-model`) and are the same for wid
 | likely | from 60%, or 0.5 mm in the mean of the models (0.2 mm when the percentage is missing) | «Pioggia probabile», «Ombrello dalle …» |
 | unknown | no percentage and no amount | nothing is claimed |
 
-A dry window needs at least one hour and ends where rain becomes possible, not where it becomes likely. A notification says that rain starts only when it is likely, and that it ends only when the next hour is dry. If the brief and the hours disagree about the next hour, the chip says «Pioggia possibile».
+A dry window needs at least one hour and ends where rain becomes possible, not where it becomes likely. A notification says that rain starts only when it is likely. Its end is announced once, when a really dry hour is reached: `NotificationLedger.rainOpenAtMillis` remembers the rain not yet closed, so the possible hours in between do not swallow the news, and rain that resumes within two hours neither starts nor ends again. If the current hour turns dry earlier than expected the end is announced now, unless rain is still observed or the previous cycle is too old to know.
 
 A bar of the two-hour chart is as wide as its data: one hour, split only where radar sees rain arriving or ending. Its times are clock times. The gap legend appears only with the brief's hourly bar, the only one that draws gaps. Without a known condition the title carries a neutral drop, never an invented sky; at night the night icon.
 
-A day row (tile, page, watch, Aria) describes the whole day, rain included, so its icon and its percentage cannot disagree at nine in the evening. What is still to come is in the hours: strips, lists and charts start from the hour in progress.
+A day row (tile, page, watch, Aria) describes the whole day, rain included, so its icon and its percentage cannot disagree at nine in the evening. «Oggi» in the precipitation page is that same whole day; what is left of it is «Prossime 6 ore». What is still to come is in the hours: strips, lists and charts start from the hour in progress. The forecast usually stops halfway through its last day: that day is not listed anywhere (`reachEndOf`).
 
 ## Chart
 

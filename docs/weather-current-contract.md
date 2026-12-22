@@ -87,10 +87,18 @@ Ogni client dichiara in `hourlyPrecipitation` l'intervallo coperto da una sua ri
 dall'ora T all'ora dopo per millimetri, probabilità e condizione, e chi legge le ore fuse non deve più saperlo.
 Per la pioggia di adesso vale `hourContaining`, non l'ora più vicina.
 
+Le ore fuse cominciano dove cominciano quelle dell'orologio del posto: a Delhi e Kathmandu alla mezza o ai tre quarti UTC.
+Una riga a cavallo si divide in proporzione (`rainMmFrom`), quindi i millimetri del giorno contano una volta sola; per
+probabilità e condizione vale la riga che copre la metà dell'ora. Se il primo fornitore non copre un'ora, condizione e vento
+ripiegano sugli altri come i numeri.
+
 Istantanee: la chiave opzionale `rainHour` = `starts` dichiara questa convenzione. Un file senza chiave è di prima, e in
 lettura la sua pioggia si sposta di un'ora. Le verifiche sui millimetri portano `semanticsVersion` = `rain-interval-1`;
 quelle precedenti restano nel database e non pesano più. La classifica della pioggia (`board-3`) leggeva già l'ora giusta
 e non cambia.
+
+Radar e barometro non toccano le ore fuse salvate: stanno accanto, in `WeatherSnapshot.rain` (file `<posto>.rain`), e chi
+mostra la pioggia legge `hoursAt(adesso)`. Vedi `weather-quality-rain-contract.md`.
 
 Le ore fuse cominciano ventiquattro ore prima di adesso (`fusedHoursStart`). Chi mostra il futuro parte da adesso con
 `overlapping`; massima, minima e icona leggono il giorno intero.
