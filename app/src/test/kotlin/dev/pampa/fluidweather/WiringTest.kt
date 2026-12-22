@@ -4,7 +4,10 @@ import android.Manifest
 import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
+import android.location.Location
+import android.location.LocationManager
 import android.os.Looper
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.hasScrollAction
@@ -31,6 +34,7 @@ import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.OfficialAlertSource
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.sensor.Movement
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.feature.settings.NotificationsDependencies
 import dev.pampa.fluidweather.feature.settings.NotificationsSettingsScreen
@@ -185,6 +189,25 @@ class WiringTest {
     // Spente, non c'e' niente da avvertire.
     runBlocking { graph.notificationSettingsStore.replace(NotificationSettings(officialAlerts = false)) }
     await("la riga se ne va") { !shown(app.getString(R.string.notif_official_unverified)) }
+  }
+
+  /** Qui il barometro non c'e': la quota non serve a nessuno, e il GPS non si accende per cercarla. */
+  @Test fun senzaBarometroIlGpsNonCercaLaQuota() {
+    whileOpen()
+    assertFalse(graph.barometer.isAvailable)
+    val manager = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    for (name in listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)) shadowOf(manager).setProviderEnabled(name, true)
+    // Per Android e' appena presa, per l'app ha sei minuti: la chiede, e la riceve senza quota.
+    shadowOf(manager).setLastKnownLocation(LocationManager.NETWORK_PROVIDER, Location(LocationManager.NETWORK_PROVIDER).apply {
+      latitude = 43.8; longitude = 11.2; accuracy = 30f; time = System.currentTimeMillis() - 6 * 60_000L
+      elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+    })
+    val fix = graph.applicationScope.async { graph.locationProvider.routineFix(Movement()) }
+    await("la posizione") { fix.isCompleted }
+    assertEquals(43.8, runBlocking { fix.await() }!!.latitude, 1e-6)
+    val asks = runBlocking { graph.lastFixStore.asks() }
+    assertTrue("alla rete si chiede", asks.atMillis != null)
+    assertEquals(emptyList<Long>(), asks.gpsAtMillis)
   }
 
   /** L'app vera, senza avviarla: la domanda che fanno i widget. */

@@ -34,8 +34,10 @@ import dev.pampa.fluidweather.core.sensor.SamplingEngine
 import dev.pampa.fluidweather.core.sensor.SurveillanceController
 import dev.pampa.fluidweather.core.sensor.movement
 import dev.pampa.fluidweather.core.cycle.resolveStoredGps
+import dev.pampa.fluidweather.core.weather.NowcastSnapshot
 import dev.pampa.fluidweather.core.weather.NowcastUseCase
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline
+import dev.pampa.fluidweather.nowcast.features.FeatureExtractorV3
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -301,7 +303,7 @@ class LocationCostTest {
       repository, CleaningPipeline(), CalibrationStore(app), LearningRepository(db.learningDao()), LearningStore(app),
       NowcastHistoryStore(db.nowcastHistoryDao()), baseline,
     )
-    suspend fun rain(climb: Boolean): List<Double> {
+    suspend fun verdict(climb: Boolean): NowcastSnapshot {
       repository.clear()
       repository.record((0..80).filter { !climb || it !in 66..69 }.map {
         val up = climb && it >= 70
@@ -310,10 +312,17 @@ class LocationCostTest {
           latitude = if (up) 44.2 else 43.8, longitude = 11.2, activity = ActivityKind.STILL, activityConfidence = 85,
         )
       })
-      return nowcast.evaluate(null, now).verdict!!.windows.map { it.probability }
+      return nowcast.evaluate(null, now)
     }
-    val home = rain(climb = false)
-    rain(climb = true).zip(home).forEach { (up, there) -> assertEquals("$home", there, up, 0.1) }
+    fun NowcastSnapshot.rain() = verdict!!.windows.map { it.probability }
+    val home = verdict(climb = false)
+    val mountain = verdict(climb = true)
+    mountain.rain().zip(home.rain()).forEach { (up, there) -> assertEquals("${home.rain()}", there, up, 0.1) }
+    // Il livello del mare e la distanza dalla normale di casa qui non vogliono dire niente: il modello lo sa.
+    assertEquals(1_013.0 - FeatureExtractorV3.STANDARD_SEA_LEVEL_HPA, home.features!![FeatureExtractorV3.SEA_LEVEL], 1.5)
+    assertEquals(0.0, home.features!![FeatureExtractorV3.NORMAL_MISSING], 0.0)
+    assertTrue(mountain.features!![FeatureExtractorV3.SEA_LEVEL].isNaN())
+    assertEquals(1.0, mountain.features!![FeatureExtractorV3.NORMAL_MISSING], 0.0)
   }
 
   /** Taratura e raffica manuale: la quota la si misura davvero, anche se la rete risponde per prima. */
