@@ -69,6 +69,9 @@ internal object GermanAreas {
     "Wunsiedel, Wuppertal, Würzburg, Zollernalbkreis, Zweibrücken, Zwickau - Bergland, Zwickau - Tiefland" +
     ", Stadt Leipzig, Kreis Leipzig, Stadt Rostock"
 
+  /** I comuni del vecchio circondario di Osterode, che per le allerte e' ancora un'area; per il resto sono di Göttingen dal 2016. */
+  const val OSTERODE: String = "Bad Grund, Bad Lauterberg, Bad Sachsa, Elbingerode, Hattorf, Herzberg, Hörden, Osterode, Walkenried, Wulften"
+
   /**
    * I nomi d'area portati anche da un altro luogo, col centro (gradi) di quello vero: confronto fra l'elenco ufficiale e
    * GeoNames (geonames.org, CC BY 4.0) del 22/12/2026. Senza centro, nessun comune con quel nome e' la citta' dell'area.

@@ -41,14 +41,18 @@ internal object MeteoalarmAreas {
     // Regione e distretto si chiamano spesso come una citta' (Brandenburg, Stuttgart) ma sono cento volte piu'
     // grandi: della provincia si prende solo cio' che si dichiara circondario o citta'.
     val district = province?.takeIf { name -> name.lowercase().split(separators).any { it in germanKinds || it.endsWith("kreis") } }
-    val city = municipality?.let { "Stadt $it" }?.takeIf { name ->
+    val city = municipality?.let { if (isOsterode(district, it)) "Stadt Osterode am Harz" else "Stadt $it" }?.takeIf { name ->
       val twin = words(name) - germanKinds
       twin !in germanTwins || germanTwins[twin]?.let { haversineKm(it.first, it.second, latitude, longitude) <= GermanAreas.TWIN_RADIUS_KM } == true
     }
-    // Osterode am Harz e' un'area a se' dentro il circondario di Göttingen: la citta' che da' il nome a un'area e' quella.
+    // La citta' che da' il nome a un'area e' in quella, anche dentro un circondario che si chiama in un altro modo.
     val own = city?.let { words("DE", it) }?.takeIf { name -> name in known.getValue("DE") && district?.let { words("DE", it) } != name }
     return if (own != null) listOf(city) else listOfNotNull(district, city)
   }
+
+  /** «Herzberg am Harz» nel circondario di Göttingen; l'altra Herzberg sta nel Brandeburgo. */
+  private fun isOsterode(district: String?, municipality: String): Boolean =
+    district?.let { words("DE", it) } == setOf("gottingen") && words(municipality) - setOf("am", "im", "harz") in osterode
 
   /** L'area che il controllo di un punto copre, uguale finche' il punto ci resta dentro: dice se un'allerta e' sparita davvero. */
   fun areaOf(countryCode: String, candidates: List<String>): String {
@@ -128,6 +132,8 @@ internal object MeteoalarmAreas {
     val parts = entry.split(' ')
     if (parts.size == 3) words(parts[0]) to (parts[1].toDouble() to parts[2].toDouble()) else words(entry) to null
   }
+
+  private val osterode = GermanAreas.OSTERODE.split(", ").map(::words).toSet()
 
   private val grouped = mapOf("Paris et Petite Ceinture" to "Paris, Hauts-de-Seine, Seine-Saint-Denis, Val-de-Marne")
 
