@@ -65,6 +65,7 @@ object WatchWeatherCodec {
       put("distance", WatchCodes.distance.encode(units.distance))
     })
     put("locationAvailable", locationAvailable)
+    if (positionMissed) put("positionMissed", true)
     location?.let { place ->
       place.name?.let { put("name", it) }
       put("zone", place.zoneId)
@@ -162,6 +163,7 @@ object WatchWeatherCodec {
       ),
       languageTag = required("language"),
       location = if (flag("locationAvailable")) location() else null,
+      positionMissed = literal("positionMissed")?.booleanOrNull == true,
     )
   }
 

@@ -243,6 +243,6 @@ class Ondata2bHttpAndCapTest {
     assertEquals("2.49.0.0.380.3.IT.1@Toscana", alert.id)
     assertEquals("Update", alert.msgType)
     assertEquals("IT009", alert.geocodes["EMMA_ID"])
-    assertEquals("METEOALARM|it009|rain warning|20619", alert.lineageKey())
+    assertEquals("METEOALARM|it009|rain|20619", alert.lineageKey())
   }
 }

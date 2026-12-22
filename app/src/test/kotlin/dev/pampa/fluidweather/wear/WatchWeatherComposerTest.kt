@@ -215,7 +215,7 @@ class WatchWeatherComposerTest {
     assertEquals(listOf(4, 3, 5, 2, 0).map { "Evento $it" }, result.map { it.event })
     assertEquals(WatchSeverity.EXTREME, result.first().severity)
     assertEquals(" Testo\n", result.first().description)
-    assertEquals("Meteoalarm · Ente", result.first().source)
+    assertEquals("EUMETNET – MeteoAlarm · Ente", result.first().source)
   }
 
   @Test fun cinqueAvvisiFuturiNonNascondonoQuelloInVigore() {

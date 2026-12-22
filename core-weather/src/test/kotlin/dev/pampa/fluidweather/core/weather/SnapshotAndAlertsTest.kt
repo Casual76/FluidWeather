@@ -521,12 +521,12 @@ class SnapshotAndAlertsTest {
 
   @Test
   fun `l'abbinamento per area perdona accenti, trattini e particelle`() {
-    assertTrue(MeteoalarmAreas.matches("Emilia e Romagna", listOf("Emilia-Romagna")))
-    assertTrue(MeteoalarmAreas.matches("Trentino Alto Adige", listOf("Trentino-Alto Adige/Südtirol")))
-    assertTrue(MeteoalarmAreas.matches("Hérault", listOf("Occitanie", "Herault")))
-    assertTrue(MeteoalarmAreas.matches("Toscana", listOf("Toscana", "Firenze")))
-    assertFalse(MeteoalarmAreas.matches("Sardegna", listOf("Toscana", "Firenze")))
-    assertFalse(MeteoalarmAreas.matches(null, listOf("Toscana")))
+    assertTrue(MeteoalarmAreas.matches("IT", "Emilia e Romagna", listOf("Emilia-Romagna")))
+    assertTrue(MeteoalarmAreas.matches("IT", "Trentino Alto Adige", listOf("Trentino-Alto Adige/Südtirol")))
+    assertTrue(MeteoalarmAreas.matches("FR", "Hérault", listOf("Occitanie", "Herault")))
+    assertTrue(MeteoalarmAreas.matches("IT", "Toscana", listOf("Toscana", "Firenze")))
+    assertFalse(MeteoalarmAreas.matches("IT", "Sardegna", listOf("Toscana", "Firenze")))
+    assertFalse(MeteoalarmAreas.matches("IT", null, listOf("Toscana")))
   }
 
   @Test

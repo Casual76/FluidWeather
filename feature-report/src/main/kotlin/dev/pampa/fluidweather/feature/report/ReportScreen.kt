@@ -19,6 +19,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -31,7 +32,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -99,9 +99,9 @@ import dev.pampa.fluidweather.strings.TimeFormats
 import dev.pampa.fluidweather.strings.labelRes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
@@ -110,6 +110,8 @@ import java.time.ZoneId
 class ReportDependencies(
   val observations: ObservationRepository,
   val locationProvider: LocationProvider,
+  /** Dove finisce il salvataggio di una segnalazione gia' inviata: sopravvive al foglio, che intanto si puo' chiudere. */
+  val saveScope: CoroutineScope,
 )
 
 private val White = Color.White
@@ -183,32 +185,44 @@ fun ReportSheet(
   }
 }
 
+private suspend fun locate(deps: ReportDependencies): ReportPlace {
+  val gen = deps.observations.snapshotWipeGeneration()
+  val permitted = deps.locationProvider.hasPermission()
+  // L'osservazione vale come verita' del posto: una posizione di ore fa e' un altro posto.
+  val here = if (permitted) {
+    deps.locationProvider.snapshot(observedWipeGeneration = gen)?.takeIf { it.isFreshAt(System.currentTimeMillis()) }
+  } else {
+    null
+  }
+  return ReportPlace(here?.latitude, here?.longitude, null, wipeGeneration = gen, permitted = permitted)
+}
+
 @Composable
 internal fun ReportContent(deps: ReportDependencies) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val sweep = rememberFluidSweepController()
   val recent by deps.observations.recent(5).collectAsState(initial = emptyList())
-  var placeAttempt by remember { mutableIntStateOf(0) }
-  val place by produceState<ReportPlace?>(initialValue = null, placeAttempt) {
-    value = null
-    val gen = deps.observations.snapshotWipeGeneration()
-    val permitted = deps.locationProvider.hasPermission()
-    // L'osservazione vale come verita' del posto: una posizione di ore fa e' un altro posto.
-    val here = if (permitted) {
-      deps.locationProvider.snapshot(observedWipeGeneration = gen)?.takeIf { it.isFreshAt(System.currentTimeMillis()) }
-    } else {
-      null
-    }
-    value = ReportPlace(here?.latitude, here?.longitude, null, wipeGeneration = gen, permitted = permitted)
-    val name = here?.let { reverseGeocode(context, it.latitude, it.longitude) }
-    if (name != null) value = value?.copy(name = name)
-  }
   var selected by rememberSaveable { mutableStateOf<ObservedCondition?>(null) }
   var sent by rememberSaveable(stateSaver = SentSaver) { mutableStateOf<Observation?>(null) }
   var submitting by remember { mutableStateOf(false) }
   // La scrittura che non e' riuscita, detta sotto il tasto che la ripete.
   var failure by remember { mutableStateOf<Int?>(null) }
+  // La ricerca del posto non e' del foglio: chi ha gia' premuto «Segnala» lo puo' chiudere, e la segnalazione si salva.
+  var lookup by remember { mutableStateOf(deps.saveScope.async { locate(deps) }) }
+  DisposableEffect(lookup) {
+    val current = lookup
+    onDispose { if (!submitting) current.cancel() }
+  }
+  val place by produceState<ReportPlace?>(initialValue = null, lookup) {
+    value = null
+    val here = lookup.await()
+    value = here
+    if (here.latitude != null && here.longitude != null) {
+      val name = reverseGeocode(context, here.latitude, here.longitude)
+      if (name != null) value = here.copy(name = name)
+    }
+  }
   val haptics = rememberFluidHaptics()
 
   fun submit() {
@@ -216,24 +230,27 @@ internal fun ReportContent(deps: ReportDependencies) {
     val condition = selected ?: return
     submitting = true
     failure = null
-    scope.launch {
-      // Si aspetta la posizione (dieci secondi al massimo): senza, l'osservazione non serve a verificare niente.
-      val here = snapshotFlow { place }.filterNotNull().first()
-      val gen = here.wipeGeneration ?: deps.observations.snapshotWipeGeneration()
-      val recorded = try {
+    val search = lookup
+    val saving = deps.saveScope.async {
+      try {
+        // Si aspetta la posizione (dieci secondi al massimo): senza, l'osservazione non serve a verificare niente.
+        val here = search.await()
         deps.observations.recordIfUnchanged(
           condition = condition,
           timestampMillis = System.currentTimeMillis(),
           latitude = here.latitude,
           longitude = here.longitude,
           placeName = place?.name,
-          expectedWipeGeneration = gen,
+          expectedWipeGeneration = here.wipeGeneration ?: deps.observations.snapshotWipeGeneration(),
         )
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
         null
       }
+    }
+    scope.launch {
+      val recorded = saving.await()
       if (recorded != null) {
         // Il tasto resta in scena durante il micro-affondo e il lancio dell'onda: il passaggio alla
         // conferma scatta a meta' onda (`onMidpoint`), anche con reducedMotion.
@@ -251,7 +268,7 @@ internal fun ReportContent(deps: ReportDependencies) {
         submitting = false
         failure = R.string.report_failed
         // Se nel frattempo i dati sono stati cancellati, la posizione letta prima non vale piu': il prossimo tentativo la rilegge.
-        placeAttempt++
+        lookup = deps.saveScope.async { locate(deps) }
         haptics.play(FluidHapticEvent.Error)
       }
     }

@@ -199,7 +199,7 @@ class AlertPolicyTest {
     val first = decide(inputs(alerts = alerts))
     assertEquals(AlertPolicy.MAX_OFFICIAL_PER_ROUND, first.notifications.size)
     assertTrue(first.notifications.all { it.channel == NotificationChannelKind.OFFICIAL_ALERTS })
-    assertTrue(first.notifications.first().bigText!!.contains("Fonte: Meteoalarm"))
+    assertTrue(first.notifications.first().bigText!!.contains("Fonte: EUMETNET – MeteoAlarm"))
     assertEquals(listOf("a1", "a2", "a3"), first.ledger.officialAlertIds)
 
     val second = decide(inputs(alerts = alerts, ledger = first.ledger))

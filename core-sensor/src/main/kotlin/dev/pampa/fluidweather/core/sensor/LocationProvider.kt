@@ -73,13 +73,20 @@ data class LocationSnapshot(
  * Ogni fix letto si ricorda in [lastFixStore]: in background il fix nuovo spesso non arriva, e
  * l'ultimo di un'ora fa e' quello che permette al ciclo di dire ancora "il telefono e' qui" (vedi
  * `PointResolver`) invece di perdere il giro del barometro.
+ *
+ * Due modi di chiederla: [snapshot] per chi usa l'app e la sta aspettando, [routineFix] per i giri che partono da soli.
  */
 class LocationProvider(
   private val context: Context,
   private val lastFixStore: LastFixStore? = null,
   private val clock: () -> Long = System::currentTimeMillis,
   private val wipeGuard: DataWipeGuard? = null,
+  /** Una domanda a un provider di Android; le prove mettono la loro, per contarle. */
+  private val request: (suspend (provider: String) -> LocationSnapshot?)? = null,
 ) {
+
+  /** L'ultimo fix intero: nell'archivio va senza quota. Vale per la generazione in cui e' stato letto. */
+  @Volatile private var latest: Pair<Long?, LocationSnapshot>? = null
 
   private val manager: LocationManager? = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
 
@@ -94,17 +101,87 @@ class LocationProvider(
   suspend fun snapshot(
     timeoutMillis: Long = 10_000,
     observedWipeGeneration: Long? = null,
+  ): LocationSnapshot? = read(observedWipeGeneration) { observed ->
+    LocationFallback.firstFix(
+      current = { freshFix(LocationFallback.currentBudgetMillis(timeoutMillis), LocationPlan::freshStages, observed) },
+      lastKnown = { lastKnownFix() },
+      totalTimeoutMillis = timeoutMillis,
+    )?.let { withTravelSpeed(it) }
+  }
+
+  /**
+   * La posizione per un giro che parte da solo: chiede solo se [LocationBudget] dice che serve, altrimenti rida' l'ultima
+   * con la sua eta'. [stillSinceMillis] e' da quando non si vede il telefono muoversi; null se si muove o non si sa.
+   */
+  suspend fun routineFix(
+    stillSinceMillis: Long?,
+    timeoutMillis: Long = 10_000,
+    observedWipeGeneration: Long? = null,
+  ): LocationSnapshot? = read(observedWipeGeneration) { observed ->
+    val now = clock()
+    val stored = stored { current() }
+    // Quella che il sistema ha gia' in memoria, magari chiesta da un'altra app, non costa niente.
+    val known = LastKnown.newest(
+      listOfNotNull(
+        latest?.takeIf { it.first == observed }?.second,
+        lastKnownFix(),
+        stored?.let { LocationSnapshot(it.latitude, it.longitude, altitudeMeters = null, fixedAtMillis = it.fixedAtMillis) },
+      ).filter { now - (it.fixedAtMillis ?: now) >= -LocationSnapshot.CLOCK_SKEW_MILLIS },
+    )
+    val asks = stored { asks() }
+    val answer = LocationBudget.decide(now, known?.fixedAtMillis, stillSinceMillis, asks?.atMillis, asks?.gpsAtMillis)
+    val fresh = if (answer == LocationBudget.Answer.REUSE) null else {
+      val gps = answer == LocationBudget.Answer.ASK_WITH_GPS
+      withTimeoutOrNull(timeoutMillis) {
+        freshFix(timeoutMillis, { enabled, fine -> LocationPlan.routineStages(enabled, fine, gps) }, observed)
+      }
+    }
+    if (fresh != null) return@read withTravelSpeed(fresh)
+    val fixedAt = known?.fixedAtMillis
+    when {
+      known == null || fixedAt == null || now - fixedAt < JUST_NOW_MILLIS -> known
+      stillSinceMillis != null && stillSinceMillis <= fixedAt -> {
+        // Ancora qui: la prossima velocita' media si conta da adesso, non da quando il fix fu preso.
+        guarded(observed) { stored { stillAt(now) } }
+        known.copy(speedMetersPerSecond = null)
+      }
+      // Ci si e' mossi: la quota di allora oggi sarebbe falsa, e la velocita' vale finche' il fix e' di adesso.
+      else -> known.copy(
+        altitudeMeters = null, verticalAccuracyMeters = null,
+        speedMetersPerSecond = known.speedMetersPerSecond?.takeIf { now - fixedAt < LocationBudget.REUSE_MILLIS },
+      )
+    }
+  }
+
+  private companion object {
+    /** Il fix preso all'inizio di questo stesso giro: vale tutto, quota e velocita' comprese. */
+    const val JUST_NOW_MILLIS = 60_000L
+  }
+
+  private suspend fun <T> stored(read: suspend LastFixStore.() -> T): T? = try {
+    lastFixStore?.read()
+  } catch (cancelled: CancellationException) {
+    throw cancelled
+  } catch (_: Exception) {
+    null
+  }
+
+  /** Scrive solo se dal giro [observed] non e' passata una cancellazione dei dati. */
+  private suspend fun guarded(observed: Long?, write: suspend () -> Unit) {
+    val guard = wipeGuard
+    if (guard != null && observed != null) guard.writeIfUnchanged(observed) { write() } else write()
+  }
+
+  private suspend fun read(
+    observedWipeGeneration: Long?,
+    find: suspend (observed: Long?) -> LocationSnapshot?,
   ): LocationSnapshot? {
     if (!hasPermission() || manager == null) return null
     val guard = wipeGuard
     val observed = observedWipeGeneration ?: guard?.snapshotGeneration()
     if (guard != null && observed != null && guard.generation() != observed) return null
     return try {
-      val fix = LocationFallback.firstFix(
-        current = { freshFix(LocationFallback.currentBudgetMillis(timeoutMillis)) },
-        lastKnown = { lastKnownFix() },
-        totalTimeoutMillis = timeoutMillis,
-      )?.let { withTravelSpeed(it) } ?: return null
+      val fix = find(observed) ?: return null
       // Se e' passato un wipe durante l'acquisizione del fix, non scrive in `lastFixStore` e NON
       // restituisce le coordinate pre-wipe al chiamante (es. taratura o ciclo meteo).
       val store = lastFixStore
@@ -135,6 +212,7 @@ class LocationProvider(
           // Un ultimo fix non scritto non invalida il fix appena letto.
         }
       }
+      latest = observed to fix
       fix
     } catch (_: SecurityException) {
       // Il permesso puo' sparire fra il check e la chiamata (revoca dalle impostazioni).
@@ -145,15 +223,21 @@ class LocationProvider(
   /**
    * Il fix nuovo: prima il basso consumo (rete, e il "fused" dove c'e'), poi il GPS se serve e se
    * c'e' il permesso preciso. Ogni gruppo ha il suo pezzo del tempo e dentro il gruppo vince il
-   * primo che risponde: il Wi-Fi non aspetta il GPS.
+   * primo che risponde: il Wi-Fi non aspetta il GPS. Ogni domanda si segna, anche se resta senza risposta.
    */
-  private suspend fun freshFix(budgetMillis: Long): LocationSnapshot? {
+  private suspend fun freshFix(
+    budgetMillis: Long,
+    stages: (enabled: Set<String>, fineGranted: Boolean) -> List<LocationPlan.Stage>,
+    observed: Long?,
+  ): LocationSnapshot? {
     val manager = manager ?: return null
     val enabled = runCatching { manager.getProviders(true).toSet() }.getOrDefault(emptySet())
-    for (stage in LocationPlan.freshStages(enabled, hasFine())) {
+    for (stage in stages(enabled, hasFine())) {
       val share = (budgetMillis * stage.share).toLong().coerceAtLeast(1L)
+      // Senza il provider di rete anche `fused` accende il GPS (vedi [LocationPlan.routineStages]).
+      guarded(observed) { stored { asked(clock(), gps = LocationPlan.NETWORK !in stage.providers) } }
       val fix = withTimeoutOrNull(share) {
-        LocationRace.first(stage.providers.map { provider -> suspend { requestCurrent(manager, provider) } })
+        LocationRace.first(stage.providers.map { provider -> suspend { if (request != null) request(provider) else requestCurrent(manager, provider) } })
       }
       if (fix != null) return fix
     }
@@ -201,13 +285,8 @@ class LocationProvider(
    */
   private suspend fun withTravelSpeed(fix: LocationSnapshot): LocationSnapshot {
     if (fix.speedMetersPerSecond != null) return fix
-    val previous = try {
-      lastFixStore?.current()
-    } catch (cancelled: CancellationException) {
-      throw cancelled
-    } catch (_: Exception) {
-      null
-    } ?: return fix
+    val previous = stored { current()?.let { it.copy(fixedAtMillis = maxOf(it.fixedAtMillis, asks().stillAtMillis ?: it.fixedAtMillis)) } }
+      ?: return fix
     val speed = TravelSpeed.between(previous, fix.latitude, fix.longitude, fix.fixedAtMillis ?: clock())
     return if (speed == null) fix else fix.copy(speedMetersPerSecond = speed)
   }

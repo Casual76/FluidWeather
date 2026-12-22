@@ -16,6 +16,7 @@ import dev.pampa.fluidweather.core.weather.ShortRangeRainStep
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.AlertThresholds
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
+import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.abs
@@ -83,12 +84,14 @@ sealed interface LedgerMutation {
     val atMillis: Long,
     val probability: Double,
     val ordinaryDay: Long? = null,
+    val shownUntilMillis: Long? = null,
   ) : LedgerMutation {
     override fun apply(ledger: NotificationLedger): NotificationLedger = incrementOrdinary(
       ledger.copy(
         nowcastAlertAtMillis = atMillis,
         nowcastAlertProbability = probability,
         nowcastAlertActive = true,
+        nowcastShownUntilMillis = shownUntilMillis,
       ),
       ordinaryDay,
     )
@@ -115,6 +118,8 @@ sealed interface LedgerMutation {
     val untilMillis: Long = Long.MAX_VALUE,
     /** Un rientro (arancione -> giallo): la gravita' della famiglia scende a [severityRank]. */
     val deEscalation: Boolean = false,
+    val rankUntilMillis: Long? = null,
+    val shown: Int? = null,
   ) : LedgerMutation {
     override fun apply(ledger: NotificationLedger): NotificationLedger {
       val updatedIds = (ledger.officialAlertIds.filterNot { it == id } + id)
@@ -124,6 +129,8 @@ sealed interface LedgerMutation {
         rank = if (deEscalation) severityRank else maxOf(severityRank, previous?.rank ?: Int.MIN_VALUE),
         untilMillis = maxOf(untilMillis, previous?.untilMillis ?: Long.MIN_VALUE),
         notificationId = previous?.notificationId,
+        rankUntilMillis = rankUntilMillis,
+        shown = shown,
       )
       // Si tengono le famiglie che scadono piu' tardi: le altre si dimenticano per prime.
       val updatedLineages = (ledger.officialLineages + (lineageKey to mark))
@@ -173,8 +180,8 @@ data class AlertDecision(
   val cancelPrecipitationAlert: Boolean = false,
   /** ID numerici delle notifiche di allerte ufficiali cancellate da CAP `Cancel` da ritirare. */
   val cancelOfficialNotificationIds: List<Int> = emptyList(),
-  /** Allerte gia' annunciate e prolungate: chi le ha ancora in tendina le aggiorna in silenzio, scadenza compresa. */
-  val extendedOfficialAlerts: List<AppNotification> = emptyList(),
+  /** Avvisi gia' dati che valgono ancora ma sono cambiati: chi li ha in tendina li aggiorna in silenzio, scadenza compresa. */
+  val refreshed: List<AppNotification> = emptyList(),
 )
 
 /**
@@ -209,11 +216,18 @@ object AlertPolicy {
 
   const val NOWCAST_REPEAT_MILLIS: Long = 3 * 3_600_000L
   const val NOWCAST_ESCALATION: Double = 0.20
+  /** Di quanto deve allungarsi l'avviso del barometro perche' valga la pena riscriverlo. */
+  const val NOWCAST_REFRESH_MILLIS: Long = 10 * 60_000L
   const val EVENT_DISTINCT_MILLIS: Long = 2 * 3_600_000L
 
   /** L'orizzonte del verdetto: oltre le sei ore le due notifiche non parlano piu' della stessa cosa. */
   const val NOWCAST_HORIZON_MILLIS: Long = 6 * 3_600_000L
   const val MAX_OFFICIAL_PER_ROUND: Int = 3
+  /** Quante finestre della stessa allerta entrano a turno in una notifica: una giornata non ne ha di piu'. */
+  const val MAX_OFFICIAL_WINDOWS: Int = 4
+
+  /** Quale voce di una famiglia sta in tendina: la piu' grave, poi quella che comincia prima. */
+  private val OFFICIAL_ORDER = compareByDescending<OfficialAlert> { it.severityRank() }.thenBy { it.onsetMillis ?: Long.MIN_VALUE }
   const val ROUTINE_LEAD_MILLIS: Long = 2 * 3_600_000L
   const val ROUTINE_RAIN_PROBABILITY_MIN: Double = 60.0
   /** Sotto questa pioggia accumulata nella finestra un «WET» e' una traccia, non un motivo per suonare. */
@@ -271,6 +285,10 @@ object AlertPolicy {
     else -> NOWCAST_HORIZON_MILLIS
   }
 
+  /** L'impronta di cio' che si legge in tendina, uguale fra un processo e l'altro (gli enum non lo sono). */
+  private fun AppNotification.fingerprint(): Int =
+    generateSequence(this) { it.next }.joinToString("\n") { "${it.title}|${it.bigText}|${it.expiresAtMillis}|${it.nextAtMillis}" }.hashCode()
+
   fun routineNotificationId(routineId: String): Int = ROUTINE_ID_BASE + (routineId.hashCode() and 0x0FFF)
 
   private const val MAX_REMOTE_LINE = 160
@@ -324,6 +342,7 @@ object AlertPolicy {
     var cancelNowcast = false
     var cancelPrecipitation = false
     val cancelOfficialIds = mutableListOf<Int>()
+    val refreshed = mutableListOf<AppNotification>()
 
     val zonedNow = Instant.ofEpochMilli(inputs.nowMillis).atZone(inputs.zone)
     val todayEpochDay = zonedNow.toLocalDate().toEpochDay()
@@ -506,6 +525,28 @@ object AlertPolicy {
         val allowedNowcast = strongest != null &&
           nowcastPassesFeedback(verdict, inputs.settings.tooFrequentBias) &&
           (sameRoundOnsetCoversHorizon || canEmitOrdinary())
+        fun nowcastNotification(strongest: WindowVerdict, quiet: Boolean): AppNotification {
+          val factors = strongest.topFactors.take(2).joinToString(", ") { factor ->
+            texts.factorLabel(factor.name) + if (factor.contribution > 0) " ▲" else " ▼"
+          }
+          return AppNotification(
+            channel = NotificationChannelKind.NOWCAST_ALERT,
+            id = NOWCAST_ID,
+            title = texts.nowcastTitle(),
+            text = texts.nowcastText(strongest.window, (strongest.probability * 100).toInt()),
+            bigText = texts.nowcastBigText(
+              window = strongest.window,
+              probabilityPercent = (strongest.probability * 100).toInt(),
+              lowPercent = (strongest.probabilityLow * 100).toInt(),
+              highPercent = (strongest.probabilityHigh * 100).toInt(),
+              factors = factors.takeIf { it.isNotBlank() },
+            ),
+            urgency = if (quiet) NotificationUrgency.INFO else NotificationUrgency.ALARM,
+            actions = feedbackActions,
+            onlyAlertOnce = quiet,
+            expiresAtMillis = nowcastWindowEnd(strongest.window, inputs.nowMillis),
+          )
+        }
         val nowcastPlan = if (allowedNowcast && strongest != null) {
           val lastAt = inputs.ledger.nowcastAlertAtMillis
           val lastProbability = inputs.ledger.nowcastAlertProbability ?: 0.0
@@ -513,35 +554,18 @@ object AlertPolicy {
             inputs.nowMillis - lastAt >= NOWCAST_REPEAT_MILLIS ||
             strongest.probability >= lastProbability + NOWCAST_ESCALATION
           if (due) {
-            val factors = strongest.topFactors.take(2).joinToString(", ") { factor ->
-              texts.factorLabel(factor.name) + if (factor.contribution > 0) " ▲" else " ▼"
-            }
             val slotDay = if (sameRoundOnsetCoversHorizon) {
               if (budgetLimit > 0) todayEpochDay else null
             } else {
               reserveOrdinarySlot()
             }
-            val notification = AppNotification(
-              channel = NotificationChannelKind.NOWCAST_ALERT,
-              id = NOWCAST_ID,
-              title = texts.nowcastTitle(),
-              text = texts.nowcastText(strongest.window, (strongest.probability * 100).toInt()),
-              bigText = texts.nowcastBigText(
-                window = strongest.window,
-                probabilityPercent = (strongest.probability * 100).toInt(),
-                lowPercent = (strongest.probabilityLow * 100).toInt(),
-                highPercent = (strongest.probabilityHigh * 100).toInt(),
-                factors = factors.takeIf { it.isNotBlank() },
-              ),
-              urgency = NotificationUrgency.ALARM,
-              actions = feedbackActions,
-              expiresAtMillis = nowcastWindowEnd(strongest.window, inputs.nowMillis),
-            )
+            val notification = nowcastNotification(strongest, quiet = false)
             PlannedNotification(
               notification = notification,
               mutation = LedgerMutation.NowcastAlert(
                 atMillis = inputs.nowMillis,
                 probability = strongest.probability,
+                shownUntilMillis = notification.expiresAtMillis,
                 ordinaryDay = slotDay,
               ),
             )
@@ -568,6 +592,14 @@ object AlertPolicy {
           )
         } else if (nowcastPlan != null) {
           planned += nowcastPlan
+        } else if (strongest != null && inputs.ledger.nowcastAlertActive) {
+          // Il barometro e' ancora in allerta: l'avviso «entro un'ora» non deve sparire dopo un'ora. Non suona e non conta
+          // nel tetto del giorno; il passo tiene quieta la tendina in sorveglianza, dove si passa di qui ogni minuto.
+          val until = nowcastWindowEnd(strongest.window, inputs.nowMillis)
+          if (until - (inputs.ledger.nowcastShownUntilMillis ?: Long.MIN_VALUE / 2) >= NOWCAST_REFRESH_MILLIS) {
+            refreshed += nowcastNotification(strongest, quiet = true)
+            baseLedger = baseLedger.copy(nowcastShownUntilMillis = until)
+          }
         }
       } else if (inputs.ledger.nowcastAlertActive) {
         cancelNowcast = true
@@ -620,7 +652,8 @@ object AlertPolicy {
     // rumore. Suona di nuovo solo un'escalation (giallo -> arancione -> rosso); un `Cancel` ritira la
     // notifica della famiglia. Le allerte `Severe`/`Extreme` bucano fascia silenziosa e posticipo; le
     // minori aspettano la fine della fascia (non si perdono: restano fuori dal registro).
-    val extendedOfficial = mutableListOf<AppNotification>()
+    // Una famiglia ha una notifica sola: quando una voce finisce ci entra la successiva ([AppNotification.next]),
+    // cosi' la tendina non resta mai vuota con un'allerta in vigore.
     if (inputs.settings.officialAlerts) {
       val nowMillis = inputs.nowMillis
       var lineages = baseLedger.officialLineages.filterValues { it.untilMillis > nowMillis }
@@ -643,59 +676,33 @@ object AlertPolicy {
       fun familyOf(alert: OfficialAlert): String =
         alert.lineageKeyCandidates().firstOrNull { it in lineages } ?: alert.lineageKey()
 
-      // Dalla piu' grave: se piu' voci gia' note della stessa famiglia sono in feed, l'adozione prende
-      // la gravita' e la notifica di quella piu' grave, non della prima che capita.
-      for (alert in live.sortedByDescending { it.severityRank() }) {
-        val key = familyOf(alert)
-        val until = officialMemoryUntil(alert, nowMillis)
+      val families = live.groupBy(::familyOf).mapValues { (_, voices) -> voices.sortedWith(OFFICIAL_ORDER) }
+      for ((key, voices) in families) {
+        val until = voices.maxOf { officialMemoryUntil(it, nowMillis) }
         val mark = lineages[key]
+        // Annunciata da una versione precedente (id noto, nessuna famiglia): la famiglia si registra in
+        // silenzio e resta su quella notifica, cosi' una riemissione tace e un `Cancel` o un'escalation
+        // agiscono su cio' che l'utente ha gia' in tendina invece di affiancargli un doppione.
+        val legacy = voices.firstOrNull { it.id in knownIds }
         lineages = when {
-          // Finche' l'allerta e' in feed la memoria della famiglia resta viva, anche senza riemissioni
-          // (allerte senza scadenza): altrimenti scadrebbe a meta' allerta e la riemissione suonerebbe.
-          mark != null -> if (until > mark.untilMillis) lineages + (key to mark.copy(untilMillis = until)) else lineages
-          // Annunciata da una versione precedente (id noto, nessuna famiglia): la famiglia si registra in
-          // silenzio e resta su quella notifica, cosi' una riemissione tace e un `Cancel` o un'escalation
-          // agiscono su cio' che l'utente ha gia' in tendina invece di affiancargli un doppione.
-          alert.id in knownIds -> lineages + (key to OfficialLineageMark(alert.severityRank(), until, legacyOfficialNotificationId(alert.id)))
+          // La memoria dura quanto l'ultima voce in feed: finita la prima finestra, la seconda e' gia' annunciata.
+          mark != null -> lineages + (key to mark.copy(untilMillis = until))
+          legacy != null -> lineages + (key to OfficialLineageMark(legacy.severityRank(), until, legacyOfficialNotificationId(legacy.id)))
           else -> lineages
         }
       }
 
-      val candidates = live
-        .filter { alert -> (alert.isSafetyCritical || !(inQuietHours || inSnooze)) && alert.id !in knownIds }
-        .distinctBy { it.id }
-        .sortedByDescending { it.severityRank() }
-      // La gravita' piu' alta ancora in feed per famiglia: un rientro conta solo se nessuna voce resta piu' su.
-      val liveRankByFamily = live.groupBy(::familyOf).mapValues { (_, alerts) -> alerts.maxOf { it.severityRank() } }
-
-      val toAnnounce = mutableListOf<Triple<OfficialAlert, String, Boolean>>()
-      val keysThisRound = mutableSetOf<String>()
-      for (alert in candidates) {
-        val key = familyOf(alert)
-        val until = officialMemoryUntil(alert, nowMillis)
-        val mark = lineages[key]
-        val rank = alert.severityRank()
-        val sameRoundSibling = key in keysThisRound
-        // Rientro (arancione -> giallo): la tendina si aggiorna in silenzio invece di restare sul livello vecchio.
-        val deEscalation = !sameRoundSibling && mark != null && rank < mark.rank && rank == liveRankByFamily[key]
-        if (!deEscalation && (sameRoundSibling || (mark != null && rank <= mark.rank))) {
-          // Riemissione della stessa famiglia senza cambiare livello: silenzio, ma si ricorda l'id e si
-          // allunga la memoria fino alla nuova scadenza.
-          knownIds = (knownIds + alert.id).takeLast(NotificationLedger.MAX_OFFICIAL_IDS)
-          if (mark != null) lineages = lineages + (key to mark.copy(untilMillis = maxOf(mark.untilMillis, until)))
-          continue
-        }
-        keysThisRound += key
-        toAnnounce += Triple(alert, key, deEscalation)
-      }
-      baseLedger = baseLedger.copy(officialAlertIds = knownIds, officialLineages = lineages)
-
-      fun notificationOf(alert: OfficialAlert, key: String, quiet: Boolean): AppNotification {
+      fun notificationOf(voices: List<OfficialAlert>, key: String, quiet: Boolean, windows: Int = 1): AppNotification {
+        val alert = voices.first()
+        // Le voci che valgono ancora quando questa finisce: la notifica passa a loro da sola.
+        val after = alert.expiresMillis?.let { end -> voices.filter { it.expiresMillis == null || it.expiresMillis!! > end } }.orEmpty()
+        val next = if (after.isEmpty() || windows == MAX_OFFICIAL_WINDOWS) null else notificationOf(after, key, quiet = true, windows + 1)
         // Testo remoto: il contenuto resta quello della fonte, ma senza controlli e caratteri bidi
         // (che rigirerebbero la riga in tendina) e con un tetto di lunghezza.
         val headline = remoteLine(alert.headline, MAX_REMOTE_LINE)
-        val whereAndUntil = listOfNotNull(
+        val whereAndWhen = listOfNotNull(
           remoteLine(alert.areaDescription, MAX_REMOTE_LINE),
+          alert.onsetMillis?.takeIf { it > nowMillis }?.let { texts.officialFrom(it, inputs.placeZone) },
           alert.expiresMillis?.let { texts.officialUntil(it, inputs.placeZone) },
         ).joinToString(" · ").takeIf { it.isNotEmpty() }
         return AppNotification(
@@ -703,42 +710,59 @@ object AlertPolicy {
           // Per famiglia: l'escalation sostituisce in tendina l'avviso meno grave, non gli si affianca.
           id = officialNotificationId(key, lineages[key]),
           title = titled(remoteLine(texts.officialTitle(alert), MAX_REMOTE_LINE) ?: alert.source.label),
-          text = whereAndUntil ?: headline ?: alert.source.label,
+          text = whereAndWhen ?: headline ?: alert.source.label,
           bigText = buildString {
-            whereAndUntil?.let { append(it).append("\n\n") }
+            whereAndWhen?.let { append(it).append("\n\n") }
             headline?.let { append(it).append("\n\n") }
             remoteParagraph(alert.description)?.let { append(it).append("\n\n") }
             remoteParagraph(alert.instruction)?.let { append(it).append("\n\n") }
+            alert.sentMillis?.let { append(texts.officialSent(it, inputs.placeZone)).append(" · ") }
             append(texts.officialSource()).append(alert.source.label)
             remoteLine(alert.sender, MAX_REMOTE_LINE)?.let { append(" · ").append(it) }
             append(texts.officialVerbatim())
           },
           urgency = if (quiet) NotificationUrgency.INFO else NotificationUrgency.ALARM,
           onlyAlertOnce = quiet,
-          expiresAtMillis = alert.expiresMillis,
+          expiresAtMillis = if (next == null) alert.expiresMillis else next.expiresAtMillis,
+          next = next,
+          nextAtMillis = if (next == null) null else alert.expiresMillis,
         )
       }
 
-      val announced = toAnnounce.take(MAX_OFFICIAL_PER_ROUND)
-      // Prolungata senza cambiare livello: non suona, ma la notifica gia' in tendina deve durare quanto l'allerta.
-      live.groupBy(::familyOf).filterKeys { key -> announced.none { it.second == key } }.forEach { (key, alerts) ->
-        val before = inputs.ledger.officialLineages[key] ?: return@forEach
-        val latest = alerts.filter { it.severityRank() == before.rank && it.expiresMillis != null }.maxByOrNull { it.expiresMillis!! }
-        if (latest != null && latest.expiresMillis!! > before.untilMillis) extendedOfficial += notificationOf(latest, key, quiet = true)
-      }
-
-      announced.forEach { (alert, key, deEscalation) ->
-        planned += PlannedNotification(
-          notification = notificationOf(alert, key, quiet = deEscalation),
-          mutation = LedgerMutation.OfficialAlertSent(
-            id = alert.id,
-            lineageKey = key,
-            severityRank = alert.severityRank(),
-            untilMillis = officialMemoryUntil(alert, nowMillis),
-            deEscalation = deEscalation,
-          ),
+      var announced = 0
+      // Dalla piu' grave, e a parita' nell'ordine del feed.
+      for ((key, voices) in families.entries.sortedByDescending { it.value.first().severityRank() }) {
+        val lead = voices.first()
+        val rank = lead.severityRank()
+        val mark = lineages[key]
+        // La voce che dava il livello e' finita: quella rimasta e' il seguito gia' annunciato, e la tendina lo dice da sola.
+        val ended = mark?.rankUntilMillis?.let { it <= nowMillis } == true
+        val seen = mark?.let { if (ended) minOf(it.rank, rank) else it.rank }
+        val shown = notificationOf(voices, key, quiet = true).fingerprint()
+        val change = LedgerMutation.OfficialAlertSent(
+          id = lead.id,
+          lineageKey = key,
+          severityRank = rank,
+          untilMillis = voices.maxOf { officialMemoryUntil(it, nowMillis) },
+          deEscalation = seen != null && rank < seen,
+          rankUntilMillis = lead.expiresMillis,
+          shown = shown,
         )
+        if (seen == null || rank != seen) {
+          // Nuova, aggravata, o rientrata (arancione -> giallo): la prima e la seconda suonano, la terza sostituisce in silenzio.
+          val waits = !lead.isSafetyCritical && (inQuietHours || inSnooze)
+          if (waits || announced == MAX_OFFICIAL_PER_ROUND) continue
+          announced++
+          planned += PlannedNotification(notificationOf(voices, key, quiet = change.deEscalation), change)
+        } else {
+          // Stesso livello: silenzio. Ma la tendina, se la notifica c'e' ancora, deve dire quello che vale adesso:
+          // scadenza allungata o accorciata, inizio, una finestra in piu'.
+          if (mark?.shown != shown) refreshed += notificationOf(voices, key, quiet = true)
+          knownIds = (knownIds - voices.map { it.id }.toSet() + voices.map { it.id }).takeLast(NotificationLedger.MAX_OFFICIAL_IDS)
+          lineages = lineages + (key to mark!!.copy(rank = rank, rankUntilMillis = lead.expiresMillis, shown = shown))
+        }
       }
+      baseLedger = baseLedger.copy(officialAlertIds = knownIds, officialLineages = lineages)
     }
 
     val projectedLedger = planned.fold(baseLedger) { acc, item -> item.applyToLedger(acc) }
@@ -750,7 +774,7 @@ object AlertPolicy {
       planned = planned,
       cancelPrecipitationAlert = cancelPrecipitation,
       cancelOfficialNotificationIds = cancelOfficialIds.distinct(),
-      extendedOfficialAlerts = extendedOfficial,
+      refreshed = refreshed,
     )
   }
 }

@@ -33,6 +33,7 @@ import dev.pampa.fluidweather.core.model.rainLevel
 import dev.pampa.fluidweather.core.model.todayRange
 import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.sensor.PhoneGeocoder
+import dev.pampa.fluidweather.core.sensor.SamplingEngine
 import dev.pampa.fluidweather.core.weather.AlertCoverage
 import dev.pampa.fluidweather.core.weather.CapResolution
 import dev.pampa.fluidweather.core.weather.MeteoalarmFeeds
@@ -106,7 +107,7 @@ class AppVisibility {
 /** Il paese e i nomi d'area di un punto, dal geocoder del telefono: servono alle allerte ufficiali. */
 data class PlaceContext(
   val countryCode: String?,
-  /** Regione e provincia, mai il comune, nella lingua del paese: vuoto se il geocoder non le ha date. */
+  /** I nomi d'area nella lingua del paese ([MeteoalarmFeeds.areaCandidates]): vuoto se il geocoder non li ha dati. */
   val areaCandidates: List<String>,
   /** Il nome da mostrare, nella lingua del telefono. */
   val locality: String?,
@@ -135,7 +136,7 @@ class PlaceContextResolver(
     val area = if (language == null || language == phone.language) shown else ask(Locale(language, shown.countryCode))
     val result = PlaceContext(
       countryCode = shown.countryCode,
-      areaCandidates = listOfNotNull(area?.adminArea, area?.subAdminArea),
+      areaCandidates = MeteoalarmFeeds.areaCandidates(shown.countryCode, area?.adminArea, area?.subAdminArea, area?.locality),
       locality = shown.locality ?: shown.subAdminArea ?: shown.adminArea,
     )
     // Senza i nomi d'area si riprova al prossimo giro.
@@ -285,7 +286,7 @@ class BackgroundCycle(
   private suspend fun runInEpoch(trigger: CycleTrigger, epoch: WeatherWipeEpoch?, gpsOnly: Boolean): CycleOutcome {
     val now = clock()
     epoch?.checkCurrent()
-    val point = resolvePoint(now, epoch, gpsOnly)
+    val point = resolvePoint(now, epoch, gpsOnly, asked = trigger == CycleTrigger.MANUAL)
     epoch?.checkCurrent()
     if (point == null) {
       val summaryMissing = trigger == CycleTrigger.DAILY_SUMMARY && notificationSettings.current().dailySummary &&
@@ -293,7 +294,8 @@ class BackgroundCycle(
       val outcome = CycleOutcome(
         texts.cycleNoPosition(), null, null, emptyList(), GpsCycle(epoch?.observed), summaryMissing = summaryMissing,
       )
-      record(now, outcome, epoch)
+      // Il polso chiede solo «qui»: se manca, non vuol dire che manchino le localita' salvate.
+      if (!gpsOnly) record(now, outcome, epoch)
       return outcome
     }
     val (key, latitude, longitude) = point
@@ -584,6 +586,7 @@ class BackgroundCycle(
       nextLedger.copy(
         lastCycleAtMillis = now, lastCycleNote = note, lastCyclePlaceKey = key, snoozedUntilMillis = onDisk.snoozedUntilMillis,
         archivesPrunedAtMillis = onDisk.archivesPrunedAtMillis,
+        officialAlertsUnverified = capResolution.coverage == AlertCoverage.UNKNOWN,
       )
     }
     if (epoch != null) {
@@ -695,8 +698,12 @@ class BackgroundCycle(
   }
 
   /** In primo piano il banner in-app, altrimenti la tendina (decisione 2026-09-02). */
-  private fun deliver(notification: AppNotification): Boolean =
-    if (appVisibility.inForeground.value) inAppAlerts.emit(notification) else notifier.post(notification)
+  private fun deliver(notification: AppNotification): Boolean {
+    if (!appVisibility.inForeground.value) return notifier.post(notification)
+    // La tendina non ne riceve una nuova, ma quella che c'e' gia' non deve restare al livello di prima.
+    notifier.refresh(notification.copy(onlyAlertOnce = true))
+    return inAppAlerts.emit(notification)
+  }
 
   private suspend fun buildAdaptiveRefreshContext(
     here: Boolean,
@@ -754,16 +761,25 @@ class BackgroundCycle(
    *
    * Il fix nuovo in background spesso non arriva: senza l'ultimo fix recente il giro finiva sulla
    * localita' salvata, dove il barometro non parla, e la classifica perdeva il caso.
+   *
+   * [asked]: l'ha chiesto qualcuno adesso. Gli altri giri seguono una passata del barometro, che la posizione l'ha
+   * appena presa: la si riusa, una domanda sola per giro.
    */
-  private suspend fun resolvePoint(now: Long, epoch: WeatherWipeEpoch?, gpsOnly: Boolean): ResolvedPoint? {
+  private suspend fun resolvePoint(now: Long, epoch: WeatherWipeEpoch?, gpsOnly: Boolean, asked: Boolean): ResolvedPoint? {
     val permitted = locationProvider.hasPermission()
-    val current = if (permitted) {
-      locationProvider.snapshot(
-        timeoutMillis = LOCATION_TIMEOUT_MILLIS,
-        observedWipeGeneration = epoch?.observed,
-      )
-    } else {
-      null
+    val current = when {
+      !permitted -> null
+      asked -> locationProvider.snapshot(timeoutMillis = LOCATION_TIMEOUT_MILLIS, observedWipeGeneration = epoch?.observed)
+      else -> {
+        val stillSince = try {
+          latestActivityStore.stillSinceMillis(now, SamplingEngine.ACTIVITY_FRESHNESS_MILLIS)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          null
+        }
+        locationProvider.routineFix(stillSince, LOCATION_TIMEOUT_MILLIS, observedWipeGeneration = epoch?.observed)
+      }
     }
     epoch?.checkCurrent()
     val lastFix = try {
@@ -995,7 +1011,7 @@ class BackgroundCycle(
         cancel(officialId)
         cancelled += officialId
       }
-      decision.extendedOfficialAlerts.forEach { refresh(it) }
+      decision.refreshed.forEach { refresh(it) }
       return DeliveryOutcome(delivered = delivered, ledger = nextLedger, cancelledIds = cancelled)
     }
 

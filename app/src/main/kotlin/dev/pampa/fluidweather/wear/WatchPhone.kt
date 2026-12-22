@@ -7,6 +7,8 @@ import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.pampa.fluidweather.AppGraph
 import dev.pampa.fluidweather.pampai.StorageGuardToken
 import dev.pampa.fluidweather.core.cycle.GpsCycle
+import dev.pampa.fluidweather.core.cycle.PointSource
+import dev.pampa.fluidweather.core.cycle.ResolvedPoint
 import dev.pampa.fluidweather.core.model.GeoPoint
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.weather.AlertCoverage
@@ -15,6 +17,7 @@ import dev.pampa.fluidweather.core.weather.haversineKm
 import dev.pampa.fluidweather.core.weather.withWeatherWipeEpoch
 import dev.pampa.fluidweather.feature.appwidget.AppWidgetRefreshBus
 import dev.pampa.fluidweather.feature.appwidget.widgetRefreshTriggers
+import dev.pampa.fluidweather.strings.sourceLine
 import dev.pampa.fluidweather.wear.contract.WatchWeather
 import java.time.ZoneId
 import kotlinx.coroutines.*
@@ -262,7 +265,7 @@ internal class WatchPhone(
       val token = captureToken() ?: return@withLock
       withWeatherWipeEpoch(graph.wipeGuard) { origin ->
         val epoch = requireNotNull(origin)
-        val data = compose(cycle, epoch.observed) ?: return@withWeatherWipeEpoch null
+        val data = compose(cycle, epoch.observed, asked = force) ?: return@withWeatherWipeEpoch null
         epoch.checkCurrent()
         check(validToken(token))
         data
@@ -301,15 +304,18 @@ internal class WatchPhone(
 
   private data class Composed(val weather: WatchWeather, val hasGpsCycle: Boolean)
 
-  private suspend fun compose(cycle: GpsCycle?, observed: Long): Composed? {
+  private suspend fun compose(cycle: GpsCycle?, observed: Long, asked: Boolean): Composed? {
     // Un wipe può essersi concluso fra la consegna del giro e la cattura del token.
     if (cycle != null && cycle.generation != observed) return null
     val now = clock()
     val permitted = graph.locationProvider.hasPermission()
-    val point = if (cycle != null) cycle.point?.takeIf { permitted } else storedPoint(now)
+    val current = if (cycle != null) cycle.point?.takeIf { permitted } else storedPoint(now)
     // Il fix non è arrivato, ma il permesso c'è e un'ultima posizione anche: il meteo già al polso resta
     // fino alla sua scadenza. Senza permesso, o a dati cancellati, si svuota.
-    if (point == null && permitted && graph.lastFixStore.current() != null && publisher.hasDeliveredWeather()) return null
+    val lost = if (current == null && permitted && publisher.hasDeliveredWeather()) graph.lastFixStore.current() else null
+    // Chi ha toccato «Aggiorna» aspetta una risposta: riceve lo stesso meteo, con il suo posto e la sua ora, e il perché.
+    if (lost != null && !asked) return null
+    val point = current ?: lost?.let { ResolvedPoint(WeatherSnapshot.GPS_KEY, it.latitude, it.longitude, PointSource.LAST_FIX) }
     val result = cycle ?: last?.takeIf { it.generation == observed }
     // A processo freddo il primo segnale del bus non ha né verdetto né controllo CAP.
     // Mantieni l'istantanea già consegnata, salvo la perdita della posizione.
@@ -333,7 +339,8 @@ internal class WatchPhone(
       locationName = recent?.locality ?: point?.let { graph.placeContextResolver.resolve(it.latitude, it.longitude)?.locality },
       nowMillis = now, deviceZone = ZoneId.systemDefault(),
       languageTag = context.resources.configuration.locales[0].toLanguageTag(), point = point, brief = brief,
-    )
+      alertSource = { alert, zone -> listOfNotNull(alert.sourceLine(context, zone), alert.sender).joinToString(" · ") },
+    ).copy(positionMissed = lost != null)
     return Composed(weather, hasGpsCycle = recent != null)
   }
 

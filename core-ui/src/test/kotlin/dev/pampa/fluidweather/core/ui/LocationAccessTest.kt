@@ -134,8 +134,68 @@ class LocationAccessTest {
     scene()
     tap { request() }
     assertTrue(state.canAsk)
+    assertNull(shadowOf(app).nextStartedActivity)
     tap { request() }
     assertFalse("la seconda risposta muta e' un no", state.canAsk)
+    assertTrue("e il tocco non cade nel vuoto", openedSettings())
+  }
+
+  /** Chi aveva detto «non chiedere piu'» a una versione che non lo segnava: un tocco per visita, e poi se ne va. */
+  @Test fun unVecchioRifiutoDefinitivoArrivaAlleImpostazioniAlSecondoTocco() {
+    scene()
+    tap { request() }
+    visit.intValue++
+    compose.waitForIdle()
+    tap { request() }
+    assertEquals(2, asked.size)
+    assertTrue(openedSettings())
+    visit.intValue++
+    compose.waitForIdle()
+    tap { request() }
+    assertEquals("la domanda non riparte a vuoto", 2, asked.size)
+    assertTrue(openedSettings())
+  }
+
+  private fun textsFor(facts: LocationFacts): Pair<String, String> {
+    var remedy = ""
+    var offer = ""
+    compose.setContent {
+      CompositionLocalProvider(LocalFluidFirstUseMemory provides memory, LocalLocationFacts provides facts) {
+        remedy = rememberLocationAccess().remedy()!!.text
+        offer = alwaysLocationOffer()
+      }
+    }
+    compose.waitForIdle()
+    return remedy to offer
+  }
+
+  @Config(qualifiers = "it-rIT")
+  @Test fun senzaLocalitaSalvateSiDiceCheGliAvvisiSiFermano() {
+    shadowOf(app).grantPermissions(fine, coarse)
+    val (remedy, offer) = textsFor(LocationFacts(savedPlace = false, barometer = true))
+    for (text in listOf(remedy, offer)) {
+      assertFalse(text, "località salvata" in text)
+      assertTrue(text, "non arrivano più" in text)
+    }
+    assertTrue("si dice che la posizione si legge ad app chiusa: $offer", "legge la posizione anche quando è chiusa" in offer)
+    assertTrue("e quanto costa: $offer", "batteria" in offer)
+  }
+
+  @Config(qualifiers = "it-rIT")
+  @Test fun conUnaLocalitaSalvataSiDiceDovePassanoGliAvvisi() {
+    shadowOf(app).grantPermissions(fine, coarse)
+    val (remedy, offer) = textsFor(LocationFacts(savedPlace = true, barometer = true))
+    for (text in listOf(remedy, offer)) {
+      assertTrue(text, "passano alla tua prima località salvata" in text)
+      assertTrue(text, "barometro" in text)
+    }
+  }
+
+  @Config(qualifiers = "it-rIT")
+  @Test fun aChiNonHaIlBarometroNonLoSiNomina() {
+    shadowOf(app).grantPermissions(fine, coarse)
+    val (remedy, offer) = textsFor(LocationFacts(savedPlace = true, barometer = false))
+    for (text in listOf(remedy, offer)) assertFalse(text, "barometro" in text)
   }
 
   @Test fun chiRifiutaSempreTrovaLaPaginaDellAppENonLaDomanda() {

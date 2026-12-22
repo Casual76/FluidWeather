@@ -151,16 +151,19 @@ class SamplingEngine(
         if (guard != null && observedWipeGen != null && guard.generation() != observedWipeGen) {
           return@coroutineScope 0
         }
+        // Il movimento si misura mentre il fix arriva; poi la velocita' che il fix porta con se' (o la media dal
+        // fix precedente) entra nel giudizio. Nei giri che partono da soli viene prima: a telefono fermo la
+        // posizione non si chiede nemmeno ([LocationBudget]).
+        val motionDeferred = async { measureMotion() }
         val locationDeferred = async {
           optionalContext {
-            withTimeoutOrNull(10_000L) {
-              locationProvider.snapshot(observedWipeGeneration = observedWipeGen)
+            if (source in USER_SOURCES) {
+              withTimeoutOrNull(10_000L) { locationProvider.snapshot(observedWipeGeneration = observedWipeGen) }
+            } else {
+              locationProvider.routineFix(stillSince(motionDeferred.await()), observedWipeGeneration = observedWipeGen)
             }
           }
         }
-        // Il movimento si misura mentre il fix arriva: i due tempi si sovrappongono, e poi la velocita'
-        // che il fix porta con se' (o la media dal fix precedente) entra nel giudizio.
-        val motionDeferred = async { measureMotion() }
         var context = BurstContext(location = null, activity = freshActivity())
         var stored = 0
         if (durationSeconds <= 0) {
@@ -296,6 +299,11 @@ class SamplingEngine(
     }
   }
 
+  /** Da quando il telefono non si muove, se e' fermo anche nella misura appena fatta. */
+  private suspend fun stillSince(motion: MotionFeatures?): Long? =
+    if (motion == null || MotionClassifier.classify(motion).kind != ActivityKind.STILL) null
+    else activityStore.lastMovedMillis() ?: Long.MIN_VALUE
+
   /** Giudica la misura con la velocita' del fix, la scrive sotto wipeGuard, e rilegge l'attivita' fresca. */
   private suspend fun judgedActivity(
     motion: MotionFeatures?,
@@ -350,14 +358,17 @@ class SamplingEngine(
     speedMetersPerSecond = location?.takeIf { it.isFreshAt(timestampMillis) }?.speedMetersPerSecond,
   )
 
-  private companion object {
+  companion object {
     /** Un riconoscimento piu' vecchio di cosi' non descrive piu' questo campione. */
     const val ACTIVITY_FRESHNESS_MILLIS = 10 * 60_000L
 
+    /** Le raffiche che qualcuno ha chiesto e sta guardando: li' la posizione si chiede davvero, quota compresa. */
+    private val USER_SOURCES = setOf(SampleSource.MANUAL_BURST, SampleSource.CALIBRATION)
+
     /** La finestra della tendenza per il cambio di marcia. */
-    const val TREND_WINDOW_MILLIS = 3 * 60 * 60_000L
+    private const val TREND_WINDOW_MILLIS = 3 * 60 * 60_000L
 
     /** Margine oltre la durata nominale prima di considerare il sensore ammutolito. */
-    const val BURST_GRACE_SECONDS = 10
+    private const val BURST_GRACE_SECONDS = 10
   }
 }

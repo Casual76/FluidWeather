@@ -43,6 +43,7 @@
   <string name="refresh">Aggiorna</string>
   <string name="queued">In coda</string>
   <string name="updated">Aggiornato</string>
+  <string name="no_position">Posizione non trovata</string>
   <string name="failed">Non riuscito</string>
   <string name="kind_unknown">Condizioni sconosciute</string>
   <string name="kind_clear">Sereno</string>

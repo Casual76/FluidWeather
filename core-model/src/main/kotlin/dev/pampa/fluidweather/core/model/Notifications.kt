@@ -88,6 +88,8 @@ data class NotificationLedger(
   val nowcastAlertAtMillis: Long? = null,
   val nowcastAlertProbability: Double? = null,
   val nowcastAlertActive: Boolean = false,
+  /** Fin quando vale l'avviso del barometro in tendina: finche' l'allerta dura si allunga in silenzio. */
+  val nowcastShownUntilMillis: Long? = null,
   /** L'inizio e la fine di precipitazione gia' annunciati (ora dell'evento, non dell'avviso). */
   val precipitationOnsetMillis: Long? = null,
   val precipitationEndMillis: Long? = null,
@@ -107,6 +109,8 @@ data class NotificationLedger(
    * un `Update` della stessa famiglia con gravita' uguale o minore non suona di nuovo, un'escalation si'.
    */
   val officialLineages: Map<String, OfficialLineageMark> = emptyMap(),
+  /** L'ultimo giro non ha potuto dire se nel suo posto ci sono allerte ufficiali. */
+  val officialAlertsUnverified: Boolean = false,
   /** Contatore giornaliero di interruzioni ordinarie gia' consegnate (budget max 2/giorno). */
   val ordinarySentEpochDay: Long? = null,
   val ordinarySentCount: Int = 0,
@@ -115,6 +119,10 @@ data class NotificationLedger(
   /** Da quando (UTC) le letture sono asciutte senza interruzioni, per l'uscita dall'episodio. */
   val rainEpisodeClearSinceMillis: Long? = null,
   val rainEpisodeEtaMillis: Long? = null,
+  /** Di quale posto e' la memoria della pioggia qui sopra; non cambia nei giri senza posto. */
+  val rainPlaceKey: String? = null,
+  /** La stessa memoria per gli altri posti: tornandoci la si ritrova. */
+  val rainElsewhere: Map<String, RainMemory> = emptyMap(),
   /** Chiavi delle occorrenze routine gia' notificate (`routineId@startMillis`). */
   val routineNotifiedKeys: List<String> = emptyList(),
   /** Posticipo manuale ("Posticipa") delle notifiche ordinarie fino a questo istante UTC. */
@@ -125,24 +133,48 @@ data class NotificationLedger(
   /** Il posto (chiave dell'istantanea meteo) di quella massima: il confronto con ieri vale solo nello stesso posto. */
   val lastSummaryPlaceKey: String? = null,
 ) {
-  /** La memoria della pioggia vale nel suo posto: quella annunciata a Roma non deve zittire quella di qui. */
-  fun forPlace(placeKey: String): NotificationLedger =
-    if (lastCyclePlaceKey == null || lastCyclePlaceKey == NO_PLACE || lastCyclePlaceKey == placeKey) this else copy(
-      precipitationOnsetMillis = null,
-      precipitationEndMillis = null,
-      rainEpisodeActive = false,
-      rainEpisodeClearSinceMillis = null,
-      rainEpisodeEtaMillis = null,
+  /**
+   * La memoria della pioggia vale nel suo posto: quella annunciata a Roma non deve zittire quella di qui, e
+   * tornando qui la stessa pioggia non deve suonare di nuovo.
+   */
+  fun forPlace(placeKey: String): NotificationLedger {
+    // Un registro scritto prima di [rainPlaceKey] conosce solo il posto dell'ultimo giro.
+    val known = rainPlaceKey ?: lastCyclePlaceKey?.takeIf { it != NO_PLACE } ?: placeKey
+    if (known == placeKey) return copy(rainPlaceKey = placeKey)
+    val rain = rainElsewhere[placeKey] ?: RainMemory()
+    val left = RainMemory(
+      precipitationOnsetMillis, precipitationEndMillis, rainEpisodeActive, rainEpisodeClearSinceMillis, rainEpisodeEtaMillis,
     )
+    return copy(
+      rainPlaceKey = placeKey,
+      rainElsewhere = (rainElsewhere - placeKey - known + (known to left)).entries.toList().takeLast(MAX_RAIN_PLACES)
+        .associate { it.key to it.value },
+      precipitationOnsetMillis = rain.onsetMillis,
+      precipitationEndMillis = rain.endMillis,
+      rainEpisodeActive = rain.episodeActive,
+      rainEpisodeClearSinceMillis = rain.episodeClearSinceMillis,
+      rainEpisodeEtaMillis = rain.episodeEtaMillis,
+    )
+  }
 
   companion object {
     /** Oltre questi identificativi si dimenticano i piu' vecchi: le allerte scadono comunque. */
     const val MAX_OFFICIAL_IDS = 60
     const val MAX_ROUTINE_KEYS = 40
+    const val MAX_RAIN_PLACES = 4
     /** Un ciclo senza posizione ne' localita' salvate. */
     const val NO_PLACE = "none"
   }
 }
+
+/** Che pioggia si e' gia' annunciata in un posto: gli stessi campi di [NotificationLedger]. */
+data class RainMemory(
+  val onsetMillis: Long? = null,
+  val endMillis: Long? = null,
+  val episodeActive: Boolean = false,
+  val episodeClearSinceMillis: Long? = null,
+  val episodeEtaMillis: Long? = null,
+)
 
 /**
  * La gravita' mostrata in tendina per una famiglia di allerte e fin quando ricordarla (UTC).
@@ -151,7 +183,15 @@ data class NotificationLedger(
  * allerte per identificativo e non per famiglia: la famiglia continua su quella notifica invece di
  * affiancargliene un'altra. Null = l'id della chiave della famiglia.
  */
-data class OfficialLineageMark(val rank: Int, val untilMillis: Long, val notificationId: Int? = null)
+data class OfficialLineageMark(
+  val rank: Int,
+  val untilMillis: Long,
+  val notificationId: Int? = null,
+  /** Quando finisce la voce che ha dato [rank]: da li' in poi un livello piu' basso e' il seguito previsto, non un rientro. */
+  val rankUntilMillis: Long? = null,
+  /** L'impronta di cio' che c'e' in tendina: se cambia (scadenza, inizio, testo) la si aggiorna in silenzio. */
+  val shown: Int? = null,
+)
 
 /** Un'azione interattiva della notifica (mappata su `FluidNotifyAction` da `SystemNotifier`). */
 data class NotificationActionSpec(
@@ -183,6 +223,12 @@ data class AppNotification(
   val onlyAlertOnce: Boolean = false,
   /** Quando smette di essere vera (UTC): da li' in poi la tendina la toglie. Null = resta finche' la si chiude. */
   val expiresAtMillis: Long? = null,
+  /**
+   * Che cosa diventa da sola a [nextAtMillis], in silenzio: due finestre della stessa allerta stanno in una notifica,
+   * e alla fine della prima la tendina deve dire la seconda, non restare vuota. [expiresAtMillis] e' la fine dell'ultima.
+   */
+  val next: AppNotification? = null,
+  val nextAtMillis: Long? = null,
 )
 
 /**
@@ -194,7 +240,8 @@ enum class NotificationUrgency { INFO, WATCH, ALARM, CLEAR }
 
 enum class OfficialAlertSource(val label: String) {
   NWS("National Weather Service (NOAA)"),
-  METEOALARM("Meteoalarm"),
+  /** La dicitura che chiedono i termini di MeteoAlarm (§5) a chi ne ridistribuisce gli avvisi in piu' paesi. */
+  METEOALARM("EUMETNET – MeteoAlarm"),
 }
 
 /**
@@ -249,6 +296,8 @@ data class OfficialAlert(
   val references: List<String> = emptyList(),
   /** Geocodici ufficiali (es. `EMMA_ID`, `UGC`, `SAME`, `FIPS`). */
   val geocodes: Map<String, String> = emptyMap(),
+  /** Quando il servizio l'ha emessa (`sent`): i termini di MeteoAlarm chiedono di mostrarlo. */
+  val sentMillis: Long? = null,
 ) {
   /**
    * Il titolo che Meteoalarm compone uguale per tutti i paesi. Serve accanto a `severity`: nei feed veri
@@ -301,31 +350,40 @@ data class OfficialAlert(
    * stesso pericolo a prescindere dal colore, e stesso giorno d'inizio (UTC). Meteoalarm riemette ogni
    * avviso come `Update` con un identificativo nuovo ("Yellow Wind Warning" -> "Orange Wind Warning"):
    * l'id cambia, la famiglia no. Lo stesso pericolo per un altro giorno e' invece un avviso a se'.
+   *
+   * Il pericolo e' [hazard]: il testo dell'evento cambia con la gravita' (Spagna, Francia, Grecia: "Moderate
+   * wind warning" -> "Severe wind warning") e un aggravamento sembrerebbe un avviso nuovo.
    */
   fun lineageKey(): String {
     // NWS porta `references` veri e, nella stessa contea, piu' avvisi distinti dello stesso tipo (due
     // fiumi, due Flood Warning): la famiglia e' la catena dei riferimenti, non area + pericolo. Il parser
     // mette i riferimenti dal piu' vecchio, quindi la chiave e' la radice della catena.
     if (source != OfficialAlertSource.METEOALARM) return chainKey(references.firstOrNull() ?: id)
+    return areaKey(hazard?.name?.lowercase() ?: eventWords())
+  }
+
+  private fun areaKey(hazard: String): String {
     val area = clean((geocodes["EMMA_ID"] ?: areaDescription).orEmpty().lowercase())
-    val hazard = clean(event.lowercase())
-      .split(LINEAGE_SEPARATORS)
-      .filter { it.isNotBlank() && it !in LINEAGE_LEVEL_WORDS }
-      .joinToString(" ")
-      .ifEmpty { clean(event.lowercase()) }
     val onsetDay = onsetMillis?.let { Math.floorDiv(it, 86_400_000L) }?.toString().orEmpty()
     return "${source.name}|$area|$hazard|$onsetDay"
   }
 
+  private fun eventWords(): String = clean(event.lowercase())
+    .split(LINEAGE_SEPARATORS)
+    .filter { it.isNotBlank() && it !in LINEAGE_LEVEL_WORDS }
+    .joinToString(" ")
+    .ifEmpty { clean(event.lowercase()) }
+
   /**
-   * Le chiavi sotto cui la famiglia puo' essere gia' nota: [lineageKey] e, per le catene con riferimenti
+   * Le chiavi sotto cui la famiglia puo' essere gia' nota: [lineageKey], per Meteoalarm quella col testo
+   * dell'evento (cosi' la chiamavano le versioni precedenti) e, per le catene con riferimenti
    * (NWS), una per l'allerta stessa e per ogni riferimento. Un `Update` che elenca i riferimenti in un
    * altro ordine ritrova cosi' la famiglia gia' annunciata, purche' ne citi la radice (NWS cita di norma
    * tutta la catena): il registro conserva la chiave della radice, non quella di ogni anello intermedio.
    */
   fun lineageKeyCandidates(): List<String> {
     val own = lineageKey()
-    if (source == OfficialAlertSource.METEOALARM) return listOf(own)
+    if (source == OfficialAlertSource.METEOALARM) return listOf(own, areaKey(eventWords())).distinct()
     return (listOf(own) + (references + id).filter { it.isNotBlank() }.map { chainKey(it) }).distinct()
   }
 

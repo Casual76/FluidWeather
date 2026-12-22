@@ -1,0 +1,62 @@
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>ES071</value>
+    </cap:geocode>
+    <link title="Nacimiento y Campo de Tabernas" href="https://meteoalarm.org?geocode=EMMA_ID:ES071" hreflang="en"/>
+    <cap:areaDesc>Nacimiento y Campo de Tabernas</cap:areaDesc>
+    <cap:event>Moderate wind warning</cap:event>
+    <cap:sent>2026-12-21T17:20:09+00:00</cap:sent>
+    <cap:expires>2026-12-21T22:59:59+00:00</cap:expires>
+    <cap:effective>2026-12-21T17:18:07+00:00</cap:effective>
+    <cap:onset>2026-12-21T17:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.724.0.ES.261221172009.610402VIRM212373609</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/7761d179-5f5c-43b7-8aeb-e6d6ed029e49"/>
+    <link title="Spain" rel="related" href="https://meteoalarm.org?region=ES" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T17:20:09Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/7761d179-5f5c-43b7-8aeb-e6d6ed029e49?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Wind Warning issued for Spain - Nacimiento y Campo de Tabernas</title>
+    <updated>2026-12-21T17:20:09Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>ES071</value>
+    </cap:geocode>
+    <link title="Nacimiento y Campo de Tabernas" href="https://meteoalarm.org?geocode=EMMA_ID:ES071" hreflang="en"/>
+    <cap:areaDesc>Nacimiento y Campo de Tabernas</cap:areaDesc>
+    <cap:event>Severe wind warning</cap:event>
+    <cap:sent>2026-12-21T17:20:09+00:00</cap:sent>
+    <cap:expires>2026-12-22T10:59:59+00:00</cap:expires>
+    <cap:effective>2026-12-21T17:18:07+00:00</cap:effective>
+    <cap:onset>2026-12-21T23:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Severe</cap:severity>
+    <cap:urgency>Future</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.724.0.ES.261221172009.610402VIRM221173609</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/c8e9df2b-1672-41ed-af1b-7a2e7df8a50d"/>
+    <link title="Spain" rel="related" href="https://meteoalarm.org?region=ES" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T17:20:09Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-spain/c8e9df2b-1672-41ed-af1b-7a2e7df8a50d?index_info=1&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Orange Wind Warning issued for Spain - Nacimiento y Campo de Tabernas</title>
+    <updated>2026-12-21T17:20:09Z</updated>
+  </entry>
+</feed>

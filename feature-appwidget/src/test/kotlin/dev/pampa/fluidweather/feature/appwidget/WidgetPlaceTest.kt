@@ -52,6 +52,17 @@ class WidgetPlaceTest {
     assertTrue(resolveWidgetPlace(store, places(milano)) { true }!!.place.isGps)
   }
 
+  /** Tre ore senza rete: la localita' non e' mai stata scaricata, ma un meteo di qui c'e'. */
+  @Test fun `una localita' mai scaricata non svuota il widget`() = runBlocking {
+    store.write(WeatherSnapshot(WeatherSnapshot.GPS_KEY, 43.8, 11.2, now - 4 * 3_600_000L, emptyList(), hours, null))
+    val got = resolveWidgetPlace(store, places(milano)) { false }!!
+    assertTrue(got.place.isGps)
+    assertEquals(now - 4 * 3_600_000L, got.snapshot?.fetchedAtMillis)
+    // Senza meteo da nessuna parte resta il nome del posto che il ciclo sta per scaricare.
+    val empty = WeatherSnapshotStore(Files.createTempDirectory("widget-empty").toFile())
+    assertEquals("Milano", resolveWidgetPlace(empty, places(milano)) { false }!!.place.name)
+  }
+
   @Test fun `senza localita' salvate resta l'ultimo meteo di qui`() = runBlocking {
     snapshots()
     assertTrue(resolveWidgetPlace(store, places()) { false }!!.place.isGps)

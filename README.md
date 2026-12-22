@@ -28,7 +28,11 @@ Serve `local.properties` con `sdk.dir`. Facoltative, sempre fuori da git:
 Il radar non chiede chiavi: la mappa e' MapLibre con i tile di OpenFreeMap (prima era Google Maps,
 la cui chiave `maps.apiKey` non si legge piu'). Neanche la posizione passa piu' da Google: e' il
 `LocationManager` di Android, senza Play Services. Ad app chiusa si legge solo con «Consenti sempre», che l'app
-chiede a parte e che e' facoltativo: senza, dopo tre ore gli avvisi passano alla prima localita' salvata, col suo nome.
+chiede a parte e che e' facoltativo: senza, dopo tre ore gli avvisi passano alla prima localita' salvata, col suo nome,
+o si fermano se non ce n'e' nessuna. Su Android 8 e 9 quell'opzione non esiste: chi consente la posizione la consente
+anche ad app chiusa. I giri che partono da soli la chiedono al massimo una volta l'ora a telefono fermo e una ogni
+cinque minuti in movimento, alle celle e al Wi-Fi; il GPS solo se da un'ora non risponde nessuno, e una volta l'ora
+(`LocationBudget`).
 
 ```bash
 ./gradlew.bat --no-daemon :app:assembleDebug testDebugUnitTest :core-model:test :nowcast:test :testbench:test

@@ -37,6 +37,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -64,6 +68,9 @@ class ReportLocationTest {
     override suspend fun deleteByIds(ids: Collection<Long>) = Unit
   }
 
+  private val saving = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+  private val open = mutableStateOf(true)
+
   private fun advance(ms: Long) = repeat((ms / 16).toInt()) {
     compose.mainClock.advanceTimeBy(16)
     shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
@@ -77,19 +84,20 @@ class ReportLocationTest {
 
   private fun shown(id: Int) = compose.onAllNodesWithText(app.getString(id), substring = true).fetchSemanticsNodes().isNotEmpty()
 
-  private fun submit(locating: Boolean = true) {
+  private fun submit(locating: Boolean = true, send: Boolean = true) {
     shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
     shadowOf(manager).setProviderEnabled(LocationManager.GPS_PROVIDER, true)
     compose.mainClock.autoAdvance = false
     compose.setContent {
       FluidTheme(settings = EngineSettings(reducedMotion = true), systemBars = false) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-          ReportContent(ReportDependencies(ObservationRepository(dao), LocationProvider(app)))
+          if (open.value) ReportContent(ReportDependencies(ObservationRepository(dao), LocationProvider(app), saving))
         }
       }
     }
     advance(600)
     assertEquals("si sta ancora cercando", locating, shown(R.string.report_locating))
+    if (!send) return
     compose.onNode(hasText(app.getString(ObservedCondition.RAIN.labelRes())) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
       .performSemanticsAction(SemanticsActions.OnClick)
     advance(500)
@@ -104,6 +112,24 @@ class ReportLocationTest {
     advance(3_000)
     assertEquals(43.8, rows.value.single().latitude!!, 1e-6)
     assertTrue(shown(R.string.report_thanks))
+  }
+
+  @Test fun chiudereIlFoglioDopoSegnalaNonPerdeLaSegnalazione() {
+    submit()
+    open.value = false
+    advance(500)
+    shadowOf(manager).simulateLocation(fix(ageMillis = 0))
+    advance(3_000)
+    assertEquals(43.8, rows.value.single().latitude!!, 1e-6)
+  }
+
+  @Test fun chiudereIlFoglioSenzaSegnalareSmetteDiCercare() {
+    submit(send = false)
+    assertTrue(shadowOf(manager).getLegacyLocationRequests(LocationManager.GPS_PROVIDER).isNotEmpty())
+    open.value = false
+    advance(500)
+    assertTrue(shadowOf(manager).getLegacyLocationRequests(LocationManager.GPS_PROVIDER).isEmpty())
+    assertEquals(0, rows.value.size)
   }
 
   @Test fun seLaPosizioneNonArrivaLaConfermaLoDice() {

@@ -127,8 +127,8 @@ class HomeDependencies(
   val routineWindowStore: RoutineWindowStore,
   /** Optional name lookup, isolated from the weather/local-data load. */
   val resolveLocationName: suspend (Context, Double, Double) -> String? = ::resolveGpsLocationName,
-  /** Optional official CAP/MeteoAlarm/NWS alert lookup (`null` = transient failure, preserve existing). */
-  val fetchOfficialAlerts: suspend (latitude: Double, longitude: Double, nowMillis: Long) -> CapResolution? =
+  /** Le allerte ufficiali del punto; un controllo che non riesce (rete, geocoder) e' «non verificabile». */
+  val fetchOfficialAlerts: suspend (latitude: Double, longitude: Double, nowMillis: Long) -> CapResolution =
     { _, _, _ -> CapResolution(emptyList(), coverage = AlertCoverage.OFF) },
   /**
    * Ondata 2c-4a · I giudizi della classifica pioggia emessi da [sinceMillis] (il diario «Chi ci ha preso, per te»). Sola
@@ -201,7 +201,7 @@ data class HomeUiState(
   val routineReadError: Boolean = false,
   /** Allerte ufficiali attive (MeteoAlarm / NWS) per la localita' in scena. */
   val officialAlerts: List<OfficialAlert> = emptyList(),
-  /** Il servizio risponde ma non si riconosce l'area del posto: il silenzio non vuol dire «nessuna allerta». */
+  /** L'ultimo controllo non ha potuto dire niente del posto: il silenzio non vuol dire «nessuna allerta». */
   val officialAlertsUnverified: Boolean = false,
   /**
    * Ondata 2c-1 · La lettura del radar che il brief ha gia' fatto per questo punto (dalla cache, senza rete): la
@@ -226,6 +226,13 @@ data class HomeUiState(
 
   /** Le ore da mostrare accanto al riquadro della pioggia, con le sue stesse percentuali dove arriva. */
   val rainHours: List<FusedHour> by lazy { NextHoursTimelineModel.refine(fusedHours, nextHours) }
+}
+
+/** Un controllo non riuscito non e' «nessuna allerta»: lo si dice, e quelle gia' mostrate restano finche' valgono. */
+internal fun HomeUiState.withOfficialAlerts(found: CapResolution, nowMillis: Long): HomeUiState {
+  val unverified = found.coverage == AlertCoverage.UNKNOWN
+  val alerts = if (unverified && found.active.isEmpty()) officialAlerts else found.active
+  return copy(officialAlerts = alerts.filter { it.isActive(nowMillis) }, officialAlertsUnverified = unverified)
 }
 
 /** Cio' che dipende dall'ora oltre che dai dati: massima e minima di oggi e il grafico delle prossime due ore. */
@@ -504,17 +511,8 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
           value = value.copy(airQuality = air)
         }
 
-        val official = homeCatching { deps.fetchOfficialAlerts(latitude, longitude, now) }.getOrNull()
-        if (homeReadIsCurrent(deps.dataGeneration, loadGeneration)) {
-          if (official != null) {
-            value = value.copy(
-              officialAlerts = official.active.filter { it.isActive(now) },
-              officialAlertsUnverified = official.coverage == AlertCoverage.UNKNOWN,
-            )
-          } else if (value.officialAlerts.any { !it.isActive(now) }) {
-            value = value.copy(officialAlerts = value.officialAlerts.filter { it.isActive(now) })
-          }
-        }
+        val official = homeCatching { deps.fetchOfficialAlerts(latitude, longitude, now) }.getOrNull() ?: CapResolution(emptyList())
+        if (homeReadIsCurrent(deps.dataGeneration, loadGeneration)) value = value.withOfficialAlerts(official, now)
 
         if (presetName == null) {
           val name = homeCatching { deps.resolveLocationName(context, latitude, longitude) }.getOrNull()

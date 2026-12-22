@@ -49,6 +49,22 @@ internal object LocationPlan {
   }
 
   /**
+   * I gruppi per un giro da solo ([LocationBudget]): la rete, e solo se [gps] anche chi puo' accendere il GPS. Fra
+   * questi c'e' `fused`: su un telefono senza provider di rete Android lo serve col GPS, qualunque risparmio gli si
+   * chieda (`FusedLocationProvider.updateRequirements`, AOSP 14).
+   */
+  fun routineStages(enabled: Set<String>, fineGranted: Boolean, gps: Boolean): List<Stage> {
+    val network = listOf(NETWORK).filter { it in enabled }
+    val costly = if (gps) listOf(FUSED, GPS).filter { it in enabled && (it != GPS || fineGranted) } else emptyList()
+    return when {
+      network.isNotEmpty() && costly.isNotEmpty() -> listOf(Stage(network, LOW_POWER_SHARE), Stage(costly, 1.0 - LOW_POWER_SHARE))
+      network.isNotEmpty() -> listOf(Stage(network, 1.0))
+      costly.isNotEmpty() -> listOf(Stage(costly, 1.0))
+      else -> emptyList()
+    }
+  }
+
+  /**
    * I provider da cui leggere l'ultima posizione nota: tutti quelli che il telefono ha, meno quelli
    * che chiedono il permesso preciso quando c'e' solo l'approssimato (il `gps` e il passivo lo
    * rifiutano con una `SecurityException`, e non c'e' ragione di provarci).

@@ -26,6 +26,8 @@ object WatchWeatherComposer {
     languageTag: String,
     point: ResolvedPoint?,
     brief: WeatherBrief?,
+    /** Da dove viene un'allerta e quando e' stata emessa, nella lingua del telefono. */
+    alertSource: (OfficialAlert, ZoneId) -> String = { alert, _ -> listOfNotNull(alert.source.label, alert.sender).joinToString(" · ") },
   ): WatchWeather {
     val gps = snapshot?.takeIf { it.placeKey == WeatherSnapshot.GPS_KEY }
     val result = WatchWeather(nowMillis, gps?.fetchedAtMillis, units, languageTag, location = null,
@@ -65,7 +67,7 @@ object WatchWeatherComposer {
       },
       alertsCheckedAtMillis = checked?.atMillis?.takeIf { complete },
       alertsValidUntilMillis = checked?.validUntilMillis?.takeIf { complete },
-      alerts = if (complete) active.map { it.toWatch() }.forWatch(nowMillis) else emptyList(),
+      alerts = if (complete) active.map { it.toWatch(alertSource(it, zone)) }.forWatch(nowMillis) else emptyList(),
     )
     return result.copy(location = location).limited()
   }
@@ -135,13 +137,13 @@ object WatchWeatherComposer {
     )
   }
 
-  private fun OfficialAlert.toWatch() = WatchAlert(
+  private fun OfficialAlert.toWatch(source: String) = WatchAlert(
     event = event,
     severity = WatchSeverity.fromRank(severityRank()),
     onsetMillis = onsetMillis,
     expiresMillis = expiresMillis,
     area = areaDescription,
-    source = source.label + (sender?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+    source = source,
     description = description,
     instruction = instruction,
   )

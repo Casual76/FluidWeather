@@ -304,8 +304,8 @@ class WeatherPageTest {
     fun labels(language: String) = RefreshState.entries.map {
       weatherPage(context, weather.copy(languageTag = language), now, it).feedback
     }
-    assertEquals(listOf(null, "In coda", "Aggiornato", "Non riuscito"), labels("it-IT"))
-    assertEquals(listOf(null, "Queued", "Updated", "Refresh failed"), labels("en-US"))
+    assertEquals(listOf(null, "In coda", "Aggiornato", "Posizione non trovata", "Non riuscito"), labels("it-IT"))
+    assertEquals(listOf(null, "Queued", "Updated", "Location not found", "Refresh failed"), labels("en-US"))
   }
 
   @Test fun translationsAndCapability() {

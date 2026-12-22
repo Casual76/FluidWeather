@@ -217,6 +217,18 @@ class OnboardingFlowTest {
     pane(R.string.onb_notifications_title)
   }
 
+  /** La posizione precisa serve alla quota per il barometro: a chi non ce l'ha non si chiede. */
+  @Test fun withoutABarometerThePreciseLocationIsNotAskedFor() {
+    shadowOf(app).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
+    scene(barometer = false)
+    onwards(withSide = false)
+    pane(R.string.location_always_title)
+    val texts = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true)
+      .fetchSemanticsNodes().flatMap { it.config[SemanticsProperties.Text] }.map { it.text }
+    assertTrue("$texts", texts.any { label(R.string.location_always_without_no_place) in it })
+    assertTrue("$texts", texts.none { "barometer" in it.lowercase() })
+  }
+
   /**
    * Tutto il primo avvio, leggendo ogni pagina fino ai tasti: nessun testo salta e i tasti non mancano
    * mai. [inPage]: la finestra e' cosi' bassa che i tasti scorrono col testo, dalla prima pagina all'ultima. Quando la disposizione si sceglieva pagina per pagina, a ogni passaggio il testo saltava di 80-180 dp.

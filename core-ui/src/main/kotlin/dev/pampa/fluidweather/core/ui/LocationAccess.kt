@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +79,7 @@ class LocationAccessState internal constructor(
   var access by mutableStateOf(LocationAccess.read(context))
     private set
   private var refused by mutableStateOf(emptySet<LocationQuestion>())
+  /** La domanda e' gia' tornata una volta senza risposta; vale anche fra una visita e l'altra. */
   private var closedOnce = false
   internal var launch: (Array<String>) -> Unit = {}
 
@@ -96,8 +98,13 @@ class LocationAccessState internal constructor(
   }
 
   internal suspend fun load() {
-    refused = refused + LocationQuestion.entries.filter { runCatching { memory.read(it.refusedKey) }.getOrNull() != null }
+    refused = refused + LocationQuestion.entries.filter { remembers(it.refusedKey) }
+    closedOnce = closedOnce || remembers(CLOSED_KEY)
   }
+
+  private suspend fun remembers(key: String) = runCatching { memory.read(key) }.getOrNull() != null
+
+  private fun remember(key: String) = scope.launch { runCatching { memory.write(key, "1") } }
 
   private fun canExplain(question: LocationQuestion): Boolean =
     context.findActivity()?.shouldShowRequestPermissionRationale(question.permission) == true
@@ -120,13 +127,17 @@ class LocationAccessState internal constructor(
     asking = null
     // Vuota vuol dire richiesta interrotta, non un no.
     if (results.isEmpty() || question.answeredBy(access)) return
-    // La prima domanda chiusa senza scegliere non e' un rifiuto: Android la mostrera' ancora.
-    if (question == LocationQuestion.WHILE_OPEN && !couldExplain && !canExplain(question) && !closedOnce) {
+    // Ne' un si' ne' un no: la domanda chiusa senza scegliere, che Android mostrera' ancora, oppure un rifiuto definitivo
+    // di prima, a cui risponde senza mostrare niente. La seconda volta e' un no, e il tocco non deve cadere nel vuoto.
+    val mute = question == LocationQuestion.WHILE_OPEN && !couldExplain && !canExplain(question)
+    if (mute && !closedOnce) {
       closedOnce = true
+      remember(CLOSED_KEY)
       return
     }
     refused = refused + question
-    scope.launch { runCatching { memory.write(question.refusedKey, "1") } }
+    remember(question.refusedKey)
+    if (mute) BackgroundAccessIntents.openAppDetails(context)
   }
 }
 
@@ -157,6 +168,33 @@ fun alwaysLocationLabel(): String {
   return system?.takeIf { it.isNotBlank() } ?: stringResource(R.string.location_always_option)
 }
 
+/**
+ * A chi parlano i testi sulla posizione: senza una localita' salvata non c'e' un ripiego, gli avvisi si fermano e basta;
+ * e chi non ha il barometro non deve sentirne parlare.
+ */
+data class LocationFacts(val savedPlace: Boolean = false, val barometer: Boolean = false)
+
+val LocalLocationFacts = compositionLocalOf { LocationFacts() }
+
+private fun sentences(vararg parts: String?): String = parts.filterNotNull().joinToString(" ")
+
+/** Solo dove gli avvisi passano a un altro posto: chi non ha localita' salvate ha gia' letto che si fermano tutti. */
+@Composable
+private fun barometerStops(): String? =
+  LocalLocationFacts.current.let { if (it.savedPlace && it.barometer) stringResource(R.string.location_barometer_stops) else null }
+
+/** Che cosa cambia con «Consenti sempre», che cosa succede senza e quanto costa. */
+@Composable
+fun alwaysLocationOffer(): String = sentences(
+  stringResource(R.string.location_always_offer, alwaysLocationLabel()),
+  stringResource(
+    if (LocalLocationFacts.current.savedPlace) R.string.location_always_without else R.string.location_always_without_no_place,
+  ),
+  barometerStops(),
+  stringResource(R.string.location_always_cost),
+  stringResource(R.string.location_always_optional),
+)
+
 /** Che cosa manca alla posizione, a parole, e il tasto che lo rimedia. */
 class LocationRemedy(val title: String, val text: String, val action: String, val fix: () -> Unit)
 
@@ -165,13 +203,23 @@ class LocationRemedy(val title: String, val text: String, val action: String, va
 fun LocationAccessState.remedy(): LocationRemedy? = when {
   !access.granted -> LocationRemedy(
     stringResource(R.string.location_off),
-    stringResource(R.string.location_off_desc),
+    sentences(
+      stringResource(if (LocalLocationFacts.current.savedPlace) R.string.location_off_desc else R.string.location_off_desc_no_place),
+      barometerStops(),
+    ),
     stringResource(if (canAsk) R.string.common_grant else R.string.location_open_settings),
     ::request,
   )
   !access.always -> LocationRemedy(
     stringResource(R.string.location_always_off),
-    stringResource(R.string.location_always_off_desc, alwaysLocationLabel()),
+    sentences(
+      stringResource(
+        if (LocalLocationFacts.current.savedPlace) R.string.location_always_off_desc else R.string.location_always_off_desc_no_place,
+      ),
+      barometerStops(),
+      stringResource(R.string.location_always_follow, alwaysLocationLabel()),
+      stringResource(R.string.location_always_cost),
+    ),
     stringResource(R.string.common_grant),
     ::requestAlways,
   )
@@ -197,6 +245,7 @@ fun rememberAlwaysLocationProposal(state: LocationAccessState): AlwaysLocationPr
 class AlwaysLocationProposal(val visible: Boolean, val answered: () -> Unit)
 
 private const val PROPOSED_KEY = "location.always.proposed"
+private const val CLOSED_KEY = "permission.location.closed"
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
   is Activity -> this

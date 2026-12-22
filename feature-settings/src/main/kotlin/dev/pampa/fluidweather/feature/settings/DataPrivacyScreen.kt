@@ -217,7 +217,9 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
         }
       }
       item {
-        FluidSectionFootnote(text = stringResource(R.string.data_privacy_note))
+        // «Consenti sempre» esiste da Android 10: prima la posizione concessa vale gia' ad app chiusa.
+        val whenClosed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) R.string.data_privacy_location else R.string.data_privacy_location_old_android
+        FluidSectionFootnote(text = stringResource(R.string.data_privacy_note, stringResource(whenClosed)))
       }
       item {
         FluidSectionFootnote(text = stringResource(R.string.data_watch_note))
