@@ -13,6 +13,7 @@ import dev.pampa.fluidweather.core.model.WeatherBriefPresentation
 import dev.pampa.fluidweather.core.model.WeatherEvidenceLimit
 import dev.pampa.fluidweather.core.model.WeatherEvidenceType
 import dev.pampa.fluidweather.core.model.WeatherInterval
+import dev.pampa.fluidweather.core.model.WeatherKind
 
 // Ondata 2c-3 · Il modello della timeline «prossime 2 ore» vive qui, accanto a ShortRangeRainFusion, e non piu' in
 // feature-home: la Home, il widget «Pioggia prossima ora», il widget «Pioggia sì/no» e il riquadro delle Impostazioni
@@ -128,25 +129,29 @@ object NextHoursTimelineModel {
   internal fun stepStart(nowMillis: Long): Long = nowMillis - Math.floorMod(nowMillis, STEP_MINUTES * 60_000L)
 
   /**
-   * Ondata 2c-3 · Tutta la strada, dalle ore in cache alla timeline, in un posto solo. Le ore dei modelli passano dalla
-   * stessa soglia di freschezza delle notifiche ([DataAge.hoursForDecisions]): un giro troppo vecchio non decide la
-   * pioggia dei prossimi minuti. Null se non c'e' niente su cui decidere.
+   * Ondata 2c-3 · Tutta la strada, dalle ore in cache alla timeline, in un posto solo. Null se non c'e' niente su cui
+   * decidere: vedi [fuse].
    */
   fun build(nowMillis: Long, fusedHours: List<FusedHour>, dataAtMillis: Long?, correction: RainCorrection?): NextHoursTimeline? =
-    of(fuse(nowMillis, DataAge.hoursForDecisions(fusedHours, dataAtMillis, nowMillis), correction))
+    of(fuse(nowMillis, fusedHours, correction, dataAtMillis = dataAtMillis))
 
   /**
    * I passi da cinque minuti da adesso in poi: quelli di radar e barometro ([RainCorrection.steps]) finche' le loro letture
    * valgono, e altrimenti le ore dei modelli ([fusedHours], non corrette). Le percentuali sono quelle delle ore di tutta l'app.
+   *
+   * Un giro dei modelli troppo vecchio ([DataAge.hoursForDecisions]) da solo non decide la pioggia dei prossimi minuti; dove
+   * ci sono letture di adesso pesa come nelle ore, o il titolo direbbe un numero e la striscia un altro.
    */
   fun fuse(
     nowMillis: Long,
     fusedHours: List<FusedHour>,
     correction: RainCorrection?,
     horizonMinutes: Int = HORIZON_MINUTES,
+    /** Di quando sono [fusedHours]. */
+    dataAtMillis: Long? = nowMillis,
   ): List<ShortRangeRainStep> {
     val first = stepStart(nowMillis)
-    val models = ShortRangeRainFusion.fuse(nowMillis, fusedHours, stepMinutes = STEP_MINUTES, horizonMinutes = horizonMinutes, firstStepMillis = first)
+    val models = ShortRangeRainFusion.fuse(nowMillis, DataAge.hoursForDecisions(fusedHours, dataAtMillis, nowMillis), stepMinutes = STEP_MINUTES, horizonMinutes = horizonMinutes, firstStepMillis = first)
     val sensed = correction?.aliveAt(nowMillis)?.steps(fusedHours).orEmpty().associateBy { it.timestampMillis }
     if (sensed.isEmpty()) return models
     val from = sensed.keys.min()
@@ -304,6 +309,21 @@ object NextHoursRainPolicy {
       NextHoursState.DRY -> own.takeIf { it.isDry } ?: BriefRainHeadline.MODEL_DRY
       NextHoursState.UNCERTAIN -> own.takeIf { it == BriefRainHeadline.CONFLICT } ?: BriefRainHeadline.POSSIBLE
     })
+  }
+
+  /**
+   * La condizione di adesso per testata, widget e orologio: [current], il «tempo attuale» del fornitore, che pero' non sente
+   * ne' le ore ne' il radar. Dove non va d'accordo col titolo ([agreed]) vale quella dell'ora, [hour].
+   */
+  fun conditionNow(agreed: WeatherBrief?, current: WeatherKind?, hour: WeatherKind?): WeatherKind? {
+    val title = WeatherBriefPresentation.headline(agreed)
+    val kind = current ?: hour
+    val rainy = kind?.isPrecipitation == true
+    return when {
+      title.isWet && !rainy -> hour?.takeIf { it.isPrecipitation } ?: WeatherKind.RAIN
+      title.isDry && rainy -> hour?.takeUnless { it.isPrecipitation } ?: WeatherKind.CLOUDY
+      else -> kind
+    }
   }
 
   /** Fill holes explicitly; clipped amounts are omitted rather than prorated. */

@@ -112,7 +112,7 @@ object AppWidgetModelBuilder {
     val fused = snapshot?.hoursAt(nowMillis).orEmpty()
     val agreed = NextHoursRainPolicy.agreed(brief, nowMillis, snapshot?.nextHoursAt(nowMillis))
     val forecast = WeatherGlanceSummary.forecastHour(fused, nowMillis, zone)
-    val kind = current?.kind ?: WeatherGlanceSummary.forecastKind(fused, nowMillis, zone)
+    val kind = NextHoursRainPolicy.conditionNow(agreed, current?.kind, WeatherGlanceSummary.forecastKind(fused, nowMillis, zone))
     val range = fused.todayRange(nowMillis, zone, snapshot?.context?.current)
     val phase = SkyScene.phaseOf(snapshot?.latitude, snapshot?.longitude, nowMillis, zone)
     return AppWidgetModel(

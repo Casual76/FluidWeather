@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.wear
 import dev.pampa.fluidweather.core.cycle.ResolvedPoint
 import dev.pampa.fluidweather.core.model.*
 import dev.pampa.fluidweather.core.weather.NowcastSnapshot
+import dev.pampa.fluidweather.core.weather.NextHoursRainPolicy
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.strings.WeatherGlanceSummary
 import dev.pampa.fluidweather.wear.contract.*
@@ -115,7 +116,9 @@ object WatchWeatherComposer {
     val (min, max) = hours.todayRange(nowMillis, zone, context?.current)
     return WatchCurrent(
       current?.temperatureC ?: forecast?.value(FusionVariables.TEMPERATURE), apparent,
-      current?.kind ?: WeatherGlanceSummary.forecastKind(hours, nowMillis, zone), night(nowMillis), min.finite(), max.finite(), wind, humidity,
+      NextHoursRainPolicy.conditionNow(NextHoursRainPolicy.agreed(matched, nowMillis, nextHoursAt(nowMillis)), current?.kind,
+        WeatherGlanceSummary.forecastKind(hours, nowMillis, zone)),
+      night(nowMillis), min.finite(), max.finite(), wind, humidity,
       staleAfterMillis = if (current != null && matched != null) WeatherGlanceSummary.currentExpiryMillis(matched) else null,
     )
   }

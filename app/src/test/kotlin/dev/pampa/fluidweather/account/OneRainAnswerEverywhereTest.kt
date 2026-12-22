@@ -115,8 +115,9 @@ class OneRainAnswerEverywhereTest {
   }
 
   /** Il radar vede piovere qui: al posto delle tile della rete, la lettura passa dalla stessa strada di produzione. */
-  private fun radarSeesRain() {
+  private fun radarSeesRain(delayMillis: Long = 0L) {
     val loader: suspend (Double, Double) -> RadarSample = { _, _ ->
+      kotlinx.coroutines.delay(delayMillis)
       val now = System.currentTimeMillis()
       RadarSample.Ok(RadarReading(frameTimeMillis = now - 5 * 60_000L, frameAgeMin = 5, boxKm = 30, atPointDbz = 40, nearest = NearestEcho(0.0, 0, 40), searchedKm = 30.0,
         areaRainingPct = 60, maxDbz = 40, trend = RadarTrend.STEADY, trendDbzPer10Min = 0.0, motion = null, eta = null, nowcastAtPoint = emptyList(), coverage = 1.0,
@@ -317,6 +318,27 @@ class OneRainAnswerEverywhereTest {
     assertEquals(RainLevel.LIKELY, stored.hoursAt(now).hourContaining(now)!!.rainLevel)
     assertEquals(loaded.atTime(now).fusedHours, stored.hoursAt(now))
     assertEquals(DecisionChipSpec.RainNow(seen = true), HomeDecisionChips.evaluate(loaded.atTime(now), now, rome).first())
+  }
+
+  /** Con la Home aperta ogni rilettura mostra prima un brief e poi quello col radar, che risponde dopo un secondo. */
+  @Test
+  fun `rileggendo il titolo non va avanti e indietro`() {
+    radarSeesRain(delayMillis = 1_000L)
+    runBlocking { graph.weatherSnapshotStore.write(snapshot(System.currentTimeMillis())) }
+    val titles = java.util.Collections.synchronizedList(mutableListOf<BriefRainHeadline>())
+    val deps = homeDependencies(graph)
+    val fetched = AtomicReference<Long>()
+    compose.setContent {
+      val state = rememberHomeState(deps, Place.gps()).state.value
+      SideEffect { fetched.set(state.dataAtMillis); if (state.weatherBrief != null) titles += WeatherBriefPresentation.headline(state.atTime(System.currentTimeMillis()).weatherBrief) }
+    }
+    compose.waitUntil(30_000) { BriefRainHeadline.RADAR_WET in titles }
+    titles.clear()
+    // Un giro nuovo fa ricominciare la lettura da capo.
+    val again = System.currentTimeMillis()
+    alongside { graph.weatherSnapshotStore.write(snapshot(again)) }
+    compose.waitUntil(30_000) { fetched.get() == again && System.currentTimeMillis() > again + 4_000L }
+    assertEquals(setOf(BriefRainHeadline.RADAR_WET), titles.toSet())
   }
 
   /** I modelli sono certi, il quarto d'ora di Open-Meteo dice zero: il titolo di Aria e' quello delle ore, come in Home. */

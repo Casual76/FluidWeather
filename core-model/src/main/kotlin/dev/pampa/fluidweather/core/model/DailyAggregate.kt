@@ -61,8 +61,8 @@ object DailyAggregate {
    * fermi l'icona di oggi cambierebbe col passare del tempo.
    */
   fun kindOf(day: List<FusedHour>, zone: ZoneId): WeatherKind? {
-    val hours = day.map { it.beforeSensors ?: it }
-    fun mm(hour: FusedHour) = hour.values[FusionVariables.PRECIPITATION]?.value?.takeIf(Double::isFinite) ?: 0.0
+    val hours = day.map { hour -> hour.lived.let { it.beforeSensors ?: it } }
+    fun mm(hour: FusedHour) = hour.mm ?: 0.0
     fun likely(group: List<FusedHour>) = group.count { it.rainLevel == RainLevel.LIKELY }
     /** Nel gruppo parla la condizione che porta piu' acqua; a parita', quella che dura di piu'. */
     fun main(group: List<FusedHour>) = group.groupBy { it.kind }.maxWith(compareBy({ it.value.sumOf(::mm) }, { it.value.size })).key
@@ -76,6 +76,19 @@ object DailyAggregate {
     val daytime = hours.filter { Instant.ofEpochMilli(it.timestampMillis).atZone(zone).hour in DAYTIME_HOURS }.ifEmpty { hours }
     return daytime.mapNotNull { it.kind }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
   }
+
+  /** Quest'ora per la giornata: la pioggia gia' caduta c'e' stata, anche se adesso ha smesso. */
+  private val FusedHour.lived: FusedHour get() = soFar ?: this
+  private val FusedHour.mm: Double? get() = values[FusionVariables.PRECIPITATION]?.value?.takeIf(Double::isFinite)
+
+  /**
+   * La percentuale piu' alta del giorno, contando quella dei modelli: il barometro corregge ogni ora mentre passa, e a dati
+   * fermi «Oggi» scenderebbe di ora in ora sotto la stessa icona.
+   */
+  private fun rainPercentOf(day: List<FusedHour>): Double? = day.flatMap { listOfNotNull(it, it.soFar, it.beforeSensors) }
+    .mapNotNull { it.values[FusionVariables.PRECIP_PROBABILITY]?.value }.maxOrNull()
+
+  private fun rainMmOf(day: List<FusedHour>): Double = day.sumOf { it.lived.mm ?: it.beforeSensors?.mm ?: 0.0 }
 
   fun of(
     hours: List<FusedHour>,
@@ -108,8 +121,8 @@ object DailyAggregate {
         kind = kindOf(sorted, zone),
         minC = minC,
         maxC = maxC,
-        precipitationProbabilityMaxPercent = sorted.mapNotNull { it.values[FusionVariables.PRECIP_PROBABILITY]?.value }.maxOrNull(),
-        precipitationMm = sorted.sumOf { it.values[FusionVariables.PRECIPITATION]?.value ?: 0.0 },
+        precipitationProbabilityMaxPercent = rainPercentOf(sorted),
+        precipitationMm = rainMmOf(sorted),
         windMaxKmh = sorted.mapNotNull { it.values[FusionVariables.WIND_SPEED]?.value }.maxOrNull(),
         windGustMaxKmh = sorted.mapNotNull { it.values[FusionVariables.WIND_GUST]?.value }.maxOrNull(),
         sunriseMillis = sun?.sunriseMillis,

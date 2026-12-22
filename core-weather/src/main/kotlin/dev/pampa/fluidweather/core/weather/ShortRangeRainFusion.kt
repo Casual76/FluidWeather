@@ -45,6 +45,8 @@ data class ShortRangeRainStep(
   val percentWithoutBarometer: Double = probabilityPercent,
   /** Falso se i modelli non danno una percentuale: [probabilityPercent] serve solo a disegnare, e non si scrive. */
   val hasProbability: Boolean = true,
+  /** Il radar vede piovere qui, adesso e fino a questo passo: non una pioggia che deve ancora arrivare. */
+  val radarSeesRain: Boolean = false,
 ) {
   /** Lo stesso livello che avrebbe un'ora con questi numeri. */
   val level: RainLevel get() = level(probabilityPercent)
@@ -83,6 +85,8 @@ object ShortRangeRainFusion {
     nowMillis: Long,
     fusedHours: List<FusedHour>,
     radar: RadarReading? = null,
+    /** Quando si e' letto il radar: i suoi anticipi si contano da li'. */
+    radarAtMillis: Long = nowMillis,
     verdict: NowcastVerdict? = null,
     /** Quando il barometro ha detto la sua: i suoi anticipi si contano da li'. */
     verdictAtMillis: Long = nowMillis,
@@ -95,9 +99,10 @@ object ShortRangeRainFusion {
     val safeStep = stepMinutes.coerceIn(5, 60)
     val safeHorizon = horizonMinutes.coerceIn(safeStep, 360)
     val usableRadar = radar?.takeIf {
-      it.isUsableAt(nowMillis) && it.confidence.isFinite() && it.confidence >= RadarObservations.MIN_CONFIDENCE
+      it.isUsableAt(radarAtMillis) && it.confidence.isFinite() && it.confidence >= RadarObservations.MIN_CONFIDENCE
     }
-    val radarEta = usableRadar?.absoluteEta(nowMillis)?.takeIf { !it.transitionAlreadyPassed }
+    val radarEta = usableRadar?.absoluteEta(radarAtMillis)?.takeIf { !it.transitionAlreadyPassed }
+    val radarAgeMinutes = (nowMillis - radarAtMillis) / 60_000.0
     val radarRateNow = usableRadar?.let {
       if (it.atPointDbz >= EtaEstimator.RAIN_DBZ) RadarObservations.millimetresPerHour(it.atPointDbz) else 0.0
     }
@@ -114,11 +119,12 @@ object ShortRangeRainFusion {
       val ts = firstStepMillis + lead * 60_000L
       val evidence = linkedSetOf<WeatherEvidenceType>()
 
-      // 1) Contributo radar advezione (solo se radar usabile e lead <= 120 min).
+      // 1) Contributo radar advezione (solo se radar usabile, fino a 120 min dalla lettura).
+      val radarLead = lead + radarAgeMinutes
       val radarProb: Double?
       val radarRawWeight: Double
       var radarSeesRain = false
-      if (usableRadar != null && lead <= 120) {
+      if (usableRadar != null && radarLead <= 120) {
         val rainingAtStep = when {
           usableRadar.rainingNow && radarEta?.endAtMillis != null -> ts < radarEta.endAtMillis
           !usableRadar.rainingNow && radarEta?.arrivalAtMillis != null -> ts >= radarEta.arrivalAtMillis
@@ -133,7 +139,7 @@ object ShortRangeRainFusion {
           (usableRadar.areaRainingPct / 250.0).coerceIn(0.02, 0.35)
         }
         radarProb = dbzSignal * 100.0
-        radarRawWeight = usableRadar.confidence * exp(-lead / RADAR_DECAY_MINUTES) * 1.35
+        radarRawWeight = usableRadar.confidence * exp(-radarLead / RADAR_DECAY_MINUTES) * 1.35
         evidence += WeatherEvidenceType.RADAR_ESTIMATE
       } else {
         radarProb = null
@@ -215,6 +221,7 @@ object ShortRangeRainFusion {
           percentWithoutBarometer = popWithoutBarometer,
           // I soli millimetri dei modelli non sono una percentuale, e mescolati col barometro ne farebbero una che non ha detto nessuno.
           hasProbability = nwpPop != null || nwpRate == null,
+          radarSeesRain = radarSeesRain,
         )
       }
       lead += safeStep
