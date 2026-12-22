@@ -867,7 +867,7 @@ class BackgroundPlaceTest {
     val back = notifications.activeNotifications.single { "fw-" in it.tag.orEmpty() }.notification
     assertEquals("Arancione · Vento", back.extras.getString("android.title"))
     assertTrue(back.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
-    assertEquals(1, officialAlarm().size)
+    assertEquals(1, endsIn().size)
     notifications.cancelAll()
     lost()
     assertTrue(shown().isEmpty())
