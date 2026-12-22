@@ -65,8 +65,9 @@ class ReportReadabilityTest {
       ObservationEntity(i + 1L, 1_788_330_000_000L, condition.name, 40.7, 14.5, "Castellammare di Stabia")
     }
     override suspend fun insert(observation: ObservationEntity) = 1L
-    override fun recent(limit: Int) = flowOf(rows)
-    override suspend fun since(sinceMillis: Long) = rows
+    override fun changes() = flowOf<Long?>(2L)
+    override suspend fun recent(limit: Int, untilMillis: Long) = rows
+    override suspend fun since(sinceMillis: Long, untilMillis: Long) = rows
     override suspend fun delete(id: Long) = Unit
     override suspend fun deleteAll() = Unit
     override suspend fun maxId() = 2L
