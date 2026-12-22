@@ -525,8 +525,6 @@ class BackgroundCycle(
         // «Oggi 4° piu' fresco di ieri» ha senso solo per lo stesso posto: dopo un viaggio si tace,
         // anche col GPS (la chiave porta dove si era, [summaryPlaceKey]).
         val placeKey = summaryPlaceKey(key, latitude, longitude)
-        // «Oggi» e' quello del posto.
-        val placeZone = WeatherZones.resolve(null, snapshot?.zoneId, zone()).zoneId
         val yesterdayMax = DailySummary.yesterdayMaxC(snapshot?.dayArchive, latitude, longitude, now, placeZone) ?: if (
           nextLedger.lastSummaryMaxTempDay == today - 1L && sameSummaryPlace(nextLedger.lastSummaryPlaceKey, placeKey)
         ) {
