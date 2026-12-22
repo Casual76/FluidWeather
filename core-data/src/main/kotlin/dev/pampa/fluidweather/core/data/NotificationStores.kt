@@ -277,17 +277,19 @@ class NotificationLedgerStore(private val context: Context) {
   /** Il codec del registro sulle preferenze: separato dallo store per provarlo senza `Context`. */
   internal companion object Codec {
     internal fun Preferences.toLedger(): NotificationLedger {
-      // Una riga per famiglia: `chiave<TAB>gravita'<TAB>scadenza[<TAB>id ereditato[<TAB>fine del livello<TAB>impronta]]`,
+      // Una riga per famiglia: `chiave<TAB>gravita'<TAB>scadenza[<TAB>id ereditato[<TAB>fine del livello<TAB>impronta<TAB>area]]`,
       // con `-` per cio' che manca. Le righe rovinate si saltano.
       val lineages = this[Keys.OfficialLineages]
         ?.split('\n')
         ?.mapNotNull { line ->
           val parts = line.split('\t')
-          if (parts.size !in setOf(3, 4, 6) || parts[0].isBlank()) return@mapNotNull null
+          if (parts.size !in setOf(3, 4, 6, 7) || parts[0].isBlank()) return@mapNotNull null
           val rank = parts[1].toIntOrNull() ?: return@mapNotNull null
           val until = parts[2].toLongOrNull() ?: return@mapNotNull null
           val inherited = parts.getOrNull(3)?.takeIf { it != "-" }?.let { it.toIntOrNull() ?: return@mapNotNull null }
-          parts[0] to OfficialLineageMark(rank, until, inherited, parts.getOrNull(4)?.toLongOrNull(), parts.getOrNull(5)?.toIntOrNull())
+          parts[0] to OfficialLineageMark(
+            rank, until, inherited, parts.getOrNull(4)?.toLongOrNull(), parts.getOrNull(5)?.toIntOrNull(), parts.getOrNull(6)?.takeIf { it != "-" },
+          )
         }?.toMap() ?: emptyMap()
       val rain = this[Keys.RainElsewhere]?.split('\n')?.mapNotNull { line ->
         val parts = line.split('\t')
@@ -346,7 +348,7 @@ class NotificationLedgerStore(private val context: Context) {
         .sortedByDescending { it.value.untilMillis }
         .take(NotificationLedger.MAX_OFFICIAL_IDS)
         .joinToString("\n") { (key, mark) ->
-          listOf(key, mark.rank, mark.untilMillis, mark.notificationId ?: "-", mark.rankUntilMillis ?: "-", mark.shown ?: "-")
+          listOf(key, mark.rank, mark.untilMillis, mark.notificationId ?: "-", mark.rankUntilMillis ?: "-", mark.shown ?: "-", mark.area ?: "-")
             .joinToString("\t")
         }
       this[Keys.OfficialUnverified] = ledger.officialAlertsUnverified

@@ -492,6 +492,7 @@ class BackgroundCycle(
         shortRangeSteps = shortRangeSteps,
         routineAssessments = routineAssessments,
         cancelledOfficialLineages = capResolution.cancelledLineages,
+        officialArea = capResolution.area,
         placeName = point.placeName,
         placeZone = placeZone,
       ),

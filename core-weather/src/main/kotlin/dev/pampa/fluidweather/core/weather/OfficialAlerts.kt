@@ -26,6 +26,10 @@ data class CapResolution(
   val coverage: AlertCoverage = AlertCoverage.UNKNOWN,
   /** Download o riconvalida del feed, mai l'istante di lettura della cache. */
   val downloadedAtMillis: Long? = null,
+  /** L'area cercata nel feed, uguale finche' il punto ci resta dentro; null se il feed non si e' potuto leggere. */
+  val area: String? = null,
+  /** Il servizio del paese; null se non c'e' o se il paese non si sa. */
+  val source: OfficialAlertSource? = null,
 )
 
 /**
@@ -70,11 +74,13 @@ class OfficialAlertsClient(
       val feed = nwsTimed(latitude, longitude)
       CapLifecycleResolver.resolve(feed.value, clock()).copy(
         coverage = AlertCoverage.COVERED, downloadedAtMillis = feed.downloadedAtMillis,
+        area = MeteoalarmAreas.areaOf(countryCode, areaCandidates), source = OfficialAlertSource.NWS,
       )
     }
     else -> meteoalarmFeed(countryCode, areaCandidates, latitude, longitude)?.let { feed ->
       CapLifecycleResolver.resolve(feed.alerts, clock()).copy(
         coverage = feed.coverage, downloadedAtMillis = feed.downloadedAtMillis,
+        area = MeteoalarmAreas.areaOf(countryCode, areaCandidates), source = OfficialAlertSource.METEOALARM,
       )
     } ?: CapResolution(emptyList(), coverage = AlertCoverage.NOT_COVERED)
   }

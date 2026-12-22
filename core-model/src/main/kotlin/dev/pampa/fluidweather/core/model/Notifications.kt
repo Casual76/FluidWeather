@@ -208,6 +208,8 @@ data class OfficialLineageMark(
   val rankUntilMillis: Long? = null,
   /** L'impronta di cio' che c'e' in tendina: se cambia (scadenza, inizio, testo) la si aggiorna in silenzio. */
   val shown: Int? = null,
+  /** L'area dell'ultimo controllo che l'ha trovata: se li' un controllo riuscito non la trova piu', e' ritirata. */
+  val area: String? = null,
 )
 
 /** Un'azione interattiva della notifica (mappata su `FluidNotifyAction` da `SystemNotifier`). */
@@ -368,15 +370,23 @@ data class OfficialAlert(
    * avviso come `Update` con un identificativo nuovo ("Yellow Wind Warning" -> "Orange Wind Warning"):
    * l'id cambia, la famiglia no. Lo stesso pericolo per un altro giorno e' invece un avviso a se'.
    *
-   * Il pericolo e' [hazard]: il testo dell'evento cambia con la gravita' (Spagna, Francia, Grecia: "Moderate
-   * wind warning" -> "Severe wind warning") e un aggravamento sembrerebbe un avviso nuovo.
+   * Il pericolo e' [hazard] piu' cio' che il testo dell'evento aggiunge, senza le parole della gravita': quelle cambiano
+   * con un aggravamento (Spagna, Francia, Grecia: "Moderate wind warning" -> "Severe wind warning"), il resto dice che
+   * e' un altro pericolo. «Snow-ice» ne contiene parecchi: neve e strade ghiacciate, pedoni e traffico (Finlandia).
    */
   fun lineageKey(): String {
     // NWS porta `references` veri e, nella stessa contea, piu' avvisi distinti dello stesso tipo (due
     // fiumi, due Flood Warning): la famiglia e' la catena dei riferimenti, non area + pericolo. Il parser
     // mette i riferimenti dal piu' vecchio, quindi la chiave e' la radice della catena.
     if (source != OfficialAlertSource.METEOALARM) return chainKey(references.firstOrNull() ?: id)
-    return areaKey(hazard?.name?.lowercase() ?: eventWords())
+    return areaKey(hazard?.let { listOfNotNull(it.name.lowercase(), dangerWords(it)).joinToString(" ") } ?: eventWords())
+  }
+
+  /** Cio' che [event] dice in piu' di [hazard] e del livello; null se niente. Dopo «with» ci sono gli effetti, non il pericolo. */
+  private fun dangerWords(hazard: OfficialAlertHazard): String? {
+    val known = hazard.title.lowercase().split('-').flatMap { listOf(it, it + "s") } + LEVEL_WORDS
+    return event.lowercase().substringBefore(" with ").split(NOT_LETTERS).filter { it.isNotEmpty() && it !in known }
+      .joinToString(" ").ifEmpty { null }
   }
 
   private fun areaKey(hazard: String): String {
@@ -413,6 +423,14 @@ data class OfficialAlert(
     val METEOALARM_TITLE = Regex("^(Green|Yellow|Orange|Red) (\\S+) Warning\\b", RegexOption.IGNORE_CASE)
     val LINEAGE_SEPARATORS = Regex("[\\s\\-–—:,]+")
     val LINEAGE_UNSAFE = Regex("[\\p{Cc}\\p{Cf}|]+")
+    val NOT_LETTERS = Regex("[^\\p{L}]+")
+
+    /** Le parole che nei feed veri (36 paesi, 21/12/2026) dicono quanto e' forte, non che cosa e'. */
+    val LEVEL_WORDS = setOf(
+      "green", "yellow", "orange", "red", "minor", "moderate", "severe", "extreme", "extremely", "major", "significant",
+      "light", "strong", "heavy", "dangerous", "violent", "level", "gale", "storm", "hurricane", "force",
+      "warning", "warnings", "event", "related", "impact", "for", "of", "the", "and",
+    )
     /** I livelli scritti nell'evento (colori Meteoalarm in inglese e italiano): cambiano con l'escalation. */
     val LINEAGE_LEVEL_WORDS = setOf(
       "green", "yellow", "orange", "red", "amber",

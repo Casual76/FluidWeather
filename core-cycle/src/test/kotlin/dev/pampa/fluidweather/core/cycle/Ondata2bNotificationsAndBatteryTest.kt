@@ -799,7 +799,8 @@ class Ondata2bNotificationsAndBatteryTest {
 
     val yellow = orange.copy(id = "ma-y@Liguria", event = "Yellow Wind Warning", severity = "Moderate", msgType = "Update")
     val second = AlertPolicy.decide(AlertInputs(noon + 3_600_000L, zone, settings, first.applied(), null, emptyList(), listOf(yellow)), texts)
-    val update = second.notifications.single()
+    assertTrue("Il rientro non e' un avviso nuovo: chi l'ha chiuso non lo rivede", second.notifications.isEmpty())
+    val update = second.refreshed.single()
     assertEquals(AlertPolicy.officialNotificationId(orange.lineageKey()), update.id)
     assertTrue("Il rientro non suona", update.onlyAlertOnce)
     assertEquals(NotificationUrgency.INFO, update.urgency)

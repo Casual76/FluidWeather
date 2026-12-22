@@ -316,13 +316,16 @@ class BackgroundPlaceTest {
   /** Due finestre della stessa allerta: alla fine della prima la sveglia mette la seconda, e solo alla fine toglie tutto. */
   @Test fun allaFineDiUnaFinestraLaTendinaPassaAllaSuccessiva() {
     shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-    val evening = AppNotification(
-      NotificationChannelKind.OFFICIAL_ALERTS, 300, "Gialla · Temporali", "Inizia: 18:00", "Il testo lungo",
-      onlyAlertOnce = true, expiresAtMillis = now + 11 * hour,
+    val night = AppNotification(
+      NotificationChannelKind.OFFICIAL_ALERTS, 300, "Gialla · Vento", "Inizia: 22:00", "Il testo lungo",
+      onlyAlertOnce = true, expiresAtMillis = now + 14 * hour,
     )
+    val evening = night.copy(title = "Gialla · Temporali", text = "Inizia: 18:00", next = night, nextAtMillis = now + 11 * hour)
     val notifier = SystemNotifier(app)
     notifier.post(evening.copy(title = "Arancione · Temporali", onlyAlertOnce = false, next = evening, nextAtMillis = now + 3 * hour))
     fun ring() {
+      // Fra una finestra e l'altra passano ore: tutte nello stesso secondo l'engine le metterebbe in fila.
+      shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
       val alarm = shadowOf(alarms).scheduledAlarms.single()
       NotificationExpiryReceiver().onReceive(app, shadowOf(alarm.operation).savedIntent)
     }
@@ -332,6 +335,9 @@ class BackgroundPlaceTest {
     ring()
     assertEquals(listOf("Gialla · Temporali"), titles())
     assertEquals(now + 11 * hour, shadowOf(alarms).scheduledAlarms.single().triggerAtMs)
+    ring()
+    assertEquals("anche la terza finestra", listOf("Gialla · Vento"), titles())
+    assertEquals(now + 14 * hour, shadowOf(alarms).scheduledAlarms.single().triggerAtMs)
     ring()
     assertTrue(titles().isEmpty())
   }
@@ -388,6 +394,40 @@ class BackgroundPlaceTest {
     shadowOf(Looper.getMainLooper()).idle()
     val inTray = notifications.activeNotifications.single { "fw-" in it.tag.orEmpty() }
     assertEquals("Arancione · Vento", inTray.notification.extras.getString("android.title"))
+  }
+
+  /** Meteoalarm non manda i `Cancel`: un'allerta annullata sparisce dal feed, e deve sparire anche dalla tendina. */
+  @Test fun unAllertaAnnullataEsceDallaTendinaUnControlloFallitoNo() = runBlocking {
+    inTuscany()
+    feed = atom(entry("a", "Orange", 0, 9))
+    cycle.run(CycleTrigger.SAMPLING_PASS)
+    assertEquals(1, shown().size)
+    now += hour
+    feed = null
+    cycle.run(CycleTrigger.SAMPLING_PASS)
+    assertEquals("senza rete non si sa: resta", 1, shown().size)
+    now += hour
+    feed = atom()
+    cycle.run(CycleTrigger.SAMPLING_PASS)
+    assertFalse(ledger.current().officialAlertsUnverified)
+    assertTrue(shown().isEmpty())
+    assertTrue("e la sveglia con lei", officialAlarm().isEmpty())
+  }
+
+  /** Chi ha chiuso l'arancione non se la ritrova gialla: ne' dal giro, ne' dalla sveglia di fine finestra. */
+  @Test fun unAllertaChiusaNonTornaDaSola() = runBlocking {
+    inTuscany()
+    feed = atom(entry("a", "Orange", 0, 2), entry("b", "Yellow", 0, 9))
+    cycle.run(CycleTrigger.SAMPLING_PASS)
+    assertEquals(1, shown().size)
+    notifications.cancelAll()
+    val alarm = shadowOf(alarms).scheduledAlarms.single()
+    NotificationExpiryReceiver().onReceive(app, shadowOf(alarm.operation).savedIntent)
+    assertTrue("la sveglia aggiorna, non pubblica", shown().isEmpty())
+    now += hour
+    feed = atom(entry("c", "Yellow", -1, 8))
+    assertTrue(cycle.run(CycleTrigger.SAMPLING_PASS).delivered.isEmpty())
+    assertTrue(shown().isEmpty())
   }
 
   /** Geocoder muto, rete assente, area non riconosciuta: il registro lo dice, e le Notifiche lo mostrano. */

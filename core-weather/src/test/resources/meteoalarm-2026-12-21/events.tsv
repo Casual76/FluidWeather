@@ -1,0 +1,112 @@
+austria	Yellow Rain Warning	Rainwarning
+austria	Yellow Snow-ice Warning	Snow-Icewarning
+austria	Yellow Thunderstorm Warning	Thunderstormwarning
+austria	Yellow Wind Warning	Stormwarning
+belgium	Green Fog Warning	Green warning for fog
+belgium	Yellow Fog Warning	Yellow warning for fog
+bosnia-herzegovina	Orange Rain Warning	Rain Orange Warning
+bosnia-herzegovina	Yellow Rain Warning	Rain Yellow Warning
+bosnia-herzegovina	Orange Wind Warning	Wind Orange Warning
+bosnia-herzegovina	Yellow Wind Warning	Wind Yellow Warning
+bulgaria	Yellow Fog Warning	Fog
+bulgaria	Orange Rain Warning	Heavy rain!
+bulgaria	Yellow Rain Warning	Heavy rain!
+bulgaria	Orange Wind Warning	Heavy precipitation and strong wind!
+bulgaria	Yellow Wind Warning	Strong wind!
+croatia	Orange Rain Warning	Orange rain warning
+croatia	Yellow Rain Warning	Yellow rain warning
+croatia	Yellow Thunderstorm Warning	Yellow thunderstorm warning
+croatia	Orange Wind Warning	Orange wind warning
+croatia	Yellow Wind Warning	Yellow wind warning
+czechia	Orange Wind Warning	Major Wind Related Impact
+czechia	Yellow Wind Warning	Moderate Wind Related Impact
+denmark	Yellow Fog Warning	Moderate Fog
+estonia	Yellow Wind Warning	Wind Level 1
+finland	Yellow Snow-ice Warning	Pedestrian weather warning
+finland	Yellow Snow-ice Warning	Traffic weather warning
+france	Yellow Avalanches Warning	Moderate avalanches warning
+france	Yellow Coastalevent Warning	Moderate coastalevent warning
+france	Yellow Flooding Warning	Moderate flooding warning
+france	Yellow Rain-flood Warning	Moderate rain-flood warning
+france	Yellow Snow-ice Warning	Moderate snow-ice warning
+france	Yellow Thunderstorm Warning	Moderate thunderstorm warning
+france	Yellow Wind Warning	Moderate wind warning
+germany	Yellow Fog Warning	fog
+germany	Yellow Low-temperature Warning	frost
+germany	Yellow Snow-ice Warning	icy surfaces
+germany	Yellow Snow-ice Warning	light snowfall
+germany	Orange Snow-ice Warning	significant icy surfaces
+germany	Orange Wind Warning	gale-force gusts
+germany	Yellow Wind Warning	wind gusts
+greece	Yellow Rain Warning	Moderate Rain warning
+greece	Orange Rain Warning	Orange Warning
+greece	Orange Rain Warning	Severe Rain warning
+greece	Green Thunderstorm Warning	Green Warning
+greece	Green Thunderstorm Warning	Minor Thunderstorm warning
+greece	Yellow Thunderstorm Warning	Moderate Thunderstorm warning
+greece	Orange Thunderstorm Warning	Orange Warning
+greece	Orange Thunderstorm Warning	Severe Thunderstorm warning
+greece	Yellow Thunderstorm Warning	Yellow Warning
+greece	Yellow Wind Warning	Moderate Wind warning
+greece	Yellow Wind Warning	Yellow Warning
+iceland	Yellow Snow-ice Warning	Weather Warning: Snow Storm
+ireland	Yellow Wind Warning	Yellow Gale
+ireland	Yellow Wind Warning	Yellow Wind
+italy	Orange Rain Warning	Orange Rain Warning
+italy	Yellow Rain Warning	Yellow Rain Warning
+italy	Yellow Snow-ice Warning	Yellow Snow-ice Warning
+italy	Orange Thunderstorm Warning	Orange Thunderstorm Warning
+italy	Yellow Thunderstorm Warning	Yellow Thunderstorm Warning
+italy	Orange Wind Warning	Orange Wind Warning
+italy	Yellow Wind Warning	Yellow Wind Warning
+latvia	Yellow Fog Warning	Yellow Fog Warning
+latvia	Yellow Wind Warning	Yellow Wind Warning
+lithuania	Yellow Fog Warning	Dangerous fog
+lithuania	Yellow Wind Warning	Dangerous wind
+moldova	Yellow Fog Warning	Fog
+montenegro	Orange Coastalevent Warning	Coastal Event
+montenegro	Yellow Marine-hazard Warning	Marine Hazard
+montenegro	Orange Rain Warning	Rain
+montenegro	Yellow Rain Warning	Rain
+montenegro	Orange Wind Warning	Wind
+netherlands	Yellow Wind Warning	Moderate Wind
+norway	Yellow Wind Warning	Gale
+norway	Yellow Wind Warning	Storm
+poland	Orange Fog Warning	Orange Fog warning
+poland	Yellow Fog Warning	Yellow Fog warning
+poland	Yellow Wind Warning	Yellow Wind warning
+portugal	Orange Coastalevent Warning	Orange Coastal Event Warning
+portugal	Red Coastalevent Warning	Red Coastal Event Warning
+portugal	Yellow Coastalevent Warning	Yellow Coastal Event Warning
+portugal	Yellow Snow-ice Warning	Yellow Snow Warning
+portugal	Yellow Wind Warning	Yellow Wind Warning
+serbia	Yellow Wind Warning	Wind yellow
+slovakia	Yellow Fog Warning	Moderate fog warning
+slovakia	Yellow Rain Warning	Moderate rain warning
+slovenia	Yellow Avalanches Warning	Moderate Snow Avalanches Warning
+slovenia	Orange Avalanches Warning	Severe Snow Avalanches Warning
+slovenia	Yellow Coastalevent Warning	Moderate Coastal Event Warning
+slovenia	Yellow Flooding Warning	Moderate flood
+slovenia	Orange Flooding Warning	Severe flood
+slovenia	Yellow Rain Warning	Moderate Rain Warning
+slovenia	Orange Rain Warning	Severe Rain Warning
+slovenia	Yellow Rain-flood Warning	Moderate rain flood
+slovenia	Yellow Wind Warning	Moderate Wind Warning
+slovenia	Orange Wind Warning	Severe Wind Warning
+spain	Red Coastalevent Warning	Extreme coastalevent warning
+spain	Yellow Coastalevent Warning	Moderate coastalevent warning
+spain	Orange Coastalevent Warning	Severe coastalevent warning
+spain	Yellow Rain Warning	Moderate rain warning
+spain	Yellow Snow-ice Warning	Moderate snow warning
+spain	Orange Snow-ice Warning	Severe snow warning
+spain	Yellow Wind Warning	Moderate wind warning
+spain	Orange Wind Warning	Severe wind warning
+switzerland	Yellow Rain Warning	Strong rainfall
+switzerland	Yellow Snow-ice Warning	Danger of road icing
+switzerland	Yellow Snow-ice Warning	Snowfall
+switzerland	Yellow Wind Warning	Gale force wind
+ukraine	Yellow Coastalevent Warning	Wave height warning
+ukraine	Yellow Fog Warning	Fog warning
+ukraine	Yellow Fog Warning	Visibility warning
+ukraine	Yellow Wind Warning	Wind warning
+united-kingdom	Yellow Snow-ice Warning	Yellow ice warning

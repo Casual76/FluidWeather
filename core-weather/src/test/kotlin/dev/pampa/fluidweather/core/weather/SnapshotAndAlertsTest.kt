@@ -469,6 +469,7 @@ class SnapshotAndAlertsTest {
     assertTrue(flood.description!!.contains("Flash Flood Warning"))
     assertEquals("Turn around, don't drown when encountering flooded roads. Most flood\ndeaths occur in vehicles.", flood.instruction)
     assertEquals("NWS Lake Charles LA", flood.sender)
+    assertEquals("l'ora di emissione serve in ogni ridistribuzione", java.time.Instant.parse("2026-09-02T05:58:00Z").toEpochMilli(), flood.sentMillis)
     // 2026-09-02T04:00:00-05:00
     assertEquals(1_788_339_600_000L, flood.expiresMillis)
     assertTrue(flood.isActive(flood.expiresMillis!! - 1))
