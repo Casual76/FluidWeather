@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.core.weather
 import dev.antigravity.fluidengine.net.EngineHttp
 import dev.antigravity.fluidengine.net.EngineHttpResponse
 import dev.pampa.fluidweather.core.data.DataWipeGuard
+import java.net.URI
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.currentCoroutineContext
@@ -35,8 +36,8 @@ class ProviderHttp(
   private val cache: UrlCache,
   private val clock: () -> Long = System::currentTimeMillis,
   private val wipeGuard: DataWipeGuard? = null,
-  /** L'ora scritta in ogni risposta: non dipende dal quadrante del telefono. */
-  private val onServiceTime: (Long) -> Unit = {},
+  /** Quale servizio ha risposto e la sua ora: non dipende dal quadrante del telefono. */
+  private val onServiceTime: (host: String, serviceMillis: Long) -> Unit = { _, _ -> },
   /**
    * FW-10 (R36): usa `EngineHttp.get` con `If-None-Match` / `If-Modified-Since` e gestisce
    * `304 Not Modified` senza riscaricare il corpo. Abilitato in produzione (`AppGraph`), spento
@@ -80,7 +81,7 @@ class ProviderHttp(
         ifNoneMatch = cachedEntry?.etag,
         ifModifiedSince = cachedEntry?.lastModified,
       )
-      response.serviceTimeMillis()?.let(onServiceTime)
+      response.serviceTimeMillis()?.let { onServiceTime(URI(url).host, it) }
       currentCoroutineContext().ensureActive()
       epoch?.checkCurrent()
       if (response.notModified && cachedEntry != null) {
@@ -118,10 +119,13 @@ class ProviderHttp(
   }
 }
 
-/** `Date` e' di quando la risposta e' nata; se e' rimasta in una cache per strada, `Age` dice da quanti secondi. */
+/**
+ * L'ora del servizio, se la risposta arriva da lui. Una copia tenuta per strada (`Age` maggiore di zero) non dice che ore sono:
+ * `Date` puo' essere di quando e' nata, o di adesso come fa MET Norway.
+ */
 private fun EngineHttpResponse.serviceTimeMillis(): Long? = runCatching {
-  val born = ZonedDateTime.parse(headers["Date"]!!.first(), DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli()
-  born + (headers["Age"]?.firstOrNull()?.toLongOrNull() ?: 0L) * 1_000L
+  if ((headers["Age"]?.firstOrNull()?.toLongOrNull() ?: 0L) > 0L) return null
+  ZonedDateTime.parse(headers["Date"]!!.first(), DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli()
 }.getOrNull()
 
 // --- Navigazione JSON senza modelli: ogni campo mancante e' una decisione esplicita. ---

@@ -138,7 +138,7 @@ class DataWiringTest {
   }
 
   /** Un servizio solo per tutta l'app, che dice l'ora che vuole [service]. */
-  private inner class Service(var time: Long) : EngineHttp() {
+  private open inner class Service(var time: Long) : EngineHttp() {
     override suspend fun get(url: String, headers: Map<String, String>, ifNoneMatch: String?, ifModifiedSince: String?): EngineHttpResponse {
       val body = when {
         "api.open-meteo.com/v1/forecast" in url && "models=" !in url -> {
@@ -209,5 +209,29 @@ class DataWiringTest {
     assertTrue(abs(graph.radarDependencies().serviceNow()!! - (now - 3 * hour)) < 60_000L)
     val sample = graph.radarSampler.sample(43.8, 11.2) as RadarSample.Unavailable
     assertFalse("i fotogrammi sono appena usciti: ${sample.reason}", "20 minuti" in sample.reason)
+  }
+
+  /**
+   * P2-2 · Le intestazioni vere di api.met.no per Roma il 22/12/2026: `Date` di adesso e accanto `Age: 1724`. E un altro servizio
+   * sbaglia proprio l'ora: nessuno dei due deve invecchiare un radar appena uscito.
+   */
+  @Test fun leOreDegliAltriServiziNonInvecchianoIlRadar() = runBlocking {
+    val wrong = object : Service(now) {
+      override suspend fun get(url: String, headers: Map<String, String>, ifNoneMatch: String?, ifModifiedSince: String?): EngineHttpResponse {
+        val answer = super.get(url, headers, ifNoneMatch, ifModifiedSince)
+        fun with(name: String, value: String) = EngineHttpResponse(200, answer.headers + (name to listOf(value)), answer.body, null, null, false)
+        return when {
+          "met.no" in url -> with("Age", "1724")
+          "open-meteo" in url -> with("Date", DateTimeFormatter.RFC_1123_DATE_TIME.format(Instant.ofEpochMilli(now + 40 * 60_000L).atOffset(ZoneOffset.UTC)))
+          else -> answer
+        }
+      }
+    }
+    graph = AppGraph(ApplicationProvider.getApplicationContext(), null, wrong)
+    assertNotNull(graph.rainViewerClient.frames())
+    graph.weatherRepository.fetchAll(41.892, 12.511)
+    assertTrue(abs(graph.radarDependencies().serviceNow()!! - now) < 60_000L)
+    val sample = graph.radarSampler.sample(41.892, 12.511) as RadarSample.Unavailable
+    assertFalse(sample.reason, "20 minuti" in sample.reason)
   }
 }

@@ -271,7 +271,7 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     wipeGuard = wipeGuard,
     // FW-10 (R36): richieste HTTP condizionali con ETag/If-Modified-Since e gestione 304 Not Modified.
     conditionalRequests = true,
-    onServiceTime = provenClock::heard,
+    onServiceTime = { host, millis -> provenClock.heard(millis, host) },
   )
   val weatherRepository = WeatherRepository(
     clients = buildWeatherClients(providerHttp),
@@ -291,9 +291,11 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     frames = { rainViewerClient.frames() },
     tiles = radarTiles,
     // L'eta' di un fotogramma si misura con l'ora di chi l'ha fatto, non con quella del telefono.
-    clock = { provenClock.serviceNow() ?: System.currentTimeMillis() },
+    clock = { radarNow() ?: System.currentTimeMillis() },
     prune = { radarTiles.prune() },
   )
+  private fun radarNow(): Long? = provenClock.serviceNow(RainViewerClient.MAPS_HOST)
+
   val radarAssessmentCache = dev.pampa.fluidweather.core.weather.RadarAssessmentCache(
     File(appContext.cacheDir, "radar-assessment-inputs"), wipeGuard)
   val weatherBriefService = dev.pampa.fluidweather.core.weather.WeatherBriefService(
@@ -462,7 +464,7 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     locationProvider = locationProvider,
     providerKeys = providerKeysStore,
     radarSampler = radarSampler,
-    serviceNow = provenClock::serviceNow,
+    serviceNow = ::radarNow,
   )
 
   // Ciclo in background e notifiche (fase 11): l'istantanea che la home legge subito, i

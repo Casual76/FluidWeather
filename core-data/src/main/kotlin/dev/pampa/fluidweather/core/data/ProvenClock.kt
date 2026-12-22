@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.core.data
 
 import android.content.Context
 import android.os.SystemClock
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 /**
@@ -19,13 +20,15 @@ class ProvenClock(
 ) {
   private val store by lazy { context.getSharedPreferences("proven_clock", Context.MODE_PRIVATE) }
 
-  /** L'ultima ora detta da un servizio in questo processo, e a che punto dell'accensione. */
-  @Volatile private var service: Pair<Long, Long>? = null
+  /** L'ultima ora detta da ogni servizio in questo processo, e a che punto dell'accensione; null = da uno qualsiasi. */
+  private val said = ConcurrentHashMap<String, Pair<Long, Long>>()
+  @Volatile private var last: Pair<Long, Long>? = null
 
-  /** Un servizio ha appena risposto e per lui sono le [serviceMillis]. */
-  @Synchronized fun heard(serviceMillis: Long) {
+  /** Il servizio [from] ha appena risposto e per lui sono le [serviceMillis]. */
+  @Synchronized fun heard(serviceMillis: Long, from: String? = null) {
     val up = uptime()
-    service = serviceMillis to up
+    last = serviceMillis to up
+    if (from != null) said[from] = serviceMillis to up
     val known = proven(up)
     // Un quadrante sbagliato o un servizio con l'ora storta non bastano da soli: fra i due vale il piu' indietro.
     val both = minOf(serviceMillis, clock())
@@ -39,8 +42,18 @@ class ProvenClock(
   /** L'ora con cui decidere che cosa e' scaduto; null finche' nessuno l'ha confermata, e allora non scade niente. */
   fun expiryNow(): Long? = proven(uptime())?.let { minOf(it, clock()) }
 
-  /** L'ora secondo i servizi, per dire quanto e' vecchio un loro dato; null se in questo avvio non ha risposto nessuno. */
-  fun serviceNow(): Long? = service?.let { (millis, up) -> millis + uptime() - up }
+  /**
+   * L'ora secondo l'ultimo servizio che ha risposto, o secondo [from]: per dire quanto e' vecchio un dato vale solo l'ora di chi
+   * l'ha fatto. Null se in questo avvio non ha risposto.
+   */
+  fun serviceNow(from: String? = null): Long? = (if (from == null) last else said[from])?.let { (millis, up) -> millis + uptime() - up }
+
+  /** Quando si e' acceso il telefono; null se la sua ora non e' confermata, e allora non si puo' dire. */
+  fun bootedAtMillis(): Long? {
+    val now = clock()
+    val confirmed = serviceNow() ?: proven(uptime()) ?: return null
+    return if (abs(confirmed - now) <= TOLERANCE_MILLIS) now - uptime() else null
+  }
 
   /** Dopo un riavvio il contatore riparte da zero: da allora e' passato almeno il tempo di questa accensione. */
   private fun proven(up: Long): Long? {
