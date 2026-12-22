@@ -165,6 +165,8 @@ data class CycleOutcome(
   val verdict: NowcastVerdict?,
   val delivered: List<AppNotification>,
   val gps: GpsCycle? = null,
+  /** Vero se era l'ora del riepilogo, oggi non e' ancora uscito e mancavano i dati per scriverlo: conviene riprovare. */
+  val summaryMissing: Boolean = false,
 )
 
 /**
@@ -283,7 +285,11 @@ class BackgroundCycle(
     val point = resolvePoint(now, epoch, gpsOnly)
     epoch?.checkCurrent()
     if (point == null) {
-      val outcome = CycleOutcome(texts.cycleNoPosition(), null, null, emptyList(), GpsCycle(epoch?.observed))
+      val summaryMissing = trigger == CycleTrigger.DAILY_SUMMARY && notificationSettings.current().dailySummary &&
+        ledgerStore.current().summaryEpochDay != Instant.ofEpochMilli(now).atZone(zone()).toLocalDate().toEpochDay()
+      val outcome = CycleOutcome(
+        texts.cycleNoPosition(), null, null, emptyList(), GpsCycle(epoch?.observed), summaryMissing = summaryMissing,
+      )
       record(now, outcome, epoch)
       return outcome
     }
@@ -509,15 +515,8 @@ class BackgroundCycle(
       locationName = locationName,
     )
 
-    // 5) La potatura degli archivi, una volta al giorno.
-    //
-    // Qui e non in un lavoro suo: il ramo del riepilogo gira gia' esattamente una volta al giorno
-    // e tiene gia' il mutex, quindi non serve ne' un altro schedulatore ne' un'altra sveglia. Le
-    // quattro funzioni erano tutte scritte e nessuna aveva un chiamante: `pressure_samples`
-    // cresceva per sempre, ed e' proprio l'archivio su cui vive l'offline.
-    if (trigger == CycleTrigger.DAILY_SUMMARY) pruneArchives(now, epoch)
-
-    // 6) Il riepilogo, quando e' la sua ora e non e' gia' uscito oggi.
+    // 5) Il riepilogo, quando e' la sua ora e non e' gia' uscito oggi.
+    var summaryMissing = false
     if (trigger == CycleTrigger.DAILY_SUMMARY && settings.dailySummary) {
       val today = Instant.ofEpochMilli(now).atZone(zone()).toLocalDate().toEpochDay()
       if (nextLedger.summaryEpochDay != today) {
@@ -544,6 +543,7 @@ class BackgroundCycle(
           yesterdayMaxTempC = yesterdayMax,
           current = snapshot?.context?.current,
         )
+        summaryMissing = summary == null
         if (summary != null) {
           val enriched = enrichDailySummaryWithAria(summary, now, morningAriaEnricher)
           val posted = if (epoch != null) epoch.write { deliver(enriched) } else deliver(enriched)
@@ -574,9 +574,9 @@ class BackgroundCycle(
     val gps = if (here) {
       GpsCycle(epoch?.observed, point, context?.locality, nowcast, capResolution, cadenceMillis, now)
     } else GpsCycle(epoch?.observed)
-    val outcome = CycleOutcome(note, snapshot, verdict, delivered, gps)
-    // Il «Posticipa» lo scrive l'utente dalla notifica, anche mentre questo giro e' in corso: il ciclo
-    // non lo tocca mai, quindi vale quello sul disco adesso, non quello letto a inizio giro.
+    val outcome = CycleOutcome(note, snapshot, verdict, delivered, gps, summaryMissing)
+    // Il «Posticipa» lo scrive l'utente dalla notifica, anche mentre questo giro e' in corso, e la data della pulizia puo'
+    // scriverla l'apertura dell'app: qui non cambiano, quindi valgono quelli sul disco adesso, non quelli di inizio giro.
     val writeLedger: (NotificationLedger) -> NotificationLedger = { onDisk ->
       nextLedger.copy(
         lastCycleAtMillis = now, lastCycleNote = note, lastCyclePlaceKey = key, snoozedUntilMillis = onDisk.snoozedUntilMillis,
