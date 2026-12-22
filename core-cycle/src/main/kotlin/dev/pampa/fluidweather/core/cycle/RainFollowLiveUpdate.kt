@@ -13,6 +13,7 @@ import dev.antigravity.fluidengine.foundation.live.FluidLiveTime
 import dev.antigravity.fluidengine.foundation.live.FluidLiveUpdate
 import dev.antigravity.fluidengine.foundation.live.FluidLiveUpdateSink
 import dev.antigravity.fluidengine.notify.FluidNotify
+import dev.pampa.fluidweather.core.model.DataAge
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -179,7 +180,8 @@ class RainFollowController(
   fun isFollowing(): Boolean = synchronized(lock) {
     restoreLocked()
     val since = startedAtMillis ?: return false
-    if (wallClock() - since < MAX_SESSION_MILLIS) return true
+    // Una sessione cominciata «domani» e' di quando il telefono era avanti: durerebbe fino ad allora.
+    if (wallClock() - since in -DataAge.CLOCK_SKEW_MILLIS until MAX_SESSION_MILLIS) return true
     startedAtMillis = null
     memory.save(null)
     _following.value = false

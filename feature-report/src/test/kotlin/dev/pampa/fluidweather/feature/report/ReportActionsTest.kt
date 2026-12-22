@@ -96,8 +96,9 @@ class ReportActionsTest {
       rows.value += observation.copy(id = id)
       return id
     }
-    override fun recent(limit: Int): Flow<List<ObservationEntity>> = rows.map { it.takeLast(limit).reversed() }
-    override suspend fun since(sinceMillis: Long) = rows.value.filter { it.timestampMillis >= sinceMillis }
+    override fun changes(): Flow<Long?> = rows.map { null }
+    override suspend fun recent(limit: Int, untilMillis: Long) = rows.value.takeLast(limit).reversed()
+    override suspend fun since(sinceMillis: Long, untilMillis: Long) = rows.value.filter { it.timestampMillis in sinceMillis..untilMillis }
     override suspend fun delete(id: Long) { write(); rows.value = rows.value.filterNot { it.id == id } }
     override suspend fun deleteAll() { rows.value = emptyList() }
     override suspend fun maxId() = rows.value.maxOfOrNull { it.id } ?: 0L

@@ -18,6 +18,7 @@ import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.OfficialLineageMark
 import dev.pampa.fluidweather.core.model.RainMemory
 import dev.pampa.fluidweather.core.model.NotificationSettings
+import java.time.ZoneId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -262,9 +263,9 @@ class NotificationSettingsStore(
  * Il registro di cio' che e' gia' stato detto. [update] e' atomico: il ciclo legge, decide e
  * scrive dentro una sola transazione, cosi' due passate ravvicinate non si pestano i piedi.
  */
-class NotificationLedgerStore(private val context: Context) {
+class NotificationLedgerStore(private val context: Context, private val clock: () -> Long = System::currentTimeMillis) {
 
-  val ledger: Flow<NotificationLedger> = context.notificationStore.data.map { it.toLedger() }
+  val ledger: Flow<NotificationLedger> = context.notificationStore.data.map { it.toLedger().asOf(clock(), ZoneId.systemDefault()) }
 
   suspend fun current(): NotificationLedger = ledger.first()
 

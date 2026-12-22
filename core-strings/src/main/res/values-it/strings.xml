@@ -605,6 +605,7 @@
   <string name="home_age_minutes">Aggiornato %1$d min fa</string>
   <string name="home_age_hours">Aggiornato %1$d h fa</string>
   <string name="home_age_at">Ultimi dati: %1$s</string>
+  <string name="home_age_unknown">Ultimi dati: ora sconosciuta</string>
   <string name="home_age_none">Nessuna previsione disponibile</string>
   <string name="home_banner_rain">Pioggia %1$s: %2$s%%</string>
   <string name="home_max_min">Max %1$s  Min %2$s</string>

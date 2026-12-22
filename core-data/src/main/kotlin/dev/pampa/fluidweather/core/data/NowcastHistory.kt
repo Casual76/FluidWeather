@@ -7,6 +7,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.NowcastVerdictRecord
 
 /**
@@ -30,11 +31,11 @@ interface NowcastHistoryDao {
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insert(record: NowcastVerdictEntity)
 
-  @Query("SELECT * FROM nowcast_verdicts WHERE timestampMillis >= :sinceMillis ORDER BY timestampMillis ASC")
-  suspend fun since(sinceMillis: Long): List<NowcastVerdictEntity>
+  @Query("SELECT * FROM nowcast_verdicts WHERE timestampMillis BETWEEN :sinceMillis AND :untilMillis ORDER BY timestampMillis ASC")
+  suspend fun since(sinceMillis: Long, untilMillis: Long): List<NowcastVerdictEntity>
 
-  @Query("SELECT MAX(timestampMillis) FROM nowcast_verdicts")
-  suspend fun latestMillis(): Long?
+  @Query("SELECT MAX(timestampMillis) FROM nowcast_verdicts WHERE timestampMillis <= :untilMillis")
+  suspend fun latestMillis(untilMillis: Long): Long?
 
   @Query("DELETE FROM nowcast_verdicts WHERE timestampMillis < :beforeMillis")
   suspend fun pruneOlderThan(beforeMillis: Long)
@@ -43,12 +44,12 @@ interface NowcastHistoryDao {
 /**
  * Lo storico dei verdetti. [record] scrive al piu' uno ogni [MIN_GAP_MILLIS]: il ciclo in
  * background e la home calcolano lo stesso verdetto a pochi secondi di distanza, e due punti
- * sovrapposti non raccontano niente in piu'.
+ * sovrapposti non raccontano niente in piu'. I verdetti oltre adesso non si leggono: vedi [DataAge.CLOCK_SKEW_MILLIS].
  */
-class NowcastHistoryStore(private val dao: NowcastHistoryDao) {
+class NowcastHistoryStore(private val dao: NowcastHistoryDao, private val clock: () -> Long = System::currentTimeMillis) {
 
   suspend fun record(record: NowcastVerdictRecord): Boolean {
-    val latest = dao.latestMillis()
+    val latest = dao.latestMillis(record.timestampMillis + DataAge.CLOCK_SKEW_MILLIS)
     if (latest != null && record.timestampMillis - latest < MIN_GAP_MILLIS) return false
     dao.insert(
       NowcastVerdictEntity(
@@ -64,7 +65,7 @@ class NowcastHistoryStore(private val dao: NowcastHistoryDao) {
   }
 
   suspend fun since(sinceMillis: Long): List<NowcastVerdictRecord> =
-    dao.since(sinceMillis).map {
+    dao.since(sinceMillis, clock() + DataAge.CLOCK_SKEW_MILLIS).map {
       NowcastVerdictRecord(it.timestampMillis, it.probability01, it.probability13, it.probability36, it.level, it.variant)
     }
 

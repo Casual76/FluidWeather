@@ -437,6 +437,13 @@ class Ondata2bNotificationsAndBatteryTest {
     assertEquals(null, stored)
     late.updateIfFollowing(RainFollowSnapshot(RainFollowStage.RAINING, 10, 0.6f))
     assertEquals(2, published.size)
+
+    // Cominciata col telefono avanti di un anno: rimessa l'ora, durerebbe un anno.
+    stored = noon + 365L * 24 * 3_600_000L
+    wall = noon
+    assertFalse(controller().isFollowing())
+    stored = noon + 2 * 60_000L
+    assertTrue("l'orologio che si corregge di poco non la chiude", controller().isFollowing())
   }
 
   private fun fusedHour(offsetHours: Int, probability: Double, amount: Double = 0.0, kind: WeatherKind? = null) = FusedHour(

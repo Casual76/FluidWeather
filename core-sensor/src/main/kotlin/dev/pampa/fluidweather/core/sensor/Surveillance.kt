@@ -101,7 +101,8 @@ internal object SurveillanceSnooze {
     }
   }
 
-  internal fun isSnoozedUntil(untilMillis: Long, nowMillis: Long): Boolean = untilMillis > nowMillis
+  /** Oltre la durata intera e' di quando il telefono era avanti. */
+  internal fun isSnoozedUntil(untilMillis: Long, nowMillis: Long): Boolean = untilMillis - nowMillis in 1..DEFAULT_DURATION_MILLIS
 }
 
 /**
@@ -173,7 +174,7 @@ class SurveillanceService : Service() {
     if (sessionGen != null && !engine.isWipeGenerationCurrent(sessionGen)) return
     coroutineScope {
       val watchJob = launch {
-        val startedAt = System.currentTimeMillis()
+        val startedAt = SystemClock.elapsedRealtime()
         var quietMinutes = 0
         while (isActive) {
           if (sessionGen != null && !engine.isWipeGenerationCurrent(sessionGen)) return@launch
@@ -188,7 +189,7 @@ class SurveillanceService : Service() {
           engine.notifyPassCompleted(SampleSource.SURVEILLANCE)
           val calm = !PressureTrend.callsForSurveillance(engine.currentTrend())
           quietMinutes = if (calm) quietMinutes + 1 else 0
-          val expired = System.currentTimeMillis() - startedAt > MAX_RUNTIME_MILLIS
+          val expired = SystemClock.elapsedRealtime() - startedAt > MAX_RUNTIME_MILLIS
           if (quietMinutes >= QUIET_MINUTES_TO_STOP || expired) {
             return@launch
           }

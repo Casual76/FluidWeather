@@ -7,6 +7,7 @@ import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.RainEventPending
 import dev.pampa.fluidweather.core.model.RainEventStore
 import dev.pampa.fluidweather.core.model.RainEventVerification
@@ -87,9 +88,9 @@ interface RainEventDao {
 
   @Query(
     "SELECT * FROM rain_event_verifications WHERE modelVersion = :modelVersion " +
-      "AND issuedAtMillis >= :sinceMillis ORDER BY issuedAtMillis ASC",
+      "AND issuedAtMillis BETWEEN :sinceMillis AND :untilMillis ORDER BY issuedAtMillis ASC",
   )
-  suspend fun verificationsSince(modelVersion: String, sinceMillis: Long): List<RainEventVerificationEntity>
+  suspend fun verificationsSince(modelVersion: String, sinceMillis: Long, untilMillis: Long): List<RainEventVerificationEntity>
 
   @Query("SELECT * FROM rain_event_verifications ORDER BY issuedAtMillis ASC")
   suspend fun allVerifications(): List<RainEventVerificationEntity>
@@ -117,8 +118,11 @@ interface RainEventDao {
   suspend fun clearVerifications()
 }
 
-/** L'implementazione Room del magazzino della pioggia: la classifica non sa che esiste. */
-class RoomRainEventStore(private val dao: RainEventDao) : RainEventStore {
+/**
+ * L'implementazione Room del magazzino della pioggia: la classifica non sa che esiste. Non conta le righe oltre adesso
+ * ([DataAge.CLOCK_SKEW_MILLIS]); l'esportazione ([allVerifications], [verificationsPage]) le ha tutte.
+ */
+class RoomRainEventStore(private val dao: RainEventDao, private val clock: () -> Long = System::currentTimeMillis) : RainEventStore {
 
   override suspend fun addPending(rows: List<RainEventPending>) {
     if (rows.isEmpty()) return
@@ -143,7 +147,7 @@ class RoomRainEventStore(private val dao: RainEventDao) : RainEventStore {
   override suspend fun expirePending(issuedBeforeMillis: Long): Int = dao.expirePending(issuedBeforeMillis)
 
   override suspend fun verifications(modelVersion: String, sinceMillis: Long): List<RainEventVerification> =
-    dao.verificationsSince(modelVersion, sinceMillis).map { it.toModel() }
+    dao.verificationsSince(modelVersion, sinceMillis, clock() + DataAge.CLOCK_SKEW_MILLIS).map { it.toModel() }
 
   override suspend fun allVerifications(): List<RainEventVerification> =
     dao.allVerifications().map { it.toModel() }

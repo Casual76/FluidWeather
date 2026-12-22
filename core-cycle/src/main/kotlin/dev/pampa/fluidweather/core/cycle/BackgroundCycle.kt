@@ -208,6 +208,8 @@ class BackgroundCycle(
   private val texts: NotificationTexts,
   /** L'ora con cui gli archivi scadono; null = non si sa, e non si cancella niente. */
   private val expiryNow: () -> Long?,
+  /** Rimette al loro posto le letture del barometro prese con l'ora sbagliata ([PressureRepository.redate]). */
+  private val redateReadings: suspend () -> Unit = {},
   private val clock: () -> Long = System::currentTimeMillis,
   private val zone: () -> ZoneId = { ZoneId.systemDefault() },
   /**
@@ -339,6 +341,8 @@ class BackgroundCycle(
       } ?: cached
     }
     epoch?.checkCurrent()
+    // Dopo la rete, che dice che ore sono davvero, e prima del verdetto, che quelle letture altrimenti non le vede.
+    if (here) redateIfNeeded(epoch)
 
     // 2) Il verdetto locale (stadi 1-5) dal caso d'uso condiviso con la home (fase 19): barometro
     // pulito + contesto dell'opinione piu' completa; lo storico dei verdetti si scrive qui.
@@ -628,6 +632,17 @@ class BackgroundCycle(
     return outcome
   }
 
+  private suspend fun redateIfNeeded(epoch: WeatherWipeEpoch?) {
+    try {
+      if (!pressureRepository.hasFutureSamples()) return
+      if (epoch != null) epoch.write { redateReadings() } else redateReadings()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      // Si riprova al prossimo giro: intanto quelle letture non le guarda nessuno.
+    }
+  }
+
   private val pruning = Mutex()
 
   /**
@@ -650,6 +665,8 @@ class BackgroundCycle(
         suspend fun <T : Any> guarded(block: suspend () -> T): T = if (epoch != null) epoch.write { block() } else block()
         // Ognuno toglie un pezzo e dice quante righe erano; chi fa tutto in una volta dice zero.
         val archives = listOf<suspend () -> Int>(
+          // Prima si rimettono a posto le date: una lettura di oggi presa col telefono indietro di un anno non e' vecchia.
+          { guarded { redateReadings() }; 0 },
           { guarded { pressureRepository.prune(now) } },
           { guarded { verificationStore.prune(now) } },
           { guarded { nowcastHistory.prune(now) }; 0 },

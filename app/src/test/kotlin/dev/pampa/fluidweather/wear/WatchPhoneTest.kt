@@ -53,11 +53,11 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], application = Application::class)
 class WatchPhoneTest {
   private val app = ApplicationProvider.getApplicationContext<Application>()
-  private val graph = AppGraph(app)
-  private val sender = FakeWatchTransport()
-  private val scope = TestScope()
   private val now = 1_800_000_000_000L
   @Volatile private var clock = now
+  private val graph = AppGraph(app, null) { clock }
+  private val sender = FakeWatchTransport()
+  private val scope = TestScope()
   // La pausa fra i giri a vuoto non segue l'ora di sistema.
   @Volatile private var uptime = 0L
   private val point = ResolvedPoint("gps", 43.8, 11.2, PointSource.LAST_FIX)

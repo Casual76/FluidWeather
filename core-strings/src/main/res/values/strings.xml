@@ -605,6 +605,7 @@
   <string name="home_age_minutes">Updated %1$d min ago</string>
   <string name="home_age_hours">Updated %1$d h ago</string>
   <string name="home_age_at">Last data: %1$s</string>
+  <string name="home_age_unknown">Last data: time unknown</string>
   <string name="home_age_none">No forecast available</string>
   <string name="home_banner_rain">Rain %1$s: %2$s%%</string>
   <string name="home_max_min">High %1$s  Low %2$s</string>

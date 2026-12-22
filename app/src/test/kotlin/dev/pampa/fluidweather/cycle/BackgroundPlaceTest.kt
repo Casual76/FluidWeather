@@ -8,6 +8,7 @@ import android.content.Context
 import android.location.Address
 import android.location.LocationManager
 import android.os.Looper
+import android.os.SystemClock
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.net.EngineHttp
@@ -58,6 +59,7 @@ import dev.pampa.fluidweather.core.model.NowcastOutcomeRecord
 import dev.pampa.fluidweather.core.model.NowcastVerdictRecord
 import dev.pampa.fluidweather.core.model.PendingCalibrationBurst
 import dev.pampa.fluidweather.core.model.Place
+import dev.pampa.fluidweather.core.model.PlattMapRecord
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.RainBoardIds
 import dev.pampa.fluidweather.core.model.RainEventPending
@@ -68,6 +70,7 @@ import dev.pampa.fluidweather.core.model.VerificationSemantics
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.sensor.CalibrationController
 import dev.pampa.fluidweather.core.sensor.LocationProvider
+import dev.pampa.fluidweather.core.sensor.MaximaAlarm
 import dev.pampa.fluidweather.core.weather.NowcastUseCase
 import dev.pampa.fluidweather.core.weather.OfficialAlertsClient
 import dev.pampa.fluidweather.core.weather.ProviderFetch
@@ -84,11 +87,14 @@ import dev.pampa.fluidweather.nowcast.cleaning.CalibrationReferenceSample
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline
 import dev.pampa.fluidweather.nowcast.learning.AnalogPolicy
 import dev.pampa.fluidweather.nowcast.learning.NowcastEngine
+import dev.pampa.fluidweather.nowcast.learning.PlattRefitPolicy
+import dev.pampa.fluidweather.nowcast.learning.PlattVariant
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.ModelVersions
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
 import dev.pampa.fluidweather.strings.UnitFormatter
+import dev.pampa.fluidweather.strings.dataAgeLabel
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -112,6 +118,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAlarmManager
 
 /** C1, C2, C5, C6, C12, S7 · Il ciclo vero: di che posto parla quando la posizione c'e', manca o viene tolta, e che cosa pulisce. */
 @RunWith(RobolectricTestRunner::class)
@@ -132,9 +139,9 @@ class BackgroundPlaceTest {
 
   private val directory = Files.createTempDirectory("ciclo").toFile()
   private lateinit var db: FluidWeatherDatabase
-  private val lastFix = LastFixStore(app)
-  private val activity = LatestActivityStore(app)
-  private val ledger = NotificationLedgerStore(app)
+  private val lastFix = LastFixStore(app) { phone }
+  private val activity = LatestActivityStore(app) { phone }
+  private val ledger = NotificationLedgerStore(app) { phone }
   private val settings = NotificationSettingsStore(app)
   private lateinit var places: SavedLocationsRepository
 
@@ -192,29 +199,29 @@ class BackgroundPlaceTest {
     locationProvider = LocationProvider(app, lastFix, clock = { now }, request = { name -> asked += name; null }),
     savedLocations = places,
     refresher = WeatherSnapshotRefresher(rounds, WeatherSnapshotStore(File(directory, "snapshots")), clock = { phone }, expiryNow = proven::expiryNow),
-    pressureRepository = PressureRepository(db.pressureDao()),
+    pressureRepository = PressureRepository(db.pressureDao()) { phone },
     cleaningPipeline = CleaningPipeline(),
-    calibrationStore = CalibrationStore(app),
-    learningRepository = LearningRepository(learning),
+    calibrationStore = CalibrationStore(app) { phone },
+    learningRepository = LearningRepository(learning) { phone },
     samplingSettings = SamplingSettingsStore(app),
     notificationSettings = settings,
     ledgerStore = ledger,
-    nowcastHistory = NowcastHistoryStore(db.nowcastHistoryDao()),
-    verificationStore = RoomVerificationStore(db.verificationDao()),
+    nowcastHistory = NowcastHistoryStore(db.nowcastHistoryDao()) { phone },
+    verificationStore = RoomVerificationStore(db.verificationDao()) { phone },
     nowcastUseCase = NowcastUseCase(
-      pressureRepository = PressureRepository(db.pressureDao()),
+      pressureRepository = PressureRepository(db.pressureDao()) { phone },
       cleaningPipeline = CleaningPipeline(),
-      calibrationStore = CalibrationStore(app),
-      learningRepository = LearningRepository(db.learningDao()),
+      calibrationStore = CalibrationStore(app) { phone },
+      learningRepository = LearningRepository(db.learningDao()) { phone },
       learningStore = LearningStore(app),
-      nowcastHistory = NowcastHistoryStore(db.nowcastHistoryDao()),
+      nowcastHistory = NowcastHistoryStore(db.nowcastHistoryDao()) { phone },
       baselineStore = BarometerBaselineStore(app),
       engine = NowcastEngine.trained(analogPolicy = AnalogPolicy.OFF),
       sensorAvailable = { false },
     ),
     lastFixStore = lastFix,
     latestActivityStore = activity,
-    rainEventStore = RoomRainEventStore(db.rainEventDao()),
+    rainEventStore = RoomRainEventStore(db.rainEventDao()) { phone },
     officialAlerts = OfficialAlertsClient(
       ProviderHttp(
         object : EngineHttp() {
@@ -225,12 +232,13 @@ class BackgroundPlaceTest {
       { now },
     ),
     placeContext = PlaceContextResolver { _, _, locale -> geocoder(locale) },
-    notifier = SystemNotifier(app),
+    notifier = SystemNotifier(app) { phone },
     inAppAlerts = InAppAlertBus(),
     // In primo piano la consegna e' il banner: niente tendina di mezzo.
     appVisibility = visibility.apply { set(true) },
     texts = ResourceNotificationTexts(app) { UnitFormatter(app.resources, UnitPreferences.forCountry("IT")) },
     expiryNow = proven::expiryNow,
+    redateReadings = { proven.bootedAtMillis()?.let { pressure.redate(it, bootCount = 7) } },
     clock = { phone },
     zone = { rome },
   )
@@ -421,7 +429,7 @@ class BackgroundPlaceTest {
     tuning.setPendingBurst(PendingCalibrationBurst("nuova", now - 20 * 60_000L, now - 10 * 60_000L))
   }
 
-  private val tuning = CalibrationStore(app)
+  private val tuning = CalibrationStore(app) { phone }
   private fun retry() = runBlocking {
     CalibrationController(app, idleSamplingEngine(), pressure, tuning, reference = { null }, scope = CoroutineScope(Dispatchers.Unconfined)) { _, at ->
       CalibrationReferenceSample(at, 1013.0, 15.0, 43.8, 11.2)
@@ -444,20 +452,22 @@ class BackgroundPlaceTest {
   }
 
   @Test fun dopoUnaTaraturaPiuNuovaUnGiroNonRiportaInVitaLaRafficaVecchia() = runBlocking {
-    retuneOffline(measuredAt = now - 60_000L)
+    retuneOffline(measuredAt = now - 180 * day)
+    tuning.saveMeasured(tuning.current()!!.copy(measuredAtMillis = now - 60_000L))
     cycle.run(CycleTrigger.SAMPLING_PASS)
     assertFalse(retry())
     assertNull(tuning.pendingBurst.first())
     assertEquals(3.0, tuning.current()!!.biasHpa, 0.2)
-    // Tarato quando il telefono segnava l'anno prossimo: quella data non batte nessuna raffica.
-    retuneOffline(measuredAt = System.currentTimeMillis() + 365 * day)
+    // Tarato quando il telefono segnava l'anno prossimo, e poi rifatta la raffica: vince lei.
+    retuneOffline(measuredAt = now + 365 * day)
+    assertNull("quella data non si mostra", tuning.current()!!.measuredAtMillis)
     assertTrue(retry())
   }
 
   // --- C2: la pulizia degli archivi ---
 
   private val day = 24 * hour
-  private val pressure get() = PressureRepository(db.pressureDao())
+  private val pressure get() = PressureRepository(db.pressureDao()) { phone }
   private fun readings(vararg ages: Long) = ages.map {
     PressureSample(timestampMillis = now - it, pressureHpa = 1013.0, source = SampleSource.PERIODIC, latitude = 43.8, longitude = 11.2)
   }
@@ -467,7 +477,7 @@ class BackgroundPlaceTest {
     saved("Roma", "Europe/Rome")
     assertFalse(settings.current().dailySummary)
     pressure.record(readings(400 * day, 31 * day, 29 * day, hour))
-    val history = NowcastHistoryStore(db.nowcastHistoryDao())
+    val history = NowcastHistoryStore(db.nowcastHistoryDao()) { phone }
     history.record(NowcastVerdictRecord(now - 90 * day, 0.1, 0.1, 0.1, "QUIETE"))
     history.record(NowcastVerdictRecord(now - 10 * day, 0.1, 0.1, 0.1, "QUIETE"))
 
@@ -522,10 +532,10 @@ class BackgroundPlaceTest {
 
   /** Tutti gli archivi, uno per uno: le righe vecchie escono e quelle recenti restano. */
   private inner class Archives {
-    val verdicts = NowcastHistoryStore(db.nowcastHistoryDao())
-    val checks = RoomVerificationStore(db.verificationDao())
-    val learning = LearningRepository(db.learningDao())
-    val rain = RoomRainEventStore(db.rainEventDao())
+    val verdicts = NowcastHistoryStore(db.nowcastHistoryDao()) { phone }
+    val checks = RoomVerificationStore(db.verificationDao()) { phone }
+    val learning = LearningRepository(db.learningDao()) { phone }
+    val rain = RoomRainEventStore(db.rainEventDao()) { phone }
 
     suspend fun fill(vararg ages: Long) {
       pressure.record(readings(*ages))
@@ -634,6 +644,45 @@ class BackgroundPlaceTest {
     }
   }
 
+  /** Letture di oggi, prese mentre il telefono segnava l'anno scorso: per la data sono vecchie, ma non lo sono. */
+  @Test fun laPuliziaRimetteAPostoLeDatePrimaDiButtare() = runBlocking {
+    pressure.record(listOf(
+      PressureSample(now - hour - 365 * day, 1013.0, SampleSource.PERIODIC, elapsedRealtimeNanos = (now - hour - bootedAt) * 1_000_000L, bootCount = 7),
+      PressureSample(now - 40 * day, 1013.0, SampleSource.PERIODIC),
+    ))
+    cycle.pruneArchivesIfDue()
+    assertEquals(listOf(now - hour), pressure.allSamples().map { it.timestampMillis })
+  }
+
+  /** Cio' che si e' calcolato «domani» non vale fino a domani. */
+  @Test fun laNormaleELApprendimentoDiDomaniSiRifannoAdesso() = runBlocking {
+    tuning.clear()
+    pressure.record((0..20).map { PressureSample(now - it * day, 1013.0, SampleSource.PERIODIC, altitudeMeters = 0.0, latitude = 43.8, longitude = 11.2) })
+    val baseline = BarometerBaselineStore(app)
+    val learned = LearningStore(app)
+    val nowcast = NowcastUseCase(pressure, CleaningPipeline(), CalibrationStore(app) { phone }, LearningRepository(db.learningDao()) { phone }, learned,
+      NowcastHistoryStore(db.nowcastHistoryDao()) { phone }, baseline, engine = NowcastEngine.v3(analogPolicy = AnalogPolicy.OFF), sensorAvailable = { true })
+    baseline.saveNormal(990.0, now + 365 * day)
+    assertEquals(1013.0, nowcast.evaluate(null, now).normalHpa!!, 0.5)
+
+    learned.clear()
+    assertTrue(nowcast.learningState(now + 365 * day).plattByVariant.isEmpty())
+    learned.replaceAll(PlattRefitPolicy.VERSION, listOf(PlattMapRecord(PlattVariant.FRESH.key, "0-1h", 1.1, 0.1, 240, 60, 180, "ACTIVE", active = true, fittedAtMillis = now)), now)
+    assertFalse(nowcast.learningState(now).plattByVariant.isEmpty())
+  }
+
+  @Test fun laPassataDopoNonDipendeDallOraDelTelefono() {
+    ShadowAlarmManager.setCanScheduleExactAlarms(true)
+    MaximaAlarm.scheduleNext(app, 5)
+    assertEquals(listOf(5 * 60_000L), endsIn())
+  }
+
+  /** «Aggiornato adesso», per un anno. */
+  @Test fun diUnaPrevisioneDiDomaniNonSiDiceQuandoEStataScaricata() {
+    assertEquals("Ultimi dati: ora sconosciuta", dataAgeLabel(app.resources, now + 365 * day, now))
+    assertNull(dataAgeLabel(app.resources, now + 60_000L, now))
+  }
+
   @Test fun spentoPerSettimaneLaPuliziaRiparteAppenaUnServizioConfermaLOra() = runBlocking {
     val archives = fullPhone()
     reboot(offFor = 28 * day)
@@ -665,34 +714,37 @@ class BackgroundPlaceTest {
   private val notifications = app.getSystemService(NotificationManager::class.java)
   private val alarms = app.getSystemService(AlarmManager::class.java)
   private fun shown() = shadowOf(Looper.getMainLooper()).idle().let { notifications.activeNotifications.map { it.tag }.filter { "fw-" in it.orEmpty() } }
+  /** Fra quanto scatta la sveglia che toglie l'avviso, al minuto: conta il tempo che passa, che il quadrante non tocca. */
+  private fun endsIn() = shadowOf(alarms).scheduledAlarms.map { (it.triggerAtMs - SystemClock.elapsedRealtime() + 30_000L) / 60_000L * 60_000L }
   private fun rain(expires: Long?, text: String = "Inizia verso le 13.") =
     AppNotification(NotificationChannelKind.PRECIPITATION, 200, "Pioggia in arrivo", text, expiresAtMillis = expires)
 
   @Test fun lAvvisoScadutoSparisceDallaTendinaSenzaAspettareUnGiro() {
     shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-    val notifier = SystemNotifier(app)
+    val notifier = SystemNotifier(app) { phone }
     assertTrue(notifier.post(rain(now + 2 * hour)))
     assertEquals(1, shown().size)
     val alarm = shadowOf(alarms).scheduledAlarms.single()
-    assertEquals(now + 2 * hour, alarm.triggerAtMs)
+    assertEquals(listOf(2 * hour), endsIn())
     NotificationExpiryReceiver().onReceive(app, shadowOf(alarm.operation).savedIntent)
     assertTrue(shown().isEmpty())
 
     // Un avviso nuovo sullo stesso posto sposta la scadenza, ritirarlo la toglie.
     notifier.post(rain(now + 3 * hour))
-    assertEquals(now + 3 * hour, shadowOf(alarms).scheduledAlarms.single().triggerAtMs)
+    assertEquals(listOf(3 * hour), endsIn())
     notifier.cancel(200)
     assertTrue(shadowOf(alarms).scheduledAlarms.isEmpty())
   }
 
   /** Due finestre della stessa allerta: alla fine della prima la sveglia mette la seconda, e solo alla fine toglie tutto. */
   @Test fun allaFineDiUnaFinestraLaTendinaPassaAllaSuccessiva() {
+    now = System.currentTimeMillis()
     shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
     val evening = AppNotification(
       NotificationChannelKind.OFFICIAL_ALERTS, 300, "Gialla · Temporali", "Inizia: 18:00", "Il testo lungo",
       onlyAlertOnce = true, expiresAtMillis = now + 11 * hour,
     )
-    val notifier = SystemNotifier(app)
+    val notifier = SystemNotifier(app) { phone }
     notifier.post(evening.copy(title = "Arancione · Temporali", onlyAlertOnce = false, next = evening, nextAtMillis = now + 3 * hour))
     fun ring() {
       val alarm = shadowOf(alarms).scheduledAlarms.single()
@@ -700,10 +752,10 @@ class BackgroundPlaceTest {
     }
     fun titles() = shown().let { notifications.activeNotifications.filter { "fw-" in it.tag.orEmpty() }.map { it.notification.extras.getString("android.title") } }
     assertEquals(listOf("Arancione · Temporali"), titles())
-    assertEquals(now + 3 * hour, shadowOf(alarms).scheduledAlarms.single().triggerAtMs)
+    assertEquals(listOf(3 * hour), endsIn())
     ring()
     assertEquals(listOf("Gialla · Temporali"), titles())
-    assertEquals(now + 11 * hour, shadowOf(alarms).scheduledAlarms.single().triggerAtMs)
+    assertEquals(listOf(11 * hour), endsIn())
     ring()
     assertTrue(titles().isEmpty())
   }
@@ -729,21 +781,18 @@ class BackgroundPlaceTest {
     geocoder = { locale -> Address(locale).apply { countryCode = "IT"; adminArea = "Toscana"; locality = "Firenze" } }
   }
 
-  private fun officialAlarm() = shadowOf(alarms).scheduledAlarms.map { it.triggerAtMs }
-
   @Test fun unAllertaProlungataCambiaScadenzaInTendina() = runBlocking {
     inTuscany()
     feed = atom(entry("a", "Yellow", 0, 3))
     assertEquals(1, cycle.run(CycleTrigger.SAMPLING_PASS).delivered.size)
-    val end = now + 3 * hour
     assertEquals(1, shown().size)
-    assertEquals(listOf(end), officialAlarm())
+    assertEquals(listOf(3 * hour), endsIn())
 
     now += hour
     feed = atom(entry("b", "Yellow", -1, 8))
     assertTrue("non risuona", cycle.run(CycleTrigger.SAMPLING_PASS).delivered.isEmpty())
     shadowOf(Looper.getMainLooper()).idle()
-    assertEquals(listOf(now + 8 * hour), officialAlarm())
+    assertEquals(listOf(8 * hour), endsIn())
     assertFalse(ledger.current().officialAlertsUnverified)
   }
 
@@ -804,13 +853,13 @@ class BackgroundPlaceTest {
 
   @Test fun chiHaChiusoLaNotificaNonSeLaRitrova() {
     shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-    val notifier = SystemNotifier(app)
+    val notifier = SystemNotifier(app) { phone }
     notifier.refresh(rain(now + hour))
     assertTrue(shown().isEmpty())
     notifier.post(rain(now + hour))
     notifier.refresh(rain(now + 5 * hour))
     assertEquals(1, shown().size)
-    assertEquals(now + 5 * hour, shadowOf(alarms).scheduledAlarms.single().triggerAtMs)
+    assertEquals(listOf(5 * hour), endsIn())
   }
 
   // --- C6: i nomi delle aree nella lingua del paese, con il telefono in due lingue ---

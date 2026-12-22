@@ -31,6 +31,12 @@ enum class DataFreshness {
 object DataAge {
 
   /**
+   * Quanto una data puo' stare oltre adesso ed essere buona: l'orologio si corregge a piccoli salti. Oltre e' di quando il
+   * telefono era avanti: chi chiede «da allora in poi» o «l'ultima» la salta, se no fino a quel giorno vincerebbe sempre lei.
+   */
+  const val CLOCK_SKEW_MILLIS: Long = 5 * 60_000L
+
+  /**
    * Novanta minuti.
    *
    * E' il tempo di **almeno tre giri saltati in qualunque modalita' di campionamento**: le cadenze
@@ -69,11 +75,15 @@ object DataAge {
   fun of(dataAtMillis: Long?, nowMillis: Long): DataFreshness {
     val age = ageMillis(dataAtMillis, nowMillis) ?: return DataFreshness.NONE
     return when {
+      isFuture(dataAtMillis, nowMillis) -> DataFreshness.VERY_STALE
       age < STALE_AFTER_MILLIS -> DataFreshness.FRESH
       age < VERY_STALE_AFTER_MILLIS -> DataFreshness.STALE
       else -> DataFreshness.VERY_STALE
     }
   }
+
+  /** Dati «di domani»: li ha scaricati il telefono quando era avanti, e quanto siano vecchi non si sa. */
+  fun isFuture(dataAtMillis: Long?, nowMillis: Long): Boolean = dataAtMillis != null && dataAtMillis > nowMillis + CLOCK_SKEW_MILLIS
 
   /**
    * L'eta' in millisecondi, mai negativa.

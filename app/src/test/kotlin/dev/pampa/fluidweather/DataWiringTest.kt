@@ -1,9 +1,11 @@
 package dev.pampa.fluidweather
 
 import android.app.Application
+import android.content.Intent
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
+import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.antigravity.fluidengine.foundation.FluidConditions
@@ -141,6 +143,30 @@ class DataWiringTest {
     assertEquals(listOf(now - hour), runBlocking { graph.pressureRepository.samplesSince(0L).map { it.timestampMillis } })
   }
 
+  /**
+   * WorkManager non fa partire un lavoro periodico prima dell'ora che si e' segnato: dopo una passata col telefono avanti di un
+   * anno, il barometro resterebbe fermo un anno anche ad app chiusa. Il cambio dell'ora lo fa ripartire da capo.
+   */
+  @Test @Config(application = FluidWeatherApp::class)
+  fun quandoLOraCambiaIlCampionamentoRiparteDaCapo() {
+    val app = ApplicationProvider.getApplicationContext<FluidWeatherApp>()
+    graph = app.graph
+    WorkManagerTestInitHelper.initializeTestWorkManager(app)
+    fun armed() = WorkManager.getInstance(app).getWorkInfosForUniqueWork("pressure-sampling").get().filter { !it.state.isFinished }.map { it.id }
+    fun told(action: String, done: () -> Boolean) {
+      app.sendBroadcast(Intent(action).setPackage(app.packageName))
+      val until = System.currentTimeMillis() + 10_000L
+      while (!done() && System.currentTimeMillis() < until) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+        Thread.sleep(20)
+      }
+    }
+    told(Intent.ACTION_BOOT_COMPLETED) { armed().isNotEmpty() }
+    val before = armed().single()
+    told(Intent.ACTION_TIME_CHANGED) { armed().any { it != before } }
+    assertTrue(armed().single() != before)
+  }
+
   /** Un servizio solo per tutta l'app, che dice l'ora che vuole [service]. */
   private open inner class Service(var time: Long) : EngineHttp() {
     override suspend fun get(url: String, headers: Map<String, String>, ifNoneMatch: String?, ifModifiedSince: String?): EngineHttpResponse {
@@ -237,6 +263,25 @@ class DataWiringTest {
     assertTrue(abs(graph.radarDependencies().serviceNow()!! - now) < 60_000L)
     val sample = graph.radarSampler.sample(41.892, 12.511) as RadarSample.Unavailable
     assertFalse(sample.reason, "20 minuti" in sample.reason)
+  }
+
+  /** P3-10 · Col telefono avanti di un giorno il giro porta la data di domani: si giudicherebbe con la pioggia di un altro giorno. */
+  @Test fun colTelefonoAvantiIlGiroNonSiIscriveAllaClassificaDellaPioggia() = runBlocking {
+    val service = object : Service(now) {
+      override suspend fun get(url: String, headers: Map<String, String>, ifNoneMatch: String?, ifModifiedSince: String?): EngineHttpResponse {
+        val answer = super.get(url, headers, ifNoneMatch, ifModifiedSince)
+        return EngineHttpResponse(200, answer.headers, answer.body!!.replace("\"temperature_2m\"", "\"precipitation_probability\""), null, null, false)
+      }
+    }
+    var phone = now + day
+    graph = AppGraph(ApplicationProvider.getApplicationContext(), null, service) { phone }
+    graph.rainEventStore.clear()
+    suspend fun round() { graph.snapshotRefresher.refresh(WeatherSnapshot.GPS_KEY, 43.8, 11.2, registerPredictions = true) }
+    round()
+    assertEquals(0, graph.rainEventStore.pendingCount())
+    phone = now
+    round()
+    assertTrue(graph.rainEventStore.pendingCount() > 0)
   }
 
   /** P3-5 · Il ritardo della sveglia non e' un nuovo tentativo: lo e' solo il lavoro che riparte. */

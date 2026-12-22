@@ -45,8 +45,8 @@ interface PressureDao {
   @Insert
   suspend fun insertAll(samples: List<PressureSampleEntity>)
 
-  @Query("SELECT * FROM pressure_samples WHERE timestampMillis >= :sinceMillis ORDER BY timestampMillis ASC")
-  suspend fun samplesSince(sinceMillis: Long): List<PressureSampleEntity>
+  @Query("SELECT * FROM pressure_samples WHERE timestampMillis BETWEEN :sinceMillis AND :untilMillis ORDER BY timestampMillis ASC")
+  suspend fun samplesSince(sinceMillis: Long, untilMillis: Long): List<PressureSampleEntity>
 
   /**
    * Serie compatta (al piu' 1 punto ogni 30 minuti, <= 1.440 righe su 30 giorni invece di ~260.000
@@ -69,15 +69,19 @@ interface PressureDao {
       "AVG(verticalAccuracyMeters) AS verticalAccuracyMeters, " +
       "NULL AS speedMetersPerSecond " +
       "FROM pressure_samples " +
-      "WHERE timestampMillis >= :sinceMillis " +
+      "WHERE timestampMillis BETWEEN :sinceMillis AND :untilMillis " +
       "AND NOT (activity IN ('IN_VEHICLE', 'ON_BICYCLE') AND COALESCE(activityConfidence, 0) >= 50) " +
       "GROUP BY timestampMillis / 1800000 " +
       "ORDER BY timestampMillis ASC",
   )
-  suspend fun halfHourlyStationarySamplesSince(sinceMillis: Long): List<PressureSampleEntity>
+  suspend fun halfHourlyStationarySamplesSince(sinceMillis: Long, untilMillis: Long): List<PressureSampleEntity>
 
-  @Query("SELECT * FROM pressure_samples ORDER BY timestampMillis DESC LIMIT :limit")
-  fun latest(limit: Int): Flow<List<PressureSampleEntity>>
+  /** Parla a ogni scrittura: chi ascolta richiede [latest] con l'ora di adesso, invece di quella di quando ha cominciato. */
+  @Query("SELECT MAX(id) FROM pressure_samples")
+  fun changes(): Flow<Long?>
+
+  @Query("SELECT * FROM pressure_samples WHERE timestampMillis <= :untilMillis ORDER BY timestampMillis DESC LIMIT :limit")
+  suspend fun latest(limit: Int, untilMillis: Long): List<PressureSampleEntity>
 
   @Query("SELECT COUNT(*) FROM pressure_samples")
   fun count(): Flow<Long>
@@ -92,15 +96,36 @@ interface PressureDao {
    */
   @Query(
     "SELECT AVG(oraria) FROM (SELECT AVG(pressureHpa) AS oraria FROM pressure_samples " +
-      "WHERE timestampMillis >= :sinceMillis GROUP BY timestampMillis / 3600000)",
+      "WHERE timestampMillis BETWEEN :sinceMillis AND :untilMillis GROUP BY timestampMillis / 3600000)",
   )
-  suspend fun averageHourlyPressureSince(sinceMillis: Long): Double?
+  suspend fun averageHourlyPressureSince(sinceMillis: Long, untilMillis: Long): Double?
 
   @Query("SELECT MIN(timestampMillis) FROM pressure_samples")
   suspend fun oldestTimestamp(): Long?
 
-  @Query("SELECT MAX(timestampMillis) FROM pressure_samples")
-  suspend fun newestTimestamp(): Long?
+  @Query("SELECT MAX(timestampMillis) FROM pressure_samples WHERE timestampMillis <= :untilMillis")
+  suspend fun newestTimestamp(untilMillis: Long): Long?
+
+  /** Le letture dell'accensione [bootCount], cominciata a [bootedAtMillis], la cui data non torna col tempo passato da allora. */
+  @Query(
+    "UPDATE pressure_samples SET timestampMillis = :bootedAtMillis + elapsedRealtimeNanos / 1000000 " +
+      "WHERE bootCount = :bootCount AND elapsedRealtimeNanos IS NOT NULL " +
+      "AND ABS(timestampMillis - :bootedAtMillis - elapsedRealtimeNanos / 1000000) > :toleranceMillis",
+  )
+  suspend fun redate(bootCount: Int, bootedAtMillis: Long, toleranceMillis: Long): Int
+
+  @Query(
+    "SELECT DISTINCT bootCount FROM pressure_samples WHERE timestampMillis > :untilMillis " +
+      "AND bootCount IS NOT NULL AND elapsedRealtimeNanos IS NOT NULL",
+  )
+  suspend fun bootsAfter(untilMillis: Long): List<Int>
+
+  /** Quando e' cominciata l'accensione [bootCount], secondo l'ultima delle sue letture fino a [untilMillis]. */
+  @Query(
+    "SELECT timestampMillis - elapsedRealtimeNanos / 1000000 FROM pressure_samples WHERE timestampMillis <= :untilMillis " +
+      "AND bootCount = :bootCount AND elapsedRealtimeNanos IS NOT NULL ORDER BY timestampMillis DESC LIMIT 1",
+  )
+  suspend fun bootedAt(bootCount: Int, untilMillis: Long): Long?
 
   @Query("SELECT * FROM pressure_samples WHERE burstId = :burstId ORDER BY timestampMillis ASC")
   suspend fun samplesOfBurst(burstId: String): List<PressureSampleEntity>

@@ -433,13 +433,21 @@ class SnapshotAndAlertsTest {
   }
 
   @Test
-  fun `un contesto troppo vecchio non si riporta`() = runTest {
+  fun `un contesto troppo vecchio non si riporta`() = contextAfter(WeatherSnapshotRefresher.CONTEXT_CARRY_MAX_AGE_MILLIS + 60_000L)
+
+  /** Preso col telefono avanti di un'ora: quanto sia vecchio davvero non si sa. */
+  @Test
+  fun `un contesto di domani non si riporta`() = contextAfter(-3_600_000L)
+
+  private fun contextAfter(passedMillis: Long) = runTest {
     val store = WeatherSnapshotStore(Files.createTempDirectory("snapshots").toFile())
     var clock = now
-    val conContesto = roundSourceOf({ at -> WeatherRound(listOf(fetchOf(43.8, 11.2, at)), FusedForecast(emptyList(), emptyMap())) }) { clock }
+    // Le ore coprono tutte e due le volte: a non riportarlo dev'essere la sua eta'.
+    val hours = (-24..24).map { HourlyPoint(now + it * 3_600_000L, temperatureC = 20.0) }
+    val conContesto = roundSourceOf({ at -> WeatherRound(listOf(fetchOf(43.8, 11.2, at, hourly = hours)), FusedForecast(emptyList(), emptyMap())) }) { clock }
     WeatherSnapshotRefresher(conContesto, store) { clock }.refresh("gps", 43.8, 11.2)
 
-    clock += WeatherSnapshotRefresher.CONTEXT_CARRY_MAX_AGE_MILLIS + 60_000L
+    clock += passedMillis
     val senzaOpenMeteo = roundSourceOf({ at ->
       WeatherRound(
         listOf(failureOf(ProviderRegistry.OPEN_METEO), fetchOf(43.8, 11.2, at, providerId = "met-norway")),
@@ -448,7 +456,7 @@ class SnapshotAndAlertsTest {
     }) { clock }
     val dopo = WeatherSnapshotRefresher(senzaOpenMeteo, store) { clock }.refresh("gps", 43.8, 11.2)
 
-    assertNull("un'analisi di quattro ore fa non e' piu' un'analisi", dopo.context)
+    assertNull(dopo.context)
     assertNull(dopo.contextCarriedFromMillis)
   }
 

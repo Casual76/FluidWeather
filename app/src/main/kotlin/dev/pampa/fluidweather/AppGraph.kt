@@ -55,6 +55,7 @@ import dev.pampa.fluidweather.core.data.NotificationSettingsStore
 import dev.pampa.fluidweather.core.data.NowcastHistoryStore
 import dev.pampa.fluidweather.core.data.OnboardingStore
 import dev.pampa.fluidweather.core.data.TutorialStore
+import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.NowcastOutcomeRecord
@@ -143,7 +144,13 @@ import dev.pampa.fluidweather.feature.settings.UpdateDependencies
  * La DI dell'app, a mano: un grafo costruito una volta nell'Application. Niente framework —
  * ogni dipendenza si legge, si segue e si sostituisce con un costruttore.
  */
-class AppGraph internal constructor(context: Context, watchTransport: WatchPayloadTransport?, http: EngineHttp? = null) {
+class AppGraph internal constructor(
+  context: Context,
+  watchTransport: WatchPayloadTransport?,
+  http: EngineHttp? = null,
+  /** L'ora del telefono, che chi lo usa puo' spostare: una sola per tutto cio' che scrive e che legge. */
+  private val clock: () -> Long = System::currentTimeMillis,
+) {
   constructor(context: Context) : this(context, null)
 
   private val appContext: Context = context.applicationContext
@@ -190,22 +197,23 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
   internal var databaseSyncAction: () -> Unit = { database.syncToDiskStrict() }
 
   /** L'ora per tutto cio' che scade: quella del telefono puo' saltare, e cancellare per un salto non si rimedia. */
-  val provenClock = ProvenClock(context)
+  val provenClock = ProvenClock(context, clock)
 
-  val pressureRepository = PressureRepository(database.pressureDao())
-  val nowcastHistoryStore = NowcastHistoryStore(database.nowcastHistoryDao())
+  val pressureRepository = PressureRepository(database.pressureDao(), clock)
+  val nowcastHistoryStore = NowcastHistoryStore(database.nowcastHistoryDao(), clock)
   val observationRepository = ObservationRepository(
     dao = database.observationDao(),
     wipeGuard = wipeGuard,
     provisionalGate = storageProvisional,
+    clock = clock,
   )
   // Apprendimento on-device (fase 16): l'archivio da cui si impara e le mappe di ricalibrazione.
-  val learningRepository = LearningRepository(database.learningDao())
+  val learningRepository = LearningRepository(database.learningDao(), clock)
   val learningStore = LearningStore(context)
 
   val samplingSettingsStore = SamplingSettingsStore(context, provisionalGate = storageProvisional)
   val engineSettingsStore = EngineSettingsStore(context)
-  val calibrationStore = CalibrationStore(context)
+  val calibrationStore = CalibrationStore(context, clock)
   val onboardingStore = OnboardingStore(context)
 
   /** Il quaderno degli errori (1.0.3): un'app in prova senza computer attaccato, quando cade, non
@@ -224,20 +232,20 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     onDisabled = { disabled -> applicationScope.launch { tutorialStore.setDisabledAll(disabled) } },
     onReplay = { applicationScope.launch { tutorialStore.resetAll() } },
   )
-  val latestActivityStore = LatestActivityStore(context)
+  val latestActivityStore = LatestActivityStore(context, clock)
 
   // La classifica pioggia (verifiche oneste): le sue righe in Room, l'ultimo fix GPS e la
   // climatologia del posto su file a parte — sono dati di posizione, e "Dati e privacy" deve poterli
   // cancellare da soli.
-  val rainEventStore = RoomRainEventStore(database.rainEventDao())
-  val lastFixStore = LastFixStore(context)
+  val rainEventStore = RoomRainEventStore(database.rainEventDao(), clock)
+  val lastFixStore = LastFixStore(context, clock)
   val localClimatologyStore = LocalClimatologyStore(context)
   private val rainMaintenanceStore = RainMaintenanceStore(context)
 
   val barometer = Barometer(context)
   // Ogni fix che legge lo ricorda: in background il fix nuovo non sempre arriva, e l'ultimo recente
   // dice ancora dov'e' il telefono (vedi PointResolver).
-  val locationProvider = LocationProvider(context, lastFixStore, wipeGuard = wipeGuard)
+  val locationProvider = LocationProvider(context, lastFixStore, wipeGuard = wipeGuard, clock = clock)
   private val surveillanceController = SurveillanceController(context)
 
   // Un solo EngineHttp per tutta l'app, con lo User-Agent descrittivo che MET Norway pretende
@@ -267,7 +275,8 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
   val providerKeysStore = ProviderKeysStore(context)
   private val providerHttp = ProviderHttp(
     http = engineHttp,
-    cache = UrlCache(File(context.cacheDir, "providers"), System::currentTimeMillis, provenClock::expiryNow),
+    cache = UrlCache(File(context.cacheDir, "providers"), clock, provenClock::expiryNow),
+    clock = clock,
     wipeGuard = wipeGuard,
     // FW-10 (R36): richieste HTTP condizionali con ETag/If-Modified-Since e gestione 304 Not Modified.
     conditionalRequests = true,
@@ -280,7 +289,7 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
   val airQualityClient = AirQualityClient(providerHttp)
 
   /** La climatologia della pioggia del posto: si scarica una volta a cella, si rinnova ogni sei mesi. */
-  val localClimatology = LocalClimatology(providerHttp, localClimatologyStore, wipeGuard = wipeGuard)
+  val localClimatology = LocalClimatology(providerHttp, localClimatologyStore, wipeGuard = wipeGuard, clock = clock)
 
   // Radar (fase 12): i fotogrammi RainViewer e il "adesso" dei pin in una chiamata sola.
   val rainViewerClient = RainViewerClient(providerHttp)
@@ -291,23 +300,24 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     frames = { rainViewerClient.frames() },
     tiles = radarTiles,
     // L'eta' di un fotogramma si misura con l'ora di chi l'ha fatto, non con quella del telefono.
-    clock = { radarNow() ?: System.currentTimeMillis() },
+    clock = { radarNow() ?: clock() },
     prune = { radarTiles.prune() },
   )
   private fun radarNow(): Long? = provenClock.serviceNow(RainViewerClient.MAPS_HOST)
 
   val radarAssessmentCache = dev.pampa.fluidweather.core.weather.RadarAssessmentCache(
-    File(appContext.cacheDir, "radar-assessment-inputs"), wipeGuard)
+    File(appContext.cacheDir, "radar-assessment-inputs"), wipeGuard, clock = clock)
   val weatherBriefService = dev.pampa.fluidweather.core.weather.WeatherBriefService(
     scope = applicationScope,
     radarLoader = { latitude, longitude -> radarSampler.sample(latitude, longitude) },
     radarCache = radarAssessmentCache,
     wipeGuard = wipeGuard,
+    clock = clock,
   )
   val pointWeatherClient = PointWeatherClient(providerHttp)
 
   // Fusione e punteggi (fase 7): verifiche in Room, pesi in cascata, override dell'utente.
-  val verificationStore = RoomVerificationStore(database.verificationDao())
+  val verificationStore = RoomVerificationStore(database.verificationDao(), clock)
   val fusionSettingsStore = FusionSettingsStore(context, provisionalGate = storageProvisional)
   val fusionCoordinator = FusionCoordinator(
     repository = weatherRepository,
@@ -316,12 +326,14 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     fusion = ForecastFusion(
       ProviderScoreboard(
         store = verificationStore,
+        clock = clock,
         rainVerifications = { since ->
           rainEventStore.verifications(dev.pampa.fluidweather.nowcast.verdict.ModelVersions.TAG, since)
         },
       ),
     ),
     fusionSettings = fusionSettingsStore,
+    clock = clock,
     wipeGuard = wipeGuard,
   )
 
@@ -364,6 +376,8 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     recordIssue = { learningRepository.recordIssue(it) },
     climatology = { latitude, longitude -> localClimatology.cached(latitude, longitude) },
     sensorAvailable = { barometer.isAvailable },
+    // L'ora di chi ha risposto: un giro datato domani si giudicherebbe con la pioggia di un altro giorno.
+    clock = { provenClock.serviceNow() ?: clock() },
     wipeGuard = wipeGuard,
   )
 
@@ -391,6 +405,7 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     learningStore = learningStore,
     onRefit = { nowcastUseCase.invalidateLearning() },
     wipeGuard = wipeGuard,
+    clock = clock,
   )
 
   val activityRecognizer = ActivityRecognizer(context, latestActivityStore)
@@ -405,7 +420,7 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     surveillance = surveillanceController,
     cleaningPipeline = cleaningPipeline,
     // La soglia della sorveglianza legge la stessa tendenza del verdetto, non una sua cugina.
-    cleanTrend = { nowcastUseCase.cleanTrend(hours = 3, nowMillis = System.currentTimeMillis()) },
+    cleanTrend = { nowcastUseCase.cleanTrend(hours = 3, nowMillis = clock()) },
     // Il meteo al ritmo del barometro: dopo ogni passata, il ciclo (costruito qui sotto).
     afterPass = { source ->
       backgroundCycle.run(
@@ -413,15 +428,21 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
       )
     },
     wipeGuard = wipeGuard,
-    bootCountProvider = {
-      try {
-        android.provider.Settings.Global.getInt(appContext.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1)
-          .takeIf { it >= 0 }
-      } catch (_: Exception) {
-        null
-      }
-    },
+    bootCountProvider = ::bootCount,
   )
+
+  private suspend fun redateReadings() {
+    provenClock.bootedAtMillis()?.let { pressureRepository.redate(it, bootCount()) }
+  }
+
+  /** Quante volte si e' acceso questo telefono. */
+  private fun bootCount(): Int? = try {
+    android.provider.Settings.Global.getInt(appContext.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1)
+      .takeIf { it >= 0 }
+  } catch (_: Exception) {
+    null
+  }
+
   val samplingScheduler = SamplingScheduler(context, samplingSettingsStore)
 
   /**
@@ -474,6 +495,7 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     coordinator = fusionCoordinator,
     store = weatherSnapshotStore,
     onGpsRoundRegistered = { round -> localRoundRegistrar.register(round) },
+    clock = clock,
     wipeGuard = wipeGuard,
     expiryNow = provenClock::expiryNow,
   )
@@ -484,18 +506,19 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     climatology = localClimatology,
     throttle = rainMaintenanceStore,
     homePoint = { weatherSnapshotStore.read(WeatherSnapshot.GPS_KEY)?.let { it.latitude to it.longitude } },
+    clock = clock,
   )
 
   /** Il telefono e' ancora dove l'ha visto l'ultimo fix? Una risposta sola per orologio e widget, la stessa del ciclo. */
-  suspend fun storedGps(nowMillis: Long = System.currentTimeMillis()): ResolvedPoint? = resolveStoredGps(
+  suspend fun storedGps(nowMillis: Long = clock()): ResolvedPoint? = resolveStoredGps(
     nowMillis, locationProvider.hasPermission(), lastFixStore.current(), latestActivityStore.lastInTransitMillis(),
   )
 
-  val officialAlertsClient = OfficialAlertsClient(providerHttp)
+  val officialAlertsClient = OfficialAlertsClient(providerHttp, clock)
   val placeContextResolver = PlaceContextResolver(context)
   val notificationSettingsStore = NotificationSettingsStore(context, provisionalGate = storageProvisional)
-  val notificationLedgerStore = NotificationLedgerStore(context)
-  val systemNotifier = SystemNotifier(context)
+  val notificationLedgerStore = NotificationLedgerStore(context, clock)
+  val systemNotifier = SystemNotifier(context, clock)
   // Le unita' dei testi delle notifiche, tenute pronte da un collettore: la lambda viene
   // chiamata anche dal Main (la prova del ciclo dalle impostazioni), e li' un `runBlocking` su
   // una lettura del DataStore blocca la schermata.
@@ -536,6 +559,8 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
     appVisibility = appVisibility,
     texts = notificationTexts,
     expiryNow = provenClock::expiryNow,
+    redateReadings = ::redateReadings,
+    clock = clock,
     // Solo un risparmio: con tutto spento non si sveglia un giro che aspetterebbe dieci timeout.
     networkLikelyAvailable = { networkLikelyAvailable(appContext) },
     afterCycle = { rainTruthMaintenance.runIfDue() },
@@ -605,13 +630,13 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
    */
   private suspend fun calibrationReference(
     observedWipeGeneration: Long?,
-    atMillis: Long = System.currentTimeMillis(),
+    atMillis: Long = clock(),
   ): CalibrationReferenceSample? {
     val observed = observedWipeGeneration ?: wipeGuard.snapshotGeneration()
     if (wipeGuard.generation() != observed) return null
     val epoch = WeatherWipeEpoch(wipeGuard, observed)
     return withContext(epoch) {
-      val now = System.currentTimeMillis()
+      val now = clock()
       val here = try {
         locationProvider.snapshot(observedWipeGeneration = observed)
       } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -637,7 +662,7 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
             null
           }
       } else {
-        weatherSnapshotStore.read(WeatherSnapshot.GPS_KEY)?.takeIf { it.ageMillis(now) <= REFERENCE_MAX_AGE_MILLIS }
+        weatherSnapshotStore.read(WeatherSnapshot.GPS_KEY)?.takeIf { it.ageMillis(now) in -DataAge.CLOCK_SKEW_MILLIS..REFERENCE_MAX_AGE_MILLIS }
       } ?: return@withContext null
       if (!epoch.isCurrent()) return@withContext null
       val hour = snapshot.fused.nearestHour(atMillis)?.first ?: return@withContext null
@@ -762,7 +787,7 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
       override suspend fun replaceRoutines(routines: List<dev.pampa.fluidweather.core.model.RoutineWindow>) =
         routineWindowStore.replaceAll(routines)
 
-      override suspend fun readObservations() = observationRepository.since(0L)
+      override suspend fun readObservations() = observationRepository.since(0L, Long.MAX_VALUE)
       override suspend fun readMaxObservationId() = observationRepository.maxId()
       override suspend fun mergeObservations(observations: List<dev.pampa.fluidweather.core.model.Observation>) =
         observationRepository.mergeAll(observations)

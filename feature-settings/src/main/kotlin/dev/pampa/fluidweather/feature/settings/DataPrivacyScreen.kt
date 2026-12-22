@@ -104,7 +104,7 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
     value = runCatching { deps.verificationStore.allVerifications(0L).size }.getOrDefault(0)
   }
   val observationCount by produceState(initialValue = -1, epoch) {
-    value = runCatching { deps.observations.since(0L).size }.getOrDefault(0)
+    value = runCatching { deps.observations.since(0L, Long.MAX_VALUE).size }.getOrDefault(0)
   }
   val accountStateFlow = remember(context) { PampaAccount.state(context) }
   val accountState by accountStateFlow.collectAsState()
@@ -469,9 +469,9 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
             description = stringResource(R.string.data_export_learning_desc),
             export = {
               // Un verdetto l'ora per due anni: poche decine di migliaia di righe, si reggono in memoria.
-              val issues = deps.learningRepository.issuesSince(0L)
+              val issues = deps.learningRepository.issuesSince(0L, Long.MAX_VALUE)
               exportRows(context, "fluidweather-apprendimento", count = { issues.size }) { out ->
-                out.append(LearningCsv.render(issues, deps.learningRepository.outcomesSince(0L), FeatureExtractorV3.names))
+                out.append(LearningCsv.render(issues, deps.learningRepository.outcomesSince(0L, Long.MAX_VALUE), FeatureExtractorV3.names))
                 issues.size
               }
             },
@@ -675,7 +675,7 @@ private suspend fun writeCsv(context: Context, fileName: String, write: suspend 
 
 /** L'archivio barometrico: una riga per lettura, le sue parole ("letture"). */
 private suspend fun exportCsv(context: Context, repository: PressureRepository): CsvExportResult = withContext(Dispatchers.IO) {
-  val samples = repository.samplesSince(0L)
+  val samples = repository.allSamples()
   if (samples.isEmpty()) return@withContext CsvExportResult(context.getString(R.string.data_nothing_to_export), exported = false)
   when (val written = writeCsv(context, csvFileName("fluidweather-barometro")) { it.append(PressureCsv.render(samples)) }) {
     is CsvWritten.Download -> CsvExportResult(context.getString(R.string.data_saved_download, written.name, samples.size), exported = true)

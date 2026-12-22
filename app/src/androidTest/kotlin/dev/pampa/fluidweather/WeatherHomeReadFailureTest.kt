@@ -49,8 +49,8 @@ class WeatherHomeReadFailureTest {
     val dao = PressureFixture(now)
     val history = NowcastHistoryStore(object : NowcastHistoryDao {
       override suspend fun insert(record: NowcastVerdictEntity) = error("Short history must not infer a verdict")
-      override suspend fun since(sinceMillis: Long) = emptyList<NowcastVerdictEntity>()
-      override suspend fun latestMillis(): Long? = null
+      override suspend fun since(sinceMillis: Long, untilMillis: Long) = emptyList<NowcastVerdictEntity>()
+      override suspend fun latestMillis(untilMillis: Long): Long? = null
       override suspend fun pruneOlderThan(beforeMillis: Long) = Unit
     })
     try {
@@ -148,7 +148,7 @@ class WeatherHomeReadFailureTest {
     val cancellations = AtomicInteger()
     fun replace(now: Long, pressure: Double) { updates.value = samples(now, pressure) }
     fun clear() { updates.value = emptyList() }
-    override suspend fun samplesSince(sinceMillis: Long): List<PressureSampleEntity> {
+    override suspend fun samplesSince(sinceMillis: Long, untilMillis: Long): List<PressureSampleEntity> {
       failure?.let { throw it }
       hold?.let { (entered, release) ->
         entered.complete(Unit)
@@ -156,15 +156,19 @@ class WeatherHomeReadFailureTest {
           cancellations.incrementAndGet(); throw cancelled
         }
       }
-      return updates.value.filter { it.timestampMillis >= sinceMillis }
+      return updates.value.filter { it.timestampMillis in sinceMillis..untilMillis }
     }
-    override suspend fun halfHourlyStationarySamplesSince(sinceMillis: Long): List<PressureSampleEntity> =
-      samplesSince(sinceMillis)
-    override fun latest(limit: Int): Flow<List<PressureSampleEntity>> = updates.map { it.takeLast(limit) }
+    override suspend fun halfHourlyStationarySamplesSince(sinceMillis: Long, untilMillis: Long): List<PressureSampleEntity> =
+      samplesSince(sinceMillis, untilMillis)
+    override fun changes(): Flow<Long?> = updates.map { null }
+    override suspend fun latest(limit: Int, untilMillis: Long) = updates.value.takeLast(limit)
     override fun count(): Flow<Long> = updates.map { it.size.toLong() }
     override suspend fun oldestTimestamp() = updates.value.minOfOrNull { it.timestampMillis }
-    override suspend fun newestTimestamp() = updates.value.maxOfOrNull { it.timestampMillis }
-    override suspend fun averageHourlyPressureSince(sinceMillis: Long): Double? = null
+    override suspend fun newestTimestamp(untilMillis: Long) = updates.value.maxOfOrNull { it.timestampMillis }
+    override suspend fun averageHourlyPressureSince(sinceMillis: Long, untilMillis: Long): Double? = null
+    override suspend fun redate(bootCount: Int, bootedAtMillis: Long, toleranceMillis: Long): Int = error("Read-only fixture")
+    override suspend fun bootsAfter(untilMillis: Long) = emptyList<Int>()
+    override suspend fun bootedAt(bootCount: Int, untilMillis: Long): Long? = null
     override suspend fun samplesOfBurst(burstId: String) = emptyList<PressureSampleEntity>()
     override suspend fun insertAll(samples: List<PressureSampleEntity>): Unit = error("Read-only fixture")
     override suspend fun deleteOlderThan(beforeMillis: Long): Unit = error("Read-only fixture")

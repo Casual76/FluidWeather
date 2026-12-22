@@ -1,5 +1,8 @@
 package dev.pampa.fluidweather.core.model
 
+import java.time.Instant
+import java.time.ZoneId
+
 /**
  * I quattro canali Android del piano (§1, "Notifiche"), coi loro default. Gli id sono stabili:
  * Android li usa per ricordare le scelte dell'utente nelle impostazioni di sistema, e cambiarli
@@ -143,25 +146,66 @@ data class NotificationLedger(
     // Un registro scritto prima di [rainPlaceKey] conosce solo il posto dell'ultimo giro.
     val known = rainPlaceKey ?: lastCyclePlaceKey?.takeIf { it != NO_PLACE } ?: placeKey
     if (known == placeKey) return copy(rainPlaceKey = placeKey)
-    val rain = rainElsewhere[placeKey] ?: RainMemory()
-    val left = RainMemory(
+    return with(rainElsewhere[placeKey] ?: RainMemory()).copy(
+      rainPlaceKey = placeKey,
+      rainElsewhere = (rainElsewhere - placeKey - known + (known to rain)).entries.toList().takeLast(MAX_RAIN_PLACES)
+        .associate { it.key to it.value },
+    )
+  }
+
+  private val rain: RainMemory
+    get() = RainMemory(
       precipitationOnsetMillis, precipitationEndMillis, rainEpisodeActive, rainEpisodeClearSinceMillis, rainEpisodeEtaMillis,
       rainOpenAtMillis,
     )
-    return copy(
-      rainPlaceKey = placeKey,
-      rainElsewhere = (rainElsewhere - placeKey - known + (known to left)).entries.toList().takeLast(MAX_RAIN_PLACES)
-        .associate { it.key to it.value },
-      precipitationOnsetMillis = rain.onsetMillis,
-      precipitationEndMillis = rain.endMillis,
-      rainOpenAtMillis = rain.openAtMillis,
-      rainEpisodeActive = rain.episodeActive,
-      rainEpisodeClearSinceMillis = rain.episodeClearSinceMillis,
-      rainEpisodeEtaMillis = rain.episodeEtaMillis,
+
+  private fun with(rain: RainMemory) = copy(
+    precipitationOnsetMillis = rain.onsetMillis,
+    precipitationEndMillis = rain.endMillis,
+    rainOpenAtMillis = rain.openAtMillis,
+    rainEpisodeActive = rain.episodeActive,
+    rainEpisodeClearSinceMillis = rain.episodeClearSinceMillis,
+    rainEpisodeEtaMillis = rain.episodeEtaMillis,
+  )
+
+  /**
+   * Cio' che il registro ricorda «di domani» e' di quando il telefono era avanti: adesso non e' successo, e fino a quel giorno
+   * zittirebbe gli avvisi. Le allerte ufficiali restano, le loro date sono dei servizi; [nowcastAlertActive] pure, l'avviso e'
+   * ancora in tendina.
+   */
+  fun asOf(nowMillis: Long, zone: ZoneId): NotificationLedger {
+    val epochDay = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate().toEpochDay()
+    fun Long?.within(aheadMillis: Long) = this?.takeIf { it <= nowMillis + aheadMillis + DataAge.CLOCK_SKEW_MILLIS }
+    fun RainMemory.known(): RainMemory {
+      val eta = episodeEtaMillis.within(RAIN_AHEAD_MILLIS)
+      return RainMemory(
+        onsetMillis.within(RAIN_AHEAD_MILLIS), endMillis.within(RAIN_AHEAD_MILLIS), episodeActive && (episodeEtaMillis == null || eta != null),
+        episodeClearSinceMillis.within(0L), eta, openAtMillis.within(0L),
+      )
+    }
+    val alertAt = nowcastAlertAtMillis.within(0L)
+    return with(rain.known()).copy(
+      rainElsewhere = rainElsewhere.mapValues { it.value.known() },
+      nowcastAlertAtMillis = alertAt,
+      nowcastAlertProbability = nowcastAlertProbability.takeIf { alertAt != null },
+      nowcastShownUntilMillis = nowcastShownUntilMillis.within(NOWCAST_AHEAD_MILLIS),
+      summaryEpochDay = summaryEpochDay?.takeIf { it <= epochDay },
+      ordinarySentEpochDay = ordinarySentEpochDay?.takeIf { it <= epochDay },
+      lastSummaryMaxTempDay = lastSummaryMaxTempDay?.takeIf { it <= epochDay },
+      lastCycleAtMillis = lastCycleAtMillis.within(0L),
+      routineNotifiedKeys = routineNotifiedKeys.filter { it.substringAfterLast('@').toLongOrNull().within(RAIN_AHEAD_MILLIS) != null },
+      snoozedUntilMillis = snoozedUntilMillis.within(SNOOZE_MILLIS),
     )
   }
 
   companion object {
+    /** Con quanto anticipo al massimo si parla di una pioggia o di un momento, e quanto dura un avviso del barometro. */
+    private const val RAIN_AHEAD_MILLIS = 2 * 3_600_000L
+    private const val NOWCAST_AHEAD_MILLIS = 6 * 3_600_000L
+
+    /** «Posticipa». */
+    const val SNOOZE_MILLIS = 30 * 60_000L
+
     /** Oltre questi identificativi si dimenticano i piu' vecchi: le allerte scadono comunque. */
     const val MAX_OFFICIAL_IDS = 60
     const val MAX_ROUTINE_KEYS = 40

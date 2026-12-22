@@ -932,7 +932,7 @@ class WeatherSnapshotRefresher(
   private fun WeatherSnapshot.carryingContextFrom(previous: WeatherSnapshot?, now: Long): WeatherSnapshot {
     if (context != null || previous?.context == null) return this
     val carried = previous.context
-    if (now - carried.fetchedAtMillis > CONTEXT_CARRY_MAX_AGE_MILLIS) return this
+    if (now - carried.fetchedAtMillis !in -CLOCK_SKEW_MILLIS..CONTEXT_CARRY_MAX_AGE_MILLIS) return this
     // Se non copre piu' "adesso" non serve a nessuno: `at()` restituirebbe null comunque.
     if (carried.at(now) == null) return this
     return copy(context = carried, contextCarriedFromMillis = carried.fetchedAtMillis)
@@ -955,7 +955,7 @@ class WeatherSnapshotRefresher(
     const val REGISTRATION_INTERVAL_MILLIS: Long = 55 * 60_000L
 
     /** Di quanto un giro puo' stare nel futuro per un orologio appena corretto. */
-    const val CLOCK_SKEW_MILLIS: Long = 5 * 60_000L
+    const val CLOCK_SKEW_MILLIS: Long = DataAge.CLOCK_SKEW_MILLIS
 
     /** Oltre tre km l'istantanea e' di un altro posto: la scala di un modello e' ~2 km. */
     const val MAX_DISTANCE_KM: Double = 3.0

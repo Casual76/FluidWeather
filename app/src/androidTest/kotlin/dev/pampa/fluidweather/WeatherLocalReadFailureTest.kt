@@ -74,16 +74,20 @@ class WeatherLocalReadFailureTest {
   private class ReadOnlyDao : PressureDao {
     var rows = emptyList<PressureSampleEntity>()
     var failure: Exception? = null
-    override suspend fun samplesSince(sinceMillis: Long): List<PressureSampleEntity> {
-      failure?.let { throw it }; return rows.filter { it.timestampMillis >= sinceMillis }
+    override suspend fun samplesSince(sinceMillis: Long, untilMillis: Long): List<PressureSampleEntity> {
+      failure?.let { throw it }; return rows.filter { it.timestampMillis in sinceMillis..untilMillis }
     }
-    override suspend fun halfHourlyStationarySamplesSince(sinceMillis: Long): List<PressureSampleEntity> =
-      samplesSince(sinceMillis)
+    override suspend fun halfHourlyStationarySamplesSince(sinceMillis: Long, untilMillis: Long): List<PressureSampleEntity> =
+      samplesSince(sinceMillis, untilMillis)
     override suspend fun oldestTimestamp(): Long? { failure?.let { throw it }; return rows.minOfOrNull { it.timestampMillis } }
-    override fun latest(limit: Int): Flow<List<PressureSampleEntity>> = flowOf(rows.takeLast(limit))
+    override fun changes(): Flow<Long?> = flowOf(null)
+    override suspend fun latest(limit: Int, untilMillis: Long) = rows.takeLast(limit)
     override fun count(): Flow<Long> = flowOf(rows.size.toLong())
-    override suspend fun newestTimestamp() = rows.maxOfOrNull { it.timestampMillis }
-    override suspend fun averageHourlyPressureSince(sinceMillis: Long): Double? = error("Unexpected acquisition path")
+    override suspend fun newestTimestamp(untilMillis: Long) = rows.maxOfOrNull { it.timestampMillis }
+    override suspend fun averageHourlyPressureSince(sinceMillis: Long, untilMillis: Long): Double? = error("Unexpected acquisition path")
+    override suspend fun redate(bootCount: Int, bootedAtMillis: Long, toleranceMillis: Long): Int = error("Read-only fixture")
+    override suspend fun bootsAfter(untilMillis: Long): List<Int> = error("Unexpected acquisition path")
+    override suspend fun bootedAt(bootCount: Int, untilMillis: Long): Long? = error("Unexpected acquisition path")
     override suspend fun samplesOfBurst(burstId: String): List<PressureSampleEntity> = error("Unexpected acquisition path")
     override suspend fun insertAll(samples: List<PressureSampleEntity>): Unit = error("Read-only fixture")
     override suspend fun deleteOlderThan(beforeMillis: Long): Unit = error("Read-only fixture")

@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.LastFix
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -27,15 +28,16 @@ private val Context.lastFixDataStore: DataStore<Preferences> by preferencesDataS
  * File a parte e non chiavi dentro `fluidweather`: e' un dato di posizione, e "Dati e privacy" lo
  * deve poter cancellare da solo e verificare che sia sparito, senza toccare le impostazioni che
  * restano. Vive su disco e non in memoria perche' i worker in background nascono in processi nuovi
- * e l'ultimo fix e' proprio cio' che serve quando il fix nuovo non arriva.
+ * e l'ultimo fix e' proprio cio' che serve quando il fix nuovo non arriva. Le date oltre adesso non si leggono: vedi
+ * [DataAge.CLOCK_SKEW_MILLIS].
  */
-class LastFixStore(private val context: Context) {
+class LastFixStore(private val context: Context, private val clock: () -> Long = System::currentTimeMillis) {
 
   val fixes: Flow<LastFix?> = context.lastFixDataStore.data.map { preferences ->
     val latitude = preferences[Latitude] ?: return@map null
     val longitude = preferences[Longitude] ?: return@map null
     val fixedAt = preferences[FixedAt] ?: return@map null
-    LastFix(latitude, longitude, fixedAt)
+    LastFix(latitude, longitude, fixedAt).takeIf { fixedAt <= until() }
   }.distinctUntilChanged()
 
   suspend fun current(): LastFix? = fixes.first()
@@ -43,12 +45,12 @@ class LastFixStore(private val context: Context) {
   /**
    * Tiene solo il piu' recente, per l'istante del fix e non per l'ordine d'arrivo: due giri che
    * finiscono fuori ordine (uno col fix vecchio di un quarto d'ora, arrivato dopo) non devono far
-   * tornare indietro il punto.
+   * tornare indietro il punto. Uno «di domani» invece cede a qualunque altro: e' di quando il telefono era avanti.
    */
   suspend fun record(fix: LastFix) {
     context.lastFixDataStore.edit { preferences ->
       val stored = preferences[FixedAt]
-      if (stored != null && stored > fix.fixedAtMillis) return@edit
+      if (stored != null && stored > fix.fixedAtMillis && stored <= until()) return@edit
       preferences[Latitude] = fix.latitude
       preferences[Longitude] = fix.longitude
       preferences[FixedAt] = fix.fixedAtMillis
@@ -58,8 +60,11 @@ class LastFixStore(private val context: Context) {
 
   /** Le domande gia' fatte ad Android: chi gira da solo non ne fa un'altra troppo presto, nemmeno a processo nuovo. */
   suspend fun asks(): LocationAsks = context.lastFixDataStore.data.first().let {
-    LocationAsks(it[AskedAt], it[GpsAt], it[StillAt])
+    fun past(key: Preferences.Key<Long>) = it[key]?.takeIf { at -> at <= until() }
+    LocationAsks(past(AskedAt), past(GpsAt), past(StillAt))
   }
+
+  private fun until() = clock() + DataAge.CLOCK_SKEW_MILLIS
 
   suspend fun asked(atMillis: Long, gps: Boolean) {
     context.lastFixDataStore.edit { preferences ->

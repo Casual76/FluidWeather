@@ -6,6 +6,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.Query
+import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.ForecastVerification
 import dev.pampa.fluidweather.core.model.HorizonBucket
 import dev.pampa.fluidweather.core.model.PendingPrediction
@@ -68,8 +69,8 @@ interface VerificationDao {
   @Insert
   suspend fun addVerifications(verifications: List<ForecastVerificationEntity>)
 
-  @Query("SELECT * FROM forecast_verifications WHERE variable = :variable AND horizonBucket = :bucket")
-  suspend fun verificationsFor(variable: String, bucket: String): List<ForecastVerificationEntity>
+  @Query("SELECT * FROM forecast_verifications WHERE variable = :variable AND horizonBucket = :bucket AND verifiedAtMillis <= :untilMillis")
+  suspend fun verificationsFor(variable: String, bucket: String, untilMillis: Long): List<ForecastVerificationEntity>
 
   /**
    * Fra le prime [limit] righe, quelle piu' vecchie di [beforeMillis]. Si guarda solo la testa perche' la tabella non ha
@@ -81,8 +82,8 @@ interface VerificationDao {
   )
   suspend fun pruneOldest(beforeMillis: Long, limit: Int): Int
 
-  @Query("SELECT * FROM forecast_verifications WHERE verifiedAtMillis >= :sinceMillis ORDER BY verifiedAtMillis ASC")
-  suspend fun allSince(sinceMillis: Long): List<ForecastVerificationEntity>
+  @Query("SELECT * FROM forecast_verifications WHERE verifiedAtMillis BETWEEN :sinceMillis AND :untilMillis ORDER BY verifiedAtMillis ASC")
+  suspend fun allSince(sinceMillis: Long, untilMillis: Long): List<ForecastVerificationEntity>
 
   @Query("DELETE FROM pending_predictions")
   suspend fun clearPending()
@@ -91,8 +92,16 @@ interface VerificationDao {
   suspend fun clearVerifications()
 }
 
-/** L'implementazione Room del magazzino: la matematica dei pesi non sa che esiste. */
-class RoomVerificationStore(private val dao: VerificationDao) : VerificationStore {
+/**
+ * L'implementazione Room del magazzino: la matematica dei pesi non sa che esiste. Un giudizio oltre adesso non si legge
+ * ([DataAge.CLOCK_SKEW_MILLIS]): col decadimento a emivita peserebbe milioni di volte uno di oggi.
+ */
+class RoomVerificationStore(
+  private val dao: VerificationDao,
+  private val clock: () -> Long = System::currentTimeMillis,
+) : VerificationStore {
+
+  private fun until() = clock() + DataAge.CLOCK_SKEW_MILLIS
 
   override suspend fun addPending(predictions: List<PendingPrediction>) {
     if (predictions.isEmpty()) return
@@ -154,10 +163,10 @@ class RoomVerificationStore(private val dao: VerificationDao) : VerificationStor
     variable: String,
     bucket: HorizonBucket,
   ): List<ForecastVerification> =
-    dao.verificationsFor(variable, bucket.name).comparable()
+    dao.verificationsFor(variable, bucket.name, until()).comparable()
 
   override suspend fun allVerifications(sinceMillis: Long): List<ForecastVerification> =
-    dao.allSince(sinceMillis).comparable()
+    dao.allSince(sinceMillis, until()).comparable()
 
   /**
    * Butta un pezzo ([PRUNE_CHUNK_ROWS]) delle verifiche piu' vecchie di [KEEP_MILLIS] e dice quante erano: zero, finito.

@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.core.data
 
 import dev.pampa.fluidweather.core.model.ActivityKind
+import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.SampleSource
 import kotlinx.coroutines.flow.Flow
@@ -13,8 +14,13 @@ import kotlinx.coroutines.flow.map
  */
 const val PRUNE_CHUNK_ROWS: Int = 5_000
 
-/** L'unico punto da cui si scrive e si legge l'archivio barometrico. */
-class PressureRepository(private val dao: PressureDao) {
+/**
+ * L'unico punto da cui si scrive e si legge l'archivio barometrico. Ogni lettura si ferma ad adesso: vedi
+ * [DataAge.CLOCK_SKEW_MILLIS].
+ */
+class PressureRepository(private val dao: PressureDao, private val clock: () -> Long = System::currentTimeMillis) {
+
+  private fun until() = clock() + DataAge.CLOCK_SKEW_MILLIS
 
   suspend fun record(samples: List<PressureSample>) {
     if (samples.isEmpty()) return
@@ -22,27 +28,45 @@ class PressureRepository(private val dao: PressureDao) {
   }
 
   suspend fun samplesSince(sinceMillis: Long): List<PressureSample> =
-    dao.samplesSince(sinceMillis).map { it.toModel() }
+    dao.samplesSince(sinceMillis, until()).map { it.toModel() }
+
+  /** Tutto l'archivio com'e', per esportarlo. */
+  suspend fun allSamples(): List<PressureSample> = dao.samplesSince(Long.MIN_VALUE, Long.MAX_VALUE).map { it.toModel() }
 
   /** Campioni aggregati ogni 30 minuti (escluso transito ad alta confidenza) per il fit marea S1/S2. */
   suspend fun halfHourlyStationarySamplesSince(sinceMillis: Long): List<PressureSample> =
-    dao.halfHourlyStationarySamplesSince(sinceMillis).map { it.toModel() }
+    dao.halfHourlyStationarySamplesSince(sinceMillis, until()).map { it.toModel() }
 
   /** Room ridice le stesse righe a ogni scrittura, anche quando [prune] ne toglie di vecchie: si parla solo se cambiano. */
   fun latest(limit: Int): Flow<List<PressureSample>> =
-    dao.latest(limit).distinctUntilChanged().map { entities -> entities.map { it.toModel() } }
+    dao.changes().map { dao.latest(limit, until()) }.distinctUntilChanged().map { entities -> entities.map { it.toModel() } }
 
   fun count(): Flow<Long> = dao.count()
 
   /** La media oraria della pressione di stazione dall'istante dato a oggi; null se non c'e' nulla. */
   suspend fun averageStationPressureSince(sinceMillis: Long): Double? =
-    dao.averageHourlyPressureSince(sinceMillis)
+    dao.averageHourlyPressureSince(sinceMillis, until())
 
   /** Da quando l'archivio parla: serve a sapere se la normale ha abbastanza storia dietro. */
   suspend fun oldestSampleMillis(): Long? = dao.oldestTimestamp()
 
   /** L'ultima lettura in archivio: il segno vitale del campionamento (vedi SamplingHealth). */
-  suspend fun latestSampleMillis(): Long? = dao.newestTimestamp()
+  suspend fun latestSampleMillis(): Long? = dao.newestTimestamp(until())
+
+  /** Ci sono letture prese col telefono avanti: vedi [redate]. */
+  suspend fun hasFutureSamples(): Boolean = dao.newestTimestamp(Long.MAX_VALUE).let { it != null && it > until() }
+
+  /**
+   * Rimette al loro posto le letture prese con l'ora sbagliata: accanto a ognuna c'e' il tempo dall'accensione, che il
+   * quadrante non tocca. Il telefono e' acceso da [bootedAtMillis] ed e' la sua accensione [bootCount]; per quelle di prima fa
+   * fede una loro lettura con la data buona. Le altre restano dove sono, e nessuno le legge.
+   */
+  suspend fun redate(bootedAtMillis: Long, bootCount: Int?) {
+    if (bootCount != null) dao.redate(bootCount, bootedAtMillis, DataAge.CLOCK_SKEW_MILLIS)
+    for (boot in dao.bootsAfter(until())) {
+      dao.bootedAt(boot, until())?.let { dao.redate(boot, it, DataAge.CLOCK_SKEW_MILLIS) }
+    }
+  }
 
   /** I campioni di una raffica, per id: serve a ritentare una stima di taratura gia' raccolta. */
   suspend fun samplesOfBurst(burstId: String): List<PressureSample> =

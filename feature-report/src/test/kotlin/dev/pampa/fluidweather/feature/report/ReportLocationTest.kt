@@ -31,6 +31,7 @@ import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.labelRes
 import java.time.Duration
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -60,8 +61,9 @@ class ReportLocationTest {
       rows.value += observation.copy(id = 1)
       return 1
     }
-    override fun recent(limit: Int) = rows
-    override suspend fun since(sinceMillis: Long) = rows.value
+    override fun changes() = rows.map { null }
+    override suspend fun recent(limit: Int, untilMillis: Long) = rows.value
+    override suspend fun since(sinceMillis: Long, untilMillis: Long) = rows.value
     override suspend fun delete(id: Long) = Unit
     override suspend fun deleteAll() = Unit
     override suspend fun maxId() = 0L

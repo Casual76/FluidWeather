@@ -49,6 +49,7 @@ fun dataAgeLabel(
     }
     DataFreshness.VERY_STALE -> {
       val at = dataAtMillis ?: return null
+      if (DataAge.isFuture(at, nowMillis)) return resources.getString(R.string.home_age_unknown)
       val sameDay = TimeFormats.shortDate(at, zone) == TimeFormats.shortDate(nowMillis, zone)
       val moment = if (sameDay) TimeFormats.time(at, zone) else TimeFormats.dayTime(at, zone)
       resources.getString(R.string.home_age_at, moment)

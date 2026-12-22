@@ -38,8 +38,9 @@ class RecordObservationTest {
       rows += observation
       return 1
     }
-    override fun recent(limit: Int) = flowOf(rows.toList())
-    override suspend fun since(sinceMillis: Long) = rows
+    override fun changes() = flowOf(null)
+    override suspend fun recent(limit: Int, untilMillis: Long) = rows
+    override suspend fun since(sinceMillis: Long, untilMillis: Long) = rows
     override suspend fun delete(id: Long) = Unit
     override suspend fun deleteAll() = Unit
     override suspend fun maxId() = 0L

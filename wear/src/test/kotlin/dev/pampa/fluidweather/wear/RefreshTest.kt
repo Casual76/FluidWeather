@@ -33,6 +33,19 @@ class RefreshTest {
     assertEquals(RefreshState.Updated, refresh.state.value)
   }
 
+  /** Il meteo di prima era di quando il telefono era avanti di un anno: quello nuovo ha una data piu' vecchia, ed e' la risposta. */
+  @Test fun aNewerWeatherWithAnEarlierDateIsStillTheAnswer() = runTest {
+    val sync = FluidWearSync(FluidWearRole.Watch, FluidWearMemoryStore(), clock = { now + currentTime })
+    val data = MutableStateFlow(weather.copy(generatedAtMillis = now + 365L * 24 * 3_600_000L))
+    val refresh = RefreshController(this, sync, data, flush = {})
+    refresh.request()
+    runCurrent()
+    assertEquals(RefreshState.Queued, refresh.state.value)
+    data.value = weather.copy(generatedAtMillis = now + 1)
+    runCurrent()
+    assertEquals(RefreshState.Updated, refresh.state.value)
+  }
+
   @Test fun aMissedPositionIsAnAnswerAndSaysSo() = runTest {
     val sync = FluidWearSync(FluidWearRole.Watch, FluidWearMemoryStore(), clock = { now + currentTime })
     val data = MutableStateFlow(weather)
