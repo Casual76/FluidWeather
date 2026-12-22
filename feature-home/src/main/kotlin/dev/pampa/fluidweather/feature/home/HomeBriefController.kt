@@ -72,8 +72,8 @@ internal class HomeBriefController(
       )
       val immediate = withContext(dispatcher) {
         // Il radar di un minuto fa vale ancora: senza, a ogni rilettura «Piove adesso» diventerebbe «prevista» e poi tornerebbe.
-        val radar = input.point?.let { cachedRadar(it) as? RadarSample.Ok }?.takeIf { it.reading.isUsableAt(clock()) }
-        evaluator.evaluate(displayPlace, input.point, snapshot, radar, evaluatedAtMillis = clock()).withRoutines()
+        // Se e' troppo vecchio lo scarta chi valuta.
+        evaluator.evaluate(displayPlace, input.point, snapshot, input.point?.let { cachedRadar(it) }, evaluatedAtMillis = clock()).withRoutines()
       }
       currentCoroutineContext().ensureActive()
       if (generation() != observed) { emit(null); return }
