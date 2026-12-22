@@ -301,6 +301,7 @@ class NotificationLedgerStore(private val context: Context) {
         lastCycleNote = this[Keys.CycleNote],
         lastCyclePlaceKey = this[Keys.CyclePlaceKey],
         officialLineages = lineages,
+        officialAlertsUnverified = this[Keys.OfficialUnverified] ?: false,
         ordinarySentEpochDay = this[Keys.OrdinarySentDay],
         ordinarySentCount = this[Keys.OrdinarySentCount] ?: 0,
         rainEpisodeActive = this[Keys.RainEpisodeActive] ?: false,
@@ -334,6 +335,7 @@ class NotificationLedgerStore(private val context: Context) {
           listOf(key, mark.rank, mark.untilMillis, mark.notificationId ?: "-", mark.rankUntilMillis ?: "-", mark.shown ?: "-")
             .joinToString("\t")
         }
+      this[Keys.OfficialUnverified] = ledger.officialAlertsUnverified
       set(Keys.SummaryDay, ledger.summaryEpochDay)
       set(Keys.CycleAt, ledger.lastCycleAtMillis)
       set(Keys.CycleNote, ledger.lastCycleNote)
@@ -362,6 +364,7 @@ class NotificationLedgerStore(private val context: Context) {
     val PrecipEnd = longPreferencesKey("ledger_precip_end")
     val OfficialIds = stringPreferencesKey("ledger_official_ids")
     val OfficialLineages = stringPreferencesKey("ledger_official_lineages")
+    val OfficialUnverified = booleanPreferencesKey("ledger_official_unverified")
     val SummaryDay = longPreferencesKey("ledger_summary_day")
     val CycleAt = longPreferencesKey("ledger_cycle_at")
     val CycleNote = stringPreferencesKey("ledger_cycle_note")

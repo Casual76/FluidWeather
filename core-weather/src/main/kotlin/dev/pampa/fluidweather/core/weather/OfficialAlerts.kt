@@ -117,7 +117,7 @@ class OfficialAlertsClient(
     )
     val point = if (latitude != null && longitude != null && latitude.isFinite() && longitude.isFinite()) latitude to longitude else null
     val entries = MeteoalarmFeedParser.parse(xml.value, latitude = point?.first, longitude = point?.second)
-    val here = entries.filter { it.polygonMatched ?: MeteoalarmAreas.matches(it.alert.areaDescription, areaCandidates) }
+    val here = entries.filter { it.polygonMatched ?: MeteoalarmAreas.matches(countryCode, it.alert.areaDescription, areaCandidates) }
     val warnings = entries.filter { it.alert.isWarning(clock()) }
     // Il silenzio del feed vale solo se si sa dov'e' il punto: nessuna voce per tutto il paese, un'area
     // riconosciuta, o un nome che si sa escludere. Un'area mai vista resta un dubbio, non un «no».
@@ -514,6 +514,10 @@ object MeteoalarmFeeds {
   /** La lingua in cui il feed del paese scrive i nomi delle aree; null dove Meteoalarm non arriva. */
   fun areaLanguage(countryCode: String): String? =
     slugFor(countryCode)?.let { MeteoalarmAreas.languageFor(countryCode) }
+
+  /** I nomi amministrativi, nella lingua di [areaLanguage], con cui cercare il punto fra le aree del paese. */
+  fun areaCandidates(countryCode: String?, region: String?, province: String?, municipality: String?): List<String> =
+    MeteoalarmAreas.candidates(countryCode, region, province, municipality)
 }
 
 /** ISO-8601 con offset ("2026-09-02T00:58:00-05:00", "…Z") -> epoch millis; altrimenti null. */

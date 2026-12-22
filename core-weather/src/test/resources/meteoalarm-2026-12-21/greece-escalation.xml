@@ -1,0 +1,62 @@
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>GR014</value>
+    </cap:geocode>
+    <link title="North East Aegean Islands" href="https://meteoalarm.org?geocode=EMMA_ID:GR014" hreflang="en"/>
+    <cap:areaDesc>North East Aegean Islands</cap:areaDesc>
+    <cap:event>Moderate Rain warning</cap:event>
+    <cap:sent>2026-12-21T14:22:00+00:00</cap:sent>
+    <cap:expires>2026-12-22T22:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-21T14:22:00+00:00</cap:effective>
+    <cap:onset>2026-12-22T15:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Moderate</cap:severity>
+    <cap:urgency>Expected</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.300.0.GR.261221142200.001000014</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-greece/6ebdaba2-54c2-4980-8afc-d2d11ed72072"/>
+    <link title="Greece" rel="related" href="https://meteoalarm.org?region=GR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T14:22:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-greece/6ebdaba2-54c2-4980-8afc-d2d11ed72072?index_info=0&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Yellow Rain Warning issued for Greece - North East Aegean Islands</title>
+    <updated>2026-12-21T14:22:00Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>GR014</value>
+    </cap:geocode>
+    <link title="North East Aegean Islands" href="https://meteoalarm.org?geocode=EMMA_ID:GR014" hreflang="en"/>
+    <cap:areaDesc>North East Aegean Islands</cap:areaDesc>
+    <cap:event>Orange Warning</cap:event>
+    <cap:sent>2026-12-21T13:42:00+00:00</cap:sent>
+    <cap:expires>2026-12-22T15:00:00+00:00</cap:expires>
+    <cap:effective>2026-12-21T13:42:00+00:00</cap:effective>
+    <cap:onset>2026-12-22T00:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Severe</cap:severity>
+    <cap:urgency>Expected</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.300.0.GR.261221134200.001000014</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-greece/a5e772a2-2d9b-4f42-ab3a-cdf6dcfbec56"/>
+    <link title="Greece" rel="related" href="https://meteoalarm.org?region=GR" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T13:42:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-greece/a5e772a2-2d9b-4f42-ab3a-cdf6dcfbec56?index_info=0&amp;index_area=0&amp;index_geocode=0</id>
+    <title>Orange Rain Warning issued for Greece - North East Aegean Islands</title>
+    <updated>2026-12-21T13:42:00Z</updated>
+  </entry>
+</feed>

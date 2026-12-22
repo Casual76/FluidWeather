@@ -24,10 +24,23 @@ internal object MeteoalarmAreas {
     else -> "en"
   }
 
+  /**
+   * I nomi con cui cercare un punto fra le aree del suo paese. Il comune vale solo in Germania, dove le aree sono
+   * citta' e circondari: altrove porterebbe lontano (Vienne e' un comune dell'Isère e un altro dipartimento).
+   */
+  fun candidates(countryCode: String?, region: String?, province: String?, municipality: String?): List<String> {
+    if (!countryCode.equals("DE", ignoreCase = true)) return listOfNotNull(region, province)
+    // Regione e distretto si chiamano spesso come una citta' (Brandenburg, Stuttgart) ma sono cento volte piu'
+    // grandi: della provincia si prende solo cio' che si dichiara circondario o citta'.
+    val district = province?.takeIf { name -> name.lowercase().split(separators).any { it in germanKinds || it.endsWith("kreis") } }
+    val city = municipality?.takeIf { name -> germanTwins[name]?.let { it == region } != false }?.let { "Stadt $it" }
+    return listOfNotNull(district, city)
+  }
+
   /** [areaDescription] puo' elencare piu' aree; [candidates] sono i nomi amministrativi del punto. */
-  fun matches(areaDescription: String?, candidates: List<String>): Boolean {
-    val names = namesOf(candidates)
-    return areasIn(areaDescription).any { it in names }
+  fun matches(countryCode: String, areaDescription: String?, candidates: List<String>): Boolean {
+    val names = namesOf(countryCode, candidates)
+    return areasIn(countryCode, areaDescription).any { it in names }
   }
 
   /**
@@ -36,19 +49,34 @@ internal object MeteoalarmAreas {
    */
   fun canRuleOut(countryCode: String, areaDescriptions: List<String?>, candidates: List<String>): Boolean {
     val areas = known[countryCode.uppercase()] ?: return false
-    if (namesOf(candidates).none { it in areas }) return false
-    return areaDescriptions.all { description -> areasIn(description).let { it.isNotEmpty() && it.all(areas::contains) } }
+    if (namesOf(countryCode, candidates).none { it in areas }) return false
+    return areaDescriptions.all { description -> areasIn(countryCode, description).let { it.isNotEmpty() && it.all(areas::contains) } }
   }
 
   /** I nomi bilingui («Trentino-Alto Adige/Südtirol») valgono uno per uno; in Polonia serve l'unione dei due livelli. */
-  private fun namesOf(candidates: List<String>): Set<Set<String>> =
-    (candidates.flatMap { it.split('/') } + candidates.joinToString(" ")).map(::words).filterTo(mutableSetOf()) { it.isNotEmpty() }
+  private fun namesOf(countryCode: String, candidates: List<String>): Set<Set<String>> =
+    (candidates.flatMap { it.split('/') } + candidates.joinToString(" ")).map { words(countryCode, it) }
+      .filterTo(mutableSetOf()) { it.isNotEmpty() }
 
-  private fun areasIn(description: String?): List<Set<String>> {
+  private fun areasIn(countryCode: String, description: String?): List<Set<String>> {
     val text = description?.let { grouped[it] ?: it } ?: return emptyList()
     // In Cechia le virgole fra parentesi restringono l'area a pochi comuni: il nome fuori non basta.
     val parts = if ('(' in text) listOf(text) else text.split(',', ';', '|')
-    return parts.map(::words).filter { it.isNotEmpty() }
+    return parts.flatMap { it.split(germanPair) }.map { words(countryCode, it) }.filter { it.isNotEmpty() }
+  }
+
+  private fun words(countryCode: String, text: String): Set<String> {
+    val words = words(text)
+    if (!countryCode.equals("DE", ignoreCase = true)) return words
+    val name = words - germanKinds
+    // Leipzig e' l'unica citta' con intorno un circondario separato dallo stesso nome: li' il tipo conta.
+    val kind = when {
+      name != setOf("leipzig") -> null
+      "stadt" in words -> "stadt"
+      "kreis" in words || "landkreis" in words -> "kreis"
+      else -> null
+    }
+    return name + setOfNotNull(kind)
   }
 
   private fun words(name: String): Set<String> =
@@ -66,6 +94,18 @@ internal object MeteoalarmAreas {
     "e", "i", "et", "and", "of", "the", "di", "del", "della", "dei", "degli", "de", "du", "des", "do", "da", "d", "l", "la", "le", "les",
     "province", "provincia", "county", "departement", "distrito", "bezirk", "okres", "zupanija",
     "judet", "judetul", "municipiul", "mun", "raionul", "powiat", "wojewodztwo",
+  )
+
+  /** «Kreis und Stadt München», «Landkreis Rosenheim», «Kreisfreie Stadt Augsburg»: conta il nome, non il tipo. */
+  private val germanKinds = setOf(
+    "kreis", "landkreis", "stadt", "stadtkreis", "kreisfreie", "hansestadt", "bundesstadt", "landeshauptstadt",
+    "region", "regionalverband", "stadteregion", "städteregion",
+  )
+  private val germanPair = Regex(" und (?=Stadt )")
+
+  /** Comuni con un omonimo piu' piccolo in un altro Land: valgono solo nel loro. */
+  private val germanTwins = mapOf(
+    "Münster" to "Nordrhein-Westfalen", "Fürth" to "Bayern", "Hof" to "Bayern", "Rosenheim" to "Bayern",
   )
 
   private val grouped = mapOf("Paris et Petite Ceinture" to "Paris, Hauts-de-Seine, Seine-Saint-Denis, Val-de-Marne")

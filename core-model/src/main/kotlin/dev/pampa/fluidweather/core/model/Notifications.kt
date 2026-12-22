@@ -107,6 +107,8 @@ data class NotificationLedger(
    * un `Update` della stessa famiglia con gravita' uguale o minore non suona di nuovo, un'escalation si'.
    */
   val officialLineages: Map<String, OfficialLineageMark> = emptyMap(),
+  /** L'ultimo giro non ha potuto dire se nel suo posto ci sono allerte ufficiali. */
+  val officialAlertsUnverified: Boolean = false,
   /** Contatore giornaliero di interruzioni ordinarie gia' consegnate (budget max 2/giorno). */
   val ordinarySentEpochDay: Long? = null,
   val ordinarySentCount: Int = 0,

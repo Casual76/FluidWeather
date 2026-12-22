@@ -20,6 +20,7 @@ class MeteoalarmAreasTest {
   private val slugs = mapOf(
     "IT" to "italy", "FR" to "france", "BG" to "bulgaria", "HR" to "croatia", "PL" to "poland", "IE" to "ireland",
     "FI" to "finland", "CH" to "switzerland", "GR" to "greece", "CZ" to "czechia", "DE" to "germany",
+    "citta' tedesche" to "germany-cities", "aggravamento in Spagna" to "spain-escalation", "aggravamento in Grecia" to "greece-escalation",
   )
 
   private fun feed(country: String) =
@@ -107,7 +108,8 @@ class MeteoalarmAreasTest {
   @Test fun `una voce verde non e' un'allerta e ritira la sua famiglia`() = runTest {
     val green = check("GR", "Ionion Islands")
     assertTrue(green.active.isEmpty())
-    assertEquals(1, green.cancelledLineages.size)
+    val entry = MeteoalarmFeedParser.parse(feed("GR")).first { it.areaDescription == "Ionion Islands" }
+    assertEquals("una famiglia sola, col nome di oggi e con quello di prima", entry.lineageKeyCandidates().toSet(), green.cancelledLineages)
   }
 
   @Test fun `livello e pericolo vengono dal titolo di Meteoalarm`() = runTest {
@@ -119,6 +121,58 @@ class MeteoalarmAreasTest {
     assertEquals(OfficialAlertLevel.ORANGE, orange.copy(severity = null).level)
     assertEquals(OfficialAlertLevel.YELLOW, check("DE", "Kreis Sigmaringen").active.single().level)
     assertNull(orange.copy(headline = "Orange Meteor Warning issued for Italy").hazard)
+  }
+
+  /** Le aree tedesche sono citta' e circondari: il tipo si ignora, il comune vale, ma solo a nome intero. */
+  @Test fun `in Germania bastano il comune o il circondario`() = runTest {
+    suspend fun at(region: String, province: String?, municipality: String?) =
+      check("DE", *MeteoalarmFeeds.areaCandidates("DE", region, province, municipality).toTypedArray(), xml = feed("citta' tedesche"))
+    for ((place, area) in listOf(
+      Triple("Bayern", "Oberbayern", "München") to "Kreis und Stadt München",
+      Triple("Bayern", "Kreisfreie Stadt Augsburg", "Augsburg") to "Kreis und Stadt Augsburg",
+      Triple("Sachsen", "Dresden", "Dresden") to "Stadt Dresden",
+      Triple("Baden-Württemberg", "Stuttgart", "Stuttgart") to "Stadt Stuttgart",
+      Triple("Bayern", "Landkreis Rosenheim", "Bad Aibling") to "Kreis und Stadt Rosenheim",
+      Triple("Sachsen", "Landkreis Leipzig", "Grimma") to "Kreis Leipzig",
+      Triple("Bayern", "Oberfranken", "Hof") to "Kreis und Stadt Hof",
+    )) {
+      val found = at(place.first, place.second, place.third)
+      assertEquals("$place", listOf(area), found.areas())
+      assertEquals(AlertCoverage.COVERED, found.coverage)
+    }
+    for (place in listOf(
+      // Il distretto di Stoccarda e' cento volte la citta', il Land Brandeburgo non e' la citta' di Brandeburgo.
+      Triple("Baden-Württemberg", "Stuttgart", "Heilbronn"),
+      Triple("Brandenburg", null, "Cottbus"),
+      // Il circondario di Lipsia le sta intorno, non la contiene.
+      Triple("Sachsen", "Leipzig", "Leipzig"),
+      // Un paese che si chiama come una citta' di un altro Land.
+      Triple("Rheinland-Pfalz", "Westerwaldkreis", "Hof"),
+      Triple("Bayern", "Oberbayern", null),
+    )) {
+      val found = at(place.first, place.second, place.third)
+      assertTrue("$place -> ${found.areas()}", found.active.isEmpty())
+      assertEquals("$place", AlertCoverage.UNKNOWN, found.coverage)
+    }
+    // Altrove il comune resta fuori: Venezia non e' il Friuli Venezia Giulia, Vienne e' in Isère.
+    assertEquals(listOf("Veneto", "Venezia"), MeteoalarmFeeds.areaCandidates("IT", "Veneto", "Venezia", "Venezia"))
+    assertEquals(listOf("Auvergne-Rhône-Alpes", "Isère"), MeteoalarmFeeds.areaCandidates("FR", "Auvergne-Rhône-Alpes", "Isère", "Vienne"))
+  }
+
+  @Test fun `l'ora di emissione viene dal feed`() = runTest {
+    assertEquals(Instant.parse("2026-12-21T21:12:00Z").toEpochMilli(), check("DE", "Kreis Sigmaringen").active.single().sentMillis)
+  }
+
+  /** Voci vere: stesso posto, stesso pericolo, stesso giorno, ma il testo dell'evento cambia col livello. */
+  @Test fun `un aggravamento e' la stessa famiglia anche se cambia il nome dell'evento`() {
+    for (country in listOf("aggravamento in Spagna", "aggravamento in Grecia")) {
+      val (yellow, orange) = MeteoalarmFeedParser.parse(feed(country))
+      assertTrue(yellow.event != orange.event)
+      assertEquals(country, yellow.lineageKey(), orange.lineageKey())
+      // Un pericolo che il titolo non dice resta riconosciuto dal testo, come prima.
+      assertTrue(yellow.copy(headline = null).lineageKey() != orange.copy(headline = null).lineageKey())
+      assertTrue(yellow.copy(headline = null).lineageKey() in yellow.lineageKeyCandidates())
+    }
   }
 
   @Test fun `la lingua delle aree e' quella del feed`() {

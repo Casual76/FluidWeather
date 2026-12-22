@@ -106,7 +106,7 @@ class AppVisibility {
 /** Il paese e i nomi d'area di un punto, dal geocoder del telefono: servono alle allerte ufficiali. */
 data class PlaceContext(
   val countryCode: String?,
-  /** Regione e provincia, mai il comune, nella lingua del paese: vuoto se il geocoder non le ha date. */
+  /** I nomi d'area nella lingua del paese ([MeteoalarmFeeds.areaCandidates]): vuoto se il geocoder non li ha dati. */
   val areaCandidates: List<String>,
   /** Il nome da mostrare, nella lingua del telefono. */
   val locality: String?,
@@ -136,7 +136,7 @@ class PlaceContextResolver(
     val area = if (language == null || language == phone.language) shown else ask(Locale(language, shown.countryCode))
     val result = PlaceContext(
       countryCode = shown.countryCode,
-      areaCandidates = listOfNotNull(area?.adminArea, area?.subAdminArea),
+      areaCandidates = MeteoalarmFeeds.areaCandidates(shown.countryCode, area?.adminArea, area?.subAdminArea, area?.locality),
       locality = shown.locality ?: shown.subAdminArea ?: shown.adminArea,
     )
     // Senza i nomi d'area si riprova al prossimo giro.
@@ -582,6 +582,7 @@ class BackgroundCycle(
     val writeLedger: (NotificationLedger) -> NotificationLedger = { onDisk ->
       nextLedger.copy(
         lastCycleAtMillis = now, lastCycleNote = note, lastCyclePlaceKey = key, snoozedUntilMillis = onDisk.snoozedUntilMillis,
+        officialAlertsUnverified = capResolution.coverage == AlertCoverage.UNKNOWN,
       )
     }
     if (epoch != null) {

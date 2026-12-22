@@ -1,0 +1,205 @@
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DE363</value>
+    </cap:geocode>
+    <link title="Stadt Dresden" href="https://meteoalarm.org?geocode=EMMA_ID:DE363" hreflang="en"/>
+    <cap:areaDesc>Stadt Dresden</cap:areaDesc>
+    <cap:event>frost</cap:event>
+    <cap:sent>2026-12-21T18:29:00+00:00</cap:sent>
+    <cap:expires>2026-12-22T08:00:00+00:00</cap:expires>
+    <cap:onset>2026-12-21T20:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Minor</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.276.0.DWD.PVW.1797877740000.5fd18f42-677b-4572-9856-9d8d557252bf.MUL</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/55b85b72-5dd2-4222-b446-ff2291b79f09"/>
+    <link title="Germany" rel="related" href="https://meteoalarm.org?region=DE" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T18:29:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/55b85b72-5dd2-4222-b446-ff2291b79f09?index_info=1&amp;index_area=10&amp;index_geocode=0</id>
+    <title>Yellow Low-temperature Warning issued for Germany - Stadt Dresden</title>
+    <updated>2026-12-21T18:29:00Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DE226</value>
+    </cap:geocode>
+    <link title="Stadt Stuttgart" href="https://meteoalarm.org?geocode=EMMA_ID:DE226" hreflang="en"/>
+    <cap:areaDesc>Stadt Stuttgart</cap:areaDesc>
+    <cap:event>frost</cap:event>
+    <cap:sent>2026-12-21T11:35:00+00:00</cap:sent>
+    <cap:expires>2026-12-22T09:00:00+00:00</cap:expires>
+    <cap:onset>2026-12-21T21:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Minor</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.276.0.DWD.PVW.1797852900000.2015dfd3-7456-46db-a179-e599a824fe8c.MUL</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/285a3dbf-edb7-4798-a072-865181488d81"/>
+    <link title="Germany" rel="related" href="https://meteoalarm.org?region=DE" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T11:35:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/285a3dbf-edb7-4798-a072-865181488d81?index_info=1&amp;index_area=10&amp;index_geocode=0</id>
+    <title>Yellow Low-temperature Warning issued for Germany - Stadt Stuttgart</title>
+    <updated>2026-12-21T11:35:00Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DE056</value>
+    </cap:geocode>
+    <link title="Kreis und Stadt München" href="https://meteoalarm.org?geocode=EMMA_ID:DE056" hreflang="en"/>
+    <cap:areaDesc>Kreis und Stadt München</cap:areaDesc>
+    <cap:event>icy surfaces</cap:event>
+    <cap:sent>2026-12-21T21:12:00+00:00</cap:sent>
+    <cap:expires>2026-12-22T09:00:00+00:00</cap:expires>
+    <cap:onset>2026-12-21T23:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Minor</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.276.0.DWD.PVW.1797887520000.86374034-c768-4c80-966b-0535c7754149.MUL</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/ee6f4cf5-f869-4d91-af20-7be14a94cce9"/>
+    <link title="Germany" rel="related" href="https://meteoalarm.org?region=DE" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T21:12:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/ee6f4cf5-f869-4d91-af20-7be14a94cce9?index_info=1&amp;index_area=35&amp;index_geocode=0</id>
+    <title>Yellow Snow-ice Warning issued for Germany - Kreis und Stadt München</title>
+    <updated>2026-12-21T21:12:00Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DE096</value>
+    </cap:geocode>
+    <link title="Kreis und Stadt Augsburg" href="https://meteoalarm.org?geocode=EMMA_ID:DE096" hreflang="en"/>
+    <cap:areaDesc>Kreis und Stadt Augsburg</cap:areaDesc>
+    <cap:event>icy surfaces</cap:event>
+    <cap:sent>2026-12-21T21:12:00+00:00</cap:sent>
+    <cap:expires>2026-12-22T09:00:00+00:00</cap:expires>
+    <cap:onset>2026-12-21T23:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Minor</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.276.0.DWD.PVW.1797887520000.86374034-c768-4c80-966b-0535c7754149.MUL</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/ee6f4cf5-f869-4d91-af20-7be14a94cce9"/>
+    <link title="Germany" rel="related" href="https://meteoalarm.org?region=DE" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T21:12:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/ee6f4cf5-f869-4d91-af20-7be14a94cce9?index_info=1&amp;index_area=54&amp;index_geocode=0</id>
+    <title>Yellow Snow-ice Warning issued for Germany - Kreis und Stadt Augsburg</title>
+    <updated>2026-12-21T21:12:00Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DE029</value>
+    </cap:geocode>
+    <link title="Kreis und Stadt Rosenheim" href="https://meteoalarm.org?geocode=EMMA_ID:DE029" hreflang="en"/>
+    <cap:areaDesc>Kreis und Stadt Rosenheim</cap:areaDesc>
+    <cap:event>icy surfaces</cap:event>
+    <cap:sent>2026-12-21T16:23:00+00:00</cap:sent>
+    <cap:expires>2026-12-22T09:00:00+00:00</cap:expires>
+    <cap:onset>2026-12-21T21:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Minor</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Update</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.276.0.DWD.PVW.1797870180000.0811e8a3-21e5-47a9-a798-860e2a99645d.MUL</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/3b31b404-25a3-4a83-a42f-f15821a945b3"/>
+    <link title="Germany" rel="related" href="https://meteoalarm.org?region=DE" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T16:23:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/3b31b404-25a3-4a83-a42f-f15821a945b3?index_info=1&amp;index_area=8&amp;index_geocode=0</id>
+    <title>Yellow Snow-ice Warning issued for Germany - Kreis und Stadt Rosenheim</title>
+    <updated>2026-12-21T16:23:00Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DE179</value>
+    </cap:geocode>
+    <link title="Kreis Leipzig" href="https://meteoalarm.org?geocode=EMMA_ID:DE179" hreflang="en"/>
+    <cap:areaDesc>Kreis Leipzig</cap:areaDesc>
+    <cap:event>frost</cap:event>
+    <cap:sent>2026-12-21T18:29:00+00:00</cap:sent>
+    <cap:expires>2026-12-22T08:00:00+00:00</cap:expires>
+    <cap:onset>2026-12-21T20:00:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Minor</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.276.0.DWD.PVW.1797877740000.5fd18f42-677b-4572-9856-9d8d557252bf.MUL</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/55b85b72-5dd2-4222-b446-ff2291b79f09"/>
+    <link title="Germany" rel="related" href="https://meteoalarm.org?region=DE" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T18:29:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/55b85b72-5dd2-4222-b446-ff2291b79f09?index_info=1&amp;index_area=18&amp;index_geocode=0</id>
+    <title>Yellow Low-temperature Warning issued for Germany - Kreis Leipzig</title>
+    <updated>2026-12-21T18:29:00Z</updated>
+  </entry>
+<entry>
+    <cap:geocode>
+      <valueName>EMMA_ID</valueName>
+      <value>DE089</value>
+    </cap:geocode>
+    <link title="Kreis und Stadt Hof" href="https://meteoalarm.org?geocode=EMMA_ID:DE089" hreflang="en"/>
+    <cap:areaDesc>Kreis und Stadt Hof</cap:areaDesc>
+    <cap:event>fog</cap:event>
+    <cap:sent>2026-12-21T16:42:00+00:00</cap:sent>
+    <cap:expires>2026-12-22T09:00:00+00:00</cap:expires>
+    <cap:onset>2026-12-21T16:42:00+00:00</cap:onset>
+    <cap:certainty>Likely</cap:certainty>
+    <cap:severity>Minor</cap:severity>
+    <cap:urgency>Immediate</cap:urgency>
+    <cap:scope>Public</cap:scope>
+    <cap:message_type>Alert</cap:message_type>
+    <cap:status>Actual</cap:status>
+    <cap:identifier>2.49.0.0.276.0.DWD.PVW.1797871320000.56045941-6e56-4e42-9de8-3086cc5243c6.MUL</cap:identifier>
+    <link type="application/cap+xml" href="https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/972873bf-62a9-4670-9ab2-e7bda3f00d91"/>
+    <link title="Germany" rel="related" href="https://meteoalarm.org?region=DE" hreflang="en"/>
+    <author>
+      <name>meteoalarm.org</name>
+      <uri>https://meteoalarm.org</uri>
+    </author>
+    <published>2026-12-21T16:42:00Z</published>
+    <id>https://feeds.meteoalarm.org/api/v1/warnings/feeds-germany/972873bf-62a9-4670-9ab2-e7bda3f00d91?index_info=1&amp;index_area=2&amp;index_geocode=0</id>
+    <title>Yellow Fog Warning issued for Germany - Kreis und Stadt Hof</title>
+    <updated>2026-12-21T16:42:00Z</updated>
+  </entry>
+</feed>
