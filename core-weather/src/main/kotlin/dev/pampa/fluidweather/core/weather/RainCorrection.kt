@@ -69,6 +69,15 @@ data class RainCorrection(
       past = emptyList(), confirmedBy = null).takeIf { it.radar != null || it.verdict != null }
   }
 
+  /**
+   * L'ultimo fotogramma vede piovere qui, e non dice che a [nowMillis] ha gia' smesso. Vale finche' vale lui, o [maxAgeMillis]:
+   * per dire «piove» e non «prevista» ce ne vuole uno di [RadarSafety.MAX_FRAME_AGE_MILLIS].
+   */
+  fun radarSeesRain(nowMillis: Long, maxAgeMillis: Long = RADAR_VALID_MILLIS): Boolean {
+    val radar = last.radar?.takeIf { last.radarAlive(nowMillis) && it.rainingNow } ?: return false
+    return nowMillis - radar.frameTimeMillis <= maxAgeMillis && radar.absoluteEta(last.radarAtMillis)?.endAtMillis?.let { it <= nowMillis } != true
+  }
+
   /** Una lettura nuova del barometro; il radar di prima resta finche' il suo fotogramma vale. */
   fun withBarometer(nowMillis: Long, verdict: NowcastVerdict?, historyHours: Double): RainCorrection {
     val radar = last.radar.takeIf { last.radarAlive(nowMillis) }
@@ -119,35 +128,42 @@ data class RainCorrection(
   /** Le ore dei modelli come si vedono a [nowMillis], ognuna con la sua percentuale piu' alta e i suoi millimetri medi. */
   fun applyTo(hours: List<FusedHour>, nowMillis: Long): List<FusedHour> {
     val read = readAt(hours, nowMillis)
-    val before = past.associateBy { it.hourMillis }
+    val fallen = fallenBy(nowMillis, hours, toHourEnd = true)
     return hours.map { hour ->
-      val now = read[hour.timestampMillis]
-      val was = before[hour.timestampMillis]
+      val steps = read[hour.timestampMillis]
+      val was = fallen[hour.timestampMillis]
       fun shown(rain: SensedHour?) = rain?.let(hour::sensed) ?: hour
       when {
-        hour.timestampMillis + FUSED_HOUR_MILLIS <= nowMillis -> shown(highest(now, was))
-        was == null -> shown(now)
-        else -> shown(now).copy(soFar = shown(highest(now, was)))
+        hour.timestampMillis + FUSED_HOUR_MILLIS <= nowMillis -> shown(highest(steps?.forDay(hour), was))
+        was == null -> shown(steps?.sensed())
+        else -> shown(steps?.sensed()).copy(soFar = shown(highest(steps?.forDay(hour), was)))
       }
     }
   }
 
-  /** Per ogni ora corretta, i numeri delle fonti vive adesso o, se e' finita, di quelle vive alla sua fine. */
-  private fun readAt(hours: List<FusedHour>, nowMillis: Long): Map<Long, SensedHour> {
+  private fun List<ShortRangeRainStep>.sensed(mm: Double? = meanRate()) = SensedHour(
+    hourMillis = first().hourMillis!!,
+    percent = if (any { it.hasProbability }) maxOf { it.probabilityPercent } else null,
+    percentWithoutBarometer = if (any { it.hasProbability }) maxOf { it.percentWithoutBarometer } else null,
+    mm = mm,
+  )
+
+  /** Quest'ora per la giornata: la pioggia che il radar vede qui non e' un'intensita' per tutta l'ora, la conta [fallenBy]. */
+  private fun List<ShortRangeRainStep>.forDay(model: FusedHour) =
+    sensed(filterNot { it.radarSeesRain }.meanRate() ?: model.values[FusionVariables.PRECIPITATION]?.value)
+
+  /** La media di valori uguali non e' sempre quel valore: 0,2 mm diventerebbero 0,19999, un livello sotto. */
+  private fun List<ShortRangeRainStep>.meanRate(): Double? =
+    mapNotNull { it.rateMmPerHour }.let { rates -> rates.distinct().singleOrNull() ?: rates.takeIf { it.isNotEmpty() }?.average() }
+
+  /** Per ogni ora corretta, i passi delle fonti vive adesso o, se e' finita, di quelle vive alla sua fine. */
+  private fun readAt(hours: List<FusedHour>, nowMillis: Long): Map<Long, List<ShortRangeRainStep>> {
     val byAlive = HashMap<Pair<Boolean, Boolean>, Map<Long?, List<ShortRangeRainStep>>>()
     return hours.mapNotNull { hour ->
       val alive = aliveAt(minOf(nowMillis, hour.timestampMillis + FUSED_HOUR_MILLIS - 1)) ?: return@mapNotNull null
-      val steps = byAlive.getOrPut((alive.radar != null) to (alive.verdict != null)) { alive.steps(hours).groupBy { it.hourMillis } }[hour.timestampMillis]
-        ?: return@mapNotNull null
-      val rates = steps.mapNotNull { it.rateMmPerHour }
-      SensedHour(
-        hourMillis = hour.timestampMillis,
-        percent = if (steps.any { it.hasProbability }) steps.maxOf { it.probabilityPercent } else null,
-        percentWithoutBarometer = if (steps.any { it.hasProbability }) steps.maxOf { it.percentWithoutBarometer } else null,
-        // La media di valori uguali non e' sempre quel valore: 0,2 mm diventerebbero 0,19999, un livello sotto.
-        mm = rates.distinct().singleOrNull() ?: rates.takeIf { it.isNotEmpty() }?.average(),
-      )
-    }.associateBy { it.hourMillis }
+      byAlive.getOrPut((alive.radar != null) to (alive.verdict != null)) { alive.steps(hours).groupBy { it.hourMillis } }[hour.timestampMillis]
+        ?.let { hour.timestampMillis to it }
+    }.toMap()
   }
 
   /**
@@ -158,28 +174,28 @@ data class RainCorrection(
     if (listOfNotNull(radar, verdict, previous.radar, previous.verdict).isEmpty()) return previous
     if (saysTheSameAs(previous, hours)) return previous.copy(confirmedBy = this)
     val read = previous.readAt(hours, atMillis)
-    val before = previous.past.associateBy { it.hourMillis }
-    val finished = (before.keys + read.keys).mapNotNull { highest(read[it], before[it]) }
-      .filter { it.hourMillis + FUSED_HOUR_MILLIS in atMillis - PAST_MILLIS..atMillis }
-    return copy(past = finished.sortedBy { it.hourMillis } + listOfNotNull(previous.fallenBy(atMillis, hours)))
+    val fallen = previous.fallenBy(atMillis, hours)
+    val finished = hours.filter { it.timestampMillis + FUSED_HOUR_MILLIS in atMillis - PAST_MILLIS..atMillis }
+      .mapNotNull { highest(read[it.timestampMillis]?.forDay(it), fallen[it.timestampMillis]) }
+    return copy(past = finished.sortedBy { it.hourMillis } + listOfNotNull(hours.hourContaining(atMillis)?.let { fallen[it.timestampMillis] }))
   }
 
-  /** La pioggia che il radar ha visto cadere fin qui nell'ora di [nowMillis]: i millimetri sono caduti, non un'intensita'. */
-  private fun fallenBy(nowMillis: Long, hours: List<FusedHour>): SensedHour? {
-    val hour = hours.hourContaining(nowMillis)?.timestampMillis ?: return null
-    val already = past.firstOrNull { it.hourMillis == hour }
+  /**
+   * La pioggia che il radar ha visto cadere in ogni ora fino a [nowMillis], con quella gia' contata in [past]: millimetri caduti,
+   * non un'intensita'. [toHourEnd]: con quella che ci si aspetta ancora nell'ora in corso.
+   */
+  private fun fallenBy(nowMillis: Long, hours: List<FusedHour>, toHourEnd: Boolean = false): Map<Long, SensedHour> {
+    val already = past.associateBy { it.hourMillis }
+    if (radar == null) return already
+    val end = hours.hourContaining(nowMillis)?.takeIf { toHourEnd }?.let { it.timestampMillis + FUSED_HOUR_MILLIS } ?: nowMillis
     // Di ogni passo conta solo il tratto fra questa lettura e la prossima: con la Home aperta si rilegge ogni minuto.
     fun minutes(step: ShortRangeRainStep) =
-      (minOf(nowMillis, step.timestampMillis + STEP_MILLIS) - maxOf(atMillis, step.timestampMillis)).coerceAtLeast(0L) / 60_000.0
-    val seen = steps(hours).filter { it.radarSeesRain && it.hourMillis == hour && minutes(it) > 0.0 && radarAlive(it.timestampMillis) }
-    if (seen.isEmpty()) return already
-    val rain = SensedHour(
-      hourMillis = hour,
-      percent = if (seen.any { it.hasProbability }) seen.maxOf { it.probabilityPercent } else null,
-      percentWithoutBarometer = if (seen.any { it.hasProbability }) seen.maxOf { it.percentWithoutBarometer } else null,
-      mm = (already?.mm ?: 0.0) + seen.sumOf { (it.rateMmPerHour ?: 0.0) * minutes(it) / 60.0 },
-    )
-    return highest(rain, already)
+      (minOf(end, step.timestampMillis + STEP_MILLIS) - maxOf(atMillis, step.timestampMillis)).coerceAtLeast(0L) / 60_000.0
+    val seen = steps(hours).filter { it.radarSeesRain && it.hourMillis != null && minutes(it) > 0.0 && radarAlive(minOf(it.timestampMillis, nowMillis)) }
+    return already + seen.groupBy { it.hourMillis!! }.mapValues { (hour, steps) ->
+      val before = already[hour]
+      highest(steps.sensed((before?.mm ?: 0.0) + steps.sumOf { (it.rateMmPerHour ?: 0.0) * minutes(it) / 60.0 }), before)!!
+    }
   }
 
   private fun saysTheSameAs(previous: RainCorrection, hours: List<FusedHour>): Boolean {
