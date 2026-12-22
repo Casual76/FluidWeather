@@ -248,8 +248,10 @@ class AppGraph internal constructor(
   // dice ancora dov'e' il telefono (vedi PointResolver).
   val locationProvider = LocationProvider(
     context, lastFixStore, wipeGuard = wipeGuard, clock = clock,
-    altitudeNear = if (barometer.isAvailable) pressureRepository::altitudeNear else null,
-    groundNear = { latitude, longitude -> barometerBaselineStore.current().grounds.any { it.isPrecise && it.isNear(latitude, longitude) } },
+    altitudeNear = if (!barometer.isAvailable) null else { latitude, longitude, radius ->
+      pressureRepository.altitudeNear(latitude, longitude, radius, remembered = barometerBaselineStore.current().altitudeAt(latitude, longitude))
+    },
+    groundNear = { latitude, longitude -> barometerBaselineStore.current().knowsGroundAt(latitude, longitude) },
   )
   private val surveillanceController = SurveillanceController(context)
 

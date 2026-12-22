@@ -89,14 +89,15 @@ class PressureRepository(private val dao: PressureDao, private val clock: () -> 
 
   /**
    * La quota gia' misurata attorno a un punto, dagli ultimi campioni presi li'. Null se non ce ne sono, o se non vanno
-   * d'accordo: un paese in salita ha piu' di una quota, e sceglierne una a caso varrebbe hPa interi.
+   * d'accordo: un paese in salita ha piu' di una quota, e sceglierne una a caso varrebbe hPa interi. [remembered]: quella
+   * tenuta da parte per quando i campioni sono scaduti ([BarometerBaseline.altitudeAt]).
    */
-  suspend fun altitudeNear(latitude: Double, longitude: Double, radiusMeters: Double): Double? {
+  suspend fun altitudeNear(latitude: Double, longitude: Double, radiusMeters: Double, remembered: Double? = null): Double? {
     val north = radiusMeters / METERS_PER_DEGREE
     val east = north / cos(Math.toRadians(latitude)).coerceAtLeast(0.01)
     val altitudes = dao.samplesWithAltitude(latitude - north, latitude + north, longitude - east, longitude + east, ALTITUDE_SAMPLES)
       .mapNotNull { it.altitudeMeters }.sorted()
-    if (altitudes.isEmpty()) return null
+    if (altitudes.isEmpty()) return remembered
     val spread = altitudes[altitudes.size * 9 / 10] - altitudes[altitudes.size / 10]
     return altitudes[altitudes.size / 2].takeIf { spread <= BarometerBaselineStore.SNAP_METERS }
   }

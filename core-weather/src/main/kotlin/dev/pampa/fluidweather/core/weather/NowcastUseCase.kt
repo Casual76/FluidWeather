@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.core.weather
 
 import dev.pampa.fluidweather.core.data.BarometerBaseline
 import dev.pampa.fluidweather.core.data.BarometerBaselineStore
+import dev.pampa.fluidweather.core.data.BarometerBaselineStore.Companion.seen
 import dev.pampa.fluidweather.core.data.CalibrationStore
 import dev.pampa.fluidweather.core.data.DataWipeGuard
 import dev.pampa.fluidweather.core.data.LearningRepository
@@ -11,6 +12,8 @@ import dev.pampa.fluidweather.core.data.PressureRepository
 import dev.pampa.fluidweather.core.model.BarometerReadiness
 import dev.pampa.fluidweather.core.model.CalibrationRecord
 import dev.pampa.fluidweather.core.model.DeviceCalibration
+import dev.pampa.fluidweather.core.model.ForecastBundle
+import dev.pampa.fluidweather.core.model.ForecastPressure
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.GroundPoint
 import dev.pampa.fluidweather.core.model.LastFix
@@ -177,8 +180,14 @@ class NowcastUseCase(
     val calibration = localRead(failOnLocalReadError) { calibrationStore.current() }
     val deviceCalibration = calibration?.toDeviceCalibration() ?: DeviceCalibration()
     val refAltitude = baseline?.referenceAltitudeMeters ?: calibration?.altitudeMeters
-    val ground = groundOf(snapshot)
-    ground?.let { point -> writeGuarded(epoch) { baselineStore.observeGround(point) } }
+    val here = snapshot?.takeIf { it.placeKey == WeatherSnapshot.GPS_KEY }?.context
+    val ground = here?.let { groundOf(it, samples, baseline) }
+    val grounds = baseline?.grounds.orEmpty().seen(ground, nowMillis)
+    val forecast = (baseline?.forecast ?: ForecastPressure()).let { if (here == null) it else it.updated(here) }
+    writeGuarded(epoch) {
+      baselineStore.observeGround(ground, nowMillis)
+      here?.let { baselineStore.observeForecast(it) }
+    }
     val cleanLat = snapshot?.latitude ?: baseline?.latitude
     val cleanLon = snapshot?.longitude ?: baseline?.longitude
     val fittedTide = try {
@@ -206,7 +215,8 @@ class NowcastUseCase(
         // traslare quando la finestra scorre, e al ballonzolamento del GPS di entrare nel segnale.
         referenceAltitudeMeters = refAltitude,
         referencePlace = baseline?.referencePlace,
-        grounds = baseline?.grounds.orEmpty() + listOfNotNull(ground),
+        grounds = grounds,
+        forecast = forecast::at,
         latitude = cleanLat,
         longitude = cleanLon,
         tidalModelOverride = fittedTide,
@@ -364,6 +374,7 @@ class NowcastUseCase(
         referenceAltitudeMeters = baseline?.referenceAltitudeMeters ?: calibration?.altitudeMeters,
         referencePlace = baseline?.referencePlace,
         grounds = baseline?.grounds.orEmpty(),
+        forecast = { baseline?.forecast?.at(it) },
         latitude = baseline?.latitude,
         longitude = baseline?.longitude,
         // Usa la stessa marea salvata di `evaluate()` (sola lettura, zero query extra) e non
@@ -624,12 +635,13 @@ class NowcastUseCase(
   }
 
   /**
-   * Il terreno del punto della previsione, quando e' quella di qui. La posizione da cui e' nata dice quanto puo' sbagliare;
+   * Terreno e quota del punto della previsione, che e' quella di qui. La posizione da cui e' nata dice quanto puo' sbagliare;
    * se non si sa, si presume quella delle celle.
    */
-  private suspend fun groundOf(snapshot: WeatherSnapshot?): GroundPoint? {
-    val forecast = snapshot?.takeIf { it.placeKey == WeatherSnapshot.GPS_KEY }?.context ?: return null
-    val point = GroundPoint(forecast.latitude, forecast.longitude, forecast.elevationMeters ?: return null, CELL_ERROR_METERS)
+  private suspend fun groundOf(forecast: ForecastBundle, samples: List<PressureSample>, baseline: BarometerBaseline?): GroundPoint? {
+    val point = GroundPoint(
+      forecast.latitude, forecast.longitude, forecast.elevationMeters ?: return null, CELL_ERROR_METERS, seenAtMillis = forecast.fetchedAtMillis,
+    )
     val fix = try {
       lastFix()
     } catch (cancelled: CancellationException) {
@@ -637,7 +649,16 @@ class NowcastUseCase(
     } catch (_: Exception) {
       null
     }
-    return point.copy(errorMeters = fix?.takeIf { point.isNear(it.latitude, it.longitude) }?.accuracyMeters ?: CELL_ERROR_METERS)
+    // Solo le quote del GPS prese li': quelle copiate dai campioni di prima farebbero durare per sempre un errore vecchio.
+    val measured = samples.filter {
+      (it.verticalAccuracyMeters ?: return@filter false) <= CleaningPipeline.MAX_USABLE_VERTICAL_ACCURACY_METERS &&
+        (it.horizontalAccuracyMeters ?: 0.0) <= GroundPoint.SPOT_METERS && it.place?.let { (latitude, longitude) -> point.isNear(latitude, longitude) } == true
+    }.mapNotNull { it.altitudeMeters }
+    val atHome = baseline?.referencePlace?.let { (latitude, longitude) -> point.isNear(latitude, longitude) } == true
+    return point.copy(
+      errorMeters = fix?.takeIf { point.isNear(it.latitude, it.longitude) }?.accuracyMeters ?: CELL_ERROR_METERS,
+      altitudeMeters = CalibrationMath.median(measured) ?: baseline?.referenceAltitudeMeters?.takeIf { atHome },
+    )
   }
 
   /**
