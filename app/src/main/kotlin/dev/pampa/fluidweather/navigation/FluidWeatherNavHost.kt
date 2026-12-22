@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.OnConfigurationChangedProvider
 import androidx.core.util.Consumer
 import androidx.core.view.WindowCompat
+import androidx.navigation.NavController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import dev.antigravity.fluidengine.account.AccountState
@@ -141,7 +143,7 @@ import dev.pampa.fluidweather.Release
  * Le rotte laterali. Benchmark e Segnalazione NON sono rotte: sono fogli neri che salgono dal
  * basso sopra la home (decisione del 2026-09-02), quindi vivono come stato della home.
  */
-private object Routes {
+internal object Routes {
   const val Onboarding = "onboarding"
   const val Home = "home"
   const val Radar = "radar"
@@ -161,6 +163,17 @@ private object Routes {
   const val AppDiagnostics = "settings/data/diagnostics"
   const val Lab = "settings/lab"
   const val About = "settings/about"
+}
+
+/**
+ * Apre una pagina chiesta da fuori (link, scorciatoia, notifica). Il primo avvio non si salta: finche' non e' finito il
+ * collegamento non apre niente. Se la pagina c'e' gia' si torna a lei, cosi' dieci tocchi non impilano dieci copie.
+ */
+internal fun NavController.openFromOutside(route: String) {
+  val current = currentDestination?.route
+  val firstRun = current == Routes.Onboarding && previousBackStackEntry == null
+  if (firstRun || current == route) return
+  if (!popBackStack(route, inclusive = false)) navigate(route)
 }
 
 /**
@@ -235,18 +248,10 @@ private fun FluidWeatherRoutes(
           navController.popBackStack(Routes.Home, inclusive = false)
         }
       is AppDestination.Screen -> when (destination.screen) {
-        AppScreen.RADAR -> { navController.navigate(Routes.Radar); onRequestConsumed() }
-        AppScreen.SETTINGS -> { navController.navigate(Routes.Settings); onRequestConsumed() }
-        AppScreen.AI_SETTINGS -> { navController.navigate(Routes.Ai); onRequestConsumed() }
-        AppScreen.ENGINE -> {
-          val route = navController.currentDestination?.route
-          if (route != Routes.Onboarding) {
-            if (route != Routes.Engine && !navController.popBackStack(Routes.Engine, inclusive = false)) {
-              navController.navigate(Routes.Engine)
-            }
-          }
-          onRequestConsumed()
-        }
+        AppScreen.RADAR -> { navController.openFromOutside(Routes.Radar); onRequestConsumed() }
+        AppScreen.SETTINGS -> { navController.openFromOutside(Routes.Settings); onRequestConsumed() }
+        AppScreen.AI_SETTINGS -> { navController.openFromOutside(Routes.Ai); onRequestConsumed() }
+        AppScreen.ENGINE -> { navController.openFromOutside(Routes.Engine); onRequestConsumed() }
         AppScreen.BENCHMARK, AppScreen.REPORT ->
           // Benchmark e Segnalazione vivono nell'host della Home: se l'utente e' su Radar o
           // Impostazioni torniamo prima alla Home cosi' il foglio non si apre nascosto sotto.
@@ -282,11 +287,18 @@ private fun FluidWeatherRoutes(
           backup = graph.backupService,
         )
       }
+      // Con una pagina sotto e' «Rivedi introduzione», non il primo avvio: si torna da dove si e' venuti.
+      val review = remember { navController.previousBackStackEntry != null }
       OnboardingScreen(
         deps = deps,
+        review = review,
         onFinished = {
-          navController.navigate(Routes.Home) {
-            popUpTo(Routes.Onboarding) { inclusive = true }
+          if (review) {
+            navController.popBackStack(Routes.Onboarding, inclusive = true)
+          } else {
+            navController.navigate(Routes.Home) {
+              popUpTo(Routes.Onboarding) { inclusive = true }
+            }
           }
         },
       )
@@ -352,8 +364,8 @@ private fun FluidWeatherRoutes(
       // Ondata 2c-4a · Le funzioni «Per te» accese nel Laboratorio: la Home le mostra subito, senza riavvio.
       val labPages by remember(graph) { WeatherLabPages.enabled(graph.lab) }
         .collectAsState(initial = remember(graph) { WeatherLabPages.enabledNow(graph.lab) })
-      var benchmarkOpen by remember { mutableStateOf(false) }
-      var reportOpen by remember { mutableStateOf(false) }
+      var benchmarkOpen by rememberSaveable { mutableStateOf(false) }
+      var reportOpen by rememberSaveable { mutableStateOf(false) }
       // Parte da null e la richiesta arriva dall'effetto, non dal valore iniziale: inizializzarla
       // con la richiesta significava riaprire da sola la stessa pagina ogni volta che la home
       // veniva ricomposta (Radar e indietro basta). Chi consuma la richiesta la spegne anche in

@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -86,7 +87,7 @@ class OnboardingFlowTest {
     shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
   }
 
-  private fun scene(barometer: Boolean) {
+  private fun scene(barometer: Boolean, review: Boolean = false) {
     compose.mainClock.autoAdvance = false
     compose.setContent {
       CompositionLocalProvider(LocalActivityResultRegistryOwner provides registry) {
@@ -102,6 +103,7 @@ class OnboardingFlowTest {
             barometerAvailable = barometer,
           ),
           onFinished = { finished++ },
+          review = review,
         )
       }
     }
@@ -177,6 +179,23 @@ class OnboardingFlowTest {
     // Qui il barometro non c'e': la taratura parte e lo scrive. Se nessuno la chiamasse non ci sarebbe nessun esito.
     repeat(100) { if (runBlocking { graph.calibrationStore.lastOutcome.first() } == null) Thread.sleep(20) }
     assertNotNull(runBlocking { graph.calibrationStore.lastOutcome.first() })
+  }
+
+  /** L2 · «Rivedi introduzione»: le stesse pagine, senza quella che fa partire la taratura, e alla fine si chiude. */
+  @Test fun reviewingTheIntroductionClosesWithoutStartingACalibration() {
+    scene(barometer = true, review = true)
+    val seen = mutableListOf<String>()
+    while (finished == 0 && seen.size < 12) {
+      seen += compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).fetchSemanticsNodes().last().config[SemanticsProperties.PaneTitle]
+      onwards(withSide = compose.onAllNodesWithTag(GlassActionTags.Secondary).fetchSemanticsNodes().isNotEmpty())
+    }
+    assertEquals(1, finished)
+    assertEquals("l'ultima e' Aria: $seen", label(R.string.onb_ai_title), seen.last())
+    assertFalse("$seen", label(R.string.onb_calibration_title) in seen)
+    repeat(20) { Thread.sleep(20) }
+    assertNull("la taratura non e' partita", runBlocking { graph.calibrationStore.lastOutcome.first() })
+    assertNull(graph.calibrationController.progress.value)
+    assertFalse("e il primo avvio resta com'era", runBlocking { graph.onboardingStore.done.first() })
   }
 
   /** L'approssimativa vale come concessa; quella precisa e «Consenti sempre» si offrono una volta e si possono rifiutare. */
