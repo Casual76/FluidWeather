@@ -463,6 +463,40 @@ class RadarScreenUiTest {
     assertTrue(renderer.lastScene!!.owmTemplate!!.contains("temp_new"))
   }
 
+  /** Oltre i cinque minuti nemmeno la cache risponde piu': resta l'elenco che si guardava. */
+  @Test
+  fun ruotareSenzaReteNonPerdeIFotogrammi() {
+    var online = true
+    val last = sampleFrames().past.last().timeMillis
+    var now = last + 9 * 60_000L
+    var onScreen by mutableStateOf(true)
+    val renderer = FakeRadarMapRenderer()
+    mountRadar(renderer, makeDataSource(nowMillis = { now }, loadFrames = { if (online) sampleFrames() else throw UnknownHostException() }),
+      setContent = { radar ->
+        compose.setContent {
+          val holder = rememberSaveableStateHolder()
+          if (onScreen) holder.SaveableStateProvider("radar", radar)
+        }
+      })
+    settle(1_000L)
+    fun rotate() {
+      onScreen = false
+      settle()
+      renderer.scenes.clear()
+      onScreen = true
+      settle()
+      settle(1_000L)
+    }
+    online = false
+    rotate()
+    trouble().assertDoesNotExist()
+    assertEquals(sampleFrames(), renderer.lastScene!!.frames)
+    // Se intanto l'ultimo e' diventato vecchio lo si dice, con la sua ora: non «Radar non disponibile».
+    now = last + 40 * 60_000L
+    rotate()
+    trouble().assertIsDisplayed().assert(hasText(string(R.string.radar_stale, TimeFormats.time(last, ZoneId.systemDefault())), substring = true))
+  }
+
   @Test
   fun playPauseStopsAndResumesFrameLoop() {
     val renderer = FakeRadarMapRenderer()

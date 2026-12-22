@@ -49,6 +49,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.mapSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
@@ -171,7 +172,9 @@ import dev.pampa.fluidweather.core.weather.FetchFailureKind
 import dev.pampa.fluidweather.core.weather.PointNow
 import dev.pampa.fluidweather.core.weather.PointWeatherClient
 import dev.pampa.fluidweather.core.weather.ProviderRegistry
+import dev.pampa.fluidweather.core.weather.RadarFrame
 import dev.pampa.fluidweather.core.weather.RadarFrames
+import dev.pampa.fluidweather.core.weather.RadarTileScheme
 import dev.pampa.fluidweather.core.weather.RainViewerClient
 import dev.pampa.fluidweather.core.weather.RainViewerPalette
 import dev.pampa.fluidweather.core.weather.failureKindOf
@@ -210,6 +213,8 @@ class RadarDependencies(
   val providerKeys: ProviderKeysStore,
   /** Campionatore radar locale per sonda a pressione lunga e profilo d'intensita' sullo scrubber. */
   val radarSampler: RadarSampler? = null,
+  /** L'ora del servizio: quella del telefono puo' essere sbagliata, e un radar sano sembrerebbe vecchio (o uno vecchio sano). */
+  val serviceNow: () -> Long? = { null },
 )
 
 /** Adattatore interno fra [RadarDependencies] e la UI, per prove Compose/Robolectric deterministiche. */
@@ -257,9 +262,34 @@ internal class RadarDataSource(
         }
       },
       tileLedger = RadarTileLedger.Shared,
+      nowMillis = { deps.serviceNow() ?: System.currentTimeMillis() },
     )
   }
 }
+
+private val RadarFramesSaver = mapSaver<RadarFrames?>(
+  save = { all ->
+    if (all == null) emptyMap() else mapOf(
+      "host" to all.host, "generated" to all.generatedMillis, "downloaded" to all.downloadedAtMillis,
+      "cadence" to all.cadenceMillis, "attribution" to all.sourceAttribution, "scheme" to all.tileScheme.name,
+      "times" to all.all.map { it.timeMillis }.toLongArray(), "paths" to all.all.map { it.path }.toTypedArray(), "past" to all.past.size,
+    )
+  },
+  restore = { saved ->
+    val all = (saved["times"] as LongArray).zip(saved["paths"] as Array<*>) { time, path -> RadarFrame(time, path as String) }
+    val past = saved["past"] as Int
+    RadarFrames(
+      host = saved["host"] as String,
+      generatedMillis = saved["generated"] as Long,
+      past = all.take(past),
+      nowcast = all.drop(past),
+      downloadedAtMillis = saved["downloaded"] as Long?,
+      cadenceMillis = saved["cadence"] as Long,
+      sourceAttribution = saved["attribution"] as String,
+      tileScheme = RadarTileScheme.valueOf(saved["scheme"] as String),
+    )
+  },
+)
 
 /** Tag stabili per i test UI di [RadarScreen]. */
 internal object RadarTags {
@@ -494,7 +524,8 @@ private fun RadarShell(
   // I fotogrammi del radar: si chiedono all'apertura, a ogni ritorno sulla schermata e poi ogni cinque minuti (quanto li
   // tiene la cache: RainViewer ne aggiunge uno ogni dieci); dopo un errore ogni minuto, o subito con «Riprova». Se il
   // caricamento non riesce restano quelli di prima.
-  var frames by remember(dataSource) { mutableStateOf<RadarFrames?>(null) }
+  // L'elenco sopravvive alla rotazione: senza rete non si potrebbe richiedere, e sparirebbe quello che si guardava.
+  var frames by rememberSaveable(dataSource, stateSaver = RadarFramesSaver) { mutableStateOf<RadarFrames?>(null) }
   var trouble by remember(dataSource) { mutableStateOf<RadarTrouble?>(null) }
   var refreshing by remember(dataSource) { mutableStateOf(false) }
   var wallNow by remember(dataSource) { mutableLongStateOf(dataSource.nowMillis()) }
@@ -889,6 +920,7 @@ private fun RadarShell(
             RadarProbeCard(
               probe = probe,
               zone = zone,
+              nowMillis = dataSource.nowMillis,
               backdrop = chromeBackdrop,
               onDismiss = {
                 probeJob?.cancel()
@@ -1400,6 +1432,7 @@ private fun RadarTroubleRow(
 private fun RadarProbeCard(
   probe: RadarProbeState,
   zone: ZoneId,
+  nowMillis: () -> Long,
   backdrop: GlassBackdropState,
   onDismiss: () -> Unit,
   modifier: Modifier = Modifier,
@@ -1458,12 +1491,12 @@ private fun RadarProbeCard(
           val reading = sample.reading
           // Aggiorna l'orologio ogni 30 s mentre la scheda sonda resta aperta cosi' l'ETA scorre onestamente.
           val liveNow by produceState(
-            initialValue = reading.sampledAtMillis ?: System.currentTimeMillis(),
+            initialValue = reading.sampledAtMillis ?: nowMillis(),
             reading.frameTimeMillis,
           ) {
             while (true) {
               delay(30_000L)
-              value = System.currentTimeMillis()
+              value = nowMillis()
             }
           }
           val primaryText = if (reading.rainingNow) {

@@ -136,6 +136,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import dev.pampa.fluidweather.feature.settings.ReleaseSettingsStore
+import dev.pampa.fluidweather.feature.radar.RadarDependencies
 import dev.pampa.fluidweather.feature.settings.UpdateDependencies
 
 /**
@@ -289,6 +290,8 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
   val radarSampler = RadarSampler(
     frames = { rainViewerClient.frames() },
     tiles = radarTiles,
+    // L'eta' di un fotogramma si misura con l'ora di chi l'ha fatto, non con quella del telefono.
+    clock = { provenClock.serviceNow() ?: System.currentTimeMillis() },
     prune = { radarTiles.prune() },
   )
   val radarAssessmentCache = dev.pampa.fluidweather.core.weather.RadarAssessmentCache(
@@ -449,6 +452,18 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
   )
   val selectedPlaceStore = SelectedPlaceStore()
   val geocodingClient = GeocodingClient(providerHttp)
+
+  fun radarDependencies() = RadarDependencies(
+    engineSettings = engineSettingsStore,
+    rainViewer = rainViewerClient,
+    pointWeather = pointWeatherClient,
+    savedLocations = savedLocationsRepository,
+    selectedPlaceStore = selectedPlaceStore,
+    locationProvider = locationProvider,
+    providerKeys = providerKeysStore,
+    radarSampler = radarSampler,
+    serviceNow = provenClock::serviceNow,
+  )
 
   // Ciclo in background e notifiche (fase 11): l'istantanea che la home legge subito, i
   // quattro canali, la memoria di cio' che e' gia' stato detto.

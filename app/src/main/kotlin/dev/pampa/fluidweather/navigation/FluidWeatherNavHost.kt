@@ -105,7 +105,6 @@ import dev.pampa.fluidweather.strings.TimeFormats
 import dev.pampa.fluidweather.strings.WeatherBriefFormatter
 import dev.pampa.fluidweather.strings.dataAgeLabel
 import dev.pampa.fluidweather.strings.labelRes
-import dev.pampa.fluidweather.feature.radar.RadarDependencies
 import dev.pampa.fluidweather.feature.radar.RadarScreen
 import dev.pampa.fluidweather.feature.report.ReportDependencies
 import dev.pampa.fluidweather.feature.report.ReportSheet
@@ -618,19 +617,7 @@ private fun FluidWeatherRoutes(
       )
     }
     composable(Routes.Radar, backSwipe = FluidBackSwipe.EdgeOnly) {
-      val deps = remember(graph) {
-        RadarDependencies(
-          engineSettings = graph.engineSettingsStore,
-          rainViewer = graph.rainViewerClient,
-          pointWeather = graph.pointWeatherClient,
-          savedLocations = graph.savedLocationsRepository,
-          selectedPlaceStore = graph.selectedPlaceStore,
-          locationProvider = graph.locationProvider,
-          providerKeys = graph.providerKeysStore,
-          radarSampler = graph.radarSampler,
-        )
-      }
-      RadarScreen(deps = deps, onBack = { navController.popBackStack() })
+      RadarScreen(deps = remember(graph) { graph.radarDependencies() }, onBack = { navController.popBackStack() })
     }
     composable(Routes.Settings) {
       SettingsScreen(
