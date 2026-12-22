@@ -3,6 +3,7 @@ package dev.pampa.fluidweather
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.hardware.Sensor
 import android.hardware.SensorManager
@@ -10,14 +11,18 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
 import androidx.work.ListenableWorker
 import androidx.work.WorkManager
+import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.antigravity.fluidengine.foundation.FluidConditions
 import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.net.EngineHttp
 import dev.antigravity.fluidengine.net.EngineHttpResponse
+import dev.pampa.fluidweather.account.FluidWeatherSyncWork
+import dev.pampa.fluidweather.account.SyncClockReceiver
 import dev.pampa.fluidweather.core.ai.data.ResolvedPlace
 import dev.pampa.fluidweather.core.ai.tools.ActionSink
 import dev.pampa.fluidweather.core.ai.tools.RadarAroundTool
@@ -389,6 +394,50 @@ class DataWiringTest {
     graph.calibrationStore.setPendingBurst(PendingCalibrationBurst("niente", now - hour, now - hour))
     graph.calibrationController.retryPendingEstimate()
     assertEquals(1, graph.pressureRepository.allSamples().size)
+  }
+
+  /**
+   * WorkManager non fa partire un lavoro prima dell'ora che si e' segnato: quello messo in attesa col telefono avanti di un anno
+   * aspetterebbe un anno, e chiederlo di nuovo non lo sblocca.
+   */
+  @Test @Config(application = FluidWeatherApp::class)
+  fun quandoLOraCambiaLaSincronizzazioneRiparteDaCapo() {
+    val app = ApplicationProvider.getApplicationContext<FluidWeatherApp>()
+    graph = app.graph
+    var phone = now + 365 * day
+    val inline = SynchronousExecutor()
+    WorkManagerTestInitHelper.initializeTestWorkManager(app, Configuration.Builder().setClock { phone }.setExecutor(inline).setTaskExecutor(inline).build())
+    fun waiting(name: String) = WorkManager.getInstance(app).getWorkInfosForUniqueWork(name).get().filter { !it.state.isFinished }
+    fun settle(done: () -> Boolean = { false }) {
+      repeat(60) { if (!done()) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50)); Thread.sleep(20) } }
+    }
+    val names = listOf(FluidWeatherSyncWork.PERIODIC_NAME, FluidWeatherSyncWork.UNIQUE_NAME, FluidWeatherSyncWork.FOLLOWUP_NAME, FluidWeatherSyncWork.RETRY_AFTER_NAME)
+    fun hoursLeft() = names.map { (waiting(it).single().nextScheduleTimeMillis - phone) / hour }
+    // Senza un account l'app all'avvio toglie quello che trova: si aspetta che abbia finito.
+    do {
+      FluidWeatherSyncWork.schedulePeriodic(app)
+      FluidWeatherSyncWork.request(app)
+      FluidWeatherSyncWork.requestFollowup(app)
+      FluidWeatherSyncWork.scheduleRetryAfter(app, 60_000L)
+      settle()
+    } while (names.any { waiting(it).isEmpty() })
+    phone = now
+    FluidWeatherSyncWork.schedulePeriodic(app)
+    FluidWeatherSyncWork.request(app)
+    assertEquals("chiederlo di nuovo non basta", List(4) { 365 * 24L }, hoursLeft())
+
+    val changed = Intent(Intent.ACTION_TIME_CHANGED).setPackage(app.packageName)
+    assertTrue(app.packageManager.queryBroadcastReceivers(changed, 0).any { it.activityInfo.name == SyncClockReceiver::class.java.name })
+    // Robolectric fa partire da solo soltanto i ricevitori dei moduli, non quelli dell'app.
+    app.registerReceiver(SyncClockReceiver(), IntentFilter(Intent.ACTION_TIME_CHANGED), Context.RECEIVER_NOT_EXPORTED)
+    app.sendBroadcast(changed)
+    settle { hoursLeft().max() <= 1 }
+    assertEquals("chi doveva aspettare il server aspetta ancora un'ora", listOf(0L, 0L, 0L, 1L), hoursLeft())
+    // Chi non ha un account non ha niente in attesa, e il cambio dell'ora non glielo mette.
+    FluidWeatherSyncWork.cancelAll(app)
+    app.sendBroadcast(changed)
+    settle()
+    assertTrue(names.all { waiting(it).isEmpty() })
   }
 
   /** P3-5 · Il ritardo della sveglia non e' un nuovo tentativo: lo e' solo il lavoro che riparte. */
