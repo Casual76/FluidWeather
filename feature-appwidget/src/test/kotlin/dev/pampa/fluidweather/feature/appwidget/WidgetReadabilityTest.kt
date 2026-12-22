@@ -226,8 +226,6 @@ class WidgetReadabilityTest {
         fun words(answer: Answer) = shown.getValue(answer)[index].texts.map { it.text.toString() }.filter { it !in chrome }
         // La stessa scritta non puo' voler dire due certezze diverse.
         for (one in answers) for (other in answers) if (one.sure < other.sure && other.sure != Sure.MIXED) {
-          // Il 2×1 della pioggia vista dice «probabile» per scelta del modello, come la Home.
-          if (index >= WidgetFamilySizes.Rain.size && one.sure == Sure.SEEN) continue
           val same = words(one).firstOrNull() ?: continue
           if (same == words(other).firstOrNull()) found += "$name · $size: «$same» vale per «${one.name}» e per «${other.name}»"
         }
@@ -243,6 +241,10 @@ class WidgetReadabilityTest {
         // Nella striscia di 40 dp col testo doppio di righe ce ne sta una sola.
         if (stale && !(scale == 2f && shown.values.first()[index].size == WidgetFamilySizes.Strip)) shown.forEach { (answer, widgets) ->
           if (widgets[index].texts.none { it.text.toString() == widgetAgeText(context.resources, 95) }) found += "$name · $size · ${answer.name}: non dice quanto sono vecchi i dati"
+        }
+        // Vista dal radar: «piove» nel piccolo come nel grande.
+        answers.filter { it.sure == Sure.SEEN }.forEach { answer ->
+          if (words(answer).none { it.startsWith(context.getString(R.string.widget_raining)) }) found += "$name · $size · ${answer.name}: ${words(answer)} non dice che piove"
         }
         if (index >= WidgetFamilySizes.Rain.size) answers.forEach { answer ->
           val said = words(answer).flatMap { it.split(' ', '\u00A0', '–') }.filter { it.length > 4 || it == dry }

@@ -26,7 +26,13 @@ internal data class RainPhrase(
  * intera. Accorciando si perde il superfluo (la goccia dice gia' «pioggia»), poi quando, mai quanto e' certo: «Piove» si vede,
  * «Probabile» e «Pioggia 14:00» si prevedono, «Possibile» e «Forse» non si sa, «Asciutto» e «No» non piove.
  */
-internal fun WidgetLine.phrases(resources: Resources, zone: ZoneId, locale: Locale, nowMillis: Long): List<RainPhrase> {
+internal fun WidgetLine.phrases(
+  resources: Resources,
+  zone: ZoneId,
+  locale: Locale,
+  /** Dice se la finestra asciutta e' gia' cominciata; le altre frasi non la guardano. */
+  nowMillis: Long = Long.MIN_VALUE,
+): List<RainPhrase> {
   val clock = times.map { TimeFormats.time(it, zone, locale).replace(' ', NBSP) }.toTypedArray()
   // Andando a capo restano insieme «dalle 16:15», «4:15 PM» e «2 ore».
   fun words(@StringRes res: Int): String = clock.fold(resources.getString(res, *clock)) { text, time ->
@@ -43,15 +49,16 @@ internal fun WidgetLine.phrases(resources: Resources, zone: ZoneId, locale: Loca
   )
   val dry = listOf(say(R.string.widget_dry), say(R.string.widget_rain_short_no))
   headline?.let { now ->
-    return listOf(RainPhrase(WidgetSharedRainFormatter.headline(resources, now))) + when (now) {
+    val home = listOf(RainPhrase(WidgetSharedRainFormatter.headline(resources, now)))
+    return when (now) {
       // Come il chip della Home: chi la vede dice «piove», i modelli dicono «probabile».
       BriefRainHeadline.WET, BriefRainHeadline.RADAR_WET -> listOf(say(R.string.chip_rain_now), say(R.string.widget_raining))
-      BriefRainHeadline.MODEL_WET -> listOf(say(R.string.next_hours_rain_now)) + likelyNow
-      BriefRainHeadline.POSSIBLE -> possible
+      BriefRainHeadline.MODEL_WET -> home + say(R.string.next_hours_rain_now) + likelyNow
+      BriefRainHeadline.POSSIBLE -> home + possible
       BriefRainHeadline.CONFLICT, BriefRainHeadline.UNCERTAIN ->
-        listOf(say(R.string.widget_rain_uncertain), unsure(R.string.widget_uncertain), say(R.string.widget_rain_short_maybe))
-      BriefRainHeadline.DRY, BriefRainHeadline.MODEL_DRY, BriefRainHeadline.RADAR_NO_ECHO -> notNow
-      BriefRainHeadline.UNAVAILABLE -> noData
+        home + say(R.string.widget_rain_uncertain) + unsure(R.string.widget_uncertain) + say(R.string.widget_rain_short_maybe)
+      BriefRainHeadline.DRY, BriefRainHeadline.MODEL_DRY, BriefRainHeadline.RADAR_NO_ECHO -> home + notNow
+      BriefRainHeadline.UNAVAILABLE -> home + noData
     }
   }
   return when (res) {

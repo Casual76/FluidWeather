@@ -53,17 +53,20 @@ object RainTileContents {
     zoneFallback: Boolean = false,
   ): RainTileContent {
     val title = resources.getString(R.string.rain_tile_label)
+    // Le frasi del 2×1. Accanto al titolo «Pioggia» quella che non lo ripete («Probabile dalle 14:35»); da sola quella intera.
+    val titled = sdk >= Build.VERSION_CODES.Q
     val line = if (model.answer == RainAnswer.UNKNOWN) {
       resources.getString(R.string.rain_tile_open_app)
     } else {
-      model.line.text(resources, zone, locale)
+      val phrases = model.answerLine.phrases(resources, zone, locale)
+      ((if (titled) phrases.firstOrNull { it.drop != null } else null) ?: phrases.first()).text.replace(NBSP, ' ')
     }
     val age = model.ageMinutes?.takeIf { model.stale }?.let { widgetAgeText(resources, it) }
     val detail = listOfNotNull(line, age).joinToString(" · ")
     val note = if (zoneFallback && model.answer != RainAnswer.UNKNOWN) resources.getString(R.string.home_rain_zone_fallback, zone.id) else null
     val spoken = listOfNotNull(title, line, note, age?.let { resources.getString(R.string.widget_age_a11y, it) }).joinToString(". ")
     // Il sottotitolo arriva con Android 10: prima la risposta prende il posto del titolo, che e' gia' l'icona.
-    return if (sdk >= Build.VERSION_CODES.Q) {
+    return if (titled) {
       RainTileContent(title, detail, model.answer == RainAnswer.YES, spoken)
     } else {
       RainTileContent(detail, null, model.answer == RainAnswer.YES, spoken)

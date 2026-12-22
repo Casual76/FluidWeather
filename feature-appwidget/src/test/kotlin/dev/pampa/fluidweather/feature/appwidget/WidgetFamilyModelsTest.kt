@@ -226,8 +226,9 @@ class WidgetFamilyModelsTest {
     assertEquals(WidgetLine(R.string.widget_rain_not_now), dryNow.line)
     val wetNow = compact(BriefRainHeadline.RADAR_WET)
     assertEquals(RainAnswer.YES, wetNow.answer)
-    // R2-1 · Come la Home: «Pioggia probabile adesso».
-    assertEquals(WidgetLine(R.string.next_hours_rain_now), wetNow.line)
+    // La stessa frase del widget grande, che dice «piove adesso» solo se qualcuno la vede.
+    assertEquals(WidgetLine(0, headline = BriefRainHeadline.RADAR_WET), wetNow.line)
+    assertEquals(wetNow.line.headline, RainWidgetModels.of(null, RainBarSpan.NEXT_HOUR, RainForecastHint.None, BriefRainHeadline.RADAR_WET, now, now).headline)
     val conflict = compact(BriefRainHeadline.CONFLICT)
     assertEquals(RainAnswer.MAYBE, conflict.answer)
     assertEquals(WidgetLine(0, headline = BriefRainHeadline.CONFLICT), conflict.line)
@@ -247,7 +248,7 @@ class WidgetFamilyModelsTest {
     val already = compact(RainForecastHint(RainForecastKind.WET, now, now + 60 * 60_000L), BriefRainHeadline.MODEL_WET)
     assertEquals(RainAnswer.YES, already.answer)
     assertNull(already.atMillis)
-    assertEquals(WidgetLine(R.string.next_hours_rain_now), already.line)
+    assertEquals(WidgetLine(0, headline = BriefRainHeadline.MODEL_WET), already.line)
     val maybe = compact(RainForecastHint(RainForecastKind.UNCERTAIN, null, now + 60 * 60_000L))
     assertEquals(RainAnswer.MAYBE, maybe.answer)
     // «No» solo fino a dove la previsione arriva davvero.
@@ -274,7 +275,7 @@ class WidgetFamilyModelsTest {
         val model = RainWidgetModels.compact(null, hint, wet, now, now)
         assertEquals("$wet $hint", RainAnswer.YES, model.answer)
         assertNull("$wet $hint", model.atMillis)
-        assertEquals("$wet $hint", WidgetLine(R.string.next_hours_rain_now), model.line)
+        assertEquals("$wet $hint", WidgetLine(0, headline = wet), model.line)
       }
     }
     val unsure = RainWidgetModels.compact(null, RainForecastHint(RainForecastKind.DRY, null, now + 60 * 60_000L), BriefRainHeadline.CONFLICT, now, now)
@@ -558,8 +559,9 @@ class WidgetFamilyModelsTest {
     val models = WidgetFamily.models(inputs).first
     assertEquals(RainAnswer.YES, models.compactRain.answer)
     assertNull(models.compactRain.atMillis)
-    assertEquals(WidgetLine(R.string.next_hours_rain_now), models.compactRain.line)
     val rain = models.rain.getValue(RainBarSpan.NEXT_HOUR)
+    // Il piccolo dice quello che dice il grande.
+    assertEquals(WidgetLine(0, headline = rain.headline), models.compactRain.line)
     assertTrue("${rain.headline}", rain.headline in setOf(BriefRainHeadline.WET, BriefRainHeadline.MODEL_WET, BriefRainHeadline.RADAR_WET))
     // Con le ore d'accordo la risposta e' la stessa; se danno asciutto (10%) nessuno dice «piove adesso» sopra «10%».
     fun with(percent: Double) = WidgetFamily.models(evaluated(currentMm = 1.0, quarters = listOf(1.0, 0.0, 1.0, 1.0), fusedProbability = percent)).first.compactRain
