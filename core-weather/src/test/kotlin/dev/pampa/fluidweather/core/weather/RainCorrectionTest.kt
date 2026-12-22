@@ -222,6 +222,9 @@ class RainCorrectionTest {
       val sensed = snapshot.copy(rain = RainCorrection(now, point).withBarometer(now, verdict(0.3), 24.0))
       assertEquals(sensed.hoursAt(now).pop(12)!!.roundToInt(), sensed.nextHoursAt(now)!!.steps.first().probabilityPercent.roundToInt())
     }
+    // Un barometro che dice quasi lo stesso non toglie dal «probabile» i millimetri che ci stavano da soli.
+    val light = snapshot(now, (0..23).map { fused(it, null, 0.3) }).copy(rain = RainCorrection(now, point).withBarometer(now, verdict(0.62), 24.0))
+    assertEquals(RainLevel.LIKELY, light.hoursAt(now)[12].rainLevel)
   }
 
   @Test

@@ -90,8 +90,18 @@ class RainEndTest {
     walk("..L.L......").let { assertEquals(listOf(2.0), it.onsets()); assertEquals(listOf(3.0), it.ends()) }
     // Un temporale di sera e' un'altra pioggia, con la sua fine.
     walk("..L......LP.....").let { assertEquals(listOf(2.0, 9.0), it.onsets()); assertEquals(listOf(3.0, 11.0), it.ends()) }
-    // Anche se arriva a due ore dalla fine di prima: l'inizio e' stato detto, la fine gli spetta.
     walk("..LL...L......").let { assertEquals(listOf(2.0, 7.0), it.onsets()); assertEquals(listOf(4.0, 8.0), it.ends()) }
+    // Anche se finisce a due ore dalla fine di prima: l'inizio e' stato detto, la fine gli spetta.
+    walk("..LL.L......").let { assertEquals(listOf(2.0, 5.0), it.onsets()); assertEquals(listOf(4.0, 6.0), it.ends()) }
+  }
+
+  @Test
+  fun `dove la correzione dei sensori si attenua non comincia nessuna pioggia`() {
+    // Per i modelli piove dalle 15; il barometro abbassa le 15 e le 16, le 17 sono fuori dalla sua portata.
+    fun hours(model: RainLevel?) = day("...PPL....").map { if (it.rainLevel == RainLevel.POSSIBLE) it.copy(modelRainLevel = model) else it }
+    val now = noon + 3 * hour + 50 * minute
+    assertEquals(null, PrecipitationTransitions.next(hours(RainLevel.LIKELY), now))
+    assertEquals(noon + 5 * hour, PrecipitationTransitions.next(hours(null), now)?.atMillis)
   }
 
   @Test
