@@ -102,6 +102,15 @@ interface PressureDao {
   @Query("SELECT MAX(timestampMillis) FROM pressure_samples")
   suspend fun newestTimestamp(): Long?
 
+  /** I campioni piu' recenti con la quota dentro un riquadro, senza quelli presi in viaggio. */
+  @Query(
+    "SELECT * FROM pressure_samples WHERE altitudeMeters IS NOT NULL " +
+      "AND latitude BETWEEN :south AND :north AND longitude BETWEEN :west AND :east " +
+      "AND NOT (activity IN ('IN_VEHICLE', 'ON_BICYCLE') AND COALESCE(activityConfidence, 0) >= 50) " +
+      "ORDER BY timestampMillis DESC LIMIT :limit",
+  )
+  suspend fun samplesWithAltitude(south: Double, north: Double, west: Double, east: Double, limit: Int): List<PressureSampleEntity>
+
   @Query("SELECT * FROM pressure_samples WHERE burstId = :burstId ORDER BY timestampMillis ASC")
   suspend fun samplesOfBurst(burstId: String): List<PressureSampleEntity>
 

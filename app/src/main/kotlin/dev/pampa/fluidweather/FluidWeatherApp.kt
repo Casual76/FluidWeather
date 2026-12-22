@@ -98,7 +98,7 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
   override val cachedWeatherBriefs: dev.pampa.fluidweather.core.weather.CachedWeatherBriefSource get() = graph.weatherBriefService
   override val savedLocations get() = graph.savedLocationsRepository
   override val nowcastHistory get() = graph.nowcastHistoryStore
-  override suspend fun gpsIsCurrent() = graph.storedGps() != null
+  override suspend fun gpsIsCurrent() = graph.widgetIsHere()
   override val unitPreferences get() = graph.notificationUnits
   override val engineSettings get() = graph.engineSettingsStore.settings
   override val appearanceSettings get() = graph.appearanceSettingsStore.settings

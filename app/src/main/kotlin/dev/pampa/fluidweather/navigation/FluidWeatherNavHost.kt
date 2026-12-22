@@ -671,7 +671,7 @@ private fun FluidWeatherRoutes(
           savedLocations = graph.savedLocationsRepository,
           nowcastHistory = graph.nowcastHistoryStore,
           cachedWeatherBriefs = graph.weatherBriefService,
-          gpsIsCurrent = { graph.storedGps() != null },
+          gpsIsCurrent = { graph.widgetIsHere() },
           mainActivity = ComponentName(context, MainActivity::class.java),
           // Ondata 2c-3 · La famiglia Widget 4.0 legge radar e barometro in cache dallo stesso runtime del widget.
           familyRuntime = context.applicationContext as? AppWidgetRuntime,

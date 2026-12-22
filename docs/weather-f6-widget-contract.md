@@ -52,9 +52,11 @@ source-limit copy comes from WeatherBriefFormatter. It introduces no rain thresh
 
 ## Behavior and identity
 
-The widget asks the same question as the background cycle (`AppGraph.storedGps`): the GPS snapshot is
-first choice only while the last fix still means "here" (permission granted, at most three hours old, no
-car or bike since). After that it shows the first saved non-GPS place, with its name, because that is the
+The widget asks the same question as the background cycle (`Whereabouts.holds`, through
+`AppGraph.widgetIsHere`): the GPS snapshot is first choice only while the last fix still means "here"
+(permission granted, at most three hours old, and no car or bike since unless it is under ten minutes
+old). Between two cycles it stays where the last one put it, until the next is overdue: on a trip the
+fix goes stale before the next cycle, and a redraw in the middle must not jump elsewhere. After that it shows the first saved non-GPS place, with its name, because that is the
 one the cycle is refreshing. With no saved place, or while that place has never been downloaded, it
 keeps the last GPS weather, with its age: a name with no weather would be worse. The
 actual Place identity is retained (GPS gets its snapshot coordinates); saved identity/name is never

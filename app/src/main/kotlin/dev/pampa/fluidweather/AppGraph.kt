@@ -232,7 +232,9 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
   val barometer = Barometer(context)
   // Ogni fix che legge lo ricorda: in background il fix nuovo non sempre arriva, e l'ultimo recente
   // dice ancora dov'e' il telefono (vedi PointResolver).
-  val locationProvider = LocationProvider(context, lastFixStore, wipeGuard = wipeGuard)
+  val locationProvider = LocationProvider(
+    context, lastFixStore, wipeGuard = wipeGuard, altitudeNear = if (barometer.isAvailable) pressureRepository::altitudeNear else null,
+  )
   private val surveillanceController = SurveillanceController(context)
 
   // Un solo EngineHttp per tutta l'app, con lo User-Agent descrittivo che MET Norway pretende
@@ -464,6 +466,19 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
   suspend fun storedGps(nowMillis: Long = System.currentTimeMillis()): ResolvedPoint? = resolveStoredGps(
     nowMillis, locationProvider.hasPermission(), lastFixStore.current(), latestActivityStore.lastInTransitMillis(),
   )
+
+  /**
+   * Il widget sta dov'e' il ciclo: quando la posizione vale ancora e, fra un giro e l'altro, dove l'ha messo l'ultimo.
+   * In viaggio la posizione invecchia prima del giro dopo, e un ridisegno a meta' non deve saltare altrove.
+   */
+  suspend fun widgetIsHere(nowMillis: Long = System.currentTimeMillis()): Boolean {
+    if (storedGps(nowMillis) != null) return true
+    if (!locationProvider.hasPermission() || lastFixStore.current() == null) return false
+    val ledger = notificationLedgerStore.current()
+    val sinceCycle = nowMillis - (ledger.lastCycleAtMillis ?: return false)
+    return ledger.lastCyclePlaceKey == WeatherSnapshot.GPS_KEY &&
+      sinceCycle in 0..(samplingSettingsStore.current().mode.cadenceMinutes + LATE_CYCLE_MINUTES) * 60_000L
+  }
 
   val officialAlertsClient = OfficialAlertsClient(providerHttp)
   val placeContextResolver = PlaceContextResolver(context)
@@ -1341,6 +1356,9 @@ class AppGraph internal constructor(context: Context, watchTransport: WatchPaylo
      * al mare si muove piano, ma non e' immobile, e un bias sbagliato resta sbagliato per giorni.
      */
     const val REFERENCE_MAX_AGE_MILLIS = 3 * 3_600_000L
+
+    /** Di quanto un giro puo' tardare sulla sua cadenza prima che il widget smetta di fidarsi del precedente. */
+    private const val LATE_CYCLE_MINUTES = 15
 
     /**
      * Persiste atomicamente l'epoca di remote wipe (`fsync` + `ATOMIC_MOVE`, nessun fallback non

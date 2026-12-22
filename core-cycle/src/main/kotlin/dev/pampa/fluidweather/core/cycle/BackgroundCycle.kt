@@ -34,7 +34,8 @@ import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.rainLevel
 import dev.pampa.fluidweather.core.model.todayRange
 import dev.pampa.fluidweather.core.sensor.LocationProvider
-import dev.pampa.fluidweather.core.sensor.SamplingEngine
+import dev.pampa.fluidweather.core.sensor.Movement
+import dev.pampa.fluidweather.core.sensor.movement
 import dev.pampa.fluidweather.core.weather.AlertCoverage
 import dev.pampa.fluidweather.core.weather.CapResolution
 import dev.pampa.fluidweather.core.weather.MeteoalarmFeeds
@@ -749,30 +750,21 @@ class BackgroundCycle(
    */
   private suspend fun resolvePoint(now: Long, epoch: WeatherWipeEpoch?, gpsOnly: Boolean, asked: Boolean): ResolvedPoint? {
     val permitted = locationProvider.hasPermission()
+    val movement = try {
+      latestActivityStore.movement(now)
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      Movement(unknown = true)
+    }
     val current = when {
       !permitted -> null
       asked -> locationProvider.snapshot(timeoutMillis = LOCATION_TIMEOUT_MILLIS, observedWipeGeneration = epoch?.observed)
-      else -> {
-        val stillSince = try {
-          latestActivityStore.stillSinceMillis(now, SamplingEngine.ACTIVITY_FRESHNESS_MILLIS)
-        } catch (cancelled: CancellationException) {
-          throw cancelled
-        } catch (_: Exception) {
-          null
-        }
-        locationProvider.routineFix(stillSince, LOCATION_TIMEOUT_MILLIS, observedWipeGeneration = epoch?.observed)
-      }
+      else -> locationProvider.routineFix(movement, epoch?.observed)
     }
     epoch?.checkCurrent()
     val lastFix = try {
       lastFixStore.current()
-    } catch (cancelled: CancellationException) {
-      throw cancelled
-    } catch (_: Exception) {
-      null
-    }
-    val lastInTransit = try {
-      latestActivityStore.lastInTransitMillis()
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: Exception) {
@@ -784,7 +776,7 @@ class BackgroundCycle(
       locationPermitted = permitted,
       currentFix = current?.let { FixSample(it.latitude, it.longitude, it.fixedAtMillis ?: now) },
       lastFix = lastFix?.let { FixSample(it.latitude, it.longitude, it.fixedAtMillis) },
-      lastInTransitMillis = lastInTransit,
+      lastInTransitMillis = movement.inTransitMillis,
       firstSavedPlace = if (gpsOnly) null else savedLocations.places.first().firstOrNull { !it.isGps },
     )
   }
