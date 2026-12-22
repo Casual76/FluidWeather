@@ -12,6 +12,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -1073,31 +1073,7 @@ internal fun HomeGrid(
           }
           .heightIn(min = if (widget.span == 2) 148.dp else 168.dp),
       ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          FluidIcon(
-            imageVector = widgetIcon(widget),
-            contentDescription = null,
-            tint = widgetIconTint(widget),
-            size = 16.dp,
-          )
-          Spacer(Modifier.size(if (widget.span == 1) TileTitleGap else 6.dp))
-          Text(
-            text = stringResource(widget.titleRes).uppercase(),
-            style = tileTitleStyle(half = widget.span == 1),
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
-            modifier = Modifier.weight(1f),
-          )
-          FluidIcon(
-            imageVector = FluidIcons.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.40f),
-            size = 15.dp,
-          )
-        }
-        Spacer(Modifier.height(10.dp))
+        TileTitle(stringResource(widget.titleRes), widgetIcon(widget), widgetIconTint(widget), half = widget.span == 1)
         WidgetTileContent(widget = widget, state = state)
       }
     }
@@ -1123,6 +1099,32 @@ private val TileTitleChrome = 16.dp * 2 + 16.dp + TileTitleGap + 15.dp
 private fun tileTitleStyle(half: Boolean) = MaterialTheme.typography.labelMedium.copy(
   fontWeight = FontWeight.SemiBold, letterSpacing = if (half) 0.sp else 0.6.sp,
 )
+
+/**
+ * La riga in cima a una tessera, la stessa per tutte. [opens]: la tessera si apre, e la freccia lo dice; se no raccoglie un
+ * gruppo di cose, e il titolo ne e' l'intestazione.
+ */
+@Composable
+internal fun TileTitle(title: String, icon: ImageVector, tint: Color, half: Boolean = false, opens: Boolean = true) {
+  Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+    FluidIcon(imageVector = icon, contentDescription = null, tint = tint, size = 16.dp)
+    Spacer(Modifier.size(if (half) TileTitleGap else 6.dp))
+    Text(
+      text = title.uppercase(),
+      style = tileTitleStyle(half),
+      color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+      modifier = Modifier.weight(1f).then(if (opens) Modifier else Modifier.semantics { heading(); contentDescription = title }),
+    )
+    if (opens) {
+      FluidIcon(
+        imageVector = FluidIcons.ChevronRight,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.40f),
+        size = 15.dp,
+      )
+    }
+  }
+}
 
 private fun widgetIcon(widget: HomeWidget) = when (widget) {
   HomeWidget.NOWCAST -> FluidIcons.Insights
@@ -1351,29 +1353,12 @@ internal fun HomeWeatherHero(
           color = Color.White,
           modifier = Modifier
             .padding(top = 8.dp)
-            .skyCapsule(dark = 0.22f),
+            .background(Color.Black.copy(alpha = 0.22f), FluidCapsuleShape)
+            .border(0.75.dp, Color.White.copy(alpha = 0.16f), FluidCapsuleShape)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
         )
       }
     }
-  }
-}
-
-/** La capsula di una scritta posata sul cielo: dietro la testata il cielo e' gia' scuro, altrove [dark] basta anche sul bianco. */
-private fun Modifier.skyCapsule(dark: Float = 0.55f): Modifier = this
-  .background(Color.Black.copy(alpha = dark), FluidCapsuleShape)
-  .border(0.75.dp, Color.White.copy(alpha = 0.16f), FluidCapsuleShape)
-  .padding(horizontal = 12.dp, vertical = 4.dp)
-
-/** Il titolo di un gruppo di schede. Scorre sul cielo, chiaro o scuro che sia: lo tiene leggibile la capsula di «Ultimi dati». */
-@Composable
-internal fun SkyHeading(text: String, modifier: Modifier = Modifier, leading: (@Composable () -> Unit)? = null) {
-  Row(
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-    modifier = modifier.wrapContentWidth(Alignment.Start).skyCapsule().semantics(mergeDescendants = true) { heading() },
-  ) {
-    leading?.invoke()
-    Text(text, style = MaterialTheme.typography.titleMedium, color = Color.White)
   }
 }
 

@@ -2,7 +2,7 @@
     <string name="routines_title">I tuoi momenti</string>
     <string name="routines_description">Il meteo per i tuoi giorni e orari abituali, nel luogo consultato.</string>
     <string name="routines_add">Aggiungi un momento</string>
-    <string name="routines_edit">Modifica i momenti</string>
+    <string name="routines_edit">Modifica</string>
     <string name="routines_empty">Nessun momento salvato.</string>
     <string name="routines_name">Nome</string>
     <string name="routines_days">Giorni di inizio</string>
@@ -16,7 +16,7 @@
     <string name="routines_invalid">Inserisci un nome, almeno un giorno e due orari diversi.</string>
     <string name="routines_error">Modifica non salvata. La bozza è ancora qui. Riprova.</string>
     <string name="routines_read_error">Impossibile leggere i momenti salvati. Riapri questa pagina.</string>
-    <string name="routines_more">Mostra tutti i momenti (%1$d)</string>
+    <string name="routines_more">Mostra tutti (%1$d)</string>
     <string name="routines_less">Mostra meno</string>
     <string name="routines_details">Fonti e intervalli della previsione</string>
     <string name="routines_model_wet">Previsione da modello: pioggia indicata</string>

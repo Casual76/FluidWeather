@@ -8,8 +8,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -110,6 +113,10 @@ class HomeReadabilityTest {
   private val scenes = listOf(
     Scene("home") { OnSky { Grid(state) } },
     Scene("home-altrove") { OnSky { Grid(state.copy(barometerApplies = false, verdict = null, officialAlerts = state.officialAlerts.take(1))) } },
+    Scene("home-momenti") { OnSky { Column { HomeRoutineWindows(HomeScenes.manyMoments.weatherBrief!!.routines) {} } } },
+    Scene("home-momenti-errore") { OnSky { Column { HomeRoutineWindows(emptyList(), readFailed = true) {} } } },
+    Scene("home-momenti-vuoti") { OnSky { Column { HomeRoutineWindows(emptyList()) {} } } },
+    Scene("home-laboratorio") { OnSky { Lab() } },
     Scene("home-avvisi") {
       OnSky {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -162,6 +169,11 @@ class HomeReadabilityTest {
         FluidGlassModalHost(state = host, backdrop = sky)
       }
     }
+  }
+
+  @Composable
+  private fun Lab() = LazyVerticalGrid(GridCells.Fixed(2), contentPadding = PaddingValues(14.dp)) {
+    homeLabSection(HomeLabPage.entries, HomeScenes.lab, selected = HomeLabPage.WELLBEING, twoPane = true) {}
   }
 
   @Composable
