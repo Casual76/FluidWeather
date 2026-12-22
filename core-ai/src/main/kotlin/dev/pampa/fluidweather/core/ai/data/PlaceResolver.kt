@@ -4,6 +4,7 @@ import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotRefresher
 import dev.pampa.fluidweather.core.weather.haversineKm
+import java.text.Normalizer
 import java.util.Locale
 import kotlinx.coroutines.flow.first
 
@@ -88,14 +89,13 @@ class PlaceResolver(private val sources: AiDataSources) : WeatherPlaceResolver {
     if (text.isEmpty() || text.lowercase() in HERE_WORDS) return selected ?: selected()
     val places = sources.savedLocations.places.first()
     val selectedId = sources.selectedPlaceStore.current()
-    val needle = text.lowercase()
-    places.firstOrNull { !it.isGps && it.name.lowercase() == needle }
-      ?.let { return resolvePlace(it, isSelected = it.id == selectedId) }
-    places.firstOrNull { !it.isGps && (it.name.lowercase().contains(needle) || needle.contains(it.name.lowercase())) }
-      ?.let { return resolvePlace(it, isSelected = it.id == selectedId) }
-    val found = cancellableResult { sources.geocodingClient.search(text, language = Locale.getDefault().language) }
-      .getOrDefault(emptyList())
-      .firstOrNull() ?: return null
+    savedNamed(text, places)?.let { return resolvePlace(it, isSelected = it.id == selectedId) }
+    val found = search(text, limit = 1).firstOrNull()
+    // «Marittima» e' la Milano Marittima salvata, ma «Milano» no: se la ricerca trova proprio quel nome, vale lei.
+    if (found == null || words(found.name) != words(text)) {
+      savedContaining(text, places)?.let { return resolvePlace(it, isSelected = it.id == selectedId) }
+    }
+    if (found == null) return null
     return ResolvedPlace(
       name = found.name,
       region = found.region,
@@ -221,6 +221,29 @@ class PlaceResolver(private val sources: AiDataSources) : WeatherPlaceResolver {
     private val CONTROL_AND_FORMAT = Regex("[\\p{Cc}\\p{Cf}]")
     private val LINE_WHITESPACE = Regex("[\\r\\n\\t]+")
     private val MULTI_SPACE = Regex("\\s+")
+    private val DIACRITICS = Regex("\\p{M}+")
+    private val NOT_A_WORD = Regex("[^\\p{L}\\p{N}]+")
+
+    /** Le parole di un nome, senza maiuscole, accenti ne' punteggiatura: «Forlì» e «forli» sono la stessa. */
+    private fun words(text: String): List<String> =
+      Normalizer.normalize(text, Normalizer.Form.NFD).replace(DIACRITICS, "").lowercase(Locale.ROOT)
+        .split(NOT_A_WORD).filter { it.isNotEmpty() }
+
+    /** L'unico posto salvato che si chiama proprio cosi', anche detto con la sua regione («Milano, Lombardia»). */
+    internal fun savedNamed(text: String, places: List<Place>): Place? {
+      val asked = words(text)
+      return places.filter { place ->
+        val name = words(place.name)
+        !place.isGps && name.isNotEmpty() && asked.take(name.size) == name &&
+          words(place.region.orEmpty()).containsAll(asked.drop(name.size))
+      }.singleOrNull()
+    }
+
+    /** L'unico posto salvato che ha nel nome, a parole intere e di seguito, quello che e' stato chiesto. */
+    internal fun savedContaining(text: String, places: List<Place>): Place? {
+      val asked = words(text).ifEmpty { return null }
+      return places.filter { !it.isGps && asked in words(it.name).windowed(asked.size) }.singleOrNull()
+    }
 
     /**
      * La logica di [resolveCoordinates], pura cosi' si prova da sola: coordinate fuori scala o non finite → null; un

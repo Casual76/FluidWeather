@@ -47,6 +47,7 @@ object AllTools {
       RemovePlaceTool(resolver),
       DeleteObservationTool(),
       CalibrationStateTool(),
+      StartCalibrationTool(),
     ),
   )
 }

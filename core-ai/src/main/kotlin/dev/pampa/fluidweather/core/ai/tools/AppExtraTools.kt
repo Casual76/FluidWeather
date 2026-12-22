@@ -345,7 +345,7 @@ class DeleteObservationTool internal constructor(
   }
 }
 
-/** A che punto e' la taratura del barometro, e la avvia se serve. */
+/** A che punto e' la taratura del barometro: una lettura, quindi senza conferma. La avvia [StartCalibrationTool]. */
 class CalibrationStateTool internal constructor(
   private val loadState: suspend (ToolContext) -> Pair<CalibrationRecord?, CalibrationController.Progress?>,
 ) : WeatherTool() {
@@ -355,52 +355,18 @@ class CalibrationStateTool internal constructor(
 
   override val name = "calibrazione_stato"
   override val group = ToolGroup.NOWCAST
-  override val description = "Lo stato della taratura del barometro (fatta o no, quanto e' affidabile, quando): con avvia=si la fa partire, chiedendo conferma. Serve quando il nowcast sembra sbagliato."
-  override val parameters = Schema.obj(mapOf("avvia" to Schema.str("si per avviare una nuova taratura")))
-
-  private fun wantsStart(args: JsonObject): Boolean =
-    args.str("avvia")?.lowercase(Locale.ROOT)?.trim()?.let { it == "si" || it == "sì" || it == "true" || it == "yes" } == true
-
-  override suspend fun describe(args: JsonObject, ctx: ToolContext): ConfirmationText {
-    val start = wantsStart(args)
-    return if (ctx.isItalian) {
-      if (start) {
-        ConfirmationText("Avvia la taratura del barometro", "Circa 10 minuti di letture in sottofondo a telefono fermo")
-      } else {
-        ConfirmationText("Controlla stato taratura del barometro", "Legge lo stato della calibrazione attuale")
-      }
-    } else {
-      if (start) {
-        ConfirmationText("Start barometer calibration", "About 10 minutes of background readings while still")
-      } else {
-        ConfirmationText("Check barometer calibration status", "Reads current calibration state")
-      }
-    }
-  }
+  override val description = "Lo stato della taratura del barometro (fatta o no, quanto e' affidabile, quando). Serve quando il nowcast sembra sbagliato."
+  override val parameters = Schema.obj(emptyMap())
 
   override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
     val (record, progress) = loadState(ctx)
-    if (wantsStart(args)) {
-      if (!ctx.actionsEnabled) return actionOutput(ActionOutcome.UNAVAILABLE, "", execution)
-      if (progress != null) {
-        return ToolOutput(
-          "la taratura e' gia' in corso: ${progress.completedSeconds} secondi su ${progress.totalSeconds}",
-          result = ToolResultDetails(ToolOutcome.COMPLETED),
-        )
-      }
-      return actionOutput(
-        outcome = ctx.actions.perform(AssistantAction.StartCalibration),
-        doneText = "fatto: taratura avviata, tieni il telefono fermo per qualche minuto",
-        execution = execution,
-      )
-    }
     val text = ToolText.build {
       if (progress != null) {
         line("taratura in corso", "${progress.completedSeconds} secondi su ${progress.totalSeconds}")
       }
       if (record == null) {
         line("taratura", "mai fatta: il barometro usa la pressione grezza del sensore")
-        line("nota", "si avvia con calibrazione_stato(avvia=\"si\")")
+        line("nota", "si avvia con avvia_taratura")
         return@build
       }
       line("taratura", "fatta")
@@ -421,5 +387,38 @@ class CalibrationStateTool internal constructor(
       }
     }
     return ToolOutput(text, result = ToolResultDetails(ToolOutcome.COMPLETED))
+  }
+}
+
+/** Avvia una nuova taratura del barometro (con conferma). */
+class StartCalibrationTool internal constructor(
+  private val progress: (ToolContext) -> CalibrationController.Progress?,
+) : WeatherTool() {
+  constructor() : this(progress = { ctx -> ctx.sources.calibrationController.progress.value })
+
+  override val name = "avvia_taratura"
+  override val group = ToolGroup.APP
+  override val description = "Avvia una nuova taratura del barometro (circa 10 minuti a telefono fermo). Chiede conferma all'utente. Lo stato si legge con calibrazione_stato."
+  override val parameters = Schema.obj(emptyMap())
+
+  override suspend fun describe(args: JsonObject, ctx: ToolContext): ConfirmationText = if (ctx.isItalian) {
+    ConfirmationText("Avvia la taratura del barometro", "Circa 10 minuti di letture in sottofondo a telefono fermo")
+  } else {
+    ConfirmationText("Start barometer calibration", "About 10 minutes of background readings while still")
+  }
+
+  override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
+    if (!ctx.actionsEnabled) return actionOutput(ActionOutcome.UNAVAILABLE, "", execution)
+    progress(ctx)?.let {
+      return ToolOutput(
+        "la taratura e' gia' in corso: ${it.completedSeconds} secondi su ${it.totalSeconds}",
+        result = ToolResultDetails(ToolOutcome.COMPLETED),
+      )
+    }
+    return actionOutput(
+      outcome = ctx.actions.perform(AssistantAction.StartCalibration),
+      doneText = "fatto: taratura avviata, tieni il telefono fermo per qualche minuto",
+      execution = execution,
+    )
   }
 }

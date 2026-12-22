@@ -81,6 +81,7 @@ class ProviderComparisonTool(private val resolver: PlaceResolver) : WeatherTool(
     if (fused.isEmpty()) return ToolPhrases.NO_DATA
     val step = if (fused.size <= 8) 1 else if (fused.size <= 16) 2 else 3
     val u = ctx.units
+    val local = ctx.atPlace(place, snapshot)
     fun format(value: Double): String = when (variable) {
       FusionVariables.TEMPERATURE -> u.temperature(value)
       FusionVariables.PRECIPITATION -> u.precipitation(value)
@@ -103,7 +104,7 @@ class ProviderComparisonTool(private val resolver: PlaceResolver) : WeatherTool(
           spread <= agreementTolerance(variable) -> " · concordano"
           else -> " · divergono (${format(values.min())}-${format(values.max())})"
         }
-        line("${ctx.timeLabel(hour.timestampMillis)} fuso ${format(fusedValue.value)}$agreement")
+        line("${local.timeLabel(hour.timestampMillis)} fuso ${format(fusedValue.value)}$agreement")
         line("  " + contributions.joinToString(", ") { "${providerLabel(it.providerId)} ${format(it.value)}" })
       }
     }

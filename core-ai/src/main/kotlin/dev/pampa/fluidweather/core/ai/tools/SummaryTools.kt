@@ -68,17 +68,20 @@ class ComparePlacesTool(private val resolver: WeatherPlaceResolver) : WeatherToo
       val place = resolver.resolve(name, ctx.selected)
       val snapshot = place?.let { resolver.snapshot(it) }
       val hour = snapshot?.fused?.nearestHour(at)?.first?.takeIf { abs(it.timestampMillis - at) <= 90 * 60_000L }
-      Triple(name, place, hour?.withRainOf(snapshot.fused.hours.hourContaining(at)))
+      // Lo stesso istante, nell'orologio di ogni posto.
+      val clock = place?.let { ctx.atPlace(it, snapshot).dayTimeLabel(at) }
+      Triple(place, hour?.withRainOf(snapshot.fused.hours.hourContaining(at)), clock)
     }
     return ToolText.build {
-      line("momento", if (offset == 0) "adesso" else "fra $offset ore (${ctx.dayTimeLabel(at)})")
-      rows.forEach { (name, place, hour) ->
+      line("momento", if (offset == 0) "adesso" else "fra $offset ore")
+      rows.forEach { (place, hour, clock) ->
         when {
           place == null -> line(ToolFailure.SEARCH_EMPTY.text(ctx))
           hour == null -> line(place.label, "nessun dato per quel momento")
           else -> line(
             place.label,
             listOfNotNull(
+              "ora locale $clock",
               ctx.kindLabel(hour.kind),
               hour.value(FusionVariables.TEMPERATURE)?.let { ctx.units.temperature(it) },
               hour.value(FusionVariables.PRECIP_PROBABILITY)?.let { "pioggia ${it.roundToInt()}%" },
@@ -88,9 +91,9 @@ class ComparePlacesTool(private val resolver: WeatherPlaceResolver) : WeatherToo
           )
         }
       }
-      val warmest = rows.mapNotNull { (_, place, hour) -> place?.let { p -> hour?.value(FusionVariables.TEMPERATURE)?.let { p to it } } }.maxByOrNull { it.second }
+      val warmest = rows.mapNotNull { (place, hour) -> place?.let { p -> hour?.value(FusionVariables.TEMPERATURE)?.let { p to it } } }.maxByOrNull { it.second }
       warmest?.let { line("piu' caldo", "${it.first.label} (${ctx.units.temperature(it.second)})") }
-      val driest = rows.mapNotNull { (_, place, hour) -> place?.let { p -> hour?.value(FusionVariables.PRECIP_PROBABILITY)?.let { p to it } } }.minByOrNull { it.second }
+      val driest = rows.mapNotNull { (place, hour) -> place?.let { p -> hour?.value(FusionVariables.PRECIP_PROBABILITY)?.let { p to it } } }.minByOrNull { it.second }
       driest?.let { line("meno probabilita' di pioggia", "${it.first.label} (${it.second.roundToInt()}%)") }
     }
   }

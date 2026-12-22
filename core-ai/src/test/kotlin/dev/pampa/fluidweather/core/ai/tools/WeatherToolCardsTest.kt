@@ -354,7 +354,7 @@ class WeatherToolCardsTest {
       SavePlaceTool(resolver) { emptyList() } to buildJsonObject { put("nome", "Torino") },
       RemovePlaceTool(resolver) { listOf(torino) } to buildJsonObject { put("luogo", "Torino") },
       DeleteObservationTool { listOf(obs) } to buildJsonObject { put("quale", "ultima") },
-      CalibrationStateTool { null to null } to buildJsonObject { put("avvia", "si") },
+      StartCalibrationTool { null } to JsonObject(emptyMap()),
     )
     assertEquals(WeatherTool.WRITES, writeTools.map { it.first.name }.toSet())
 

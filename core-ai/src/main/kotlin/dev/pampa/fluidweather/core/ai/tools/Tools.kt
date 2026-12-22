@@ -20,6 +20,7 @@ import dev.pampa.fluidweather.core.ai.data.ResolvedPlace
 import dev.pampa.fluidweather.core.ai.data.WeatherPlaceResolver
 import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.DataFreshness
+import dev.pampa.fluidweather.core.model.WeatherZones
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.strings.UnitFormatter
 import java.time.ZoneId
@@ -49,7 +50,7 @@ enum class ToolGroup(
   APP(
     "app",
     "app",
-    "azioni nell'app: cambiare localita', aprire pagine, avviare una raffica del barometro, registrare un'osservazione, salvare un posto",
+    "azioni nell'app: cambiare localita', aprire pagine, avviare una raffica o la taratura del barometro, registrare un'osservazione, salvare un posto",
     awaitsConfirmation = true,
   );
 
@@ -203,7 +204,7 @@ abstract class WeatherTool : AiTool<ToolContext> {
       "salva_luogo",
       "localita_rimuovi",
       "osservazione_elimina",
-      "calibrazione_stato",
+      "avvia_taratura",
     )
   }
 }
@@ -266,9 +267,19 @@ suspend fun WeatherPlaceResolver.resolveFromArgs(
 fun weatherRegistry(tools: List<WeatherTool>): ToolRegistry<ToolContext> =
   ToolRegistry(tools, groups = ToolGroup.entries, actionGroup = ToolGroup.APP)
 
+/**
+ * Il contesto nel fuso del posto, per gli strumenti che non leggono una previsione. Un posto senza fuso salvato lo prende
+ * dalla sua istantanea, anche a costo di un giro: un'alba nell'ora del telefono sarebbe sbagliata di ore.
+ */
+internal suspend fun WeatherPlaceResolver.contextAt(place: ResolvedPlace, ctx: ToolContext): ToolContext {
+  if (WeatherZones.validId(place.zoneId) != null) return ctx.atPlace(place, null)
+  val snapshot = cachedSnapshot(place) ?: if (place.isGps) null else snapshot(place)
+  return ctx.atPlace(place, snapshot)
+}
+
 /** Preserve request capabilities while formatting a consulted place's actual zone. */
-internal fun ToolContext.atPlace(place: ResolvedPlace, snapshot: WeatherSnapshot): ToolContext {
-  val resolved = dev.pampa.fluidweather.core.model.WeatherZones.resolve(
+internal fun ToolContext.atPlace(place: ResolvedPlace, snapshot: WeatherSnapshot?): ToolContext {
+  val resolved = WeatherZones.resolve(
     place.zoneId,
     dev.pampa.fluidweather.core.ai.grounding.consultedSnapshotZone(place, snapshot),
     ZoneId.systemDefault(),

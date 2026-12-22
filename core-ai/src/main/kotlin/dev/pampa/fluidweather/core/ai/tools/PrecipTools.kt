@@ -267,6 +267,7 @@ class RadarAroundTool internal constructor(
   private val clock: () -> Long,
   private val shared: (suspend (ResolvedPlace, ToolContext) -> String)? = null,
   private val resolveArgs: (suspend (JsonObject, ResolvedPlace?) -> ResolvedPlace?)? = null,
+  private val contextAt: suspend (ResolvedPlace, ToolContext) -> ToolContext = { place, ctx -> ctx.atPlace(place, null) },
 ) : WeatherTool() {
   constructor(resolver: PlaceResolver, clock: () -> Long = System::currentTimeMillis) : this(
     { query, selected -> resolver.resolve(query, selected) },
@@ -274,6 +275,7 @@ class RadarAroundTool internal constructor(
     clock,
     { place, ctx -> dev.pampa.fluidweather.core.ai.grounding.sharedWeatherFacts(place, resolver, ctx) },
     { args, selected -> resolver.resolveFromArgs(args, selected) },
+    { place, ctx -> resolver.contextAt(place, ctx) },
   )
   override val name = "radar_intorno"
   override val group = ToolGroup.PRECIP
@@ -295,6 +297,7 @@ class RadarAroundTool internal constructor(
     val eta = reading.absoluteEta(consumedAtMillis)
     if (eta?.transitionAlreadyPassed == true) return listOfNotNull(sharedFacts, "radar: transizione stimata gia' trascorsa; serve un nuovo fotogramma. Fonte RainViewer, stima da immagini; il fotogramma precedente non basta a stabilire la pioggia attuale.").joinToString("\n")
     val u = ctx.units
+    val local = contextAt(place, ctx)
     fun label(dbz: Int): String = when (DbzPalette.intensity(dbz)) {
       DbzPalette.Intensity.NONE -> "nulla"
       DbzPalette.Intensity.DRIZZLE -> "pioviggine"
@@ -308,7 +311,7 @@ class RadarAroundTool internal constructor(
       sharedFacts?.let { line(it) }
       line("luogo", place.label)
       val frameAgeMin = ((consumedAtMillis - reading.frameTimeMillis) / 60_000.0).roundToInt().coerceAtLeast(0)
-      line("fotogramma", "${ctx.timeLabel(reading.frameTimeMillis)} ($frameAgeMin min fa), riquadro ${reading.boxKm} km, fonte RainViewer")
+      line("fotogramma", "${local.timeLabel(reading.frameTimeMillis)} (${local.zone.id}, $frameAgeMin min fa), riquadro ${reading.boxKm} km, fonte RainViewer")
       line("sul punto", "${label(reading.atPointDbz)} (${reading.atPointDbz} dBZ" + (if (reading.atPointDbz >= 10) ", ~${u.precipitation(DbzPalette.rateMmPerHour(reading.atPointDbz))}/h" else "") + ")")
       reading.nearest?.let {
         line("eco piu' vicino", "${u.distance(it.km, 1)} verso ${compassPoint(ctx.resources, it.bearingDeg.toDouble())} (${it.bearingDeg}°), ${label(it.maxDbz)} ${it.maxDbz} dBZ")
@@ -347,10 +350,13 @@ class RadarFramesTool : WeatherTool() {
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
     val frames = try { ctx.sources.rainViewer.frames() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null } ?: return "radar non raggiungibile"
+    // I fotogrammi sono del mondo intero: gli orari sono quelli della localita' in vista, come sullo schermo del radar.
+    val local = ctx.selected?.let { ctx.atPlace(it, null) } ?: ctx
     return ToolText.build {
-      line("generato", ctx.timeLabel(frames.generatedMillis))
-      line("passato", frames.past.joinToString(", ") { ctx.timeLabel(it.timeMillis) })
-      line("previsione", if (frames.nowcast.isEmpty()) "nessuna" else frames.nowcast.joinToString(", ") { ctx.timeLabel(it.timeMillis) })
+      line("fuso orario", local.zone.id)
+      line("generato", local.timeLabel(frames.generatedMillis))
+      line("passato", frames.past.joinToString(", ") { local.timeLabel(it.timeMillis) })
+      line("previsione", if (frames.nowcast.isEmpty()) "nessuna" else frames.nowcast.joinToString(", ") { local.timeLabel(it.timeMillis) })
     }
   }
 }
