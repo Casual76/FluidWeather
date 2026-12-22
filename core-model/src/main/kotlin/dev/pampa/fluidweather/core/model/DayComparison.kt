@@ -66,7 +66,7 @@ data class DayArchive(
       val keepFrom = nowMillis - KEEP_MILLIS
       val base = previous?.takeIf { it.isNear(latitude, longitude) }
       val merged = sortedMapOf<Long, ArchivedHour>()
-      base?.hours?.forEach { if (it.timestampMillis in keepFrom..nowMillis) merged[it.timestampMillis] = it }
+      base?.hours?.forEach { if (it.timestampMillis in keepFrom..nowMillis && it.timestampMillis.isWholeHour()) merged[it.timestampMillis] = it }
       hours.forEach { hour ->
         if (hour.timestampMillis !in keepFrom..nowMillis) return@forEach
         val temperature = hour.values[FusionVariables.TEMPERATURE]?.value?.takeIf { it.isFinite() }

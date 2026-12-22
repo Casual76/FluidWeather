@@ -878,7 +878,7 @@ class WeatherSnapshotRefresher(
   private fun WeatherSnapshot.keepingSeenHoursOf(previous: WeatherSnapshot?, now: Long): WeatherSnapshot {
     if (previous == null || previous.distanceKmTo(latitude, longitude) > MAX_DISTANCE_KM) return this
     val first = minOf(now, fused.hours.minOfOrNull { it.timestampMillis } ?: now)
-    val seen = previous.fused.hours.filter { it.timestampMillis in fusedHoursStart(now) until first }
+    val seen = previous.fused.hours.filter { it.timestampMillis in fusedHoursStart(now) until first && it.timestampMillis.isWholeHour() }
     return copy(fused = fused.copy(hours = seen + fused.hours), zoneId = zoneId ?: previous.zoneId)
   }
 

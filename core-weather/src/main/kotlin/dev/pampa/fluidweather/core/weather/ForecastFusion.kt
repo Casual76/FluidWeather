@@ -63,6 +63,7 @@ class ForecastFusion(private val scoreboard: ProviderScoreboard) {
       .filter { it >= fusedHoursStart(nowMillis) }
       .distinct()
       .sorted()
+      .distinctBy { Math.floorDiv(it, HOUR_MILLIS) }
 
     val usedWeights = mutableMapOf<String, MutableList<Double>>()
 
