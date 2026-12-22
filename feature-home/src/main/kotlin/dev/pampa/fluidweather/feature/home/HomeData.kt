@@ -1,7 +1,6 @@
 package dev.pampa.fluidweather.feature.home
 
 import android.content.Context
-import android.location.Geocoder
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -50,6 +49,7 @@ import dev.pampa.fluidweather.core.model.nearestHourToday
 import dev.pampa.fluidweather.core.model.todayRange
 import dev.pampa.fluidweather.core.sensor.CalibrationController
 import dev.pampa.fluidweather.core.sensor.LocationProvider
+import dev.pampa.fluidweather.core.sensor.PhoneGeocoder
 import dev.pampa.fluidweather.core.ui.WeatherAccent
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.WeatherGlanceSummary
@@ -766,13 +766,7 @@ private fun phaseFromClock(): DayPhase {
 /** Il nome del posto GPS per la Home e per chi prepara i dati dell'orologio sul telefono. */
 suspend fun resolveGpsLocationName(context: Context, latitude: Double, longitude: Double): String? =
   withContext(Dispatchers.IO) {
-    homeCatching {
-      @Suppress("DEPRECATION")
-      Geocoder(context, Locale.getDefault())
-        .getFromLocation(latitude, longitude, 1)
-        ?.firstOrNull()
-        ?.let { it.locality ?: it.subAdminArea ?: it.adminArea }
-    }.getOrNull()
+    homeCatching { PhoneGeocoder.placeName(context, latitude, longitude) }.getOrNull()
   }
 
 /** Ordinary failures may degrade gracefully; structured cancellation must always propagate. */

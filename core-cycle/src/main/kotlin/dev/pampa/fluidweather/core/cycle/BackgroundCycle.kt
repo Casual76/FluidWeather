@@ -2,7 +2,6 @@ package dev.pampa.fluidweather.core.cycle
 
 import android.content.Context
 import android.location.Address
-import android.location.Geocoder
 import dev.pampa.fluidweather.core.data.CalibrationStore
 import dev.pampa.fluidweather.core.data.DataWipeGuard
 import dev.pampa.fluidweather.core.data.LastFixStore
@@ -33,6 +32,7 @@ import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.rainLevel
 import dev.pampa.fluidweather.core.model.todayRange
 import dev.pampa.fluidweather.core.sensor.LocationProvider
+import dev.pampa.fluidweather.core.sensor.PhoneGeocoder
 import dev.pampa.fluidweather.core.weather.AlertCoverage
 import dev.pampa.fluidweather.core.weather.CapResolution
 import dev.pampa.fluidweather.core.weather.MeteoalarmFeeds
@@ -116,8 +116,7 @@ class PlaceContextResolver(
 ) {
 
   constructor(context: Context) : this({ latitude, longitude, locale ->
-    @Suppress("DEPRECATION")
-    Geocoder(context, locale).getFromLocation(latitude, longitude, 1)?.firstOrNull()
+    PhoneGeocoder.address(context, latitude, longitude, locale)
   })
 
   private val cache = mutableMapOf<String, PlaceContext>()

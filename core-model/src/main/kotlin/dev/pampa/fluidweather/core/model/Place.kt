@@ -23,6 +23,16 @@ data class Place(
   }
 }
 
+/**
+ * Le coordinate che escono dal telefono, arrotondate al millesimo di grado (~100 m): lo promettono i testi sulla privacy, e
+ * vale per ogni servizio, geocoder di sistema compreso. In piu' un fix GPS che balla di qualche metro non vale un URL
+ * nuovo: la cache per-URL vive di questo.
+ */
+object WeatherPoint {
+  fun round(latitude: Double, longitude: Double): Pair<Double, Double> =
+    Math.round(latitude * 1000.0) / 1000.0 to Math.round(longitude * 1000.0) / 1000.0
+}
+
 /** Il giro della pillola: swipe avanti/indietro nell'elenco [gps, salvate...], ad anello. */
 object PlaceCycle {
 

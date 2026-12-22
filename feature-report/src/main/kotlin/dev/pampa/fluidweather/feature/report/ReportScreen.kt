@@ -1,7 +1,6 @@
 package dev.pampa.fluidweather.feature.report
 
 import android.content.Context
-import android.location.Geocoder
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -74,6 +73,7 @@ import dev.pampa.fluidweather.core.data.ObservationRepository
 import dev.pampa.fluidweather.core.model.Observation
 import dev.pampa.fluidweather.core.model.ObservedCondition
 import dev.pampa.fluidweather.core.sensor.LocationProvider
+import dev.pampa.fluidweather.core.sensor.PhoneGeocoder
 import dev.pampa.fluidweather.core.ui.AnimatedObservedConditionIcon
 import dev.pampa.fluidweather.core.ui.BlackSheet
 import dev.pampa.fluidweather.core.ui.BlackSheetNote
@@ -455,12 +455,4 @@ private fun fmtTime(millis: Long): String = TimeFormats.time(millis)
 private fun fmtDayTime(millis: Long): String = TimeFormats.dayTime(millis)
 
 private suspend fun reverseGeocode(context: Context, latitude: Double, longitude: Double): String? =
-  withContext(Dispatchers.IO) {
-    runCatching {
-      @Suppress("DEPRECATION")
-      Geocoder(context, Locale.getDefault())
-        .getFromLocation(latitude, longitude, 1)
-        ?.firstOrNull()
-        ?.let { it.locality ?: it.subAdminArea ?: it.adminArea }
-    }.getOrNull()
-  }
+  withContext(Dispatchers.IO) { runCatching { PhoneGeocoder.placeName(context, latitude, longitude) }.getOrNull() }

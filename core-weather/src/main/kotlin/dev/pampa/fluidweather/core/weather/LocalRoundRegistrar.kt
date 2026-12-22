@@ -5,6 +5,7 @@ import dev.pampa.fluidweather.core.model.NowcastIssueRecord
 import dev.pampa.fluidweather.core.model.RainBoardIds
 import dev.pampa.fluidweather.core.model.RainEventPending
 import dev.pampa.fluidweather.core.model.RainEventStore
+import dev.pampa.fluidweather.core.model.WeatherPoint
 import dev.pampa.fluidweather.nowcast.features.ContextTier
 import dev.pampa.fluidweather.nowcast.truth.RainWindows
 import dev.pampa.fluidweather.nowcast.verdict.ModelVersions
