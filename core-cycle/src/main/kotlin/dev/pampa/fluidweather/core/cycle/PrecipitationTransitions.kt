@@ -34,8 +34,7 @@ object PrecipitationTransitions {
     fun soon(atMillis: Long) = atMillis > now && atMillis - now <= LEAD_MILLIS
     if (outlook.now == RainLevel.LIKELY || rainOpen && outlook.now == RainLevel.POSSIBLE) {
       outlook.nextDry?.takeIf { soon(it.startMillis) }?.let { dry ->
-        val rain = outlook.stretches.lastOrNull { it.startMillis < dry.startMillis && it.level == RainLevel.LIKELY } ?: outlook.stretches.first()
-        return PrecipitationTransition(TransitionKind.END, dry.startMillis, rain.kind)
+        return PrecipitationTransition(TransitionKind.END, dry.startMillis, endingKind(outlook, dry.startMillis))
       }
     }
     if (rainOpen && outlook.now == RainLevel.DRY) {
@@ -44,6 +43,10 @@ object PrecipitationTransitions {
       if (following) return PrecipitationTransition(TransitionKind.END, now, null)
     }
     if (outlook.now == RainLevel.UNKNOWN) return null
-    return outlook.onset?.takeIf { soon(it.startMillis) }?.let { PrecipitationTransition(TransitionKind.ONSET, it.startMillis, it.kind) }
+    return outlook.arriving?.takeIf { soon(it.startMillis) }?.let { PrecipitationTransition(TransitionKind.ONSET, it.startMillis, it.kind) }
   }
+
+  /** Che pioggia finisce a [endMillis]; null se in vista non ce n'e' una probabile prima, e allora e' quella di cui ci si ricorda. */
+  fun endingKind(outlook: RainOutlook, endMillis: Long): WeatherKind? =
+    outlook.stretches.lastOrNull { it.startMillis < endMillis && it.level == RainLevel.LIKELY }?.kind
 }

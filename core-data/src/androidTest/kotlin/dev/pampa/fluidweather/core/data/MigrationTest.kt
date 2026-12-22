@@ -212,13 +212,13 @@ class MigrationTest {
       assertEquals(0, database.rainEventDao().verificationCount())
       assertEquals(1, database.learningDao().outcomeCount())
 
-      val emissioni = database.learningDao().issuesSince(0)
+      val emissioni = database.learningDao().issuesSince(0, Long.MAX_VALUE)
       assertEquals(1, emissioni.size)
       assertEquals("legacy", emissioni[0].modelVersion)
       assertNull(emissioni[0].tier)
       assertEquals(0L, emissioni[0].roundId)
 
-      val verdetti = database.nowcastHistoryDao().since(0)
+      val verdetti = database.nowcastHistoryDao().since(0, Long.MAX_VALUE)
       assertEquals(1, verdetti.size)
       assertEquals("ind", verdetti[0].variant)
 
@@ -228,7 +228,7 @@ class MigrationTest {
       assertNull(pendenti[0].longitude)
 
       assertEquals(3, database.pressureDao().samplesSince(0, Long.MAX_VALUE).size)
-      assertEquals(1, database.verificationDao().verificationsFor("rain_event_1_3", "SHORT").size)
+      assertEquals(1, database.verificationDao().verificationsFor("rain_event_1_3", "SHORT", Long.MAX_VALUE).size)
     } finally {
       database.close()
     }

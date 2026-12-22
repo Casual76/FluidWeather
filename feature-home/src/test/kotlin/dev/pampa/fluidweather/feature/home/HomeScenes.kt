@@ -17,6 +17,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlinx.coroutines.runBlocking
 
 /** Una Home piena di dati lunghi, ferma alle 14:20 di martedi' 22 dicembre 2026. */
 internal object HomeScenes {
@@ -138,4 +139,19 @@ internal object HomeScenes {
     ),
     officialAlerts = listOf(alert("Yellow", "Wind", 19.0, 27.0), alert("Orange", "Thunderstorm", -1.0, 4.0)),
   ).atTime(now)
+
+  /** Quattro momenti: due si vedono subito, gli altri con «Mostra tutti». */
+  val manyMoments = state.copy(weatherBrief = brief.copy(routines = brief.routines + listOf(
+    routine("Allenamento al campo sportivo", 19, 21, PrecipitationState.DRY), routine("Spesa", 9, 10, PrecipitationState.UNAVAILABLE),
+  )))
+
+  /** Il Laboratorio tutto acceso, coi conti veri sulle ore di [state]. */
+  internal val lab = HomeLabModel().also { model ->
+    runBlocking {
+      model.update(
+        LabInputs(HomeLabPage.entries.toSet(), state.fusedHours, null, state.latitude, state.longitude, zone.id, null, state.dataAtMillis),
+        now, LabSources(rainVerificationsSince = { emptyList() }, rainNorm = { _, _, _, _ -> null }), zone,
+      )
+    }
+  }
 }

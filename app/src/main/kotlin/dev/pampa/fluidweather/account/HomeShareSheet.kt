@@ -43,7 +43,6 @@ import dev.antigravity.fluidengine.ui.fluid.output.rememberFluidShareImageRender
 import dev.antigravity.fluidengine.ui.fluid.share.FluidShareItem
 import dev.antigravity.fluidengine.ui.fluid.share.FluidShareSheet
 import dev.pampa.fluidweather.core.data.DataWipeGuard
-import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.WeatherKind
@@ -238,7 +237,7 @@ internal fun HomeForecastShareHost(
           tempText = temp?.let { units.degrees(it) } ?: "—",
           conditionText = conditionText,
           kind = kind,
-          night = st.phase == DayPhase.NIGHT,
+          night = st.night,
           rangeText = run {
             val minC = st.minC
             val maxC = st.maxC

@@ -15,16 +15,25 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
+import dev.antigravity.fluidengine.ui.fluid.FluidHairline
 import dev.antigravity.fluidengine.ui.fluid.FluidIcon
+import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
+import dev.antigravity.fluidengine.ui.fluid.FluidRadius
+import dev.antigravity.fluidengine.ui.fluid.fluidPressable
 import dev.antigravity.fluidengine.ui.fluid.icons.ChevronRight
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Science
@@ -43,7 +52,7 @@ import dev.pampa.fluidweather.strings.UnitFormatter
 import dev.pampa.fluidweather.strings.dataAgeLabel
 
 /*
- * Ondata 2c-4a · La sezione «Dal Laboratorio» in fondo alla griglia della Home: una scheda per funzione accesa, con la
+ * Ondata 2c-4a · La tessera «Dal Laboratorio» in fondo alla griglia della Home: una riga per funzione accesa, con la
  * risposta in una o due frasi e la pagina completa al tocco (il foglio sul telefono, il pannello di destra sul tablet).
  *
  * Perché qui: la Home è «cosa succede adesso e dopo»; queste quattro funzioni sono letture sopra gli stessi dati, quindi
@@ -52,62 +61,66 @@ import dev.pampa.fluidweather.strings.dataAgeLabel
  * le allerte e le routine restano le prime cose da leggere.
  */
 
-private const val LAB_HEADER_KEY = "lab_header"
+private const val LAB_KEY = "lab"
 
-/** Le schede del Laboratorio nella griglia: sul telefono a tutta riga, sul tablet (quattro colonne) a mezza riga. */
+/** La tessera del Laboratorio nella griglia: un titolo solo, e sotto una riga per ogni pagina accesa. */
 internal fun LazyGridScope.homeLabSection(
   pages: List<HomeLabPage>,
   model: HomeLabModel,
-  /** Coi due pannelli, la pagina aperta a destra: la sua scheda si dice «selezionata» a TalkBack. */
+  /** Coi due pannelli, la pagina aperta a destra: la sua riga si dice «selezionata» a TalkBack. */
   selected: HomeLabPage?,
   twoPane: Boolean,
   onOpen: (HomeLabPage) -> Unit,
 ) {
   if (pages.isEmpty()) return
-  item(key = LAB_HEADER_KEY, span = { GridItemSpan(maxLineSpan) }) {
-    SkyHeading(
-      stringResource(R.string.lab_home_section),
-      Modifier.padding(top = 8.dp),
-      leading = { FluidIcon(FluidIcons.Science, contentDescription = null, tint = WeatherColors.Storm, size = 18.dp) },
-    )
-  }
-  pages.forEach { page ->
-    item(key = page.id, span = { GridItemSpan(if (maxLineSpan >= 4) maxLineSpan / 2 else maxLineSpan) }) {
-      HomeLabCard(page = page, model = model, selected = if (twoPane) page == selected else null, onClick = { onOpen(page) })
+  item(key = LAB_KEY, span = { GridItemSpan(maxLineSpan) }) {
+    GlassTile {
+      TileTitle(stringResource(R.string.lab_home_section), FluidIcons.Science, WeatherColors.Storm, opens = false)
+      pages.forEachIndexed { index, page ->
+        if (index > 0) FluidHairline(Modifier.padding(vertical = 4.dp))
+        HomeLabRow(page = page, model = model, selected = if (twoPane) page == selected else null, onClick = { onOpen(page) })
+      }
     }
   }
 }
 
 @Composable
-private fun HomeLabCard(page: HomeLabPage, model: HomeLabModel, selected: Boolean?, onClick: () -> Unit) {
+private fun HomeLabRow(page: HomeLabPage, model: HomeLabModel, selected: Boolean?, onClick: () -> Unit) {
   val title = stringResource(page.titleRes)
+  val opens = stringResource(R.string.a11y_open_widget, title)
   val iconTint = when (page) {
     HomeLabPage.ACTIVITIES -> WeatherColors.Positive
     HomeLabPage.YESTERDAY -> WeatherColors.SunSoft
     HomeLabPage.WELLBEING -> WeatherColors.Pressure
     HomeLabPage.DIARY -> WeatherColors.Storm
   }
-  GlassTile(
-    onClick = onClick,
-    onClickLabel = stringResource(R.string.a11y_open_widget, title),
-    highlighted = selected == true,
+  val mark = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+  Column(
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+    // Un nodo solo per TalkBack, e muto come le tessere: la pagina che si apre ha gia' il suo suono.
     modifier = Modifier
-      .heightIn(min = 96.dp)
+      .fillMaxWidth()
       .testTag("home_lab_${page.id}")
-      .then(if (selected != null) Modifier.semantics { this.selected = selected } else Modifier),
+      .semantics(mergeDescendants = true) {
+        if (selected != null) this.selected = selected
+        onClick(label = opens) { onClick(); true }
+      }
+      .fluidPressable(onClick = onClick, role = Role.Button, haptic = null, focusShape = ContinuousCornerShape(FluidRadius.Control), grip = FluidPressGrip.YieldsToScroll)
+      .drawBehind {
+        // Piu' largo della riga: le scritte restano in colonna col titolo della tessera.
+        val out = 8.dp.toPx()
+        if (selected == true) drawRoundRect(mark, Offset(-out, 0f), Size(size.width + 2 * out, size.height), CornerRadius(FluidRadius.Control.toPx()))
+      }
+      .heightIn(min = 48.dp)
+      .padding(vertical = 8.dp),
   ) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
       FluidIcon(page.icon(), contentDescription = null, tint = iconTint, size = 16.dp)
       Spacer(Modifier.size(6.dp))
       Text(
-        text = title.uppercase(),
-        style = MaterialTheme.typography.labelMedium.copy(
-          fontWeight = FontWeight.SemiBold,
-          letterSpacing = 0.6.sp,
-        ),
+        text = title,
+        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f),
       )
       FluidIcon(
@@ -117,7 +130,6 @@ private fun HomeLabCard(page: HomeLabPage, model: HomeLabModel, selected: Boolea
         size = 15.dp,
       )
     }
-    Spacer(Modifier.size(8.dp))
     val units = rememberUnitFormatter()
     val value: LabValue<*> = when (page) {
       HomeLabPage.ACTIVITIES -> model.activities

@@ -51,6 +51,7 @@ import dev.pampa.fluidweather.core.model.todayRange
 import dev.pampa.fluidweather.core.sensor.CalibrationController
 import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.sensor.PhoneGeocoder
+import dev.pampa.fluidweather.core.ui.Celestial
 import dev.pampa.fluidweather.core.ui.WeatherAccent
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.WeatherGlanceSummary
@@ -157,6 +158,8 @@ data class HomeUiState(
   val minC: Double? = null,
   val cloudCover: Double? = null,
   val phase: DayPhase = DayPhase.DAY,
+  /** Il cielo di adesso non ha piu' il sole: in testata c'e' l'icona di notte ([atTime]). */
+  val night: Boolean = false,
   val verdict: NowcastVerdict? = null,
   val providersResponding: Int = 0,
   /**
@@ -241,13 +244,15 @@ internal fun HomeUiState.withOfficialAlerts(found: CapResolution, nowMillis: Lon
 
 /**
  * Cio' che dipende dall'ora oltre che dai dati: le ore con radar e barometro, il grafico delle prossime due ore, massima e
- * minima di oggi. Si applica allo stato caricato, una volta: la correzione ([HomeUiState.rain]) esce gia' spesa.
+ * minima di oggi, il giorno e la notte. Si applica allo stato caricato, una volta: la correzione ([HomeUiState.rain]) esce gia' spesa.
  */
 fun HomeUiState.atTime(nowMillis: Long): HomeUiState {
   val (min, max) = fusedHours.todayRange(nowMillis, placeZone, providerCurrent)
   val timeline = NextHoursTimelineModel.build(nowMillis, fusedHours, dataAtMillis, rain)
   val hours = rain?.applyTo(fusedHours, nowMillis) ?: fusedHours
   return copy(
+    phase = if (latitude != null && longitude != null) SolarEphemeris.phaseAt(nowMillis, latitude, longitude) else phase,
+    night = !Celestial.sunUp(nowMillis, latitude, longitude, placeZone),
     minC = min,
     maxC = max,
     kind = hours.kindAt(nowMillis) ?: kind,
@@ -297,11 +302,10 @@ internal fun HomeUiState.forPlace(placeId: Long, nowMillis: Long): HomeUiState {
 
 internal fun HomeUiState.headerWeather(nowMillis: Long): HomeHeaderWeather {
   val current = weatherBrief?.current
-  if (current?.temperatureC != null && current.kind != null) return HomeHeaderWeather(current.temperatureC, current.kind)
   val hour = fusedHours.nearestHourToday(nowMillis, placeZone)
   return HomeHeaderWeather(
     current?.temperatureC ?: if (hour == null) temperatureC else hour.values[FusionVariables.TEMPERATURE]?.value,
-    current?.kind ?: if (hour == null) kind else fusedHours.kindAt(nowMillis),
+    NextHoursRainPolicy.conditionNow(weatherBrief, current?.kind, if (hour == null) kind else fusedHours.kindAt(nowMillis)),
   )
 }
 
@@ -622,7 +626,8 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
     }
   }
 
-  val briefController = remember(deps) { HomeBriefController(deps.weatherBriefService::brief, generation = deps.dataGeneration) }
+  val briefController = remember(deps) { HomeBriefController(deps.weatherBriefService::brief, generation = deps.dataGeneration,
+    cachedRadar = deps.weatherBriefService::cachedRadarSample) }
   LaunchedEffect(deps, place, lifecycle, active, wiped) {
     if (!active || wiped) return@LaunchedEffect
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {

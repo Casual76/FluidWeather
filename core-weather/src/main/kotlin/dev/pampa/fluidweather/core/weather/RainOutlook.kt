@@ -4,6 +4,7 @@ import dev.pampa.fluidweather.core.model.FUSED_HOUR_MILLIS
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.RainLevel
+import dev.pampa.fluidweather.core.model.RainLevels
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.overlapping
@@ -18,7 +19,13 @@ data class RainStretch(
   val levelWithoutBarometer: RainLevel = level,
   val percent: Double? = null,
   val kind: WeatherKind? = null,
-)
+  val mm: Double? = null,
+) {
+  /** Probabile per i millimetri ([RainLevels.likelyByAmount]): il barometro qui non arriva. */
+  val sure: Boolean get() = level == RainLevel.LIKELY && RainLevels.likelyByAmount(percent, mm)
+
+  val strong: Boolean get() = level == RainLevel.LIKELY && (mm ?: 0.0) >= RainLevels.STRONG_MM
+}
 
 /**
  * **La pioggia delle prossime sei ore, una risposta sola**: com'e' adesso, da quando comincia, quando si arriva
@@ -31,14 +38,17 @@ data class RainOutlook(val nowMillis: Long, val stretches: List<RainStretch>) {
 
   /**
    * Dove la pioggia diventa probabile, o il tratto di adesso se lo e' gia'. Null se non c'e' o non si sa da quando: dove il
-   * barometro si attenua i modelli tornano a dire «probabile», ma li' non comincia niente, e quel punto si sposta con
-   * l'orologio.
+   * barometro si attenua la **percentuale** torna a dire «probabile», ma li' non comincia niente, e quel punto si sposta con
+   * l'orologio. Dove lo dicono i millimetri l'inizio e' vero, qualunque cosa pensi il barometro dell'ora prima.
    */
   val likely: RainStretch?
     get() {
       val i = stretches.indexOfFirst { it.level == RainLevel.LIKELY }
-      val fading = i > 0 && stretches[i - 1].let { it.levelWithoutBarometer == RainLevel.LIKELY && it.endMillis == stretches[i].startMillis }
-      return stretches.getOrNull(i).takeUnless { fading }
+      val first = stretches.getOrNull(i) ?: return null
+      val fading = i > 0 && stretches[i - 1].let { it.levelWithoutBarometer == RainLevel.LIKELY && it.endMillis == first.startMillis }
+      if (!fading || first.sure) return first
+      // Piu' in la' di cosi' «ombrello dalle 19» nasconderebbe le ore probabili di mezzo.
+      return stretches.firstOrNull { it.sure && it.startMillis <= nowMillis + SURE_MILLIS }
     }
 
   /**
@@ -47,11 +57,15 @@ data class RainOutlook(val nowMillis: Long, val stretches: List<RainStretch>) {
    */
   val onset: RainStretch? get() = stretches.firstOrNull { it.level == RainLevel.LIKELY || it.levelWithoutBarometer == RainLevel.LIKELY }
 
+  /** Di quale pioggia si avvisa: [onset], ma se entro due ore piove di sicuro quella che lo schermo chiama probabile, non la «possibile» di prima. */
+  val arriving: RainStretch? get() = if (stretches.any { it.sure && it.startMillis <= nowMillis + SURE_MILLIS }) likely else onset
+
   /** Il primo asciutto che deve ancora arrivare. */
   val nextDry: RainStretch? get() = stretches.firstOrNull { it.level == RainLevel.DRY && it.startMillis > nowMillis }
 
   companion object {
     const val HORIZON_MILLIS: Long = 6 * FUSED_HOUR_MILLIS
+    private const val SURE_MILLIS: Long = 2 * FUSED_HOUR_MILLIS
 
     /** Le prossime due ore a passi ([near]) fin dove arrivano, poi le ore, che hanno gli stessi numeri. */
     fun of(near: NextHoursTimeline?, hours: List<FusedHour>, nowMillis: Long): RainOutlook {
@@ -60,15 +74,16 @@ data class RainOutlook(val nowMillis: Long, val stretches: List<RainStretch>) {
       // Come il grafico: si parte dai cinque minuti tondi, non dalle 14:22.
       val from = first.lastOrNull()?.endMillis ?: NextHoursTimelineModel.stepStart(nowMillis)
       return RainOutlook(nowMillis, first + sorted.overlapping(from, nowMillis + HORIZON_MILLIS).map {
+        val percent = it.values[FusionVariables.PRECIP_PROBABILITY]?.value?.takeIf(Double::isFinite)
         RainStretch(maxOf(it.timestampMillis, from), it.timestampMillis + FUSED_HOUR_MILLIS, it.rainLevel, it.levelWithoutBarometer ?: it.rainLevel,
-          it.values[FusionVariables.PRECIP_PROBABILITY]?.value?.takeIf(Double::isFinite), it.kind)
+          percent, it.kind, it.values[FusionVariables.PRECIPITATION]?.value)
       })
     }
 
     internal fun stretches(steps: List<NextHoursStep>): List<RainStretch> = NextHoursTimelineModel.blocks(steps).map { block ->
       val step = steps[block.first]
       RainStretch(step.timestampMillis, steps[(block.last + 1).coerceAtMost(steps.lastIndex)].timestampMillis, step.level,
-        step.levelWithoutBarometer, step.probabilityPercent.takeIf { step.hasProbability })
+        step.levelWithoutBarometer, step.probabilityPercent.takeIf { step.hasProbability }, mm = step.rateMmPerHour)
     }
   }
 }

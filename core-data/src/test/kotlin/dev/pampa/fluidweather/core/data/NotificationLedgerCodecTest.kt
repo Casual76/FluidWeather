@@ -8,7 +8,10 @@ import dev.pampa.fluidweather.core.data.NotificationLedgerStore.Codec.toLedger
 import dev.pampa.fluidweather.core.data.NotificationLedgerStore.Codec.write
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.OfficialLineageMark
+import dev.pampa.fluidweather.core.model.OnsetNotice
+import dev.pampa.fluidweather.core.model.OnsetWord
 import dev.pampa.fluidweather.core.model.RainMemory
+import dev.pampa.fluidweather.core.model.WeatherKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -30,8 +33,10 @@ class NotificationLedgerCodecTest {
       officialAlertsUnverified = true,
       nowcastShownUntilMillis = 1_781_521_200_000L,
       rainPlaceKey = "gps",
-      rainElsewhere = mapOf("place-7" to RainMemory(1L, null, true, null, 5L, 6L, 7L, true), "gps@43.77,11.25" to RainMemory()),
+      rainElsewhere = mapOf("place-7" to RainMemory(1L, null, true, null, 5L, 6L, 7L, true, WeatherKind.SNOW, OnsetNotice(OnsetWord.STRONG, 8L, null)), "gps@43.77,11.25" to RainMemory()),
       rainEndSaid = true,
+      rainKind = WeatherKind.THUNDERSTORM,
+      rainOnset = OnsetNotice(OnsetWord.POSSIBLE, 1_781_521_200_000L, -1_234_567),
       rainSeenAtMillis = 1_781_521_200_000L,
     )
     val prefs = mutablePreferencesOf()
@@ -77,8 +82,8 @@ class NotificationLedgerCodecTest {
 
   @Test
   fun `la memoria degli altri posti scritta dalla versione prima si legge ancora`() {
-    val prefs = mutablePreferencesOf(stringPreferencesKey("ledger_rain_elsewhere") to "place-7\t1\t-\ttrue\t-\t5\t6")
-    assertEquals(mapOf("place-7" to RainMemory(1L, null, true, null, 5L, 6L)), prefs.toLedger().rainElsewhere)
+    val prefs = mutablePreferencesOf(stringPreferencesKey("ledger_rain_elsewhere") to "place-7\t1\t-\ttrue\t-\t5\t6\nplace-8\t1\t2\tfalse\t-\t-\t-\t7\ttrue")
+    assertEquals(mapOf("place-7" to RainMemory(1L, null, true, null, 5L, 6L), "place-8" to RainMemory(1L, 2L, false, null, null, null, 7L, true)), prefs.toLedger().rainElsewhere)
   }
 
   @Test

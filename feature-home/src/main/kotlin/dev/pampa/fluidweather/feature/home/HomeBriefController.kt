@@ -9,6 +9,7 @@ import dev.pampa.fluidweather.core.weather.RoutineWindowEvaluator
 import java.time.ZoneId
 import dev.pampa.fluidweather.core.weather.LocalPrecipitationEvaluator
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
+import dev.pampa.fluidweather.core.weather.radar.RadarSample
 import dev.pampa.fluidweather.strings.WeatherGlanceSummary
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +45,8 @@ internal class HomeBriefController(
   private val generation: () -> Long = { 0L },
   private val routineEvaluator: RoutineWindowEvaluator = RoutineWindowEvaluator(),
   private val deviceZone: () -> ZoneId = ZoneId::systemDefault,
+  /** L'ultima lettura del radar, senza rete. */
+  private val cachedRadar: suspend (GeoPoint) -> RadarSample? = { null },
 ) {
   suspend fun consume(input: HomeBriefInput, latestSnapshot: suspend () -> WeatherSnapshot?, emit: (WeatherBrief?) -> Unit) =
     consume(input, latestSnapshot, { input.windows }, emit)
@@ -68,7 +71,9 @@ internal class HomeBriefController(
         routines = routineEvaluator.evaluate(input.windows, input.place, input.point, snapshot, clock(), deviceZone(), Int.MAX_VALUE),
       )
       val immediate = withContext(dispatcher) {
-        evaluator.evaluate(displayPlace, input.point, snapshot, radarSample = null, evaluatedAtMillis = clock()).withRoutines()
+        // Il radar di un minuto fa vale ancora: senza, a ogni rilettura «Piove adesso» diventerebbe «prevista» e poi tornerebbe.
+        // Se e' troppo vecchio lo scarta chi valuta.
+        evaluator.evaluate(displayPlace, input.point, snapshot, input.point?.let { cachedRadar(it) }, evaluatedAtMillis = clock()).withRoutines()
       }
       currentCoroutineContext().ensureActive()
       if (generation() != observed) { emit(null); return }

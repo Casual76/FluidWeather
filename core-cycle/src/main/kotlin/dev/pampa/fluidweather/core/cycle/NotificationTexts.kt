@@ -80,9 +80,9 @@ interface NotificationTexts {
   fun formatTemperatureDelta(absDeltaCelsius: Double): String = "${kotlin.math.round(absDeltaCelsius).toInt()}°"
   fun routineTitle(routineLabel: String): String = "$routineLabel · pioggia in vista"
   fun routineRainText(routineLabel: String, windowLabel: String): String = "Pioggia prevista durante $routineLabel ($windowLabel)"
-  fun episodeEtaText(startTime: String, probabilityPercent: Int): String = "Prevista verso le $startTime ($probabilityPercent%)"
+  fun episodeEtaText(startTime: String, probabilityPercent: Int): String = "Verso le $startTime ($probabilityPercent%)"
   fun episodeEtaEndText(startTime: String, endTime: String, probabilityPercent: Int): String =
-    "Prevista tra le $startTime e le $endTime ($probabilityPercent%)"
+    "Tra le $startTime e le $endTime ($probabilityPercent%)"
   fun episodeNowText(probabilityPercent: Int): String = "Probabile adesso ($probabilityPercent%)"
   fun liveRainTitle(): String = "Sto seguendo la pioggia"
   fun liveRainApproaching(etaMinutes: Int): String = "Pioggia in arrivo tra $etaMinutes min"

@@ -31,7 +31,7 @@ Glance Responsive deliberately selects supported compositions instead of adding 
 ## Data and interaction
 
 - Runtime, cache-only shared brief reads, assessment, location identity guards and update wiring are unchanged. No new fetch, sensor, provider, preference or AI dependency.
-- Display values use UnitFormatter. Missing and nonfinite numbers render an em dash. A missing condition stays unknown, never clear/dry.
+- Display values use UnitFormatter. Missing and nonfinite numbers render an em dash. A missing condition stays unknown, never clear/dry. The condition is the provider's current one, unless the rain title says otherwise: then it is the one of the hour (`NextHoursRainPolicy.conditionNow`, the same as the Home header and the watch).
 - `todayRange` stays authoritative for current local-day extrema, now available in the large hero too through additive presentation fields. Since 21/12/2026 it covers the whole local day of the place, from midnight, whatever the time of the read, includes the current temperature shown next to it, and is unknown when the day is not fully covered. Legacy minC/maxC fields preserve existing behavior.
 - Rain numbers come from `WeatherSnapshot.hoursAt(now)`, radar and barometer included: the widgets no longer read a radar cache or a stored verdict of their own (22/12/2026). A drawn widget keeps its numbers until the next redraw; every new correction asks for one.
 - The rain widget has twelve slots because Glance only divides a row evenly, but slots of the same stretch touch and form one bar, as wide as its data, like in the Home.

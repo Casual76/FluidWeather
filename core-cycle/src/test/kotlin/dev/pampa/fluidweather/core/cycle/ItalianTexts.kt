@@ -38,7 +38,7 @@ object ItalianTexts : NotificationTexts {
   override fun endText(time: String) = "Dovrebbe smettere verso le $time."
   override fun endedText() = "Dovrebbe aver già smesso."
   override fun onsetPossibleTitle(kind: WeatherKind?) = "${noun(kind)} possibile"
-  override fun onsetPossibleText(time: String?, here: Boolean) = if (time == null) "Da un momento all’altro." else "Verso le $time${if (here) " dove sei" else ""}."
+  override fun onsetPossibleText(time: String?, here: Boolean) = if (time == null) "Anche adesso." else "Verso le $time${if (here) " dove sei" else ""}."
   override fun officialTitle(alert: OfficialAlert) = "${alert.level} · ${alert.hazard ?: alert.event}"
   override fun officialUntil(untilMillis: Long, zone: ZoneId) = "Scade: ${time(untilMillis, zone)}"
   override fun officialSource() = "Fonte: "
