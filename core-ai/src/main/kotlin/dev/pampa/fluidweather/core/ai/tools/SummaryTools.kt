@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.core.ai.tools
 
 import dev.antigravity.fluidengine.ai.tools.Schema
 import dev.antigravity.fluidengine.ai.tools.ToolText
+import dev.pampa.fluidweather.core.ai.data.PlaceSearchException
 import dev.pampa.fluidweather.core.ai.data.WeatherPlaceResolver
 import dev.antigravity.fluidengine.ai.tools.Args.int
 import dev.antigravity.fluidengine.ai.tools.Args.list
@@ -65,23 +66,27 @@ class ComparePlacesTool(private val resolver: WeatherPlaceResolver) : WeatherToo
     val offset = (args.int("fra_ore") ?: 0).coerceIn(0, 48)
     val at = ctx.nowMillis + offset * 3_600_000L
     val rows = names.map { name ->
-      val place = resolver.resolve(name, ctx.selected)
+      val (place, failure) = try {
+        resolver.resolve(name, ctx.selected) to ToolFailure.SEARCH_EMPTY
+      } catch (unreachable: PlaceSearchException) {
+        null to ToolFailure.of(unreachable)
+      }
       val snapshot = place?.let { resolver.snapshot(it) }
       val hour = snapshot?.fused?.nearestHour(at)?.first?.takeIf { abs(it.timestampMillis - at) <= 90 * 60_000L }
-      // Lo stesso istante, nell'orologio di ogni posto.
-      val clock = place?.let { ctx.atPlace(it, snapshot).dayTimeLabel(at) }
-      Triple(place, hour?.withRainOf(snapshot.fused.hours.hourContaining(at)), clock)
+      // Lo stesso istante nell'orologio di ogni posto, o perche' il posto non c'e'.
+      val note = place?.let { ctx.atPlace(it, snapshot).dayTimeLabel(at) } ?: failure.text(ctx)
+      Triple(place, hour?.withRainOf(snapshot.fused.hours.hourContaining(at)), note)
     }
     return ToolText.build {
       line("momento", if (offset == 0) "adesso" else "fra $offset ore")
-      rows.forEach { (place, hour, clock) ->
+      rows.forEach { (place, hour, note) ->
         when {
-          place == null -> line(ToolFailure.SEARCH_EMPTY.text(ctx))
+          place == null -> line(note)
           hour == null -> line(place.label, "nessun dato per quel momento")
           else -> line(
             place.label,
             listOfNotNull(
-              "ora locale $clock",
+              "ora locale $note",
               ctx.kindLabel(hour.kind),
               hour.value(FusionVariables.TEMPERATURE)?.let { ctx.units.temperature(it) },
               hour.value(FusionVariables.PRECIP_PROBABILITY)?.let { "pioggia ${it.roundToInt()}%" },

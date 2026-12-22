@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.core.ai.tools
 
+import dev.antigravity.fluidengine.ai.tools.ToolOutcome
 import dev.antigravity.fluidengine.ai.tools.ToolOutput
 import dev.antigravity.fluidengine.net.EngineHttp
 import dev.pampa.fluidweather.core.ai.data.AiDataSources
@@ -20,14 +21,20 @@ import dev.pampa.fluidweather.core.model.OfficialAlertSource
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.weather.AirQualityClient
 import dev.pampa.fluidweather.core.weather.AlertCoverage
 import dev.pampa.fluidweather.core.weather.CapResolution
 import dev.pampa.fluidweather.core.weather.GeocodingClient
 import dev.pampa.fluidweather.core.weather.ProviderHttp
+import dev.pampa.fluidweather.core.weather.RoundSource
 import dev.pampa.fluidweather.core.weather.UrlCache
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
+import dev.pampa.fluidweather.core.weather.WeatherSnapshotRefresher
+import dev.pampa.fluidweather.core.weather.WeatherSnapshotStore
 import dev.pampa.fluidweather.strings.UnitFormatter
+import java.io.IOException
 import java.lang.reflect.Proxy
+import java.net.URLDecoder
 import java.nio.file.Files
 import java.time.Instant
 import java.time.ZoneId
@@ -62,12 +69,12 @@ class AriaFarPlacesTest {
   private val tokyo = ResolvedPlace("Tokyo", null, 35.68, 139.69, "place-1", 1L, false, true, false, zoneId = "Asia/Tokyo")
   private val roma = ResolvedPlace("Roma", null, 41.9, 12.5, "place-2", 2L, true, true, false, zoneId = "Europe/Rome")
 
-  private fun ctx(selected: ResolvedPlace? = roma): ToolContext {
+  private fun ctx(selected: ResolvedPlace? = roma, sources: () -> AiDataSources = { error("sources") }, locale: Locale = Locale.ITALIAN): ToolContext {
     val res = RuntimeEnvironment.getApplication().resources
     return ToolContext(
-      sourcesProvider = { error("sources") },
+      sourcesProvider = sources,
       unitsProvider = { UnitFormatter(res, UnitPreferences.METRIC, Locale.ITALIAN) },
-      resourcesProvider = { res }, locale = Locale.ITALIAN, zone = ZoneId.of("Europe/Rome"), nowMillis = now,
+      resourcesProvider = { res }, locale = locale, zone = ZoneId.of("Europe/Rome"), nowMillis = now,
       selected = selected, actionsEnabled = false, actions = ActionSink.Disabled,
     )
   }
@@ -96,25 +103,49 @@ class AriaFarPlacesTest {
   private fun line(text: String, key: String): String = text.lines().first { it.startsWith(key) }
 
   /** [PlaceResolver] vero, con le sole parti che servono a trovare un posto: le salvate e la ricerca, che risponde [found]. */
-  private fun realResolver(saved: List<SavedLocationEntity>, found: String?, asked: MutableList<String> = mutableListOf()): PlaceResolver {
+  private fun realResolver(saved: List<SavedLocationEntity>, found: String?, asked: MutableList<String> = mutableListOf()) =
+    searchingResolver(saved, asked) { found }
+
+  /** Come [realResolver], con la risposta che dipende dal nome cercato; [search] puo' anche lanciare. */
+  private fun searchingResolver(
+    saved: List<SavedLocationEntity>,
+    asked: MutableList<String> = mutableListOf(),
+    search: (String) -> String?,
+  ): PlaceResolver {
     val dao = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SavedLocationsDao::class.java)) { _, method, _ ->
       when (method.name) { "all" -> flowOf(saved); "listAll" -> saved; else -> error(method.name) }
     } as SavedLocationsDao
     val http = object : EngineHttp() {
       override suspend fun readText(url: String, headers: Map<String, String>): String {
         asked += url
-        return found?.let {
+        val name = URLDecoder.decode(url.substringAfter("name=").substringBefore('&'), "UTF-8")
+        return search(name)?.let {
           """{"results":[{"id":99,"name":"$it","latitude":44.28,"longitude":12.35,"admin1":"Emilia-Romagna","timezone":"Europe/Rome"}]}"""
         } ?: """{"generationtime_ms":0.1}"""
       }
     }
+    return PlaceResolver(sourcesWith(
+      "savedLocations" to SavedLocationsRepository(dao),
+      "selectedPlaceStore" to SelectedPlaceStore(),
+      "geocodingClient" to GeocodingClient(providerHttp(http)),
+      "snapshotRefresher" to refresher,
+    ))
+  }
+
+  private fun providerHttp(http: EngineHttp) = ProviderHttp(http, UrlCache(Files.createTempDirectory("aria").toFile()), conditionalRequests = false)
+
+  /** Le previsioni salvate, senza rete per farne altre. */
+  private val store = WeatherSnapshotStore(Files.createTempDirectory("snapshots").toFile())
+  private val refresher = WeatherSnapshotRefresher(object : RoundSource {
+    override suspend fun refresh(latitude: Double, longitude: Double, registerPredictions: Boolean) = throw IOException("senza rete")
+  }, store) { now }
+
+  /** Le dipendenze vere sono trenta: qui solo quelle che la prova tocca. */
+  private fun sourcesWith(vararg parts: Pair<String, Any>): AiDataSources {
     val unsafe = Class.forName("sun.misc.Unsafe").let { type -> type to type.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null) }
     val sources = unsafe.first.getMethod("allocateInstance", Class::class.java).invoke(unsafe.second, AiDataSources::class.java) as AiDataSources
-    fun set(name: String, value: Any) = AiDataSources::class.java.getDeclaredField(name).apply { isAccessible = true }.set(sources, value)
-    set("savedLocations", SavedLocationsRepository(dao))
-    set("selectedPlaceStore", SelectedPlaceStore())
-    set("geocodingClient", GeocodingClient(ProviderHttp(http, UrlCache(Files.createTempDirectory("geo").toFile()), conditionalRequests = false)))
-    return PlaceResolver(sources)
+    for ((name, value) in parts) AiDataSources::class.java.getDeclaredField(name).apply { isAccessible = true }.set(sources, value)
+    return sources
   }
 
   private fun saved(id: Long, name: String, region: String?) = SavedLocationEntity(id, name, region, 45.46, 9.19, 0, "Europe/Rome")
@@ -154,6 +185,87 @@ class AriaFarPlacesTest {
     assertNull(realResolver(listOf(saved(1, "Reggio Emilia", null), saved(2, "Reggio Calabria", null)), null).resolve("Reggio", null))
   }
 
+  @Test fun `un posto salvato detto con parole di contorno e' quello salvato, anche senza rete`() = runTest {
+    val offline = searchingResolver(listOf(saved(1, "Milano", "Lombardia, Italia"), saved(2, "Casa", null), saved(3, "La Spezia", "Liguria, Italia"), saved(4, "Milano Marittima", "Emilia-Romagna, Italia"))) {
+      throw IOException("senza rete")
+    }
+    val ids = mapOf(
+      1L to listOf("Milano centro", "a Milano", "Milano città", "Milano Italia", "to Milano"),
+      2L to listOf("casa", "a casa", "casa mia", "a casa mia", "la mia casa", "my casa"),
+      3L to listOf("la spezia", "a La Spezia", "La Spezia centro"),
+      4L to listOf("a Milano Marittima"),
+    )
+    ids.forEach { (id, names) -> names.forEach { assertEquals(it, id, offline.resolve(it, null)?.placeId) } }
+  }
+
+  @Test fun `senza il posto salvato si cerca il nome spoglio, e Milano Marittima resta un altro posto`() = runTest {
+    val known = listOf("Milano", "Milano Marittima", "Città di Castello", "Mỹ Tho", "Al Ain")
+    fun resolver(vararg places: SavedLocationEntity, asked: MutableList<String> = mutableListOf()) =
+      searchingResolver(places.toList(), asked) { name -> known.firstOrNull { it.equals(name, ignoreCase = true) || it == "Mỹ Tho" && name == "My Tho" } }
+    val marittima = saved(4, "Milano Marittima", "Emilia-Romagna, Italia")
+    for (text in listOf("Milano centro", "a Milano", "Milano")) {
+      assertEquals(text, "Milano", resolver(marittima).resolve(text, null)?.name)
+    }
+    assertEquals("Milano Marittima", resolver(saved(1, "Milano", null)).resolve("a Milano Marittima", null)?.name)
+    // Solo contorno: «in» non e' un pezzo di «San Giovanni in Persiceto».
+    assertNull(resolver(saved(6, "San Giovanni in Persiceto", null)).resolve("in centro", null))
+    // Le parole di contorno possono essere un nome: per intero vincono loro.
+    for (text in listOf("Città di Castello", "Mỹ Tho", "My Tho", "Al Ain")) {
+      val asked = mutableListOf<String>()
+      assertFalse(text, resolver(saved(5, "Castello", null), asked = asked).resolve(text, null)!!.isSaved)
+      assertEquals(text, 1, asked.size)
+    }
+  }
+
+  @Test fun `casa mia non e' mai un posto qualsiasi`() = runTest {
+    // Il servizio risponde «Casablanca» a «casa» e «Casa Mia Mobile Home Park», in California, a «casa mia».
+    val asked = mutableListOf<String>()
+    val resolver = searchingResolver(emptyList(), asked) { if (it == "casa") "Casablanca" else "Casa Mia Mobile Home Park" }
+    for (text in listOf("casa", "a casa", "casa mia", "home", "my home", "il mio ufficio")) assertNull(text, resolver.resolve(text, null))
+    assertTrue(asked.toString(), asked.size <= 1)
+  }
+
+  // ── Senza rete ─────────────────────────────────────────────────────────────────────────────────────────
+
+  @Test fun `senza rete si dice che manca la rete, non che il posto non esiste`() = runTest {
+    val offline = searchingResolver(listOf(saved(1, "Milano", null))) { throw IOException("senza rete") }
+    val broken = searchingResolver(emptyList()) { throw IllegalStateException("HTTP 503") }
+    val gone = "Manca la rete: adesso non posso cercare questa località."
+    assertEquals(gone, SunTool(offline).run(where("Oslo"), ctx()).text.removePrefix("errore: "))
+    assertEquals("La ricerca delle località non risponde. Riprova fra poco.", SunTool(broken).run(where("Oslo"), ctx()).text.removePrefix("errore: "))
+    assertEquals("You're offline: I can't look up this place now.", SunTool(offline).run(where("Oslo"), ctx(locale = Locale.ENGLISH)).text.removePrefix("errore: "))
+    assertEquals(ToolOutcome.ERROR, SunTool(offline).run(where("Oslo"), ctx()).result?.outcome)
+
+    val search = SearchPlaceTool(offline).run(buildJsonObject { put("nome", "Oslo") }, ctx())
+    assertTrue(search.text, gone in search.text)
+    // Prima di salvare si chiede conferma: anche li' si dice perche' non si puo'.
+    val save = SavePlaceTool(offline) { emptyList() }.describe(buildJsonObject { put("nome", "Oslo") }, ctx())
+    assertEquals(gone, save.detail)
+    val agenda = AgendaWeatherTool(offline).run(buildJsonObject {
+      put("eventi", buildJsonArray { add(buildJsonObject { put("titolo", "Cena"); put("inizio_iso", "2026-06-15T20:00:00"); put("luogo", "Oslo") }) })
+    }, ctx())
+    assertTrue(agenda.text, "Cena: $gone" in agenda.text)
+    // In un confronto quello salvato risponde, e solo l'altro dice che manca la rete.
+    store.write(snapshot(ResolvedPlace("Milano", null, 45.46, 9.19, WeatherSnapshot.keyFor(1), 1L, false, true, false), "Europe/Rome"))
+    val compared = ComparePlacesTool(offline).run(buildJsonObject { put("luoghi", buildJsonArray { add("Milano"); add("Oslo") }) }, ctx()).text
+    assertTrue(compared, "20 °C" in line(compared, "Milano") && gone in compared)
+
+    // Con la rete, un nome che non esiste resta «non trovato».
+    assertTrue("non trovata" in SunTool(realResolver(emptyList(), null)).run(where("Xyzzy"), ctx()).text)
+  }
+
+  // ── Le schede ──────────────────────────────────────────────────────────────────────────────────────────
+
+  @Test fun `la scheda di un luogo Pampa, che ha il numero negativo, si tocca come le altre`() {
+    val casa = ResolvedPlace("Casa", null, 43.77, 11.25, "place--27677101141097583", -27677101141097583L, false, true, false)
+    val open = WeatherCardLinks.open(WeatherCardPage.HOURLY, casa)!!
+    assertEquals("fluidweather://open/hourly?placeId=${Place.linkId(casa.placeId!!)}", open)
+    // L'engine butta le schede con un indirizzo che non gli piace.
+    assertTrue(open, Regex("[1-9][0-9]{0,18}").matches(open.substringAfter("placeId=")))
+    val card = WeatherToolCards.weatherAlert("Casa", listOf(storm), ZoneId.of("Europe/Rome"), open)
+    assertEquals(open, card?.open)
+  }
+
   // ── A2 ─────────────────────────────────────────────────────────────────────────────────────────────────
 
   @Test fun `il sole di Tokyo e' nell'ora di Tokyo, e il giorno dura quello che deve`() = runTest {
@@ -177,15 +289,33 @@ class AriaFarPlacesTest {
   }
 
   @Test fun `un'allerta di Tokyo dice le ore di Tokyo, nel testo e nella scheda`() = runTest {
-    val alert = OfficialAlert(
-      id = "jma-1", source = OfficialAlertSource.METEOALARM, event = "Tifone", severity = "Red", headline = null, description = null,
-      instruction = null, areaDescription = null, sender = null, onsetMillis = now, expiresMillis = now + 6 * hour, link = null,
-    )
-    val tool = OfficialAlertsTool(Resolver(tokyo)) { _, _, _ -> "JP" to CapResolution(listOf(alert), coverage = AlertCoverage.COVERED) }
+    val tool = OfficialAlertsTool(Resolver(tokyo)) { _, _, _ -> "JP" to CapResolution(listOf(storm), coverage = AlertCoverage.COVERED) }
     val out: ToolOutput = tool.run(where("Tokyo"), ctx())
     assertTrue(out.text, line(out.text, "  da").contains("19:00"))
     assertTrue(out.text, line(out.text, "  fino a").contains("01:00"))
     assertTrue(out.text, line(out.text, "fuso orario").contains("Asia/Tokyo"))
+    val card = out.result?.card!!
+    assertTrue("$card", "T19:00" in card.fields["from"].toString() && "+09:00" in card.fields["from"].toString())
+  }
+
+  private val storm get() = OfficialAlert(
+    id = "jma-1", source = OfficialAlertSource.METEOALARM, event = "Tifone", severity = "Red", headline = null, description = null,
+    instruction = null, areaDescription = null, sender = null, onsetMillis = now, expiresMillis = now + 6 * hour, link = null,
+  )
+
+  @Test fun `la qualita' dell'aria di Tokyo nell'ora di Tokyo`() = runTest {
+    val seconds = now / 1_000
+    val air = """{"current":{"european_aqi":30,"pm10":12.0},"hourly":{"time":[${(1..3).joinToString { "${seconds + it * 3_600}" }}],"european_aqi":[20,40,60]}}"""
+    val http = object : EngineHttp() { override suspend fun readText(url: String, headers: Map<String, String>) = air }
+    val sources = sourcesWith("airQualityClient" to AirQualityClient(providerHttp(http)) { now })
+    val out = AirQualityTool(resolverForSky(tokyo)).answer(where("Tokyo"), ctx(sources = { sources }))
+    assertTrue(out, "20 (20:00) a 60 (22:00)" in line(out, "prossime 12 ore"))
+  }
+
+  @Test fun `i servizi a confronto su Tokyo nell'ora di Tokyo`() = runTest {
+    store.write(snapshot(tokyo.copy(snapshotKey = WeatherSnapshot.keyFor(tokyo.placeId!!)), tokyo.zoneId))
+    val compared = ProviderComparisonTool(resolverForSky(tokyo)).answer(where("Tokyo", "variabile" to "temperatura"), ctx())
+    assertTrue(compared, compared.lines().any { it.startsWith("19:00 fuso 20") })
   }
 
   @Test fun `il confronto fra i servizi e quello fra i posti usano l'ora di ogni posto`() = runTest {

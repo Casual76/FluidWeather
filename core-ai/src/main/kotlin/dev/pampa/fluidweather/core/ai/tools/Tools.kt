@@ -16,6 +16,7 @@ import dev.antigravity.fluidengine.ai.tools.ToolOutput
 import dev.antigravity.fluidengine.ai.tools.ToolRegistry
 import dev.antigravity.fluidengine.ai.tools.ToolResultDetails
 import dev.pampa.fluidweather.core.ai.data.AiDataSources
+import dev.pampa.fluidweather.core.ai.data.PlaceSearchException
 import dev.pampa.fluidweather.core.ai.data.ResolvedPlace
 import dev.pampa.fluidweather.core.ai.data.WeatherPlaceResolver
 import dev.pampa.fluidweather.core.model.DataAge
@@ -136,11 +137,17 @@ abstract class WeatherTool : AiTool<ToolContext> {
     }
   }
 
-  final override suspend fun run(args: JsonObject, ctx: ToolContext): ToolOutput =
-    execute(args, ctx, execution = null)
+  final override suspend fun run(args: JsonObject, ctx: ToolContext): ToolOutput = executeOrSay(args, ctx, execution = null)
 
   final override suspend fun run(args: JsonObject, ctx: ToolContext, execution: ToolExecution): ToolOutput =
-    execute(args, ctx, execution = execution)
+    executeOrSay(args, ctx, execution)
+
+  /** Una ricerca non riuscita non e' «localita' non trovata»: si dice che cosa manca. */
+  private suspend fun executeOrSay(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput = try {
+    execute(args, ctx, execution)
+  } catch (failure: PlaceSearchException) {
+    ToolOutput.error(ToolFailure.of(failure).text(ctx))
+  }
 
   override val isAction: Boolean get() = group == ToolGroup.APP
   override val needsConfirmation: Boolean get() = name in WRITES

@@ -18,6 +18,9 @@ data class Place(
   companion object {
     const val GPS_ID: Long = -1L
 
+    /** Il posto in un indirizzo «apri»: il numero li' non puo' avere il segno, e quelli dei luoghi Pampa ce l'hanno. */
+    fun linkId(id: Long): Long = id and Long.MAX_VALUE
+
     /** Il nome lo mette chi lo mostra, nella sua lingua: qui e' vuoto per contratto. */
     fun gps(): Place = Place(GPS_ID, "", null, Double.NaN, Double.NaN)
   }

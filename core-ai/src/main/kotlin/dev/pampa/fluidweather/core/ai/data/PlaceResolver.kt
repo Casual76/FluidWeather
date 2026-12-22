@@ -1,8 +1,10 @@
 package dev.pampa.fluidweather.core.ai.data
 
 import dev.pampa.fluidweather.core.model.Place
+import dev.pampa.fluidweather.core.weather.FetchFailureKind
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotRefresher
+import dev.pampa.fluidweather.core.weather.failureKindOf
 import dev.pampa.fluidweather.core.weather.haversineKm
 import java.text.Normalizer
 import java.util.Locale
@@ -65,6 +67,7 @@ interface WeatherPlaceResolver {
       isGps = false,
     )
   }
+  /** I posti con quel nome; vuoto se non ce ne sono, [PlaceSearchException] se non si e' potuto cercare. */
   suspend fun search(query: String, limit: Int = 5): List<Place>
   suspend fun snapshot(place: ResolvedPlace, maxAgeMillis: Long = PlaceResolver.DEFAULT_MAX_AGE_MILLIS): WeatherSnapshot?
 
@@ -74,6 +77,9 @@ interface WeatherPlaceResolver {
    */
   suspend fun cachedSnapshot(place: ResolvedPlace, maxAgeMillis: Long = PlaceResolver.STALE_MAX_AGE_MILLIS): WeatherSnapshot? = null
 }
+
+/** La ricerca non e' riuscita: non si sa se il posto esiste. */
+class PlaceSearchException(val offline: Boolean, cause: Throwable) : Exception(cause)
 
 class PlaceResolver(private val sources: AiDataSources) : WeatherPlaceResolver {
 
@@ -89,13 +95,23 @@ class PlaceResolver(private val sources: AiDataSources) : WeatherPlaceResolver {
     if (text.isEmpty() || text.lowercase() in HERE_WORDS) return selected ?: selected()
     val places = sources.savedLocations.places.first()
     val selectedId = sources.selectedPlaceStore.current()
-    savedNamed(text, places)?.let { return resolvePlace(it, isSelected = it.id == selectedId) }
-    val found = search(text, limit = 1).firstOrNull()
-    // «Marittima» e' la Milano Marittima salvata, ma «Milano» no: se la ricerca trova proprio quel nome, vale lei.
-    if (found == null || words(found.name) != words(text)) {
-      savedContaining(text, places)?.let { return resolvePlace(it, isSelected = it.id == selectedId) }
+    val names = namesIn(text)
+    names.firstNotNullOfOrNull { savedNamed(it, places) }?.let { return resolvePlace(it, isSelected = it.id == selectedId) }
+    // «Casa», «il mio ufficio»: posti dell'utente. Se non li ha salvati la ricerca ne troverebbe altri, a Casablanca o in
+    // California: vale solo un nome uguale per intero («My Tho»).
+    val home = names.last().singleOrNull() in HOME
+    val own = home || names.first().any { it in OWN_WORDS }
+    var nearest: Place? = null
+    val exact = (if (home) emptyList() else if (own) names.take(1) else names).firstNotNullOfOrNull { name ->
+      val result = search(if (name == names.first()) text else name.joinToString(" "), limit = 1).firstOrNull()
+      nearest = nearest ?: result.takeUnless { own }
+      result?.takeIf { words(it.name) == name }
     }
-    if (found == null) return null
+    // «Marittima» e' la Milano Marittima salvata, ma «Milano» no: se la ricerca trova proprio quel nome, vale lei.
+    if (exact == null) {
+      names.firstNotNullOfOrNull { savedContaining(it, places) }?.let { return resolvePlace(it, isSelected = it.id == selectedId) }
+    }
+    val found = exact ?: nearest ?: return null
     return ResolvedPlace(
       name = found.name,
       region = found.region,
@@ -137,7 +153,7 @@ class PlaceResolver(private val sources: AiDataSources) : WeatherPlaceResolver {
   /** Il geocoding grezzo, per i tool che vogliono piu' risultati (cerca_luogo, salva_luogo). */
   override suspend fun search(query: String, limit: Int): List<Place> =
     cancellableResult { sources.geocodingClient.search(query, language = Locale.getDefault().language) }
-      .getOrDefault(emptyList())
+      .getOrElse { throw PlaceSearchException(offline = failureKindOf(it) == FetchFailureKind.NETWORK, it) }
       .take(limit)
 
   /**
@@ -229,21 +245,39 @@ class PlaceResolver(private val sources: AiDataSources) : WeatherPlaceResolver {
       Normalizer.normalize(text, Normalizer.Form.NFD).replace(DIACRITICS, "").lowercase(Locale.ROOT)
         .split(NOT_A_WORD).filter { it.isNotEmpty() }
 
-    /** L'unico posto salvato che si chiama proprio cosi', anche detto con la sua regione («Milano, Lombardia»). */
-    internal fun savedNamed(text: String, places: List<Place>): Place? {
+    private val HOME = setOf("casa", "home")
+    private val OWN_WORDS = setOf("mio", "mia", "my")
+    private val BEFORE_NAME = OWN_WORDS + setOf(
+      "a", "ad", "al", "allo", "alla", "all", "in", "nel", "nella", "di", "da", "il", "lo", "la", "l", "at", "the", "to",
+    )
+    private val AFTER_NAME = setOf("mio", "mia", "centro", "citta", "centre", "center", "downtown")
+
+    /**
+     * I nomi che una frase puo' voler dire, dal piu' intero al piu' spoglio: «a Milano centro» e' anche «Milano». Si tolgono
+     * solo parole di contorno all'inizio e alla fine, mai un pezzo di nome: «Milano Marittima» resta com'e'.
+     */
+    private fun namesIn(text: String): List<List<String>> {
       val asked = words(text)
-      return places.filter { place ->
+      val before = asked.takeWhile { it in BEFORE_NAME }.size
+      val after = asked.takeLastWhile { it in AFTER_NAME }.size
+      return (0..before).flatMap { from -> (0..after).map { from to it } }
+        .sortedBy { (from, last) -> from + last }
+        .map { (from, last) -> asked.drop(from).dropLast(last) }
+        .filter { name -> name.any { it !in BEFORE_NAME && it !in AFTER_NAME } }
+        .ifEmpty { listOf(asked) }
+    }
+
+    /** L'unico posto salvato che si chiama proprio cosi', anche detto con la sua regione («Milano, Lombardia»). */
+    private fun savedNamed(asked: List<String>, places: List<Place>): Place? =
+      places.filter { place ->
         val name = words(place.name)
         !place.isGps && name.isNotEmpty() && asked.take(name.size) == name &&
           words(place.region.orEmpty()).containsAll(asked.drop(name.size))
       }.singleOrNull()
-    }
 
     /** L'unico posto salvato che ha nel nome, a parole intere e di seguito, quello che e' stato chiesto. */
-    internal fun savedContaining(text: String, places: List<Place>): Place? {
-      val asked = words(text).ifEmpty { return null }
-      return places.filter { !it.isGps && asked in words(it.name).windowed(asked.size) }.singleOrNull()
-    }
+    private fun savedContaining(asked: List<String>, places: List<Place>): Place? =
+      places.filter { !it.isGps && asked in words(it.name).windowed(asked.size) }.singleOrNull()
 
     /**
      * La logica di [resolveCoordinates], pura cosi' si prova da sola: coordinate fuori scala o non finite → null; un
