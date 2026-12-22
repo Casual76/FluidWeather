@@ -80,7 +80,8 @@ internal object AppWidgetSizes {
 /**
  * Il posto del widget e' quello del ciclo in background: «qui» finche' la posizione vale ancora ([gpsIsCurrent]),
  * poi la prima localita' salvata, che e' quella che il ciclo sta aggiornando, col suo nome. Senza localita'
- * salvate resta l'ultimo meteo di qui, con la sua eta'.
+ * salvate, o se la sua non e' mai stata scaricata, resta l'ultimo meteo di qui, con la sua eta': meglio di un
+ * nome senza meteo.
  */
 internal suspend fun resolveWidgetPlace(
   snapshotStore: WeatherSnapshotStore,
@@ -102,7 +103,7 @@ internal suspend fun resolveWidgetPlace(
   val saved = widgetLocalRead { savedLocations.places.first().firstOrNull { !it.isGps } } ?: return here
   val snapshot = widgetLocalRead { snapshotStore.read(WeatherSnapshot.keyFor(saved.id)) }
     ?.takeIf { widgetSnapshotMatches(saved, it) }
-  return AppWidgetPlace(saved, snapshot)
+  return if (snapshot == null && here != null) here else AppWidgetPlace(saved, snapshot)
 }
 
 internal suspend fun resolveWidgetPlace(runtime: AppWidgetRuntime): AppWidgetPlace? =
