@@ -1,5 +1,11 @@
 ﻿# Sky rendering prototype contract (allocation B)
 
+## Live sky, 2026-12-22
+
+- **Where clouds end.** They stay in the upper sky (`docs/weather-sky-assets.md`), but there is no line where they stop: towards the horizon they get sparser, their edge widens and each one fades at its own height. From about 70% cover they are one soft sheet that reaches the horizon, so an overcast sky is grey and not blue with grey patches. `LiveSkyUniforms.cloudFade` holds the numbers; `LiveSkyShaderContractTest` ties them to the AGSL source.
+- **Same weather everywhere.** Slate clouds for rain, down to the thunderstorm, and pale ones for snow come from `SkyPalette.sky`, so Home, widgets and watch agree. The Canvas sky (Android 12 and older, watches without shaders, widgets) draws the same overcast sheet with one gradient rectangle under its cumuli; the solar disc no longer shows through it.
+- **Cost per pixel.** Noise samples are the expensive part. The light on a cloud now comes from the slope of the noise already sampled, not from three more samples towards the sun, and the fine octaves are computed only near an edge. Average per pixel at full quality, on a 360 x 800 screen: partly cloudy 4.3 to 3.7, overcast and snow 4.7 to 3.0 (haze excluded). Rain now has the one haze sample that snow and heavy rain already had. Overcast colours more pixels than before, because the sheet covers the whole screen. No new pass, texture or layer.
+
 ## Integrated override, 2026-11-08
 
 The allocation notes below describe the historical prototype. The candidate removes the entire optical Deck pass after the user's gray-stripe feedback. Overcast/wet scenes instead use four stratified soft Cumulus groups (three in REDUCED/STATIC), confined by the upper-sky coordinate space. No cloud atlas or experimental CloudVolume field remains. Existing multi-pass puff highlights/shadows are retained; these are procedural artwork, not physical volumetric simulation.

@@ -166,10 +166,8 @@ fun WeatherScene(
   val previewAt = preview?.atMillis
   // Albe e tramonti una volta per giorno: lo scrub passa per molte ore dello stesso giorno.
   val days = remember(state.latitude, state.longitude, zone) { CelestialDays() }
-  val besideText = text != null
-  val body = bodyOverride ?: remember(state.latitude, state.longitude, minute, previewAt, zone, besideText) {
+  val body = bodyOverride ?: remember(state.latitude, state.longitude, minute, previewAt, zone) {
     Celestial.at(previewAt ?: System.currentTimeMillis(), state.latitude, state.longitude, zone, days)
-      ?.let { if (besideText) TextOnSky.beside(it) else it }
   }
   // Le uniform del cielo vivo: un oggetto per ogni cambio di cielo, mai uno per fotogramma.
   val target = if (path == SkyRenderPath.SHADER) {
@@ -273,19 +271,12 @@ fun WeatherScene(
 
   Canvas(modifier) {
     val animatedSky = animatedSky(sky, stops, cloud, cloudShadow, haze)
-    // Le nuvole del Canvas stanno tutte in alto, dove c'e' il testo: prendono la loro ombra gia' nella tavolozza.
-    val shown = if (text == null) animatedSky else TextOnSky.shade(animatedSky).let { shade ->
-      TextOnSky.deepen(animatedSky, text.end(size.height)).copy(
-        cloudColor = animatedSky.cloudColor * shade, cloudShadow = animatedSky.cloudShadow * shade, hazeColor = animatedSky.hazeColor * shade,
-      )
-    }
+    val shown = if (text == null) animatedSky else TextOnSky.deepen(animatedSky, text.end(size.height))
     val light = if (text == null || body == null) body else TextOnSky.clear(body, text, size, shown)
-    if (painter != null) painter.draw(this, shown, light, frameSeconds, moon)
+    if (painter != null) painter.draw(this, shown, light, frameSeconds, moon, text)
     else SkyGradientPainter.draw(this, shown)
   }
 }
-
-private operator fun Color.times(other: Color) = Color(red * other.red, green * other.green, blue * other.blue, alpha)
 
 /**
  * Ondata 2c-2 · I due strati del cielo vivo.
@@ -337,7 +328,7 @@ private fun LiveSkyLayers(
         .drawBehind {
           if (!LiveSkyHealth.failed) {
             try {
-              animator.write(shader, seconds(), clock, shaderSeed, text?.end(size.height) ?: 0f, this)
+              animator.write(shader, seconds(), clock, shaderSeed, text, this)
               drawRect(brush)
             } catch (error: RuntimeException) {
               // IllegalArgumentException per un'uniform che il dispositivo non conosce, o un errore del driver: il cielo
@@ -381,7 +372,7 @@ private class LiveSkyAnimator(initial: LiveSkyUniforms) {
   }
 
   /** Scrive tutte le uniform per questo fotogramma ([LiveSkyShader.write]). Solo numeri: nessuna allocazione. */
-  fun write(shader: RuntimeShader, sceneSeconds: Float, clock: LiveSkyClock, seed: Float, textEnd: Float, scope: DrawScope) {
+  fun write(shader: RuntimeShader, sceneSeconds: Float, clock: LiveSkyClock, seed: Float, text: SkyText?, scope: DrawScope) {
     val a = from
     val b = to
     val t = progress.value.coerceIn(0f, 1f)
@@ -396,7 +387,7 @@ private class LiveSkyAnimator(initial: LiveSkyUniforms) {
       seed = seed,
       width = scope.size.width,
       height = scope.size.height,
-      textEnd = textEnd,
+      text = text,
     )
   }
 }

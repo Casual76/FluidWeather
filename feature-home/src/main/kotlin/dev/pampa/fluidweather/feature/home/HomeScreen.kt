@@ -1,7 +1,9 @@
 package dev.pampa.fluidweather.feature.home
 
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.rememberTextMeasurer
 import kotlinx.coroutines.delay
@@ -945,6 +947,8 @@ internal fun HomeGrid(
       // Un solo spostamento per tutta la pagina: il bordo apre lo spazio, la griglia lo segue.
       .graphicsLayer { translationY = overscroll.offsetPx }
       .onSizeChanged { overscroll.updateViewport(it.height.toFloat()) }
+      // Il cielo di questo riquadro finisce qui: sul tablet a destra c'e' l'altro.
+      .onGloballyPositioned { collapse.text.openPx = it.positionInRoot().x + it.size.width }
       .pointerInput(haptics) {
       // Un tick a ogni aggancio, non a ogni fotogramma: il bersaglio resta lo stesso finche' il
       // dito non entra in un'altra cella, e ripetere la vibrazione la renderebbe un ronzio.
@@ -1229,11 +1233,13 @@ internal fun HomeWeatherHero(
         alpha = (1f - progress * 1.25f).coerceIn(0f, 1f)
       },
   ) {
+    val column = remember { arrayOfNulls<LayoutCoordinates>(1) }
     // Larga quanto la scritta piu' larga: e' la colonna in cui il cielo tiene a bada la luce del sole (TextOnSky).
     Column(
       horizontalAlignment = Alignment.CenterHorizontally,
       modifier = Modifier.onGloballyPositioned {
         val at = it.positionInRoot().x
+        column[0] = it
         collapse.text.leftPx = at
         collapse.text.rightPx = at + it.size.width
       },
@@ -1260,18 +1266,29 @@ internal fun HomeWeatherHero(
         fontFamily = MaterialTheme.typography.bodyLarge.fontFamily,
         shadow = shadow,
       )
+      // La riga piu' stretta della testata: col testo doppio il sole passa accanto a lei.
+      val row = Modifier.onGloballyPositioned {
+        // Contata dalla fine della colonna, che sta ferma mentre la pagina scorre.
+        val texts = column[0]?.takeIf(LayoutCoordinates::isAttached) ?: return@onGloballyPositioned
+        val top = collapse.text.bottomPx - texts.size.height + it.positionInParent().y
+        collapse.text.numberTopPx = top
+        collapse.text.numberBottomPx = top + it.size.height
+        collapse.text.numberRightPx = it.positionInRoot().x + it.size.width
+      }
       if (headerWeather.temperatureC != null) {
         FluidNumericText(
           text = units.degrees(headerWeather.temperatureC),
           value = headerWeather.temperatureC,
           style = heroStyle,
           color = Color.White,
+          modifier = row,
         )
       } else {
         Text(
           text = "—",
           style = heroStyle,
           color = Color.White,
+          modifier = row,
         )
       }
       val conditionLabel = headerWeather.kind?.labelRes()?.let { stringResource(it) } ?: if (state.loading) "…" else ""

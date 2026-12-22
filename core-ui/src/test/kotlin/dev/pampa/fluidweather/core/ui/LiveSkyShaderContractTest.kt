@@ -62,6 +62,22 @@ class LiveSkyShaderContractTest {
   }
 
   @Test
+  fun `la fine delle nuvole e il tratto accanto al testo hanno gli stessi numeri in Kotlin`() {
+    listOf(
+      "float closed = smoothstep(0.62, 0.86, uCover);", "float far = smoothstep(0.28, 0.85, q.y);", "smoothstep(0.34, 0.86 + 0.34 * closed, q.y + ",
+      "float release = mix(0.34, 0.2,", "max(uText.x - q.x, q.x - uText.y) / 0.22",
+    ).forEach { assertTrue(it, it in source) }
+    val open = uniforms(WeatherKind.PARTLY_CLOUDY)
+    val shut = uniforms(WeatherKind.CLOUDY)
+    // Col cielo aperto le nuvole finiscono prima del fondo, e molto prima si diradano; una coltre arriva all'orizzonte.
+    assertEquals(0f, open.cloudReach(0.86f), 1e-3f)
+    assertTrue(open.cloudReach(0.7f) < 0.5f && open.cloudReach(0.3f) == 1f)
+    assertTrue(shut.cloudReach(1f) > 0.05f)
+    // Lunga e senza gradini: il passo piu' ripido e' un quinto in un ventesimo di tela.
+    for (u in listOf(open, shut)) for (y in 0..19) assertTrue(u.cloudReach(y / 20f) - u.cloudReach((y + 1) / 20f) < 0.21f)
+  }
+
+  @Test
   fun `una deriva che cresce porta le nuvole a destra, come la pioggia e il Canvas`() {
     // La sorgente: le nuvole e le bande di foschia si leggono nel rumore in q + drift, con drift = -shift.
     val drift = Regex("""float2\s+drift\s*=\s*float2\(\s*(-?)\s*uCloudShift\s*\*\s*aspect\s*,\s*0\.0\s*\)""").find(source)

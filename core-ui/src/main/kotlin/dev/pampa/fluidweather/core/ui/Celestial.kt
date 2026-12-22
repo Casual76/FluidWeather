@@ -31,7 +31,7 @@ data class CelestialBody(
   val waxing: Boolean,
   /** L'altezza vera sull'orizzonte, in gradi: decide il colore del sole e la grandezza della luce. */
   val altitudeDegrees: Double,
-  /** 0..1: quanta della sua luce si vede. Meno di 1 solo mentre passa dietro una scritta ([TextOnSky.clear]). */
+  /** 0..1: quanta della sua luce si vede. 0 solo dove il testo sul cielo prende tutto lo schermo ([TextOnSky.clear]). */
   val strength: Float = 1f,
   /** Quanto e' lontano dal testo scritto sul cielo, in lati corti della tela: fin li' la sua luce e' libera. */
   val clear: Float = Float.POSITIVE_INFINITY,

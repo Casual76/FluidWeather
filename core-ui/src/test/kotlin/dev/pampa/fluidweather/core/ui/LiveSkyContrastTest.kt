@@ -5,7 +5,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.WeatherKind
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import org.junit.Assert.assertEquals
@@ -30,9 +29,16 @@ class LiveSkyContrastTest {
 
   private data class Rgb(val r: Double, val g: Double, val b: Double)
 
+  private fun text(left: Float, right: Float, bottom: Float, numberTop: Float, numberBottom: Float, numberRight: Float, open: Float = Float.MAX_VALUE) =
+    SkyText(left, right, bottom).also { it.numberTopPx = numberTop; it.numberBottomPx = numberBottom; it.numberRightPx = numberRight; it.openPx = open }
+
   /** Un telefono di 360 x 800 dp, con «Parzialmente nuvoloso» in testata; e col testo doppio, che arriva piu' giu' e ai bordi. */
   private val phone = Size(360f, 800f)
-  private val texts = listOf(SkyText(68f, 292f, 300f), SkyText(20f, 340f, 520f))
+  private val texts = listOf(text(68f, 292f, 300f, 92f, 205f, 247f), text(20f, 340f, 520f, 146f, 259f, 262f))
+
+  /** Un tablet coricato, con la testata nel riquadro di sinistra. */
+  private val tablet = Size(1280f, 800f)
+  private val leftPane = text(130f, 354f, 260f, 74f, 168f, 300f, open = 484f)
 
   private val kinds = WeatherKind.entries
   private val covers = listOf(5.0, 45.0, 95.0)
@@ -53,15 +59,15 @@ class LiveSkyContrastTest {
       for (text in texts) {
         val end = text.end(phone.height)
         val deep = TextOnSky.deepen(sky, end)
-        val shade = TextOnSky.shade(sky)
-        for (at in listOf(0.12f, 0.3f, 0.46f, 0.5f, 0.6f, 0.88f)) {
-          val sun = TextOnSky.clear(TextOnSky.beside(CelestialBody(CelestialBody.Kind.SUN, at, 0.2f, 1f, true, altitude)), text, phone, deep)
-          val uniforms = LiveSkyUniforms.of(sky, state, sun, 180.0, LiveSkyWind.Calm, SceneQuality.FULL)
+        for ((at, height) in listOf(0.12f to 0.46f, 0.3f to 0.3f, 0.5f to 0.1f, 0.5f to 0.3f, 0.88f to 0.46f)) {
+          val body = CelestialBody(CelestialBody.Kind.SUN, at, height, 1f, true, altitude)
+          val sun = TextOnSky.clear(body, text, phone, deep)
+          val uniforms = LiveSkyUniforms.of(sky, state, body, 180.0, LiveSkyWind.Calm, SceneQuality.FULL)
           for (step in 0..10) {
             val y = end * step / 10f
             val under = listOf(rgb(skyColorAt(deep, y)), rgb(lit(skyColorAt(deep, y), sun, deep)))
-            val live = under.minOf { liveWorst(uniforms, shade, it, y) }
-            val canvas = under.minOf { canvasWorst(sky, state, shade, it, y) }
+            val live = under.minOf { liveWorst(uniforms, it, y) }
+            val canvas = under.minOf { canvasWorst(sky, state, it, y) }
             if (min(live, canvas) < 4.5) fail("$name, sole a $at, testo a $y: cielo vivo $live, Canvas $canvas")
           }
         }
@@ -96,16 +102,45 @@ class LiveSkyContrastTest {
   }
 
   @Test
-  fun `il sole sta a fianco del testo, tondo, e dietro le scritte non si vede`() {
-    val text = texts.first()
-    fun at(x: Float) = TextOnSky.clear(TextOnSky.beside(CelestialBody(CelestialBody.Kind.SUN, x, 0.2f, 1f, true, 40.0)), text, phone, SkyPalette.sky(state(WeatherKind.CLEAR, 5.0, altitude = 40.0)))
-    for (x in listOf(0.12f, 0.3f, 0.7f, 0.88f)) {
-      val sun = at(x)
-      assertEquals("$x", 1f, sun.strength, 0f)
-      // Il disco sta tutto fuori dalle scritte e dentro lo schermo.
-      assertTrue("$x: ${sun.x}", sun.clear > 0.06f && sun.x in 0.06f..0.94f)
+  fun `dall'alba al tramonto il sole passa accanto al testo, sempre visibile e senza salti`() {
+    val zone = java.time.ZoneId.of("Europe/Rome")
+    for (day in listOf("2026-06-21", "2026-12-21")) for ((canvas, text) in texts.map { phone to it } + (tablet to leftPane)) {
+      val start = java.time.LocalDate.parse(day).atStartOfDay(zone).toInstant().toEpochMilli()
+      val suns = (0 until 24 * 60).mapNotNull { minute -> Celestial.at(start + minute * 60_000L, 44.5, 11.34, zone)?.takeIf { it.kind == CelestialBody.Kind.SUN } }
+        .map { TextOnSky.clear(it, text, canvas, SkyPalette.sky(state(WeatherKind.CLEAR, 5.0, altitude = it.altitudeDegrees))) }
+      assertTrue(suns.size > 500)
+      val places = suns.map { it.x * canvas.width to CelestialPainter.screenY(it.y, canvas.width, canvas.height) * canvas.height }
+      val radius = 0.046f * canvas.minDimension
+      suns.zip(places).forEach { (sun, at) ->
+        val where = "$day su $canvas: $at"
+        assertEquals(where, 1f, sun.strength, 0f)
+        assertTrue(where, sun.clear * canvas.minDimension >= radius - 0.1f)
+        assertTrue(where, at.first + radius <= minOf(text.openPx, canvas.width) && at.second - radius > 24f)
+        // Sopra le tessere, che cominciano dove finisce la testata.
+        assertTrue(where, at.second <= text.bottomPx + 1f)
+      }
+      places.zipWithNext { a, b -> assertTrue("$day su $canvas: da $a a $b", kotlin.math.hypot(a.first - b.first, a.second - b.second) < 2f) }
+      // Da est a ovest, e piu' in alto a mezzogiorno.
+      assertTrue(places.first().first < places.last().first)
+      assertTrue(places.minOf { it.second } < places.first().second - 5f)
     }
-    assertEquals(0f, at(0.5f).strength, 0f)
+  }
+
+  @Test
+  fun `dove il testo prende tutto lo schermo il sole non si vede`() {
+    val sky = SkyPalette.sky(state(WeatherKind.CLEAR, 5.0, altitude = 40.0))
+    assertEquals(0f, TextOnSky.clear(CelestialBody(CelestialBody.Kind.SUN, 0.5f, 0.2f, 1f, true, 40.0), SkyText(), phone, sky).strength, 0f)
+  }
+
+  @Test
+  fun `le nuvole tornano luminose appena fuori dal testo, e ogni tempo ha le sue`() {
+    val text = texts.first()
+    assertEquals(1f, TextOnSky.behind(180f, 290f, text, phone.height), 0f)
+    assertEquals(0f, TextOnSky.behind(180f, 470f, text, phone.height), 0f)
+    assertTrue(TextOnSky.behind(355f, 150f, text, phone.height) < 0.75f)
+    fun cloud(kind: WeatherKind) = SkyPalette.sky(state(kind, 90.0, altitude = 40.0).copy(cloudCoverPercent = null)).cloudColor.luminance()
+    val order = listOf(WeatherKind.SNOW, WeatherKind.CLOUDY, WeatherKind.RAIN, WeatherKind.HEAVY_RAIN, WeatherKind.THUNDERSTORM).map(::cloud)
+    order.zipWithNext { lighter, darker -> assertTrue("$order", lighter > darker * 1.08f) }
   }
 
   /** La luce larga del sole (`CelestialPainter.drawSun`, passo 1) dove il testo le sta piu' vicino. */
@@ -118,9 +153,9 @@ class LiveSkyContrastTest {
    * Il Canvas (Android 12 e prima, o senza shader): un cumulo pieno ha la faccia del colore delle nuvole, poi il velo verticale
    * di FogLayer, 0,22 -> 0,42 a meta' tela, e quello piatto delle precipitazioni forti di PrecipitationField.
    */
-  private fun canvasWorst(sky: SkyPalette.Sky, state: SkyState, shade: Color, under: Rgb, y: Float): Double {
-    val lit = times(rgb(sky.cloudColor), shade)
-    val haze = times(rgb(sky.hazeColor), shade)
+  private fun canvasWorst(sky: SkyPalette.Sky, state: SkyState, under: Rgb, y: Float): Double {
+    val lit = times(rgb(sky.cloudColor), TextOnSky.shade(sky))
+    val haze = times(rgb(sky.hazeColor), TextOnSky.shade(sky, sky.hazeColor))
     val fog = if (state.kind == WeatherKind.FOG) min(0.22 + (0.42 - 0.22) * (y / 0.5), 0.42) else 0.0
     val veil = when (state.kind) {
       WeatherKind.HEAVY_RAIN -> 0.10
@@ -134,23 +169,15 @@ class LiveSkyContrastTest {
 
   // ----------------------------------------------------------------------------------- il cielo vivo
 
-  /** Lo shader, riga per riga, nel suo punto peggiore sotto il testo. */
-  private fun liveWorst(u: LiveSkyUniforms, shade: Color, under: Rgb, y: Float): Double {
-    val lit = rgb(u.cloudLit)
-    val tint = rgb(u.lightTint)
-    val candidates = mutableListOf(under)
-    if (u.cover > 0.001f) {
-      // lit = 1 (la faccia piu' chiara); vicino all'astro (near = 1) e col bordo d'argento al massimo (rim = 1 a d = 0,5).
-      for ((near, silver, alpha) in listOf(Triple(0.0, 0.0, 0.95), Triple(1.0, 0.0, 0.95), Triple(1.0, max(u.backlight, 0f).toDouble(), 0.475))) {
-        val add = u.lightPower * (near * 0.35 + silver * 0.6)
-        val cloud = clamp(Rgb(lit.r + tint.r * add, lit.g + tint.g * add, lit.b + tint.b * add))
-        // Sotto il testo text = 1: cap = uCloudLit, band = 1, e poi tutto per uTextShade.
-        candidates += over(under, times(Rgb(min(cloud.r, lit.r), min(cloud.g, lit.g), min(cloud.b, lit.b)), shade), alpha)
-      }
-    }
+  /**
+   * Lo shader, riga per riga, nel suo punto peggiore dietro il testo: li' text = 1 e band = 1, quindi nessuna nuvola supera
+   * uCloudLit nemmeno accanto al sole, e poi mix(uCloudLit, cloud, uText.w) * uTextShade non supera uCloudLit * uTextShade.
+   */
+  private fun liveWorst(u: LiveSkyUniforms, under: Rgb, y: Float): Double {
+    val candidates = if (u.cover > 0.001f) listOf(under, over(under, times(rgb(u.cloudLit), u.textShade), 0.95)) else listOf(under)
     // La foschia: hazeAmount * (0,35 + 0,65 * smoothstep(0,15, 1, y)) * bande, con le bande al massimo (1,25).
     val amount = (u.hazeAmount * (0.35 + 0.65 * smoothstep(0.15, 1.0, y.toDouble())) * 1.25).coerceIn(0.0, 1.0)
-    return candidates.minOf { ratioWithWhite(over(it, times(rgb(u.haze), shade), amount)) }
+    return candidates.minOf { ratioWithWhite(over(it, rgb(u.textHaze), amount)) }
   }
 
   // ------------------------------------------------------------------------------------------- aiuti

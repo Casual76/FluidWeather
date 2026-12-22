@@ -144,7 +144,7 @@ internal fun watchSkyScrim(sky: WatchSky): List<Pair<Float, Color>> {
         val light = u.lightPower * 0.35f * exp(-7f * far * far) * smoothstep(0.36f, 0.48f, y)
         fun lit(cloud: Float, tint: Float) = (cloud + tint * light).coerceAtMost(1f)
         val cloud = Color(lit(u.cloudLit.red, u.lightTint.red), lit(u.cloudLit.green, u.lightTint.green),
-          lit(u.cloudLit.blue, u.lightTint.blue), 1f - smoothstep(0.50f, 0.64f, y)).compositeOver(point)
+          lit(u.cloudLit.blue, u.lightTint.blue), u.cloudReach(y)).compositeOver(point)
         if (cloud.luminance() > point.luminance()) point = cloud
       }
       if (point.luminance() > peak.luminance()) peak = point
