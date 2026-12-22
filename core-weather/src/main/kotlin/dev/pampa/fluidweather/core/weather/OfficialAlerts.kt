@@ -516,8 +516,14 @@ object MeteoalarmFeeds {
     slugFor(countryCode)?.let { MeteoalarmAreas.languageFor(countryCode) }
 
   /** I nomi amministrativi, nella lingua di [areaLanguage], con cui cercare il punto fra le aree del paese. */
-  fun areaCandidates(countryCode: String?, region: String?, province: String?, municipality: String?): List<String> =
-    MeteoalarmAreas.candidates(countryCode, region, province, municipality)
+  fun areaCandidates(
+    countryCode: String?,
+    region: String?,
+    province: String?,
+    municipality: String?,
+    latitude: Double,
+    longitude: Double,
+  ): List<String> = MeteoalarmAreas.candidates(countryCode, region, province, municipality, latitude, longitude)
 }
 
 /** ISO-8601 con offset ("2026-09-02T00:58:00-05:00", "…Z") -> epoch millis; altrimenti null. */

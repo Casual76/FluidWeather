@@ -140,7 +140,7 @@ class PlaceContextResolver(
     val area = if (language == null || language == phone.language) shown else ask(Locale(language, shown.countryCode))
     val result = PlaceContext(
       countryCode = shown.countryCode,
-      areaCandidates = MeteoalarmFeeds.areaCandidates(shown.countryCode, area?.adminArea, area?.subAdminArea, area?.locality),
+      areaCandidates = MeteoalarmFeeds.areaCandidates(shown.countryCode, area?.adminArea, area?.subAdminArea, area?.locality, latitude, longitude),
       locality = shown.locality ?: shown.subAdminArea ?: shown.adminArea,
     )
     // Senza i nomi d'area si riprova al prossimo giro.

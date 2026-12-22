@@ -26,15 +26,33 @@ internal object MeteoalarmAreas {
 
   /**
    * I nomi con cui cercare un punto fra le aree del suo paese. Il comune vale solo in Germania, dove le aree sono
-   * citta' e circondari: altrove porterebbe lontano (Vienne e' un comune dell'Isère e un altro dipartimento).
+   * citta' e circondari: altrove porterebbe lontano (Vienne e' un comune dell'Isère e un altro dipartimento). E vale
+   * solo se e' davvero quella citta': Neunkirchen vicino a Siegen non e' Neunkirchen nel Saarland.
    */
-  fun candidates(countryCode: String?, region: String?, province: String?, municipality: String?): List<String> {
+  fun candidates(
+    countryCode: String?,
+    region: String?,
+    province: String?,
+    municipality: String?,
+    latitude: Double,
+    longitude: Double,
+  ): List<String> {
     if (!countryCode.equals("DE", ignoreCase = true)) return listOfNotNull(region, province)
     // Regione e distretto si chiamano spesso come una citta' (Brandenburg, Stuttgart) ma sono cento volte piu'
     // grandi: della provincia si prende solo cio' che si dichiara circondario o citta'.
     val district = province?.takeIf { name -> name.lowercase().split(separators).any { it in germanKinds || it.endsWith("kreis") } }
-    val city = municipality?.takeIf { name -> germanTwins[name]?.let { it == region } != false }?.let { "Stadt $it" }
+    val city = municipality?.let { "Stadt $it" }?.takeIf { name ->
+      val twin = words(name) - germanKinds
+      twin !in germanTwins || germanTwins[twin]?.let { haversineKm(it.first, it.second, latitude, longitude) <= GermanAreas.TWIN_RADIUS_KM } == true
+    }
     return listOfNotNull(district, city)
+  }
+
+  /** L'area che il controllo di un punto copre, uguale finche' il punto ci resta dentro: dice se un'allerta e' sparita davvero. */
+  fun areaOf(countryCode: String, candidates: List<String>): String {
+    val names = namesOf(countryCode, candidates)
+    return names.filter { it in known[countryCode.uppercase()].orEmpty() }.ifEmpty { names }
+      .map { it.sorted().joinToString(" ") }.sorted().joinToString("/", prefix = "${countryCode.uppercase()} ")
   }
 
   /** [areaDescription] puo' elencare piu' aree; [candidates] sono i nomi amministrativi del punto. */
@@ -69,10 +87,10 @@ internal object MeteoalarmAreas {
     val words = words(text)
     if (!countryCode.equals("DE", ignoreCase = true)) return words
     val name = words - germanKinds
-    // Leipzig e' l'unica citta' con intorno un circondario separato dallo stesso nome: li' il tipo conta.
+    // Le due citta' con intorno un circondario separato dallo stesso nome: li' il tipo conta.
     val kind = when {
-      name != setOf("leipzig") -> null
-      "stadt" in words -> "stadt"
+      name != setOf("leipzig") && name != setOf("rostock") -> null
+      "stadt" in words || "hansestadt" in words -> "stadt"
       "kreis" in words || "landkreis" in words -> "kreis"
       else -> null
     }
@@ -103,10 +121,11 @@ internal object MeteoalarmAreas {
   )
   private val germanPair = Regex(" und (?=Stadt )")
 
-  /** Comuni con un omonimo piu' piccolo in un altro Land: valgono solo nel loro. */
-  private val germanTwins = mapOf(
-    "Münster" to "Nordrhein-Westfalen", "Fürth" to "Bayern", "Hof" to "Bayern", "Rosenheim" to "Bayern",
-  )
+  /** Nome -> centro della citta' vera, null se nessuna citta' con quel nome da' il nome all'area. */
+  private val germanTwins: Map<Set<String>, Pair<Double, Double>?> = GermanAreas.TWINS.split(", ").associate { entry ->
+    val parts = entry.split(' ')
+    if (parts.size == 3) words(parts[0]) to (parts[1].toDouble() to parts[2].toDouble()) else words(entry) to null
+  }
 
   private val grouped = mapOf("Paris et Petite Ceinture" to "Paris, Hauts-de-Seine, Seine-Saint-Denis, Val-de-Marne")
 
@@ -137,5 +156,6 @@ internal object MeteoalarmAreas {
       "Caraș-Severin, Cluj, Constanța, Covasna, Dâmbovița, Dolj, Galați, Giurgiu, Gorj, Harghita, Hunedoara, " +
       "Ialomița, Iași, Ilfov, Maramureș, Mehedinți, Mureș, Neamț, Olt, Prahova, Sălaj, Satu Mare, Sibiu, Suceava, " +
       "Teleorman, Timiș, Tulcea, Vâlcea, Vaslui, Vrancea",
-  ).mapValues { (_, names) -> names.split(',').map(::words).toSet() }
+    "DE" to GermanAreas.NAMES,
+  ).mapValues { (country, names) -> names.split(',').map { words(country, it) }.toSet() }
 }
