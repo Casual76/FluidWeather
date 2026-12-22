@@ -46,3 +46,12 @@ path (wiring passed). The official AndroidX Test release notes document the fix 
 Espresso3.7.0: https://developer.android.com/jetpack/androidx/releases/test#espresso-3.7.0 .
 App test-only dependency now explicitly selects3.7.0 through versions-app.gradle; engine and
 production dependency versions are unchanged. Actual rerun results must be recorded by parent.
+
+## Leggibilità (22 dicembre 2026)
+
+- **Testo bianco sul cielo.** Testata e primo avvio dichiarano dove scrivono (`SkyText`) e il cielo si fa più profondo lì sotto (`TextOnSky`): il gradiente scende tutto insieme, le nuvole prendono la tinta del cielo, il sole e la luna passano a fianco delle scritte. Niente veli scuri. Almeno 4,5:1 con ogni tempo e a ogni ora: lo pretendono `LiveSkyContrastTest` (l'aritmetica) e `HeaderOnSkyTest` (i pixel). Dove il cielo è già scuro non cambia.
+- **Telefono stretto e testo fino al 200%.** Nessuna parola tagliata o spezzata, nessun valore senza il suo nome: sotto la larghezza che serve si tolgono colonne, o il valore scende sotto il nome (`WordGrid`, `SideOrBelow`, `BesideOrUnder` in `core-ui`). Le tessere a mezza larghezza vanno a tutta riga quando il loro titolo non ci sta.
+- **Grafici.** Le tacche cadono sulle ore tonde del posto, e le etichette dell'asse sono quante ne stanno senza toccarsi (`TimeAxis`, `HourChart`).
+- **Allerte ufficiali.** In Home livello, pericolo e quando («Arancione · Temporali», «Fino alle 18:30»). Area, fonte, ora di emissione, avvertenza e attribuzione a EUMETNET – MeteoAlarm stanno nel foglio, in «Invia a un amico» e nella cartolina.
+- **TalkBack.** Ore, date e quantità si dicono come le direbbe una persona (`spokenMoment`, `spokenWhen`), e ogni tasto ha un nome.
+- **Le prove.** `HomeReadabilityTest`, `RadarReadabilityTest`, `ReportReadabilityTest`, `SettingsReadabilityTest`, `WidgetReadabilityTest` e `WatchReadabilityTest` misurano ogni scritta a 360 dp (192 al polso), al 100% e al 200%, in italiano e inglese, e dicono quale non si legge. Con `FLUIDWEATHER_SHOTS=<cartella>` salvano anche le immagini.
