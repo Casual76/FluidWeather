@@ -171,6 +171,17 @@ class HomeOneRainAnswerTest {
     assertEquals(listOf(DecisionChipSpec.RainPossible(null)), HomeDecisionChips.evaluate(state, now, rome))
   }
 
+  @Test
+  fun `un quarto d'ora bagnato piu' avanti non sta dentro una finestra asciutta`() {
+    val now = at(14, 5)
+    val brief = dryBrief(now).let { b -> b.copy(timeline = b.timeline.mapIndexed { i, p -> if (i == 2) p.copy(state = PrecipitationState.WET, amountMm = 0.4, probabilityPercent = 70.0) else p }) }
+    val state = HomeUiState(loading = false, dataAtMillis = now, snapshotZoneId = rome.id, weatherBrief = brief, fusedHours = (0..30).map { fused(at(it)) }).atTime(now)
+    val wet = state.nextHours!!.steps.first { it.timestampMillis == at(14, 40) }
+    assertEquals(NextHoursState.UNCERTAIN, wet.state)
+    val dry = HomeDecisionChips.evaluate(state, now, rome).filterIsInstance<DecisionChipSpec.DryWindow>()
+    assertTrue("$dry", dry.none { at(14, 40) in it.startMillis until it.endMillis })
+  }
+
   /** Per ogni livello di adesso, di dopo e del quarto d'ora: titolo, chip e primo tratto stanno dalla stessa parte. */
   @Test
   fun `titolo, chip e grafico vanno d'accordo in ogni combinazione`() {
@@ -208,6 +219,11 @@ class HomeOneRainAnswerTest {
         rain = RainCorrection(now, GeoPoint(44.5, 11.3)).withBarometer(now, verdict, 24.0)).atTime(now)
       val shown = home.fusedHours.first { it.timestampMillis == at(15) }.values.getValue(FusionVariables.PRECIP_PROBABILITY).value
       if (h in 13..15) assertTrue("alle $h il barometro abbassa le 15: $shown", shown < 60.0)
+      // Il grafico e' fatto delle stesse ore, non di quelle dei modelli.
+      home.nextHours!!.steps.groupBy { it.hourMillis }.forEach { (start, steps) ->
+        val own = home.fusedHours.first { it.timestampMillis == start }.values.getValue(FusionVariables.PRECIP_PROBABILITY).value
+        assertEquals("alle $h", own, steps.maxOf { it.probabilityPercent }, 1e-9)
+      }
       HomeDecisionChips.evaluate(home, now, rome).first()
     }
     assertEquals(List(3) { DecisionChipSpec.UmbrellaFrom(at(15)) } + List(3) { DecisionChipSpec.RainPossible(null) }, seen)
