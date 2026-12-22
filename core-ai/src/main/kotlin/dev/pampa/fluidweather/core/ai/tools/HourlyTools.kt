@@ -88,7 +88,7 @@ class NowTool internal constructor(
     val wind = hour.value(FusionVariables.WIND_SPEED)
     val dew = hour.value(FusionVariables.DEW_POINT)
     val feelsLike = if (t != null && rh != null && wind != null) ApparentTemperature.celsius(t, rh, wind) else null
-    // Pioggia e condizione valgono per l'ora in corso, le altre variabili per l'istante piu' vicino.
+    // Pioggia, condizione, raffiche e UV valgono per l'ora in corso, le altre variabili per l'istante piu' vicino.
     val rainHour = snapshot.hoursAt(ctx.nowMillis).hourContaining(ctx.nowMillis)
     val rainProb = rainHour?.value(FusionVariables.PRECIP_PROBABILITY)
     val conditionText = ctx.kindLabel(rainHour?.kind)
@@ -106,13 +106,13 @@ class NowTool internal constructor(
         "vento",
         wind?.let { w ->
           val from = direction?.let { " da ${compassPoint(ctx.resources, it)} (${it.roundToInt()}°)" } ?: ""
-          val gust = hour.value(FusionVariables.WIND_GUST)?.let { ", raffiche ${u.wind(it)}" } ?: ""
+          val gust = rainHour?.value(FusionVariables.WIND_GUST)?.let { ", raffiche ${u.wind(it)}" } ?: ""
           "${u.wind(w)}$from$gust"
         },
       )
       line("pressione (livello del mare)", hour.value(FusionVariables.PRESSURE_MSL)?.let { u.pressure(it, 1) })
       line("nuvole", hour.value(FusionVariables.CLOUD_COVER)?.let { "${it.roundToInt()}%" })
-      line("indice UV", hour.value(FusionVariables.UV_INDEX)?.let { "${it.roundToInt()} (${ctx.string(uvLabelRes(it))})" })
+      line("indice UV", rainHour?.value(FusionVariables.UV_INDEX)?.let { "${it.roundToInt()} (${ctx.string(uvLabelRes(it))})" })
       line("visibilita'", hour.value(FusionVariables.VISIBILITY)?.let { "${u.visibilityMeters(it)} (${ctx.string(visibilityLabelRes(it))})" })
       line("probabilita' di pioggia in quest'ora", rainProb?.let { "${it.roundToInt()}%" })
       line("pioggia prevista in quest'ora", rainHour?.value(FusionVariables.PRECIPITATION)?.let { u.precipitation(it) })

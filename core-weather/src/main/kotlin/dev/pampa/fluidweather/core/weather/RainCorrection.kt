@@ -37,7 +37,7 @@ data class RainCorrection(
 ) {
 
   /** Chi ha preso l'ora un attimo prima della lettura la vede lo stesso. */
-  fun isValidAt(nowMillis: Long): Boolean = nowMillis - atMillis in -CLOCK_SLACK_MILLIS until VALID_MILLIS
+  fun isValidAt(nowMillis: Long): Boolean = isRecent(atMillis, nowMillis)
 
   /** Una lettura nuova del barometro; il radar di prima resta finche' il suo fotogramma vale. */
   fun withBarometer(nowMillis: Long, verdict: NowcastVerdict?, historyHours: Double): RainCorrection = copy(
@@ -47,7 +47,7 @@ data class RainCorrection(
 
   /** Una lettura nuova del radar; il verdetto di prima resta finche' vale. */
   fun withRadar(nowMillis: Long, reading: RadarReading?): RainCorrection {
-    val current = verdictAtMillis != null && nowMillis - verdictAtMillis < VALID_MILLIS
+    val current = verdictAtMillis != null && isRecent(verdictAtMillis, nowMillis)
     return copy(atMillis = nowMillis, radar = reading?.takeIf { it.isUsableAt(nowMillis) },
       verdict = verdict.takeIf { current }, verdictAtMillis = verdictAtMillis.takeIf { current })
   }
@@ -132,6 +132,9 @@ data class RainCorrection(
     const val VALID_MILLIS: Long = 45 * 60_000L
 
     private const val CLOCK_SLACK_MILLIS: Long = 5 * 60_000L
+
+    /** Una lettura «di domani» e' di quando il telefono era avanti: chissa' quanto e' vecchia davvero. */
+    private fun isRecent(atMillis: Long, nowMillis: Long): Boolean = nowMillis - atMillis in -CLOCK_SLACK_MILLIS until VALID_MILLIS
 
     /** Le due ore del grafico, viste anche all'ultimo minuto utile. */
     private const val COVERED_MILLIS: Long = NextHoursTimelineModel.HORIZON_MINUTES * 60_000L + VALID_MILLIS

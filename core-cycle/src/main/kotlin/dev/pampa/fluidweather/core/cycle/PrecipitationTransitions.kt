@@ -50,7 +50,7 @@ object PrecipitationTransitions {
     }
     if (open && current.rainLevel == RainLevel.DRY) {
       // Al giro prima pioveva ancora e adesso l'ora e' asciutta: ha smesso prima del previsto. Dopo un buco nei giri no, chissa' quando.
-      val following = lastCycleAtMillis != null && nowMillis - lastCycleAtMillis <= LEAD_MILLIS
+      val following = lastCycleAtMillis != null && nowMillis - lastCycleAtMillis in 0..LEAD_MILLIS
       if (following) return PrecipitationTransition(TransitionKind.END, nowMillis, null)
     }
     if (current.rainLevel == RainLevel.LIKELY || current.rainLevel == RainLevel.UNKNOWN) return null

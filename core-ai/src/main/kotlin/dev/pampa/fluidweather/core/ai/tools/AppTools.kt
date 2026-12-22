@@ -8,6 +8,7 @@ import dev.antigravity.fluidengine.ai.tools.ToolOutcome
 import dev.antigravity.fluidengine.ai.tools.ToolOutput
 import dev.antigravity.fluidengine.ai.tools.ToolResultDetails
 import dev.antigravity.fluidengine.ai.tools.ToolText
+import dev.pampa.fluidweather.core.ai.data.PlaceSearchException
 import dev.pampa.fluidweather.core.ai.data.WeatherPlaceResolver
 import dev.pampa.fluidweather.core.model.ObservedCondition
 import dev.pampa.fluidweather.core.model.Place
@@ -143,6 +144,7 @@ class SavePlaceTool internal constructor(
     data class Resolved(val place: Place, val alreadySaved: Boolean) : SaveTarget
     data object MissingName : SaveTarget
     data object NotFound : SaveTarget
+    data class NotSearched(val failure: ToolFailure) : SaveTarget
   }
 
   override val name = "salva_luogo"
@@ -152,7 +154,11 @@ class SavePlaceTool internal constructor(
 
   internal suspend fun resolveTarget(args: JsonObject, ctx: ToolContext): SaveTarget {
     val query = args.str("nome")?.trim()?.takeIf { it.isNotEmpty() } ?: return SaveTarget.MissingName
-    val found = resolver.search(query, limit = 1).firstOrNull() ?: return SaveTarget.NotFound
+    val found = try {
+      resolver.search(query, limit = 1).firstOrNull() ?: return SaveTarget.NotFound
+    } catch (unreachable: PlaceSearchException) {
+      return SaveTarget.NotSearched(ToolFailure.of(unreachable))
+    }
     val already = savedPlaces(ctx).any { !it.isGps && it.id == found.id }
     return SaveTarget.Resolved(found, already)
   }
@@ -185,6 +191,8 @@ class SavePlaceTool internal constructor(
         )
       }
     }
+    is SaveTarget.NotSearched ->
+      ConfirmationText(if (ctx.isItalian) "Nessuna località verrà salvata" else "No place will be saved", target.failure.text(ctx))
     SaveTarget.MissingName, SaveTarget.NotFound -> if (ctx.isItalian) {
       ConfirmationText("Località non trovata", "Nessuna località verrà salvata")
     } else {
@@ -196,6 +204,7 @@ class SavePlaceTool internal constructor(
     is SaveTarget.Resolved -> "save:${target.place.id}:${target.alreadySaved}"
     SaveTarget.MissingName -> "save:missing"
     SaveTarget.NotFound -> "save:not_found"
+    is SaveTarget.NotSearched -> "save:not_searched"
   }
 
   override suspend fun confirmationTargetKey(args: JsonObject, ctx: ToolContext): String =
@@ -213,6 +222,7 @@ class SavePlaceTool internal constructor(
     return when (target) {
       SaveTarget.MissingName -> ToolOutput.error(ToolFailure.MISSING_NAME.text(ctx))
       SaveTarget.NotFound -> ToolOutput.error(ToolFailure.SEARCH_EMPTY.text(ctx))
+      is SaveTarget.NotSearched -> ToolOutput.error(target.failure.text(ctx))
       is SaveTarget.Resolved -> {
         val found = target.place
         val card = WeatherToolCards.placesPlace(found.name, found.latitude, found.longitude, found.region)

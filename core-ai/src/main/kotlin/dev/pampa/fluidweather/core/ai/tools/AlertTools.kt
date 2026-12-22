@@ -77,22 +77,24 @@ class OfficialAlertsTool internal constructor(
     }
     // Il testo degli enti (descrizione, istruzioni) arriva al modello: e' testo di terzi, e la sessione lo sa.
     ctx.onThirdPartyText()
+    val local = resolver.contextAt(place, ctx)
     val text = ToolText.build {
       line("luogo", place.label)
+      line("fuso orario", local.zone.id)
       active.take(6).forEach { alert ->
         line("- ${alert.event}" + (alert.severity?.let { " [$it]" } ?: ""), alert.headline ?: "")
-        alert.onsetMillis?.let { line("  da", ctx.dayTimeLabel(it)) }
-        alert.expiresMillis?.let { line("  fino a", ctx.dayTimeLabel(it)) }
+        alert.onsetMillis?.let { line("  da", local.dayTimeLabel(it)) }
+        alert.expiresMillis?.let { line("  fino a", local.dayTimeLabel(it)) }
         alert.areaDescription?.let { line("  area", it.take(120)) }
         alert.description?.takeIf { it.isNotBlank() }?.let { line("  testo", it.replace('\n', ' ').take(240)) }
         alert.instruction?.takeIf { it.isNotBlank() }?.let { line("  istruzioni", it.replace('\n', ' ').take(160)) }
-        alert.sentMillis?.let { line("  emessa", ctx.dayTimeLabel(it)) }
+        alert.sentMillis?.let { line("  emessa", local.dayTimeLabel(it)) }
         line("  fonte", alert.source.label + (alert.sender?.let { " · $it" } ?: ""))
       }
       if (active.size > 6) line("(altre ${active.size - 6} allerte)")
     }
     // R36 · FW-05: le allerte stanno nella Home (il banner e il suo foglio), sul posto della domanda.
-    val card = WeatherToolCards.weatherAlert(place.label, active, ctx.zone, open = WeatherCardLinks.open(WeatherCardPage.HOME, place))
+    val card = WeatherToolCards.weatherAlert(place.label, active, local.zone, open = WeatherCardLinks.open(WeatherCardPage.HOME, place))
     return ToolOutput(
       text = text,
       result = ToolResultDetails(

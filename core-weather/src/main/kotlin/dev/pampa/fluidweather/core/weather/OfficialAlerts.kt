@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.core.weather
 import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.OfficialAlertLevel
 import dev.pampa.fluidweather.core.model.OfficialAlertSource
+import dev.pampa.fluidweather.core.model.WeatherPoint
 import java.io.StringReader
 import java.time.OffsetDateTime
 import javax.xml.parsers.DocumentBuilderFactory
@@ -523,12 +524,3 @@ object MeteoalarmFeeds {
 /** ISO-8601 con offset ("2026-09-02T00:58:00-05:00", "…Z") -> epoch millis; altrimenti null. */
 internal fun parseIsoMillis(text: String?): Long? =
   text?.let { runCatching { OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() }
-
-/**
- * Le coordinate di un punto meteo, arrotondate al millesimo di grado (~100 m). Un fix GPS che
- * balla di qualche metro non deve valere un URL nuovo: la cache per-URL vive di questo.
- */
-object WeatherPoint {
-  fun round(latitude: Double, longitude: Double): Pair<Double, Double> =
-    Math.round(latitude * 1000.0) / 1000.0 to Math.round(longitude * 1000.0) / 1000.0
-}

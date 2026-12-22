@@ -103,9 +103,9 @@ fun WeatherScene(
   preview: LiveSkyMoment? = null,
   /**
    * Ondata 2c-2 · Il fuso in cui leggere il giorno dell'astro (quale alba, quale tramonto): quello della localita', come
-   * le pagine Sole e Luna. Di serie quello del telefono, come prima.
+   * le pagine Sole e Luna.
    */
-  zone: ZoneId = ZoneId.systemDefault(),
+  zone: ZoneId,
   /** Per chi riceve giorno e notte senza coordinate e aggiorna già l'astro insieme al dato. */
   bodyOverride: CelestialBody? = null,
 ) {
@@ -226,7 +226,7 @@ fun WeatherScene(
 
   // La fotografia della luna: `imageResource` la decodifica una volta e la ricorda.
   val moon = if (body?.kind == CelestialBody.Kind.MOON) ImageBitmap.imageResource(R.drawable.moon_nearside) else null
-  val seed = remember(minute / (24 * 60)) { SkyVariation.seedFor(System.currentTimeMillis()) }
+  val seed = remember(minute / (24 * 60), zone) { SkyVariation.seedFor(System.currentTimeMillis(), zone) }
 
   if (path == SkyRenderPath.SHADER && shader != null && animator != null) {
     LiveSkyLayers(
@@ -256,7 +256,7 @@ fun WeatherScene(
   // Esclude `sunAltitudeDegrees`/`solarMorning` dalla chiave del painter: la geometria di nuvole e
   // stelle non dipende dal grado solare (i colori si' e si interpolano gia' a costo zero sopra).
   val painterState = nowRendered.copy(cloudCoverPercent = coverBucket, sunAltitudeDegrees = null, solarMorning = null)
-  val request = PainterRequest(painterState, quality, SkyVariation.seedFor(System.currentTimeMillis()))
+  val request = PainterRequest(painterState, quality, SkyVariation.seedFor(System.currentTimeMillis(), zone))
   // Integrating a fresh optical texture must not stall Compose/the glass render thread.
   // A stale painter is never reused across a hard rain/uncertainty/context transition.
   val prepared by produceState<Pair<PainterRequest, SkyScenePainter>?>(null, request) {

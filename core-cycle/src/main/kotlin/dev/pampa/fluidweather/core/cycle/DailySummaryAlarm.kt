@@ -93,6 +93,8 @@ object DailySummaryAlarm {
  * - usa `setExpedited(RUN_AS_NON_EXPEDITED_WORK_REQUEST)` + [getForegroundInfo] (API 26–30) cosi'
  *   il riepilogo mattutino non resta bloccato ore in Doze;
  * - cattura anche eccezioni di `ensureStorageRecovered()` e ritenta con backoff limitato;
+ * - se a quell'ora mancano i dati (niente rete e niente previsione per oggi) riprova per un paio d'ore, invece di saltare
+ *   il giorno;
  * - se uno scatto ritarda oltre [MAX_SUMMARY_DELAY_MILLIS] o scavalca la mezzanotte, salta l'invio
  *   fuori tempo (cosi' non brucia `summaryEpochDay` del giorno nuovo) ma riarma sempre il prossimo allarme;
  * - garantisce sempre `rescheduleDailySummary()` nel blocco `finally` sotto `NonCancellable`.
@@ -117,6 +119,7 @@ class DailySummaryWorker(
     val mode = inputData.getString(KEY_MODE) ?: MODE_RUN
     val scheduledAtMillis = inputData.getLong(KEY_SCHEDULED_AT_MILLIS, 0L)
     val runtime = applicationContext as? CycleRuntime ?: return Result.failure()
+    var summaryMissing = false
     return execute(
       mode = mode,
       scheduledAtMillis = scheduledAtMillis,
@@ -124,7 +127,8 @@ class DailySummaryWorker(
       zone = ZoneId.systemDefault(),
       runAttemptCount = runAttemptCount,
       ensureRecovered = { runtime.ensureStorageRecovered() },
-      runSummary = { runtime.backgroundCycle.run(CycleTrigger.DAILY_SUMMARY) },
+      runSummary = { summaryMissing = runtime.backgroundCycle.run(CycleTrigger.DAILY_SUMMARY).summaryMissing },
+      summaryMissing = { summaryMissing },
       reschedule = { runtime.rescheduleDailySummary() },
       rescheduleStorageFree = {
         // Ondata 0 P2-1: se tutti i retry di recovery storage falliscono, riarma comunque l'allarme
@@ -169,6 +173,8 @@ class DailySummaryWorker(
       runSummary: suspend () -> Unit,
       reschedule: suspend () -> Unit,
       rescheduleStorageFree: () -> Unit = {},
+      /** Dopo [runSummary]: i dati non c'erano, e conviene ritentare. */
+      summaryMissing: () -> Boolean = { false },
     ): Result {
       val recovered = try {
         ensureRecovered()
@@ -216,10 +222,10 @@ class DailySummaryWorker(
           }
         }
       }
-      return if (rescheduleFailed) {
-        if (runAttemptCount < MAX_RETRY_ATTEMPTS) Result.retry() else Result.failure()
-      } else {
-        Result.success()
+      return when {
+        (rescheduleFailed || (!stale && summaryMissing())) && runAttemptCount < MAX_RETRY_ATTEMPTS -> Result.retry()
+        rescheduleFailed -> Result.failure()
+        else -> Result.success()
       }
     }
   }

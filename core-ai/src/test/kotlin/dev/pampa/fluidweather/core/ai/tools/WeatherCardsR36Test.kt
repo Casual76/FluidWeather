@@ -66,7 +66,7 @@ class WeatherCardsR36Test {
     // Un posto cercato al volo non ha una pagina in FluidWeather: niente tocco, invece del posto sbagliato.
     assertNull(WeatherCardLinks.open(WeatherCardPage.DAILY, adHoc))
     assertNull(WeatherCardLinks.open(WeatherCardPage.DAILY, null))
-    // Un posto salvato con un id che non e' positivo non ha una forma canonica.
+    // Zero non e' di nessuno, e l'indirizzo non lo ammette.
     assertNull(WeatherCardLinks.open(WeatherCardPage.DAILY, saved.copy(placeId = 0L)))
     assertEquals(
       "fluidweather://open/daily?placeId=9223372036854775807",

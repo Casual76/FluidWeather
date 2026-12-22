@@ -137,7 +137,8 @@ class TruthPanelSettler(
   private val observations: suspend (sinceMillis: Long) -> List<Observation>,
   /** (giro, finestra, e' piovuto?) per ogni riga del barometro giudicata. */
   private val onBarometerOutcome: suspend (roundId: Long, window: String, rained: Boolean) -> Unit = { _, _, _ -> },
-  private val clock: () -> Long = System::currentTimeMillis,
+  /** L'ora con cui una riga e' matura o scade; null = non si sa ancora, e tutto resta in attesa. */
+  private val clock: () -> Long? = System::currentTimeMillis,
   /**
    * La mutua esclusione con "cancella tutti i dati": il giudizio scarica (rete, lenta) e poi
    * scrive; se l'utente cancella nel mezzo, le scritture dopo la rete non devono resuscitare i
@@ -148,7 +149,7 @@ class TruthPanelSettler(
 
   suspend fun settle(): SettleSummary {
     val generation = wipeGuard.generation()
-    val now = clock()
+    val now = clock() ?: return SettleSummary(0, 0, 0, 0, 0)
     // Una finestra 0-1h si chiude almeno un'ora dopo l'emissione: prima di adesso meno finalita' e
     // un'ora non c'e' niente di maturo, e la query resta piccola.
     val candidates = store.pendingIssuedBefore(now - TruthPanel.FINALITY_MILLIS - RainWindows.HOUR_MILLIS)

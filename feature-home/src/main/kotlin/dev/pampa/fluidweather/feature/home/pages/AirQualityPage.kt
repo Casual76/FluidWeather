@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.feature.home.pages
 
+import dev.pampa.fluidweather.strings.TimeFormats
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -100,10 +101,12 @@ internal fun AirQualityPage(state: HomeUiState) {
   PageSection(stringResource(R.string.aq_forecast))
   val forecast = air.forecast
   if (forecast.size >= 2) {
-    val aqiSeries = remember(forecast) {
+    val zone = state.placeZone
+    val aqiSeries = remember(forecast, zone) {
       buildRegularChartSeries(
         samples = forecast.map { it.timestampMillis to it.europeanAqi.toDouble() },
         maxGapMillis = 3 * 3_600_000L,
+        zone = zone,
         maxSlots = 48,
       )
     }
@@ -124,7 +127,7 @@ internal fun AirQualityPage(state: HomeUiState) {
     }
     val worst = forecast.maxByOrNull { it.europeanAqi }
     if (worst != null) {
-      StatRow(stringResource(R.string.aq_worst_ahead), "${worst.europeanAqi} · ${stringResource(AqiBand.of(worst.europeanAqi).labelRes())}", fmtDay(worst.timestampMillis) + " " + fmtTime(worst.timestampMillis))
+      StatRow(stringResource(R.string.aq_worst_ahead), "${worst.europeanAqi} · ${stringResource(AqiBand.of(worst.europeanAqi).labelRes())}", TimeFormats.day(worst.timestampMillis, zone) + " " + TimeFormats.time(worst.timestampMillis, zone))
     }
   } else {
     PageNote(stringResource(R.string.aq_no_forecast))

@@ -72,6 +72,23 @@ class HalfHourZonesTest {
     assertTrue(kept.hours.all { it.timestampMillis.isWholeHour() })
   }
 
+  /** Con Open-Meteo giu' la mattina viene dall'istantanea di prima: se e' di una versione vecchia, solo dalle ore intere. */
+  @Test fun `le righe a mezz'ora dell'istantanea vecchia non rientrano nel giro nuovo`() = runTest {
+    fun hourAt(at: Long) = FusedHour(at, mapOf(FusionVariables.PRECIPITATION to FusedValue(1.0, emptyList())), null)
+    val store = WeatherSnapshotStore(java.nio.file.Files.createTempDirectory("mezz-ora").toFile())
+    val morning = (1..3).flatMap { listOf(hourAt(ten - it * hour), hourAt(ten - it * hour + 15 * 60_000L)) }
+    store.write(WeatherSnapshot("place-1", 27.7, 85.3, ten - hour, emptyList(), FusedForecast(morning, emptyMap()), null, zoneId = "Asia/Kathmandu"))
+    val descriptor = ProviderRegistry.all.first { it.id == ProviderRegistry.MET_NORWAY }
+    val rounds = object : RoundSource {
+      override suspend fun refresh(latitude: Double, longitude: Double, registerPredictions: Boolean) = WeatherRound(
+        listOf(ProviderFetch(descriptor, ForecastBundle(descriptor.id, ten, latitude, longitude, listOf(HourlyPoint(ten, temperatureC = 20.0))), null)),
+        FusedForecast(listOf(hourAt(ten)), emptyMap()),
+      )
+    }
+    val hours = WeatherSnapshotRefresher(rounds, store) { ten }.refresh("place-1", 27.7, 85.3).fused.hours.map { it.timestampMillis }
+    assertEquals(listOf(-3, -2, -1, 0).map { ten + it * hour }, hours.sorted())
+  }
+
   @Test fun `la pioggia di un giorno di Kathmandu e' quella caduta`() = runTest {
     val zone = ZoneId.of("Asia/Kathmandu")
     val day = LocalDate.parse("2026-06-16")

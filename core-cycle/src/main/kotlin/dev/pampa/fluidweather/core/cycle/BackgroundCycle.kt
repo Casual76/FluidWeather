@@ -2,7 +2,6 @@ package dev.pampa.fluidweather.core.cycle
 
 import android.content.Context
 import android.location.Address
-import android.location.Geocoder
 import dev.pampa.fluidweather.core.data.CalibrationStore
 import dev.pampa.fluidweather.core.data.DataWipeGuard
 import dev.pampa.fluidweather.core.data.LastFixStore
@@ -33,6 +32,7 @@ import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.rainLevel
 import dev.pampa.fluidweather.core.model.todayRange
 import dev.pampa.fluidweather.core.sensor.LocationProvider
+import dev.pampa.fluidweather.core.sensor.PhoneGeocoder
 import dev.pampa.fluidweather.core.sensor.SamplingEngine
 import dev.pampa.fluidweather.core.weather.AlertCoverage
 import dev.pampa.fluidweather.core.weather.CapResolution
@@ -72,6 +72,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 
 /** I segnaposto non certificano mai un controllo, nemmeno con un elenco vuoto. */
 internal suspend fun cycleAlerts(enabled: Boolean, resolve: suspend () -> CapResolution?): CapResolution {
@@ -118,8 +119,7 @@ class PlaceContextResolver(
 ) {
 
   constructor(context: Context) : this({ latitude, longitude, locale ->
-    @Suppress("DEPRECATION")
-    Geocoder(context, locale).getFromLocation(latitude, longitude, 1)?.firstOrNull()
+    PhoneGeocoder.address(context, latitude, longitude, locale)
   })
 
   private val cache = mutableMapOf<String, PlaceContext>()
@@ -168,6 +168,8 @@ data class CycleOutcome(
   val verdict: NowcastVerdict?,
   val delivered: List<AppNotification>,
   val gps: GpsCycle? = null,
+  /** Vero se era l'ora del riepilogo, oggi non e' ancora uscito e mancavano i dati per scriverlo: conviene riprovare. */
+  val summaryMissing: Boolean = false,
 )
 
 /**
@@ -190,13 +192,13 @@ class BackgroundCycle(
   private val notificationSettings: NotificationSettingsStore,
   private val ledgerStore: NotificationLedgerStore,
   private val nowcastHistory: NowcastHistoryStore,
-  /** Serve solo alla potatura: la tabella delle verifiche non ha nessun altro che la sfoltisca. */
+  /** Serve solo alla pulizia: la tabella delle verifiche non ha nessun altro che la sfoltisca. */
   private val verificationStore: RoomVerificationStore,
   private val nowcastUseCase: NowcastUseCase,
   /** L'ultimo fix e l'ultima volta in auto o in bici: decidono se il telefono e' ancora "qui". */
   private val lastFixStore: LastFixStore,
   private val latestActivityStore: LatestActivityStore,
-  /** Serve solo alla potatura delle verifiche della pioggia. */
+  /** Serve solo alla pulizia delle verifiche della pioggia. */
   private val rainEventStore: RainEventStore,
   private val officialAlerts: OfficialAlertsClient,
   private val placeContext: PlaceContextResolver,
@@ -204,6 +206,8 @@ class BackgroundCycle(
   private val inAppAlerts: InAppAlertBus,
   private val appVisibility: AppVisibility,
   private val texts: NotificationTexts,
+  /** L'ora con cui gli archivi scadono; null = non si sa, e non si cancella niente. */
+  private val expiryNow: () -> Long?,
   private val clock: () -> Long = System::currentTimeMillis,
   private val zone: () -> ZoneId = { ZoneId.systemDefault() },
   /**
@@ -274,6 +278,8 @@ class BackgroundCycle(
           rememberGps(it)
           if (!gpsOnly) completed.tryEmit(it)
         }
+        // Per ultima, a notifiche consegnate; mai mentre il polso aspetta la risposta.
+        if (!gpsOnly) pruneArchivesIfDue()
         outcome
       }
     } catch (_: WeatherWipeInvalidatedException) {
@@ -286,7 +292,11 @@ class BackgroundCycle(
     val point = resolvePoint(now, epoch, gpsOnly, asked = trigger == CycleTrigger.MANUAL)
     epoch?.checkCurrent()
     if (point == null) {
-      val outcome = CycleOutcome(texts.cycleNoPosition(), null, null, emptyList(), GpsCycle(epoch?.observed))
+      val summaryMissing = trigger == CycleTrigger.DAILY_SUMMARY && notificationSettings.current().dailySummary &&
+        ledgerStore.current().summaryEpochDay != Instant.ofEpochMilli(now).atZone(zone()).toLocalDate().toEpochDay()
+      val outcome = CycleOutcome(
+        texts.cycleNoPosition(), null, null, emptyList(), GpsCycle(epoch?.observed), summaryMissing = summaryMissing,
+      )
       // Il polso chiede solo «qui»: se manca, non vuol dire che manchino le localita' salvate.
       if (!gpsOnly) record(now, outcome, epoch)
       return outcome
@@ -522,15 +532,8 @@ class BackgroundCycle(
       locationName = locationName,
     )
 
-    // 5) La potatura degli archivi, una volta al giorno.
-    //
-    // Qui e non in un lavoro suo: il ramo del riepilogo gira gia' esattamente una volta al giorno
-    // e tiene gia' il mutex, quindi non serve ne' un altro schedulatore ne' un'altra sveglia. Le
-    // quattro funzioni erano tutte scritte e nessuna aveva un chiamante: `pressure_samples`
-    // cresceva per sempre, ed e' proprio l'archivio su cui vive l'offline.
-    if (trigger == CycleTrigger.DAILY_SUMMARY) pruneArchives(now, epoch)
-
-    // 6) Il riepilogo, quando e' la sua ora e non e' gia' uscito oggi.
+    // 5) Il riepilogo, quando e' la sua ora e non e' gia' uscito oggi.
+    var summaryMissing = false
     if (trigger == CycleTrigger.DAILY_SUMMARY && settings.dailySummary) {
       val today = Instant.ofEpochMilli(now).atZone(zone()).toLocalDate().toEpochDay()
       if (nextLedger.summaryEpochDay != today) {
@@ -554,10 +557,16 @@ class BackgroundCycle(
           locationName = locationName,
           texts = texts,
           dataAtMillis = snapshot?.fetchedAtMillis,
+          phoneZone = zone(),
           yesterdayMaxTempC = yesterdayMax,
           current = snapshot?.context?.current,
         )
-        if (summary != null) {
+        // L'ora l'ha scelta l'utente, e vale anche in fascia silenziosa. Un nuovo tentativo no: aspetta che finisca.
+        val local = Instant.ofEpochMilli(now).atZone(zone())
+        val chosen = local.toLocalDate().atTime(settings.summaryHour, settings.summaryMinute).atZone(zone()).toInstant().toEpochMilli()
+        val disturbs = settings.isQuietHour(local.hour) && now - chosen > SUMMARY_ON_TIME_MILLIS
+        summaryMissing = summary == null || disturbs
+        if (summary != null && !disturbs) {
           val enriched = enrichDailySummaryWithAria(summary, now, morningAriaEnricher)
           val posted = if (epoch != null) epoch.write { deliver(enriched) } else deliver(enriched)
           if (posted) {
@@ -587,12 +596,13 @@ class BackgroundCycle(
     val gps = if (here) {
       GpsCycle(epoch?.observed, point, context?.locality, nowcast, capResolution, cadenceMillis, now)
     } else GpsCycle(epoch?.observed)
-    val outcome = CycleOutcome(note, weather, verdict, delivered, gps)
-    // Il «Posticipa» lo scrive l'utente dalla notifica, anche mentre questo giro e' in corso: il ciclo
-    // non lo tocca mai, quindi vale quello sul disco adesso, non quello letto a inizio giro.
+    val outcome = CycleOutcome(note, weather, verdict, delivered, gps, summaryMissing)
+    // Il «Posticipa» lo scrive l'utente dalla notifica, anche mentre questo giro e' in corso, e la data della pulizia puo'
+    // scriverla l'apertura dell'app: qui non cambiano, quindi valgono quelli sul disco adesso, non quelli di inizio giro.
     val writeLedger: (NotificationLedger) -> NotificationLedger = { onDisk ->
       nextLedger.copy(
         lastCycleAtMillis = now, lastCycleNote = note, lastCyclePlaceKey = key, snoozedUntilMillis = onDisk.snoozedUntilMillis,
+        archivesPrunedAtMillis = onDisk.archivesPrunedAtMillis,
         officialAlertsUnverified = capResolution.coverage == AlertCoverage.UNKNOWN,
       )
     }
@@ -602,7 +612,7 @@ class BackgroundCycle(
       ledgerStore.update(writeLedger)
     }
 
-    // 7) Per ultimo il lavoro senza fretta: a notifiche consegnate e registro scritto, un giudice
+    // 6) Per ultimo il lavoro senza fretta: a notifiche consegnate e registro scritto, un giudice
     // lento non puo' ritardare niente a nessuno. Ma tiene il mutex, quindi ha un tetto: un giro di
     // rete appeso non deve bloccare tutti i cicli che verranno.
     epoch?.checkCurrent()
@@ -616,27 +626,56 @@ class BackgroundCycle(
     return outcome
   }
 
+  private val pruning = Mutex()
+
   /**
-   * Le cinque potature, ognuna col suo motivo scritto dove vive la costante.
+   * La pulizia degli archivi, una volta al giorno: in un giro qualsiasi, anche senza posizione e col riepilogo spento, e
+   * all'apertura dell'app (senza barometro il ciclo non parte). Quanto si tiene lo dice ogni archivio, con la sua costante.
    *
-   * Una per una sotto [WeatherWipeEpoch]: un errore di disco su un archivio non blocca gli altri,
-   * ma un wipe concorrente o una cancellazione interrompono subito la potatura.
+   * Chi ha l'app da mesi puo' avere milioni di righe da togliere: si va a pezzi, ognuno per conto suo sotto il guardiano
+   * delle cancellazioni (tenerlo per tutta la pulizia fermerebbe anche la Home), e dopo [PRUNE_BUDGET_MILLIS] si smette. La
+   * data si scrive solo quando si arriva in fondo, quindi il giro dopo riprende da dov'era.
+   *
+   * L'ora e' quella provata ([expiryNow]), non quella del telefono: chi sposta la data avanti non perde niente.
    */
-  private suspend fun pruneArchives(now: Long, epoch: WeatherWipeEpoch?) {
-    suspend fun safePrune(block: suspend () -> Unit) {
-      try {
-        if (epoch != null) epoch.write { block() } else block()
-      } catch (cancelled: CancellationException) {
-        throw cancelled
-      } catch (_: Exception) {
-        // Non blocca gli altri archivi ne' il riepilogo.
+  suspend fun pruneArchivesIfDue() {
+    if (!pruning.tryLock()) return
+    try {
+      withWeatherWipeEpoch(wipeGuard) { epoch ->
+        val now = expiryNow() ?: return@withWeatherWipeEpoch
+        val last = ledgerStore.current().archivesPrunedAtMillis
+        if (last != null && now - last in 0 until PRUNE_INTERVAL_MILLIS) return@withWeatherWipeEpoch
+        suspend fun <T : Any> guarded(block: suspend () -> T): T = if (epoch != null) epoch.write { block() } else block()
+        // Ognuno toglie un pezzo e dice quante righe erano; chi fa tutto in una volta dice zero.
+        val archives = listOf<suspend () -> Int>(
+          { guarded { pressureRepository.prune(now) } },
+          { guarded { verificationStore.prune(now) } },
+          { guarded { nowcastHistory.prune(now) }; 0 },
+          { guarded { learningRepository.prune(now) }; 0 },
+          { guarded { rainEventStore.prune(now) }; 0 },
+          { refresher.prune(now); 0 },
+        )
+        val finished = withTimeoutOrNull(PRUNE_BUDGET_MILLIS) {
+          for (pruneChunk in archives) {
+            try {
+              while (pruneChunk() > 0) yield()
+            } catch (cancelled: CancellationException) {
+              throw cancelled
+            } catch (_: Exception) {
+              // Un archivio illeggibile non ferma gli altri: si riprova domani.
+            }
+          }
+          true
+        }
+        if (finished == true) guarded { ledgerStore.update { it.copy(archivesPrunedAtMillis = now) } }
       }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      // Il giro e' gia' riuscito: una pulizia fallita non lo rovina.
+    } finally {
+      pruning.unlock()
     }
-    safePrune { pressureRepository.prune(now) }
-    safePrune { nowcastHistory.prune(now) }
-    safePrune { learningRepository.prune(now) }
-    safePrune { verificationStore.prune(now) }
-    safePrune { rainEventStore.prune(now) }
   }
 
   /**
@@ -814,12 +853,21 @@ class BackgroundCycle(
 
     private const val LOCATION_TIMEOUT_MILLIS = 15_000L
 
+    /** Quanto puo' ritardare il primo scatto del riepilogo per un telefono che dorme: oltre, e' un nuovo tentativo. */
+    private const val SUMMARY_ON_TIME_MILLIS = 15 * 60_000L
+
     /**
      * Il tetto del lavoro di [afterCycle]: sono fino a otto richieste del giudice e due della
      * climatologia, con quindici secondi di connessione e trenta di lettura ciascuna. Tre minuti
      * bastano a una rete lenta e non tengono il mutex per una rete appesa.
      */
     private const val AFTER_CYCLE_TIMEOUT_MILLIS = 3 * 60_000L
+
+    /** Un giorno meno un'ora: il giro che capita poco prima delle ventiquattr'ore non fa slittare la pulizia di un giro. */
+    private const val PRUNE_INTERVAL_MILLIS = 23 * 3_600_000L
+
+    /** Quanto puo' durare la pulizia in un giro: a pezzi da cinquemila righe ne toglie centinaia di migliaia. */
+    private const val PRUNE_BUDGET_MILLIS = 5_000L
     private const val MAX_ARIA_BRIEF_CODE_POINTS = 220
     private val CONTROL_AND_FORMAT = Regex("[\\p{Cc}\\p{Cf}]")
     private val MULTI_SPACE = Regex("\\s+")

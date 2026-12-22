@@ -50,6 +50,13 @@ class StoreManifestTest {
     assertEquals("false", app.android("allowBackup"))
   }
 
+  /** S3 · Niente passa a un orologio nuovo, nemmeno col trasferimento diretto (Android 12 e successivi). */
+  @Test fun nothingLeavesTheWatchOnATransferOrABackup() {
+    assertEquals("@xml/data_extraction_rules", app.android("dataExtractionRules"))
+    assertEquals("le regole sono quelle del telefono", File("../app/src/main/res/xml/data_extraction_rules.xml").readText().substringAfter("-->"),
+      File("src/main/res/xml/data_extraction_rules.xml").readText().substringAfter("-->"))
+  }
+
   @Test fun minimalPermissionsAndNoInstaller() {
     val permissions = root.nodes("*").filter { it.tagName.startsWith("uses-permission") }.map { it.name() }.toSet()
     assertEquals(setOf("android.permission.VIBRATE", "android.permission.RECEIVE_BOOT_COMPLETED",

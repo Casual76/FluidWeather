@@ -48,6 +48,10 @@ object SolarEphemeris {
       (Math.toDegrees(fromSouth) + 180.0).mod(360.0)
     }
 
+  /** Quanto manca (negativo) o quanto e' passato dal mezzogiorno solare piu' vicino, in gradi: quindici l'ora. */
+  fun hourAngleDegrees(timestampMillis: Long, longitude: Double): Double =
+    withSolarAngles(timestampMillis, longitude) { _, hourAngle -> Math.toDegrees(hourAngle) }
+
   /**
    * La parte comune di elevazione e azimut: la declinazione del sole (in gradi) e l'angolo orario (in radianti) per
    * l'istante e la longitudine. `inline` perche' [SunTimes] chiama l'elevazione molte volte per giorno: nessun oggetto.

@@ -4,6 +4,9 @@ import dev.pampa.fluidweather.core.model.*
 import dev.pampa.fluidweather.core.ui.forRendering
 import dev.pampa.fluidweather.core.weather.*
 import dev.pampa.fluidweather.core.weather.radar.RadarSample
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -42,6 +45,24 @@ class HomeBriefControllerTest {
     assertEquals(WeatherKind.CLEAR, moved.skyState(header, null).forRendering().kind)
     assertNull(moved.ariaContext(gps.id, "GPS", header, null).brief)
     assertNull(before.forPlace(place.id, noon).weatherBrief)
+  }
+
+  /** H2, H7 · Guardando Tokyo dal telefono italiano: il sole e l'ora passati ad Aria sono di Tokyo. */
+  @Test fun `Aria gets the clock of the place`() {
+    val state = HomeUiState(snapshotZoneId = "Asia/Tokyo")
+    assertEquals(ZoneId.of("Asia/Tokyo"), state.ariaContext(9, "Tokyo", state.headerWeather(noon), null).zone)
+  }
+
+  @Test fun `the sun follows the day of the place`() {
+    val zone = ZoneId.of("Asia/Tokyo")
+    val tokyo = Place(9, "Tokyo", null, 35.68, 139.69, zone.id)
+    // Le 20 UTC del 15 giugno a Tokyo sono gia' le 5 di mattina del 16.
+    val evening = Instant.parse("2026-06-15T20:00:00Z").toEpochMilli()
+    val sun = SunTimes.forDay(LocalDate.parse("2026-06-16"), zone, tokyo.latitude, tokyo.longitude)
+    assertEquals(sun, HomeUiState().withSunOf(tokyo, null, tokyo.latitude, tokyo.longitude, evening).sunTimesToday)
+    // Un posto salvato prima dei fusi lo prende dalla sua previsione.
+    val old = tokyo.copy(zoneId = null)
+    assertEquals(sun, HomeUiState().withSunOf(old, snapshot().copy(zoneId = zone.id), old.latitude, old.longitude, evening).sunTimesToday)
   }
 
   @Test fun `fallback uses the hour closest to display time without changing sensor inputs`() {

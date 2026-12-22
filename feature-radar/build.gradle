@@ -52,6 +52,7 @@ dependencies {
   testImplementation "org.robolectric:robolectric:${engine.robolectric}"
   testImplementation platform("androidx.compose:compose-bom:${engine.composeBom}")
   testImplementation "androidx.compose.ui:ui-test-junit4"
+  testImplementation project(':engine-net')
   debugImplementation platform("androidx.compose:compose-bom:${engine.composeBom}")
   debugImplementation "androidx.compose.ui:ui-test-manifest"
 }

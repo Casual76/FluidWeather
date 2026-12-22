@@ -204,6 +204,7 @@ class RemoteWipeAndCycleRaceTest {
     )
     val providerHttp = ProviderHttp(EngineHttp(), UrlCache(File(tempDir, "cache")), wipeGuard = guard)
     val cycle = BackgroundCycle(
+      expiryNow = System::currentTimeMillis,
       locationProvider = LocationProvider(app, lastFixStore, wipeGuard = guard),
       savedLocations = savedLocations,
       refresher = refresher,
@@ -302,6 +303,7 @@ class RemoteWipeAndCycleRaceTest {
     )
     val providerHttp = ProviderHttp(EngineHttp(), UrlCache(File(tempDir, "cache-mid")), wipeGuard = guard)
     val cycle = BackgroundCycle(
+      expiryNow = System::currentTimeMillis,
       locationProvider = LocationProvider(app, lastFixStore, wipeGuard = guard),
       savedLocations = savedLocations,
       refresher = refresher,
@@ -1320,6 +1322,7 @@ class RemoteWipeAndCycleRaceTest {
     val providerHttp = ProviderHttp(EngineHttp(), UrlCache(File(tempDir, "cache-o0")), wipeGuard = guard)
     val visibility = AppVisibility()
     val cycle = BackgroundCycle(
+      expiryNow = System::currentTimeMillis,
       locationProvider = LocationProvider(app, lastFixStore, wipeGuard = guard),
       savedLocations = savedLocations,
       refresher = refresher,

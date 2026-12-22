@@ -20,9 +20,10 @@ class RetentionTest {
   private val adesso = 1_781_517_600_000L
   private val giorno = 24 * 3_600_000L
 
-  /** Registra solo l'ultimo taglio chiesto: e' tutto quello che serve sapere. */
-  private class DaoSpia : PressureDao {
+  /** Registra i tagli chiesti; [vecchie] e' quante righe da togliere finge di avere. */
+  private class DaoSpia(private var vecchie: Int = 0) : PressureDao {
     var tagliatoPrimaDi: Long? = null
+    val pezzi = mutableListOf<Int>()
     override suspend fun insertAll(samples: List<PressureSampleEntity>) = Unit
     override suspend fun samplesSince(sinceMillis: Long): List<PressureSampleEntity> = emptyList()
     override suspend fun halfHourlyStationarySamplesSince(sinceMillis: Long): List<PressureSampleEntity> = emptyList()
@@ -35,6 +36,10 @@ class RetentionTest {
     override suspend fun deleteOlderThan(beforeMillis: Long) {
       tagliatoPrimaDi = beforeMillis
     }
+    override suspend fun deleteOldest(beforeMillis: Long, limit: Int): Int {
+      tagliatoPrimaDi = beforeMillis
+      return minOf(vecchie, limit).also { vecchie -= it; pezzi += it }
+    }
   }
 
   @Test
@@ -44,6 +49,17 @@ class RetentionTest {
     PressureRepository(dao).prune(adesso)
 
     assertEquals(adesso - 30 * giorno, dao.tagliatoPrimaDi)
+  }
+
+  @Test
+  fun `un archivio di mesi si pota a pezzi, e chi chiama sa quando ha finito`() = runBlocking {
+    // C2 · Un solo DELETE su milioni di righe terrebbe fermi il database e il guardiano delle cancellazioni.
+    val dao = DaoSpia(vecchie = 2 * PRUNE_CHUNK_ROWS + 7)
+    val repository = PressureRepository(dao)
+
+    while (repository.prune(adesso) > 0) Unit
+
+    assertEquals(listOf(PRUNE_CHUNK_ROWS, PRUNE_CHUNK_ROWS, 7, 0), dao.pezzi)
   }
 
   @Test

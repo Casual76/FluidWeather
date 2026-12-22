@@ -127,6 +127,8 @@ class RainEndTest {
     assertEquals(0, ends(back, noon + 5 * hour + 15 * minute))
     // Chi non si e' mosso la legge.
     assertEquals(1, ends(raining.copy(lastCycleAtMillis = noon + 5 * hour), noon + 5 * hour + 15 * minute))
+    // Un giro «di domani» e' di quando il telefono era avanti: da allora puo' essere passato di tutto.
+    assertEquals(0, ends(raining.copy(lastCycleAtMillis = noon + 29 * hour), noon + 5 * hour + 15 * minute))
   }
 
   @Test

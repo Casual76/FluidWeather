@@ -123,6 +123,13 @@ class AlertPolicyTest {
   }
 
   @Test
+  fun `un'allerta data col telefono avanti non fa tacere quella di adesso`() {
+    // Data l'anno prossimo per un gioco e poi rimessa a posto: «tre ore dall'ultima» non arriverebbe per un anno.
+    val ahead = NotificationLedger(nowcastAlertAtMillis = now + 365L * 24 * 3_600_000L, nowcastAlertProbability = 0.75)
+    assertEquals(1, decide(inputs(verdict = verdict(AlertLevel.ALLERTA, 0.72), ledger = ahead)).notifications.size)
+  }
+
+  @Test
   fun `quando l'allerta rientra la notifica si ritira`() {
     val active = decide(inputs(verdict = verdict(AlertLevel.ALLERTA, 0.70))).ledger
     val calm = decide(inputs(verdict = verdict(AlertLevel.QUIETE, 0.05), ledger = active))

@@ -1,7 +1,6 @@
 package dev.pampa.fluidweather.feature.home
 
 import android.content.Context
-import android.location.Geocoder
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -43,6 +42,7 @@ import dev.pampa.fluidweather.core.model.ProviderCurrent
 import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.model.SunTimes
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.model.ResolvedWeatherZone
 import dev.pampa.fluidweather.core.model.WeatherZones
 import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.nearestHour
@@ -50,6 +50,7 @@ import dev.pampa.fluidweather.core.model.nearestHourToday
 import dev.pampa.fluidweather.core.model.todayRange
 import dev.pampa.fluidweather.core.sensor.CalibrationController
 import dev.pampa.fluidweather.core.sensor.LocationProvider
+import dev.pampa.fluidweather.core.sensor.PhoneGeocoder
 import dev.pampa.fluidweather.core.ui.WeatherAccent
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.WeatherGlanceSummary
@@ -71,7 +72,6 @@ import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
-import java.util.Locale
 import dev.pampa.fluidweather.core.model.GeoPoint
 import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.WeatherBrief
@@ -219,8 +219,11 @@ data class HomeUiState(
   val nextHours: NextHoursTimeline? = null,
 ) {
   /** Il fuso del posto in scena, uno per tutta la Home: «oggi» e gli orari sono i suoi, non quelli del telefono. */
-  val placeZone: ZoneId
-    get() = WeatherZones.resolve(weatherBrief?.precipitation?.place?.zoneId, snapshotZoneId, ZoneId.systemDefault()).zoneId
+  val placeZone: ZoneId get() = resolvedZone.zoneId
+
+  /** [placeZone] e da dove si sa: se il posto non lo dice si usa quello del telefono, e lo si scrive. */
+  val resolvedZone: ResolvedWeatherZone
+    get() = WeatherZones.resolve(weatherBrief?.precipitation?.place?.zoneId, snapshotZoneId, ZoneId.systemDefault())
 }
 
 /** Un controllo non riuscito non e' «nessuna allerta»: lo si dice, e quelle gia' mostrate restano finche' valgono. */
@@ -436,7 +439,7 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
             verdictHistory = value.verdictHistory, readiness = value.readiness)
           briefSnapshot = null
         }
-        val snapshotCandidate = if (canRefresh && (cached == null || cached.ageMillis(now) > cadenceMillis)) {
+        val snapshotCandidate = if (canRefresh && (cached == null || cached.ageMillis(now) !in -WeatherSnapshotRefresher.CLOCK_SKEW_MILLIS..cadenceMillis)) {
           homeCatching { deps.snapshotRefresher.refresh(key, latitude, longitude, registerPredictions = registerHere) }.getOrNull()
             ?: cached
         } else {
@@ -451,17 +454,7 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
         if (!homeReadIsCurrent(deps.dataGeneration, loadGeneration)) return@coroutineScope
         if (snapshot != null && snapshot !== known) value = value.applySnapshot(snapshot, now, deps)
 
-        // Sole: oggi e ieri, per il "piu' corto/lungo di ieri" del widget.
-        val zone = ZoneId.systemDefault()
-        val todayStartUtc = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-          .atStartOfDay(ZoneId.of("UTC")).toInstant().toEpochMilli()
-        val sunToday = SunTimes.forDay(todayStartUtc, latitude, longitude)
-        val sunYesterday = SunTimes.forDay(todayStartUtc - 86_400_000L, latitude, longitude)
-        value = value.copy(
-          sunTimesToday = sunToday,
-          dayLengthTodayMillis = sunToday.lengthMillis(),
-          dayLengthYesterdayMillis = sunYesterday.lengthMillis(),
-        )
+        value = value.withSunOf(place, snapshot, latitude, longitude, now)
 
         // Il verdetto locale (stadi 1-5) dal caso d'uso condiviso col ciclo in background (fase 19):
         // barometro pulito + contesto dell'opinione piu' completa (dall'istantanea), registrato nello
@@ -709,6 +702,18 @@ private fun HomeUiState.applySnapshot(
   return applied
 }
 
+/** Il sole di oggi e di ieri, per il «piu' corto/lungo di ieri»: giorni del posto, non del telefono. */
+internal fun HomeUiState.withSunOf(place: Place, snapshot: WeatherSnapshot?, latitude: Double, longitude: Double, nowMillis: Long): HomeUiState {
+  val zone = WeatherZones.resolve(place.zoneId, snapshot?.zoneId, ZoneId.systemDefault()).zoneId
+  val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+  val sunToday = SunTimes.forDay(today, zone, latitude, longitude)
+  return copy(
+    sunTimesToday = sunToday,
+    dayLengthTodayMillis = sunToday.lengthMillis,
+    dayLengthYesterdayMillis = SunTimes.forDay(today.minusDays(1), zone, latitude, longitude).lengthMillis,
+  )
+}
+
 /** Le ore fuse dell'istantanea dentro lo stato: testata, cielo, dispensa dei widget. */
 fun HomeUiState.withSnapshot(snapshot: WeatherSnapshot, nowMillis: Long): HomeUiState {
   val fused = snapshot.fused
@@ -743,12 +748,6 @@ fun HomeUiState.withSnapshot(snapshot: WeatherSnapshot, nowMillis: Long): HomeUi
 internal val HomeUiState.providerPressureNoteRes: Int
   get() = if (sensorAvailable) R.string.tile_barometer_here_only else R.string.tile_no_barometer_device
 
-private fun SunTimes.Times.lengthMillis(): Long? {
-  val rise = sunriseMillis ?: return null
-  val set = sunsetMillis ?: return null
-  return (set - rise).takeIf { it > 0 }
-}
-
 // Niente piu' tetto di 90 minuti, e la stessa ora per il valore e per il tipo.
 //
 // Il tetto c'era solo sui valori, non sul tipo: con un'istantanea di due ore fa la testata scriveva
@@ -773,13 +772,7 @@ private fun phaseFromClock(): DayPhase {
 /** Il nome del posto GPS per la Home e per chi prepara i dati dell'orologio sul telefono. */
 suspend fun resolveGpsLocationName(context: Context, latitude: Double, longitude: Double): String? =
   withContext(Dispatchers.IO) {
-    homeCatching {
-      @Suppress("DEPRECATION")
-      Geocoder(context, Locale.getDefault())
-        .getFromLocation(latitude, longitude, 1)
-        ?.firstOrNull()
-        ?.let { it.locality ?: it.subAdminArea ?: it.adminArea }
-    }.getOrNull()
+    homeCatching { PhoneGeocoder.placeName(context, latitude, longitude) }.getOrNull()
   }
 
 /** Ordinary failures may degrade gracefully; structured cancellation must always propagate. */

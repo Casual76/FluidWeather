@@ -33,8 +33,7 @@ class CelestialCurveTest {
   fun `alba e tramonto coincidono con quelli delle pagine del sole`() {
     val now = at("2026-06-21", "12:00", rome)
     val day = CelestialCurve.day(now, romeLat, romeLon, rome)
-    val utcDay = LocalDate.parse("2026-06-21").atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-    val pages = SunTimes.forDay(utcDay, romeLat, romeLon)
+    val pages = SunTimes.forDay(LocalDate.parse("2026-06-21"), rome, romeLat, romeLon)
     assertTrue(minutes(day.sunrise!!, pages.sunriseMillis!!) < 1.0)
     assertTrue(minutes(day.sunset!!, pages.sunsetMillis!!) < 1.0)
     // Roma, solstizio d'estate: l'alba prima delle sei, il tramonto dopo le otto e mezza (ora locale).
@@ -57,10 +56,8 @@ class CelestialCurveTest {
       assertEquals(LocalDate.parse("2026-06-21"), set.toLocalDate())
       assertEquals("alba a New York ${rise.toLocalTime()}", 5, rise.hour)
       assertEquals("tramonto a New York ${set.toLocalTime()}", 20, set.hour)
-      // La giornata UTC delle pagine di prima dava il tramonto della sera prima (00:30 UTC e' il 20 a New York).
-      val utcDay = LocalDate.parse("2026-06-21").atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-      val oldSet = Instant.ofEpochMilli(SunTimes.forDay(utcDay, 40.71, -74.01).sunsetMillis!!).atZone(newYork)
-      assertEquals(LocalDate.parse("2026-06-20"), oldSet.toLocalDate())
+      // Le pagine dicono lo stesso tramonto, non quello della sera prima (H2).
+      assertEquals(day.sunset, SunTimes.forDay(LocalDate.parse("2026-06-21"), newYork, 40.71, -74.01).sunsetMillis)
     } finally {
       java.util.TimeZone.setDefault(previous)
     }
@@ -73,7 +70,8 @@ class CelestialCurveTest {
     assertNull(day.sunrise)
     assertNull(day.sunset)
     assertTrue(day.sun.all { it.altitudeDegrees < CelestialCurve.SUN_HORIZON_DEG })
-    assertTrue(day.solarNoon!!.altitudeDegrees < 0.0)
+    assertTrue(day.solarNoon.altitudeDegrees < 0.0)
+    assertEquals(0L, day.daylightMillis)
   }
 
   @Test
@@ -93,13 +91,16 @@ class CelestialCurveTest {
   fun `mezzogiorno solare e crepuscoli coincidono con quelli della pagina del sole`() {
     val now = at("2026-03-15", "12:00", rome)
     val day = CelestialCurve.day(now, romeLat, romeLon, rome)
-    val utcDay = LocalDate.parse("2026-03-15").atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-    val (noon, elevation) = SunTimes.solarNoon(utcDay, romeLat, romeLon)
-    assertTrue(minutes(day.solarNoon!!.timeMillis, noon) < 1.0)
-    assertEquals(elevation, day.solarNoon!!.altitudeDegrees, 0.05)
+    val date = LocalDate.parse("2026-03-15")
+    val sun = SunTimes.forDay(date, rome, romeLat, romeLon)
+    assertEquals(sun.noonMillis, day.solarNoon.timeMillis)
+    // Il mezzogiorno solare e' il punto piu' alto della curva disegnata.
+    val top = day.sun.maxBy { it.altitudeDegrees }
+    assertTrue(minutes(top.timeMillis, day.solarNoon.timeMillis) <= CelestialCurve.SAMPLE_MINUTES)
+    assertEquals(top.altitudeDegrees, day.solarNoon.altitudeDegrees, 0.1)
     for ((twilight, horizon) in listOf(dev.pampa.fluidweather.core.model.Twilight.CIVIL to -6.0,
       dev.pampa.fluidweather.core.model.Twilight.NAUTICAL to -12.0, dev.pampa.fluidweather.core.model.Twilight.ASTRONOMICAL to -18.0)) {
-      val pages = SunTimes.forDay(utcDay, romeLat, romeLon, twilight)
+      val pages = SunTimes.forDay(date, rome, romeLat, romeLon, twilight)
       val events = day.sunEvents(horizon)
       assertTrue("$twilight alba", minutes(events.rise!!, pages.sunriseMillis!!) < 1.0)
       assertTrue("$twilight sera", minutes(events.set!!, pages.sunsetMillis!!) < 1.0)
@@ -173,7 +174,7 @@ class CelestialCurveTest {
     val date = LocalDate.parse("2026-12-09")
     val dayStart = date.atStartOfDay(utc).toInstant().toEpochMilli()
     val day = CelestialCurve.day(dayStart + 12 * 3_600_000L, 51.5, -0.12, utc)
-    val pages = MoonEphemeris.riseSet(dayStart, 51.5, -0.12)
+    val pages = MoonEphemeris.riseSet(date, utc, 51.5, -0.12)
     assertEquals(pages.riseMillis == null, day.moonrise == null)
     assertEquals(pages.setMillis == null, day.moonset == null)
     pages.riseMillis?.let { assertTrue(minutes(it, day.moonrise!!) < 1.0) }

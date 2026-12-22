@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.core.weather
 
 import dev.pampa.fluidweather.core.model.QuantileBand
+import dev.pampa.fluidweather.core.model.WeatherPoint
 import dev.pampa.fluidweather.core.model.WeightedQuantiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject

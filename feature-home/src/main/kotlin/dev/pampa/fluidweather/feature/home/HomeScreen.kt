@@ -208,6 +208,8 @@ data class HomeAriaContext(
   val sunTimesToday: SunTimes.Times?,
   val activeWidget: HomeWidget?,
   val dataAtMillis: Long?,
+  /** Il fuso del posto: Aria legge gli stessi orari della Home. */
+  val zone: ZoneId,
 )
 
 internal fun HomeUiState.ariaContext(
@@ -229,6 +231,7 @@ internal fun HomeUiState.ariaContext(
   sunTimesToday = sunTimesToday,
   activeWidget = activeWidget,
   dataAtMillis = dataAtMillis,
+  zone = placeZone,
 )
 
 /**
@@ -796,7 +799,7 @@ private fun HomeShell(
         origin = { pillBounds },
         places = places,
         selectedId = selectedPlace.id,
-        deps = deps,
+        search = { deps.geocodingClient.search(it) },
         sharedPlaces = sharedPlaces,
         onDismiss = { locationOpen = false },
         onSelect = { place -> deps.selectedPlaceStore.select(place.id) },

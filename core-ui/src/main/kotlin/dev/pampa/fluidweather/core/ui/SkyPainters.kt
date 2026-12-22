@@ -57,7 +57,7 @@ import kotlin.math.sqrt
  * momento, quindi il seme non puo' essere casuale: e' il giorno.
  */
 object SkyVariation {
-  fun seedFor(nowMillis: Long, zone: ZoneId = ZoneId.systemDefault()): Int {
+  fun seedFor(nowMillis: Long, zone: ZoneId): Int {
     val date = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
     return date.year * 400 + date.dayOfYear
   }
@@ -118,7 +118,7 @@ object SkyFrame {
     state: SkyState,
     nowMillis: Long,
     quality: SceneQuality = SceneQuality.FULL,
-    zone: ZoneId = ZoneId.systemDefault(),
+    zone: ZoneId,
     /** Il velo sotto il testo: lo vuole il widget, che ci scrive sopra in bianco. */
     scrim: Boolean = false,
     /** Il tempo della scena in secondi: il widget lo lascia a zero, il banco di anteprima lo muove. */

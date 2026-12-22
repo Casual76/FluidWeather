@@ -168,6 +168,7 @@ class WeatherHomeReadFailureTest {
     override suspend fun samplesOfBurst(burstId: String) = emptyList<PressureSampleEntity>()
     override suspend fun insertAll(samples: List<PressureSampleEntity>): Unit = error("Read-only fixture")
     override suspend fun deleteOlderThan(beforeMillis: Long): Unit = error("Read-only fixture")
+    override suspend fun deleteOldest(beforeMillis: Long, limit: Int): Int = error("Read-only fixture")
     companion object {
       fun samples(now: Long, pressure: Double) = (0..30).map { minute -> PressureSampleEntity(
         timestampMillis = now - (30 - minute) * 60_000L, pressureHpa = pressure,

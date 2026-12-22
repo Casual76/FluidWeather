@@ -94,6 +94,11 @@ data class CalibrationRecord(
   val segmentCount: Int = 1,
   /** La dispersione fra i residui dei segmenti, in hPa. 0 quando il segmento e' uno solo. */
   val spreadHpa: Double = 0.0,
+  /**
+   * Quando e' finita la raffica da cui viene la taratura. Non e' [calibratedAtMillis], che ogni ritocco automatico riporta
+   * ad adesso. Null in quelle salvate prima che si distinguessero: non si sa quanto siano vecchie.
+   */
+  val measuredAtMillis: Long? = null,
 ) {
   fun toDeviceCalibration(): DeviceCalibration = DeviceCalibration(biasHpa = biasHpa, confidence = confidence)
 }

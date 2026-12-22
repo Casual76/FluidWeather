@@ -125,12 +125,13 @@ class RoutineWindowEvaluatorTest {
 
   @Test fun `stale outputs retain provenance but suppress known fields and matching is mandatory`() {
     val b = bundle(listOf(HourlyPoint(noon, temperatureC = 8.0, precipitationMm = 2.0)))
-    val stale = assess(b.copy(fetchedAtMillis = noon - 3_600_001L))
+    val old = noon - DataAge.STALE_AFTER_MILLIS
+    val stale = assess(b.copy(fetchedAtMillis = old))
     assertEquals(PrecipitationState.UNAVAILABLE, stale.precipitation)
     assertNull(stale.minTemperatureC); assertNull(stale.rainAmountMm)
     assertTrue(WeatherEvidenceLimit.STALE in stale.limits)
-    assertEquals(noon - 3_600_001L, stale.evidence.first().downloadedAtMillis)
-    assertEquals(PrecipitationState.WET, assess(b.copy(fetchedAtMillis = noon - 3_600_000L)).precipitation)
+    assertEquals(old, stale.evidence.first().downloadedAtMillis)
+    assertEquals(PrecipitationState.WET, assess(b.copy(fetchedAtMillis = old + 1)).precipitation)
     val mismatch = assess(b, s = snapshot(b.copy(latitude = 0.0)))
     assertTrue(WeatherEvidenceLimit.LOCATION_MISMATCH in mismatch.limits)
     assertTrue(mismatch.evidence.isEmpty())

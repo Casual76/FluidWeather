@@ -713,7 +713,7 @@ object LiveSkyTimeline {
     hours: List<FusedHour>,
     latitude: Double?,
     longitude: Double?,
-    zone: ZoneId = ZoneId.systemDefault(),
+    zone: ZoneId,
   ): LiveSkyMoment? {
     // Il cielo di un istante e' quello della sua ora: la pioggia delle 14 cade fino alle 15.
     val hour = hours.hourContaining(timeMillis) ?: hours.hourAround(timeMillis) ?: return null

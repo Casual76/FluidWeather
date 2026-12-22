@@ -43,6 +43,7 @@ class CalibrationStore(private val context: Context) {
       altitudeMeters = preferences[Keys.Altitude],
       segmentCount = preferences[Keys.Segments] ?: 1,
       spreadHpa = preferences[Keys.Spread] ?: 0.0,
+      measuredAtMillis = preferences[Keys.MeasuredAt],
     )
   }
 
@@ -60,6 +61,8 @@ class CalibrationStore(private val context: Context) {
       preferences[Keys.Spread] = record.spreadHpa
       val altitude = record.altitudeMeters
       if (altitude != null) preferences[Keys.Altitude] = altitude else preferences -= Keys.Altitude
+      val measuredAt = record.measuredAtMillis
+      if (measuredAt != null) preferences[Keys.MeasuredAt] = measuredAt else preferences -= Keys.MeasuredAt
     }
   }
 
@@ -111,6 +114,7 @@ class CalibrationStore(private val context: Context) {
     val Bias = doublePreferencesKey("bias_hpa")
     val Confidence = doublePreferencesKey("confidence")
     val At = longPreferencesKey("calibrated_at")
+    val MeasuredAt = longPreferencesKey("measured_at")
     val Count = intPreferencesKey("sample_count")
     val LocalMsl = doublePreferencesKey("local_msl")
     val ReferenceMsl = doublePreferencesKey("reference_msl")

@@ -50,7 +50,6 @@ import dev.pampa.fluidweather.core.ui.BlackSheetNote
 import dev.pampa.fluidweather.core.ui.BlackSheetSectionTitle
 import dev.pampa.fluidweather.core.ui.Charts
 import dev.pampa.fluidweather.core.ui.WeatherColors
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
@@ -76,26 +75,13 @@ internal val White = Color.White
 internal val Dim = Color.White.copy(alpha = 0.7f)
 internal val Faint = Color.White.copy(alpha = 0.5f)
 
-internal fun zone(): ZoneId = ZoneId.systemDefault()
-
-internal fun fmtHour(millis: Long): String = TimeFormats.hour(millis, zone())
-
-internal fun fmtTime(millis: Long): String = TimeFormats.time(millis, zone())
-
-internal fun fmtDay(millis: Long): String = TimeFormats.day(millis, zone())
-
 internal fun fmtDate(date: LocalDate): String = TimeFormats.longDate(date)
-
-/** L'ora del giorno come numero: per decidere, non per mostrare (il testo lo fa [fmtHour]). */
-internal fun hourOfDay(millis: Long): Int = Instant.ofEpochMilli(millis).atZone(zone()).hour
 
 internal fun fmt1(value: Double): String = String.format(Locale.getDefault(), "%.1f", value)
 
 internal fun fmt0(value: Double): String = String.format(Locale.getDefault(), "%.0f", value)
 
 internal fun fmtDuration(millis: Long): String = "${millis / 3_600_000L}h ${(millis / 60_000L) % 60}m"
-
-internal fun localDate(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone(zone()).toLocalDate()
 
 @Composable
 internal fun PageSection(title: String) = BlackSheetSectionTitle(title)
@@ -214,6 +200,8 @@ internal fun CurveWithLabels(
   values: List<Double>,
   labels: List<String>,
   color: Color,
+  /** Il fuso delle etichette quando ci sono i [timestamps]: quello del posto. */
+  zone: ZoneId,
   unit: String = "",
   height: Dp = 96.dp,
   markerIndex: Int? = null,
@@ -256,8 +244,8 @@ internal fun CurveWithLabels(
       val start = timestamps.first()
       val end = timestamps.last()
       listOf(start, start + (end - start) / 2, end).map {
-        if (end - start > 36 * 3_600_000L) TimeFormats.shortDate(it, zone()) + "\n" + fmtTime(it)
-        else fmtTime(it)
+        if (end - start > 36 * 3_600_000L) TimeFormats.shortDate(it, zone) + "\n" + TimeFormats.time(it, zone)
+        else TimeFormats.time(it, zone)
       }
     } else labels
     if (axisLabels.isNotEmpty()) {
@@ -320,9 +308,9 @@ internal fun ChipRow(options: List<String>, selectedIndex: Int, onSelect: (Int) 
  * l'ultima finiscono su ore che la curva non contiene. Qui o si tengono entrambi o non si tiene
  * niente.
  */
-internal fun curvePoints(hours: List<FusedHour>, variable: String): Pair<List<Double>, List<String>> {
+internal fun curvePoints(hours: List<FusedHour>, variable: String, zone: ZoneId): Pair<List<Double>, List<String>> {
   val kept = curveSamples(hours, variable)
-  return kept.map { it.second } to timeLabels(kept.map { it.first })
+  return kept.map { it.second } to timeLabels(kept.map { it.first }, zone)
 }
 
 /** Values and their clocks are selected together, including when a variable has gaps. */
@@ -331,12 +319,12 @@ internal fun curveSamples(hours: List<FusedHour>, variable: String): List<Pair<L
     samples.singleOrNull()?.values?.get(variable)?.value?.takeIf { it.isFinite() }?.let { time to it }
   }
 
-/** Le etichette temporali per una serie: prima, meta' e ultima ora. */
-internal fun timeLabels(timestamps: List<Long>): List<String> {
+/** Le etichette temporali per una serie: prima, meta' e ultima ora, nel fuso del posto. */
+internal fun timeLabels(timestamps: List<Long>, zone: ZoneId): List<String> {
   if (timestamps.isEmpty()) return emptyList()
-  if (timestamps.size < 3) return timestamps.map { fmtTime(it) }
+  if (timestamps.size < 3) return timestamps.map { TimeFormats.time(it, zone) }
   val spanHours = (timestamps.last() - timestamps.first()) / 3_600_000.0
-  val format: (Long) -> String = if (spanHours > 36) { { fmtDay(it) } } else { { fmtTime(it) } }
+  val format: (Long) -> String = if (spanHours > 36) { { TimeFormats.day(it, zone) } } else { { TimeFormats.time(it, zone) } }
   return listOf(format(timestamps.first()), format(timestamps[timestamps.size / 2]), format(timestamps.last()))
 }
 
@@ -351,10 +339,11 @@ internal data class RegularChartSeries(
 internal fun buildRegularChartSeries(
   samples: List<Pair<Long, Double>>,
   maxGapMillis: Long,
+  zone: ZoneId,
   maxSlots: Int = 72,
   minStepMillis: Long = 15 * 60_000L,
   labelOf: (Long, Boolean) -> String = { ts, multiDay ->
-    if (multiDay) TimeFormats.shortDate(ts, zone()) + " " + fmtTime(ts) else fmtTime(ts)
+    if (multiDay) TimeFormats.shortDate(ts, zone) + " " + TimeFormats.time(ts, zone) else TimeFormats.time(ts, zone)
   },
 ): RegularChartSeries? {
   val clean = samples.filter { it.second.isFinite() }.sortedBy { it.first }

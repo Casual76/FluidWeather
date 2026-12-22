@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.strings
 import android.content.res.Resources
 import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.DataFreshness
+import java.time.ZoneId
 
 /**
  * La riga che dice quanto sono vecchi i dati dei provider, o null quando non c'e' niente da dire.
@@ -21,6 +22,9 @@ import dev.pampa.fluidweather.core.model.DataFreshness
  *   dati di ieri senza dirlo, che e' molto peggio.
  * - **Relativo fino a sei ore, orario oltre.** "9 ore fa" costringe a fare i conti; "09:20" no. E
  *   passate alcune ore chi guarda vuole sapere di *quale momento* si parla, non da quanto aspetta.
+ *
+ * L'orario e' quello del telefono, anche per un posto lontano: e' il telefono che ha scaricato, e guardando Tokyo da
+ * Firenze «aggiornato alle 16» alle tre del pomeriggio sembrerebbe del futuro.
  */
 fun dataAgeLabel(
   resources: Resources,
@@ -28,6 +32,7 @@ fun dataAgeLabel(
   nowMillis: Long,
   loading: Boolean = false,
 ): String? {
+  val zone = ZoneId.systemDefault()
   if (loading && dataAtMillis == null) return null
   return when (DataAge.of(dataAtMillis, nowMillis)) {
     DataFreshness.FRESH -> null
@@ -44,8 +49,8 @@ fun dataAgeLabel(
     }
     DataFreshness.VERY_STALE -> {
       val at = dataAtMillis ?: return null
-      val sameDay = TimeFormats.shortDate(at) == TimeFormats.shortDate(nowMillis)
-      val moment = if (sameDay) TimeFormats.time(at) else TimeFormats.dayTime(at)
+      val sameDay = TimeFormats.shortDate(at, zone) == TimeFormats.shortDate(nowMillis, zone)
+      val moment = if (sameDay) TimeFormats.time(at, zone) else TimeFormats.dayTime(at, zone)
       resources.getString(R.string.home_age_at, moment)
     }
   }

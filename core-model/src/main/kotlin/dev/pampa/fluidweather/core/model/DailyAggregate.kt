@@ -3,7 +3,6 @@ package dev.pampa.fluidweather.core.model
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.ZoneOffset
 
 /** Un giorno visto da lontano: la condizione che conta, l'escursione, l'acqua, il vento, il sole. */
 data class DaySummary(
@@ -96,7 +95,7 @@ object DailyAggregate {
       if (sorted.none { it.values[FusionVariables.TEMPERATURE] != null }) return@mapNotNull null
       val (minC, maxC) = sorted.dayRange(date, zone, current)
       val sun = if (latitude != null && longitude != null) {
-        SunTimes.forDay(date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(), latitude, longitude)
+        SunTimes.forDay(date, zone, latitude, longitude)
       } else {
         null
       }

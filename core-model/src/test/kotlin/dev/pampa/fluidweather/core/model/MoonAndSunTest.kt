@@ -1,5 +1,7 @@
 package dev.pampa.fluidweather.core.model
 
+import java.time.LocalDate
+import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -35,7 +37,7 @@ class MoonAndSunTest {
   fun `alba e tramonto di un equinozio a Sesto Fiorentino`() {
     // 2024-03-20: alba ~05:20Z, tramonto ~17:30Z (lat 43.83, lon 11.2).
     val dayStart = 1_710_892_800_000L
-    val times = SunTimes.forDay(dayStart, 43.83, 11.2)
+    val times = SunTimes.forDay(LocalDate.parse("2024-03-20"), ZoneOffset.UTC, 43.83, 11.2)
     val sunriseHourUtc = (times.sunriseMillis!! - dayStart) / 3_600_000.0
     val sunsetHourUtc = (times.sunsetMillis!! - dayStart) / 3_600_000.0
     assertEquals(5.3, sunriseHourUtc, 0.4)
@@ -47,8 +49,7 @@ class MoonAndSunTest {
   @Test
   fun `nella notte polare non c'e' alba, e lo si dice con null`() {
     // Tromso, 21 dicembre.
-    val dayStart = 1_703_116_800_000L
-    val times = SunTimes.forDay(dayStart, 69.6, 18.9)
+    val times = SunTimes.forDay(LocalDate.parse("2023-12-21"), ZoneOffset.UTC, 69.6, 18.9)
     assertNull(times.sunriseMillis)
     assertNull(times.sunsetMillis)
   }

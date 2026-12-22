@@ -188,7 +188,7 @@
   <string name="calib_done_text">Barometro tarato.</string>
   <string name="calib_no_barometer">Questo dispositivo non ha il barometro.</string>
   <string name="calib_no_readings">Nessuna lettura dal barometro.</string>
-  <string name="calib_no_reference">Manca la pressione di riferimento per la tua posizione. Letture salvate. Verifica il permesso di posizione e la connessione, poi riprova la stima.</string>
+  <string name="calib_no_reference">Manca la pressione di riferimento per la tua posizione. Letture salvate: controlla il permesso di posizione e la connessione, poi riprova la stima entro un giorno. Dopo, rifai la taratura.</string>
   <string name="calib_running_text">%1$s di %2$s — puoi usare il telefono normalmente</string>
   <string name="calib_running_title">Taratura del barometro in corso</string>
   <string name="calib_start_failed">Impossibile avviare la taratura: %1$s</string>
@@ -232,6 +232,7 @@
   <string name="common_next">Avanti</string>
   <string name="common_now">Adesso</string>
   <string name="common_remove">Rimuovi</string>
+  <string name="common_retry">Riprova</string>
   <string name="common_save">Salva</string>
   <string name="common_selected">Selezionata</string>
   <string name="common_start">Avvia</string>
@@ -262,7 +263,9 @@
   <string name="data_delete_all">Cancella tutti i dati</string>
   <string name="data_delete_all_desc">Letture, verifiche, storico, osservazioni, taratura, istantanee, ultima posizione. Le impostazioni restano.</string>
   <string name="data_delete_confirm">Cancellare tutto?</string>
-  <string name="data_delete_confirm_desc">Mesi di storia barometrica non si ricostruiscono: il motore riparte da zero, taratura compresa.</string>
+  <string name="data_delete_confirm_desc">La storia del barometro non si ricostruisce: il motore riparte da zero, taratura compresa.</string>
+  <string name="data_delete_failed">Cancellazione non completata</string>
+  <string name="data_delete_failed_desc">Una parte dei dati è ancora su questo telefono. Riprova.</string>
   <string name="data_export">Esporta</string>
   <string name="data_export_csv">Archivio barometrico in CSV</string>
   <string name="data_export_csv_desc">Una riga per lettura, UTC, nella cartella Download: è ciò che il banco di prova rigioca.</string>
@@ -278,6 +281,7 @@
   <string name="data_on_phone">Cosa c\'è sul telefono</string>
   <string name="data_watch_note">Se hai Fluid Weather sull’orologio, il telefono gli invia il meteo della posizione attuale con il nome della località, senza coordinate. I dati passano da Google Play services e, quando l’orologio è lontano dal telefono, possono passare dai server di Google. «Cancella tutti i dati» li rimuove anche dall’orologio.</string>
   <string name="data_privacy_note">Tutto vive di serie su questo telefono, in un database SQLite e in file di preferenze, senza telemetria né analitica. Ai servizi meteo arrivano solo coordinate arrotondate a cento metri e il nostro User-Agent; le chiavi personali dei provider restano cifrate nel vault locale e viaggiano solo verso il proprio servizio. %1$s Con Account Pampa tramite Pampa Store, aspetto, luoghi comuni (su consenso) e backup cifrati end-to-end di località e preferenze restano protetti dalle chiavi del tuo account.</string>
+  <string name="data_new_phone_note">Su un telefono nuovo non passa niente da solo. Col backup dell\'Account Pampa ritrovi località, Momenti, osservazioni e preferenze. Storico del barometro, taratura e classifica dei servizi ricominciano da zero, e le chiavi personali vanno reinserite.</string>
   <string name="data_privacy_location">La posizione si legge anche ad app chiusa solo se scegli «Consenti sempre», con le stesse regole.</string>
   <string name="data_privacy_location_old_android">Su questa versione di Android chi consente la posizione la consente anche ad app chiusa, con le stesse regole.</string>
   <string name="data_readings">Letture del barometro</string>
@@ -649,7 +653,10 @@
   <string name="level_watch">Sorveglianza</string>
   <string name="loc_results">Risultati</string>
   <string name="loc_saved">Le tue località</string>
+  <string name="loc_search_empty">Nessuna località con questo nome.</string>
+  <string name="loc_search_failed">Il servizio di ricerca non risponde.</string>
   <string name="loc_search_hint">Cerca una città…</string>
+  <string name="loc_search_offline">Ricerca non riuscita: controlla la connessione.</string>
   <string name="loc_searching">Cerco…</string>
   <string name="loc_title">Località</string>
   <string name="mae_points">%1$s pt</string>
@@ -948,7 +955,11 @@
   <string name="radar_timeline_a11y">Tempo del radar</string>
   <string name="radar_play">Play</string>
   <string name="radar_precipitation">Precipitazioni</string>
+  <string name="radar_stale">Ultima immagine radar: %1$s.</string>
   <string name="radar_title">Radar</string>
+  <string name="radar_trouble_network">Controlla la connessione.</string>
+  <string name="radar_trouble_service">Il servizio non risponde.</string>
+  <string name="radar_unavailable">Radar non disponibile.</string>
   <string name="readiness_blocked">Storia barometrica ferma: il telefono blocca l\'app in background</string>
   <string name="readiness_burst_waiting">Taratura: in attesa di un momento fermo, %1$s di %2$s min utili</string>
   <string name="readiness_burst">Raffica iniziale: %1$s di %2$s</string>
@@ -969,6 +980,7 @@
   <string name="reject_vehicle">In veicolo (auto, bici, aereo)</string>
   <string name="report_another">Un\'altra</string>
   <string name="report_done">Segnalato</string>
+  <string name="report_failed">Segnalazione non salvata.</string>
   <string name="report_locating">Cerco la posizione…</string>
   <string name="report_no_position">Senza posizione (permesso assente): l\'osservazione vale solo per l\'archivio.</string>
   <string name="report_no_fix">Posizione non trovata: l\'osservazione vale solo per l\'archivio.</string>
@@ -983,6 +995,7 @@
   <string name="report_thanks">Grazie. La tua osservazione vale come verità per la verifica di quest\'ora: i provider e il barometro verranno giudicati anche su quello che hai visto tu.</string>
   <string name="report_title">Segnala osservazione</string>
   <string name="report_undo">Ho sbagliato, annulla</string>
+  <string name="report_undo_failed">Non annullata: la segnalazione è ancora salvata. Riprova.</string>
   <string name="sample_source_calibration">taratura</string>
   <string name="sample_source_continuous">continuo</string>
   <string name="sample_source_manual">raffica manuale</string>

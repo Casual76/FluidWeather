@@ -32,6 +32,7 @@ import dev.pampa.fluidweather.awaitStartupStorageRecovery
 import dev.pampa.fluidweather.core.data.DataWipeGuard
 import dev.pampa.fluidweather.core.data.SamplingSettings
 import dev.pampa.fluidweather.core.data.WipeDomain
+import dev.pampa.fluidweather.core.data.SelectedPlaceStore
 import dev.pampa.fluidweather.core.model.AppearanceSettings
 import dev.pampa.fluidweather.core.model.GlassLevel
 import dev.pampa.fluidweather.core.model.NotificationSettings
@@ -3299,5 +3300,79 @@ class FluidWeatherSyncServiceTest {
     )
     assertEquals(3, attempts.get())
     assertTrue(syncGate.value.accountConfirmed)
+  }
+
+  // C13 · I Luoghi comuni Pampa hanno un id negativo, deterministico: la sincronizzazione lo rifiutava e ne dava uno nuovo.
+
+  private fun pampa(id: String, name: String) = Place(PampaPlacesMapper.deterministicPlaceId(id), name, null, 43.77, 11.25, "Europe/Rome")
+
+  @Test
+  fun unLuogoPampaTieneIlSuoIdESelezionatoRestaSelezionato() = runTest {
+    var now = 1_788_000_000_000L
+    val keys = AppKeyResult.Ok(1, mapOf(1 to PampaCrypto.random(32)))
+    val relay = MemorySyncRelay(now = { now })
+    val devA = TestDevice("dev_c13", tempRoot, relay, accountState = signedIn("acc-1"), appKeys = keys, clockMillis = { now })
+    assertTrue(devA.service.runSync() is SyncRunOutcome.Synced)
+    val home = pampa("casa", "Casa")
+    assertTrue(home.id < 0L)
+    devA.gateway.places.add(home)
+    val selected = SelectedPlaceStore().apply { select(home.id) }
+    repeat(3) {
+      now += 5_000L
+      assertTrue(devA.service.runSync() is SyncRunOutcome.Synced)
+      assertEquals(listOf(home.id), devA.gateway.places.map { it.id })
+      selected.resetToGpsIfMissing(devA.gateway.places.map { it.id }.toSet(), selected.version())
+      // La chiave dell'istantanea viene dall'id: con lo stesso id resta anche la previsione gia' scaricata.
+      assertEquals(home.id, selected.current())
+    }
+  }
+
+  @Test
+  fun conDueDispositiviOgnunoTieneIlSuoIdEIlLuogoRestaUno() = runTest {
+    var now = 1_788_000_000_000L
+    val keys = AppKeyResult.Ok(1, mapOf(1 to PampaCrypto.random(32)))
+    val relay = MemorySyncRelay(now = { now })
+    val devA = TestDevice("dev_c13a", tempRoot, relay, accountState = signedIn("acc-1"), appKeys = keys, clockMillis = { now })
+    val devB = TestDevice("dev_c13b", tempRoot, relay, accountState = signedIn("acc-1"), appKeys = keys, clockMillis = { now })
+    assertTrue(devA.service.runSync() is SyncRunOutcome.Synced)
+    assertTrue(devB.service.runSync() is SyncRunOutcome.Synced)
+    val home = pampa("casa", "Casa")
+
+    // Aggiunto su tutti e due senza rete: due record per lo stesso posto, che la sincronizzazione unisce.
+    devA.gateway.places.add(home)
+    devB.gateway.places.add(home)
+    repeat(3) {
+      now += 5_000L
+      assertTrue(devA.service.runSync() is SyncRunOutcome.Synced)
+      now += 5_000L
+      assertTrue(devB.service.runSync() is SyncRunOutcome.Synced)
+    }
+    assertEquals(listOf(home.id), devA.gateway.places.map { it.id })
+    assertEquals(listOf(home.id), devB.gateway.places.map { it.id })
+
+    // Un terzo dispositivo che lo riceve gli da' un id suo, e lo tiene.
+    val devC = TestDevice("dev_c13c", tempRoot, relay, accountState = signedIn("acc-1"), appKeys = keys, clockMillis = { now })
+    assertTrue(devC.service.runSync() is SyncRunOutcome.Synced)
+    val received = devC.gateway.places.single().id
+    now += 5_000L
+    assertTrue(devC.service.runSync() is SyncRunOutcome.Synced)
+    assertEquals(received, devC.gateway.places.single().id)
+  }
+
+  @Test
+  fun chiHaGiaAvutoUnIdNuovoPerUnLuogoPampaLoTiene() = runTest {
+    var now = 1_788_000_000_000L
+    val keys = AppKeyResult.Ok(1, mapOf(1 to PampaCrypto.random(32)))
+    val relay = MemorySyncRelay(now = { now })
+    val devA = TestDevice("dev_c13d", tempRoot, relay, accountState = signedIn("acc-1"), appKeys = keys, clockMillis = { now })
+    assertTrue(devA.service.runSync() is SyncRunOutcome.Synced)
+    // La versione di prima aveva gia' rimpiazzato l'id: cambiarlo ancora farebbe perdere la selezione una seconda volta.
+    val replaced = pampa("casa", "Casa").copy(id = FluidWeatherSyncService.SYNTHETIC_PLACE_ID_BASE)
+    devA.gateway.places.add(replaced)
+    repeat(2) {
+      now += 5_000L
+      assertTrue(devA.service.runSync() is SyncRunOutcome.Synced)
+    }
+    assertEquals(listOf(replaced.id), devA.gateway.places.map { it.id })
   }
 }

@@ -48,10 +48,11 @@ object RainEvent {
 class ForecastVerifier(
   private val store: VerificationStore,
   private val minTruthOpinions: Int = 3,
-  private val clock: () -> Long = System::currentTimeMillis,
+  /** L'ora con cui si iscrive e si giudica; null = non si sa ancora, e si aspetta: un giudizio dato troppo presto resta. */
+  private val clock: () -> Long? = System::currentTimeMillis,
   private val wipeGuard: DataWipeGuard? = null,
 ) {
-  constructor(store: VerificationStore, minTruthOpinions: Int = 3, clock: () -> Long) :
+  constructor(store: VerificationStore, minTruthOpinions: Int = 3, clock: () -> Long?) :
     this(store, minTruthOpinions, clock, null)
 
   /**
@@ -61,7 +62,7 @@ class ForecastVerifier(
   suspend fun registerPending(fetches: List<ProviderFetch>) {
     val epoch = weatherWipeEpoch(wipeGuard)
     epoch?.checkCurrent()
-    val now = clock()
+    val now = clock() ?: return
     val pending = mutableListOf<PendingPrediction>()
     for (fetch in fetches) {
       val bundle = fetch.bundle ?: continue
@@ -101,7 +102,7 @@ class ForecastVerifier(
   suspend fun settle(fetches: List<ProviderFetch>) {
     val epoch = weatherWipeEpoch(wipeGuard)
     epoch?.checkCurrent()
-    val now = clock()
+    val now = clock() ?: return
     val due = store.duePending(now)
     currentCoroutineContext().ensureActive()
     epoch?.checkCurrent()

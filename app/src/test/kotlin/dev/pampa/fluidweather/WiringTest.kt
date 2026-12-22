@@ -7,15 +7,24 @@ import android.content.ContextWrapper
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.net.EngineHttp
+import dev.antigravity.fluidengine.net.EngineHttpResponse
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.model.FusedForecast
 import dev.pampa.fluidweather.core.model.FusedHour
@@ -25,11 +34,15 @@ import dev.pampa.fluidweather.core.model.LastFix
 import dev.pampa.fluidweather.core.model.NotificationSettings
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.ui.AppDestination
+import dev.pampa.fluidweather.core.ui.AppRequest
+import dev.pampa.fluidweather.core.ui.AppScreen
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.feature.settings.NotificationsDependencies
 import dev.pampa.fluidweather.feature.settings.NotificationsSettingsScreen
 import dev.pampa.fluidweather.navigation.FluidWeatherNavHost
 import dev.pampa.fluidweather.strings.R
+import java.io.IOException
 import java.time.Duration
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
@@ -124,6 +137,64 @@ class WiringTest {
     }
     // Il testo sa che una localita' salvata c'e'.
     await("il testo per chi ha una localita'") { shown("prima località salvata") }
+  }
+
+  /** Il telefono era un anno avanti: quella previsione sembrerebbe fresca fino ad allora, e la Home non ne chiederebbe piu'. */
+  @Test fun laHomeRichiedeUnaPrevisioneDatataNelFuturo() {
+    val asked = java.util.concurrent.atomic.AtomicInteger()
+    graph.applicationScope.cancel()
+    graph = AppGraph(app, null, object : EngineHttp() {
+      override suspend fun get(url: String, headers: Map<String, String>, ifNoneMatch: String?, ifModifiedSince: String?): EngineHttpResponse {
+        if ("/v1/forecast" in url) asked.incrementAndGet()
+        throw IOException("senza rete")
+      }
+    })
+    val ahead = System.currentTimeMillis() + 365 * 24 * hour
+    runBlocking {
+      graph.savedLocationsRepository.save(Place(7, "Milano", null, 45.46, 9.19, "Europe/Rome"))
+      graph.weatherSnapshotStore.write(WeatherSnapshot(WeatherSnapshot.keyFor(7), 45.46, 9.19, ahead, emptyList(), FusedForecast(emptyList(), emptyMap()), null))
+    }
+    graph.selectedPlaceStore.select(7)
+    scene { FluidWeatherNavHost(graph, startAtOnboarding = false) }
+    await("un giro nuovo") { asked.get() > 0 }
+  }
+
+  // --- L2, L3: i collegamenti e l'introduzione ---
+
+  @Test fun unCollegamentoAlRadarNonSaltaLIntroduzione() {
+    var consumed = false
+    scene {
+      FluidWeatherNavHost(graph, startAtOnboarding = true, request = AppRequest(AppDestination.Screen(AppScreen.RADAR), 1L), onRequestConsumed = { consumed = true })
+    }
+    await("la richiesta") { consumed }
+    await("il benvenuto") { shown(app.getString(R.string.onb_welcome_title)) }
+    repeat(60) { compose.mainClock.advanceTimeBy(32); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32)) }
+    val panes = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).fetchSemanticsNodes()
+      .map { it.config[SemanticsProperties.PaneTitle] }
+    assertTrue("$panes", app.getString(R.string.onb_welcome_title) in panes)
+    assertFalse("niente radar: $panes", shown(app.getString(R.string.radar_map_failed)))
+  }
+
+  /** Dalle Informazioni e' una rilettura: niente ultima pagina che fa partire la taratura, e alla fine si torna li'. */
+  @Test fun riverLIntroduzioneFinisceDoveEraCominciata() {
+    scene { FluidWeatherNavHost(graph, startAtOnboarding = false, request = AppRequest(AppDestination.Screen(AppScreen.SETTINGS), 1L)) }
+    fun tap(id: Int) {
+      await(app.getString(id)) {
+        runCatching { compose.onAllNodes(hasScrollAction()).fetchSemanticsNodes().size }.isSuccess &&
+          compose.onAllNodes(hasText(app.getString(id)) and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
+      }
+      compose.onAllNodes(hasText(app.getString(id)) and hasClickAction()).onLast().performSemanticsAction(SemanticsActions.OnClick)
+    }
+    tap(R.string.settings_about)
+    tap(R.string.about_replay_onboarding)
+    await("il benvenuto") { shown(app.getString(R.string.onb_welcome_title)) }
+    val pager = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange) and SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).onFirst()
+    // Senza barometro restano cinque pagine: la quinta e' l'ultima solo per chi rivede.
+    pager.performSemanticsAction(SemanticsActions.ScrollToIndex) { it(4) }
+    await("Chiudi") { shown(app.getString(R.string.common_close)) }
+    assertFalse(shown(app.getString(R.string.onb_begin)))
+    tap(R.string.common_close)
+    await("di nuovo le Informazioni") { shown(app.getString(R.string.about_replay_onboarding)) && !shown(app.getString(R.string.onb_welcome_title)) }
   }
 
   private fun notifications() = scene {

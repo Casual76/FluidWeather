@@ -20,13 +20,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassBadge
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalPortal
@@ -47,6 +51,9 @@ import dev.antigravity.fluidengine.ui.fluid.icons.MyLocation
 import dev.antigravity.fluidengine.ui.fluid.icons.School
 import dev.antigravity.fluidengine.ui.fluid.icons.Search
 import dev.pampa.fluidweather.core.model.Place
+import dev.pampa.fluidweather.core.weather.FetchFailureKind
+import dev.pampa.fluidweather.core.weather.failureKindOf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import dev.pampa.fluidweather.strings.R
 import androidx.compose.ui.res.stringResource
@@ -66,7 +73,7 @@ internal fun LocationPane(
   origin: () -> Rect?,
   places: List<Place>,
   selectedId: Long,
-  deps: HomeDependencies,
+  search: suspend (String) -> List<Place>,
   sharedPlaces: HomeSharedPlacesSlot = HomeSharedPlacesSlot(),
   onDismiss: () -> Unit,
   onSelect: (Place) -> Unit,
@@ -83,112 +90,174 @@ internal fun LocationPane(
     presentation = FluidGlassModalPresentation.Expand,
     paneTitle = stringResource(R.string.loc_title),
   ) {
-    var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<Place>>(emptyList()) }
-    var searching by remember { mutableStateOf(false) }
+    LocationPaneContent(places, selectedId, search, sharedPlaces, onDismiss, onSelect, onSaveAndSelect, onRemove)
+  }
+}
 
-    // Debounce: si cerca quando le dita si fermano, non a ogni lettera.
-    LaunchedEffect(query) {
-      if (query.length < 2) {
-        results = emptyList()
-        return@LaunchedEffect
-      }
-      delay(350)
-      searching = true
-      results = runCatching { deps.geocodingClient.search(query) }.getOrDefault(emptyList())
-      searching = false
+/** Perche' la ricerca non mostra niente: per chi guarda sono tre cose diverse. */
+private enum class SearchTrouble(val messageRes: Int, val canRetry: Boolean) {
+  EMPTY(R.string.loc_search_empty, canRetry = false),
+  OFFLINE(R.string.loc_search_offline, canRetry = true),
+  FAILED(R.string.loc_search_failed, canRetry = true),
+}
+
+/** Quello che sta nel pannello: la ricerca, le salvate e i luoghi comuni. */
+@Composable
+internal fun LocationPaneContent(
+  places: List<Place>,
+  selectedId: Long,
+  search: suspend (String) -> List<Place>,
+  sharedPlaces: HomeSharedPlacesSlot,
+  onDismiss: () -> Unit,
+  onSelect: (Place) -> Unit,
+  onSaveAndSelect: (Place, Long?) -> Unit,
+  onRemove: (Place) -> Unit,
+) {
+  var query by remember { mutableStateOf("") }
+  var attempt by remember { mutableIntStateOf(0) }
+  var results by remember { mutableStateOf<List<Place>>(emptyList()) }
+  var searching by remember { mutableStateOf(false) }
+  var trouble by remember { mutableStateOf<SearchTrouble?>(null) }
+
+  // Debounce: si cerca quando le dita si fermano, non a ogni lettera.
+  LaunchedEffect(query, attempt) {
+    trouble = null
+    searching = false
+    if (query.trim().length < 2) {
+      results = emptyList()
+      return@LaunchedEffect
     }
+    delay(350)
+    searching = true
+    val found = try {
+      search(query)
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (error: Exception) {
+      trouble = if (failureKindOf(error) == FetchFailureKind.NETWORK) SearchTrouble.OFFLINE else SearchTrouble.FAILED
+      emptyList()
+    }
+    results = found
+    if (found.isEmpty() && trouble == null) trouble = SearchTrouble.EMPTY
+    searching = false
+  }
 
-    Column(Modifier.fillMaxWidth()) {
-      FluidTextField(
-        value = query,
-        onValueChange = { query = it },
-        placeholder = stringResource(R.string.loc_search_hint),
-        leading = {
-          FluidIcon(
-            FluidIcons.Search,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-            size = 18.dp,
-          )
-        },
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 6.dp),
-      )
+  Column(Modifier.fillMaxWidth()) {
+    FluidTextField(
+      value = query,
+      onValueChange = { query = it },
+      placeholder = stringResource(R.string.loc_search_hint),
+      leading = {
+        FluidIcon(
+          FluidIcons.Search,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+          size = 18.dp,
+        )
+      },
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 6.dp),
+    )
 
-      LazyColumn(Modifier.heightIn(max = 340.dp)) {
-        if (results.isNotEmpty() || searching) {
-          item { PaneLabel(if (searching) stringResource(R.string.loc_searching) else stringResource(R.string.loc_results)) }
-          items(results, key = { "r${it.id}" }) { place ->
-            PlaceRow(
-              place = place,
-              selected = false,
-              onRemove = null,
-              onClick = {
-                onSaveAndSelect(place, null)
-                onDismiss()
-              },
-            )
-          }
-        }
-
-        item { PaneLabel(stringResource(R.string.loc_saved)) }
-        val canShareToPampa = (sharedPlaces.canWrite || sharedPlaces.canRequestWriteAccess) && sharedPlaces.onShareToPampa != null
-        items(places, key = { it.id }) { place ->
-          val inPampa = isMatchingPampaPlace(place, sharedPlaces.places)
+    LazyColumn(Modifier.heightIn(max = 340.dp)) {
+      if (results.isNotEmpty() || searching) {
+        item { PaneLabel(if (searching) stringResource(R.string.loc_searching) else stringResource(R.string.loc_results)) }
+        items(results, key = { "r${it.id}" }) { place ->
           PlaceRow(
             place = place,
-            selected = place.id == selectedId,
-            isPampaPlace = inPampa,
-            onShareToPampa = if (!place.isGps && !inPampa && canShareToPampa) {
-              { sharedPlaces.onShareToPampa?.invoke(place) }
-            } else {
-              null
-            },
-            onRemove = if (place.isGps) null else ({ onRemove(place) }),
+            selected = false,
+            onRemove = null,
             onClick = {
-              onSelect(place)
+              onSaveAndSelect(place, null)
               onDismiss()
             },
           )
         }
-        val unsavedShared = filterUnsavedSharedPlaces(sharedPlaces.places, places)
-        val showSharedRequest = sharedPlaces.canRequestAccess && sharedPlaces.onRequestAccess != null
-        if (query.isBlank() && (unsavedShared.isNotEmpty() || showSharedRequest)) {
-          item { PaneLabel(stringResource(R.string.loc_pampa_section)) }
-          if (unsavedShared.isNotEmpty()) {
-            items(unsavedShared, key = { "pampa_${it.place.id}" }) { shared ->
-              SharedPlaceRow(
-                shared = shared,
-                onClick = {
-                  val gated = sharedPlaces.onSelectPlace
-                  if (gated != null) {
-                    gated(shared) { verifiedPlace, observedWipeGen ->
-                      onSaveAndSelect(verifiedPlace, observedWipeGen)
-                      onDismiss()
-                    }
-                  } else {
-                    onSaveAndSelect(shared.place, null)
-                    onDismiss()
-                  }
-                },
-              )
-            }
-          } else if (showSharedRequest) {
-            item(key = "pampa_places_request") {
-              SharedPlacesConnectRow(
-                onClick = { sharedPlaces.onRequestAccess?.invoke() },
-              )
-            }
-          }
-        }
-        item { Spacer(Modifier.size(8.dp)) }
       }
 
-      // Con la tastiera aperta il pannello, che nasce dal basso, deve salire sopra di lei: lo
-      // spazio in coda e' esattamente l'altezza della tastiera, cosi' l'elenco resta visibile.
-      Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.ime))
+      trouble?.let { item { SearchTroubleRow(it, onRetry = { attempt++ }) } }
+
+      item { PaneLabel(stringResource(R.string.loc_saved)) }
+      val canShareToPampa = (sharedPlaces.canWrite || sharedPlaces.canRequestWriteAccess) && sharedPlaces.onShareToPampa != null
+      items(places, key = { it.id }) { place ->
+        val inPampa = isMatchingPampaPlace(place, sharedPlaces.places)
+        PlaceRow(
+          place = place,
+          selected = place.id == selectedId,
+          isPampaPlace = inPampa,
+          onShareToPampa = if (!place.isGps && !inPampa && canShareToPampa) {
+            { sharedPlaces.onShareToPampa?.invoke(place) }
+          } else {
+            null
+          },
+          onRemove = if (place.isGps) null else ({ onRemove(place) }),
+          onClick = {
+            onSelect(place)
+            onDismiss()
+          },
+        )
+      }
+      val unsavedShared = filterUnsavedSharedPlaces(sharedPlaces.places, places)
+      val showSharedRequest = sharedPlaces.canRequestAccess && sharedPlaces.onRequestAccess != null
+      if (query.isBlank() && (unsavedShared.isNotEmpty() || showSharedRequest)) {
+        item { PaneLabel(stringResource(R.string.loc_pampa_section)) }
+        if (unsavedShared.isNotEmpty()) {
+          items(unsavedShared, key = { "pampa_${it.place.id}" }) { shared ->
+            SharedPlaceRow(
+              shared = shared,
+              onClick = {
+                val gated = sharedPlaces.onSelectPlace
+                if (gated != null) {
+                  gated(shared) { verifiedPlace, observedWipeGen ->
+                    onSaveAndSelect(verifiedPlace, observedWipeGen)
+                    onDismiss()
+                  }
+                } else {
+                  onSaveAndSelect(shared.place, null)
+                  onDismiss()
+                }
+              },
+            )
+          }
+        } else if (showSharedRequest) {
+          item(key = "pampa_places_request") {
+            SharedPlacesConnectRow(
+              onClick = { sharedPlaces.onRequestAccess?.invoke() },
+            )
+          }
+        }
+      }
+      item { Spacer(Modifier.size(8.dp)) }
+    }
+
+    // Con la tastiera aperta il pannello, che nasce dal basso, deve salire sopra di lei: lo
+    // spazio in coda e' esattamente l'altezza della tastiera, cosi' l'elenco resta visibile.
+    Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.ime))
+  }
+}
+
+@Composable
+private fun SearchTroubleRow(trouble: SearchTrouble, onRetry: () -> Unit) {
+  Column(
+    Modifier
+      .fillMaxWidth()
+      .then(if (trouble.canRetry) Modifier.fluidPressable(onClick = onRetry, role = Role.Button, grip = FluidPressGrip.YieldsToScroll) else Modifier)
+      .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+      .padding(horizontal = 16.dp, vertical = 10.dp),
+  ) {
+    Text(
+      stringResource(trouble.messageRes),
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+    )
+    if (trouble.canRetry) {
+      Text(
+        stringResource(R.string.common_retry),
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 6.dp),
+      )
     }
   }
 }

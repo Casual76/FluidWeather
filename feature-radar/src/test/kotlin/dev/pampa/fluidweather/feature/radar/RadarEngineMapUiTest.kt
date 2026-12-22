@@ -4,8 +4,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -110,6 +114,7 @@ class RadarEngineMapUiTest {
       RadarSample.Unavailable("")
     },
     suspendedMillis = suspended,
+    nowMillis = { frames().generatedMillis },
   )
 
   private fun settle(ms: Long = 300L) {
@@ -215,10 +220,11 @@ class RadarEngineMapUiTest {
     renderer: RadarMapRenderer = EngineRadarMapRenderer,
     reducedMotion: Boolean = false,
     wait: Long = 300L,
+    setContent: (@Composable () -> Unit) -> Unit = { compose.setContent(it) },
   ) {
     val settings = EngineSettings(themeMode = ThemeMode.DARK)
     compose.mainClock.autoAdvance = false
-    compose.setContent {
+    setContent {
       CompositionLocalProvider(
         LocalWeatherEngineSettings provides settings,
         LocalFluidMapEngine provides engine,
@@ -561,6 +567,37 @@ class RadarEngineMapUiTest {
     assertTrue("pin in basso a $bottomPx, atteso $expectedBottomPx", abs(bottomPx - expectedBottomPx) <= 2f)
     val timeline = compose.onNodeWithTag(RadarTags.TimelineBar).getUnclippedBoundsInRoot()
     assertTrue(pin.bottom < timeline.top)
+  }
+
+  /** R2 · Dopo la rotazione la mappa e' dove l'ha lasciata il dito, non sull'Italia ne' sul posto scelto. */
+  @Test
+  fun laRotazioneTienePuntoEZoomDellaMappa() {
+    val renderer = CapturingRenderer()
+    val firenze = Place(id = 10L, name = "Firenze", region = "Toscana", latitude = 43.77, longitude = 11.25)
+    var onScreen by mutableStateOf(true)
+    mount(FluidSketchMapEngine(), dataSource(places = listOf(Place.gps(), firenze), selectedId = firenze.id), renderer,
+      setContent = { radar ->
+        compose.setContent {
+          val holder = rememberSaveableStateHolder()
+          if (onScreen) holder.SaveableStateProvider("radar", radar)
+        }
+      })
+    val before = renderer.controller!!
+    before.mapState.moveTo(FluidMapCamera(FluidGeoPoint(47.5, 19.0), 5.3))
+    settle()
+    val center = before.freeCenterGeo()!!
+
+    // Come una rotazione: la mappa si smonta, e torna solo quello che si e' salvato.
+    for (visible in listOf(false, true)) {
+      onScreen = visible
+      Snapshot.sendApplyNotifications()
+      settle(1_000L)
+    }
+    val after = renderer.controller!!
+    assertTrue("e' un'altra mappa", after !== before)
+    assertEquals(5.3, after.mapState.camera.zoom, 1e-6)
+    assertEquals(center.latitude, after.freeCenterGeo()!!.latitude, 0.02)
+    assertEquals(center.longitude, after.freeCenterGeo()!!.longitude, 0.02)
   }
 
   @Test

@@ -76,6 +76,19 @@ class RadarClientsTest {
   }
 
   @Test
+  fun `chi mostra il radar riceve l'errore vero, chi lo usa e basta un nullo`() = runTest {
+    val offline = object : EngineHttp() {
+      override suspend fun readText(url: String, headers: Map<String, String>): String = throw java.net.UnknownHostException()
+    }
+    val client = RainViewerClient(ProviderHttp(offline, UrlCache(Files.createTempDirectory("radar-offline").toFile())))
+    val network = runCatching { client.framesOrThrow() }.exceptionOrNull()
+    assertEquals(FetchFailureKind.NETWORK, failureKindOf(network!!))
+    assertNull(client.frames())
+    val empty = runCatching { RainViewerClient(http("{}")).framesOrThrow() }.exceptionOrNull()
+    assertTrue("una risposta vuota non e' la rete", failureKindOf(empty!!) != FetchFailureKind.NETWORK)
+  }
+
+  @Test
   fun `la legenda segue la tabella ufficiale, dal debole al forte`() {
     val legend = RainViewerPalette.legend
     assertTrue(legend.size >= 5)

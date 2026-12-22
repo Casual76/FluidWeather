@@ -19,6 +19,11 @@ class RadarAssessmentCache(
   internal val wipeGuard: DataWipeGuard,
   private val clock: () -> Long = System::currentTimeMillis,
 ) {
+  companion object {
+    /** Mezzo pixel del radar letto a zoom 7. */
+    const val SAME_PLACE_KM: Double = 0.5
+  }
+
   data class Epoch internal constructor(val clear: Long, val wipe: Long)
   private val mutex = Mutex()
   private val generation = AtomicLong()
@@ -46,6 +51,7 @@ class RadarAssessmentCache(
             temp.writeBytes(bytes)
             currentCoroutineContext().ensureActive()
             Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            samePlace(point).forEach { if (it != target) it.delete() }
             directory.listFiles { f -> f.extension == "radarin" }?.sortedByDescending { it.lastModified() }
               ?.drop(16)?.forEach { if (!it.delete() && it.exists()) throw IOException("Cannot bound radar inputs") }
             mutableUpdates.value++
@@ -53,7 +59,7 @@ class RadarAssessmentCache(
           } catch (cancelled: CancellationException) { throw cancelled }
           catch (_: Exception) {
             // A failed latest sample must not expose an earlier dry input.
-            target.delete()
+            samePlace(point).forEach { it.delete() }
             mutableUpdates.value++
             false
           } finally { temp.delete() }
@@ -67,13 +73,13 @@ class RadarAssessmentCache(
         if (!valid(epoch)) return@withLock null
         withContext(Dispatchers.IO) {
           resetAfterWipe()
-          val target = file(point)
+          val target = samePlace(point).maxByOrNull { it.lastModified() }
           try {
-            if (!target.isFile || target.length() > RadarAssessmentCodec.MAX_BYTES) return@withContext null
+            if (target == null || target.length() > RadarAssessmentCodec.MAX_BYTES) return@withContext null
             val bytes = target.inputStream().use { it.readBytesBounded() }
             val entry = RadarAssessmentCodec.decode(bytes) ?: return@withContext null
             currentCoroutineContext().ensureActive()
-            if (entry.point != point || clock() < entry.savedAt) null else entry.sample
+            if (clock() < entry.savedAt) null else entry.sample
           } catch (cancelled: CancellationException) { throw cancelled }
           catch (_: Exception) { null }
         }
@@ -100,6 +106,19 @@ class RadarAssessmentCache(
     }
   }
   private fun file(point: GeoPoint) = File(directory, "${point.latitude.toRawBits().toULong().toString(16)}_${point.longitude.toRawBits().toULong().toString(16)}.radarin")
+
+  /**
+   * Le letture di questo posto: due fix del GPS non hanno mai le stesse coordinate, e un pixel del radar e' largo quasi un
+   * chilometro. Ne resta una sola, la piu' recente ([put]).
+   */
+  private fun samePlace(point: GeoPoint): List<File> = directory.listFiles { f ->
+    if (f.extension != "radarin") return@listFiles false
+    val (latitude, longitude) = f.nameWithoutExtension.split('_')
+      .mapNotNull { it.toULongOrNull(16)?.let { bits -> Double.fromBits(bits.toLong()) } }
+      .takeIf { it.size == 2 } ?: return@listFiles false
+    haversineKm(latitude, longitude, point.latitude, point.longitude) <= SAME_PLACE_KM
+  }.orEmpty().toList()
+
   private fun java.io.InputStream.readBytesBounded(): ByteArray {
     val bytes = readNBytesCompat(RadarAssessmentCodec.MAX_BYTES + 1)
     require(bytes.size <= RadarAssessmentCodec.MAX_BYTES)

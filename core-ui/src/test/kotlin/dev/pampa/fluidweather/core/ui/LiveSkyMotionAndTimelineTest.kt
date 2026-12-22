@@ -12,7 +12,6 @@ import dev.pampa.fluidweather.core.model.GlassLevel
 import dev.pampa.fluidweather.core.model.MoonEphemeris
 import dev.pampa.fluidweather.core.model.PrecipitationState
 import dev.pampa.fluidweather.core.model.SolarEphemeris
-import dev.pampa.fluidweather.core.model.SunTimes
 import dev.pampa.fluidweather.core.model.WeatherKind
 import java.time.ZoneId
 import kotlinx.coroutines.runBlocking
@@ -295,20 +294,15 @@ class LiveSkyMotionAndTimelineTest {
   }
 
   @Test
-  fun `albe e tramonti si calcolano una volta per giorno, anche con lo scrub che passa per ventiquattro ore`() {
-    var sunDays = 0
+  fun `il sorgere della luna si calcola una volta per giorno, anche con lo scrub che passa per ventiquattro ore`() {
     var moonDays = 0
-    val days = CelestialDays(
-      sunTimes = { day, la, lo -> sunDays++; SunTimes.forDay(day, la, lo) },
-      moonTimes = { day, la, lo -> moonDays++; MoonEphemeris.riseSet(day, la, lo) },
-    )
+    val days = CelestialDays { day, zone, la, lo -> moonDays++; MoonEphemeris.riseSet(day, zone, la, lo) }
     for (h in 0 until 24) {
       val t = noon - 12 * hour + h * hour
       assertEquals(Celestial.at(t, lat, lon, zone), Celestial.at(t, lat, lon, zone, days))
     }
-    // Ventiquattro ore toccano al massimo due giorni locali: due conti per astro, non ventiquattro.
-    assertTrue("sole $sunDays", sunDays in 1..2)
-    assertTrue("luna $moonDays", moonDays <= 2)
+    // Ventiquattro ore toccano al massimo due giorni locali: due conti, non ventiquattro.
+    assertTrue("luna $moonDays", moonDays in 1..2)
   }
 
   @Test

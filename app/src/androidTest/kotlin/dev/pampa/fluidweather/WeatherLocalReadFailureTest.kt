@@ -87,5 +87,6 @@ class WeatherLocalReadFailureTest {
     override suspend fun samplesOfBurst(burstId: String): List<PressureSampleEntity> = error("Unexpected acquisition path")
     override suspend fun insertAll(samples: List<PressureSampleEntity>): Unit = error("Read-only fixture")
     override suspend fun deleteOlderThan(beforeMillis: Long): Unit = error("Read-only fixture")
+    override suspend fun deleteOldest(beforeMillis: Long, limit: Int): Int = error("Read-only fixture")
   }
 }

@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.core.ui
 
 import dev.pampa.fluidweather.core.model.MoonEphemeris
 import dev.pampa.fluidweather.core.model.SolarEphemeris
+import dev.pampa.fluidweather.core.model.SunTimes
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -38,18 +39,14 @@ data class CelestialDay(
   val goldenHours: List<CelestialInterval>,
   /** Il sole fra [CelestialCurve.BLUE_LOW_DEG] e [CelestialCurve.GOLDEN_LOW_DEG]: il cielo blu dopo il tramonto. */
   val blueHours: List<CelestialInterval>,
-  /** Il sole piu' alto della giornata (il mezzogiorno solare), raffinato al secondo. */
-  val solarNoon: CelestialSample? = null,
+  /** Il sole piu' alto della giornata: il mezzogiorno solare. */
+  val solarNoon: CelestialSample,
+  /** Quanto il sole sta sopra l'orizzonte: vedi [SunTimes.Times.lengthMillis]. */
+  val daylightMillis: Long,
 ) {
-  /** Quando il sole passa [horizonDegrees] salendo e scendendo (i crepuscoli: -6°, -12°, -18°). */
-  fun sunEvents(horizonDegrees: Double): CelestialEvents {
-    val altitude = { t: Long -> SolarEphemeris.elevationDegrees(t, latitude, longitude) }
-    // Come SunTimes: la prima salita e l'ultima discesa della giornata.
-    return CelestialEvents(
-      rise = CelestialCurve.crossings(sun, altitude, horizonDegrees, rising = true).firstOrNull(),
-      set = CelestialCurve.crossings(sun, altitude, horizonDegrees, rising = false).lastOrNull(),
-    )
-  }
+  /** Quando il sole passa [horizonDegrees] salendo e scendendo (i crepuscoli: -6°, -12°, -18°), come [SunTimes]. */
+  fun sunEvents(horizonDegrees: Double): CelestialEvents =
+    SunTimes.forDay(date, zone, latitude, longitude, horizonDegrees).let { CelestialEvents(it.sunriseMillis, it.sunsetMillis) }
 
   /** L'altezza del sole a [timeMillis], interpolata fra i campioni; null fuori dalla giornata. */
   fun sunAt(timeMillis: Long): Double? = interpolate(sun, timeMillis)
@@ -80,15 +77,15 @@ data class CelestialDay(
  * raffinati per bisezione (sotto il secondo). Pura: zero rete, zero permessi.
  *
  * Il giorno e' quello **del posto** ([ZoneId] della localita'): a Tokyo l'alba delle 4:25 e' del 21 giugno anche se in UTC
- * e' ancora il 20. Le pagine Sole e Luna leggevano la giornata UTC; qui la curva va da mezzanotte a mezzanotte locali.
+ * e' ancora il 20. La curva va da mezzanotte a mezzanotte locali; alba, tramonto e crepuscoli sono quelli di [SunTimes].
  */
 object CelestialCurve {
 
   /** Ogni quanto si campiona la curva da disegnare. */
   const val SAMPLE_MINUTES: Int = 10
 
-  /** L'orizzonte del sole: il bordo superiore rifratto, come [dev.pampa.fluidweather.core.model.SunTimes]. */
-  const val SUN_HORIZON_DEG: Double = -0.833
+  /** L'orizzonte del sole: il bordo superiore rifratto. */
+  const val SUN_HORIZON_DEG: Double = SunTimes.HORIZON_DEGREES
 
   /** L'ora d'oro: dal sole a 4° sotto l'orizzonte fino a 6° sopra (la convenzione dei fotografi). */
   const val GOLDEN_LOW_DEG: Double = -4.0
@@ -124,6 +121,7 @@ object CelestialCurve {
     // La soglia della luna e' quella di Meeus (bordo superiore rifratto, al netto della parallasse), come la pagina Luna.
     val parallax = Math.toDegrees(asin(EARTH_RADIUS_KM / MoonEphemeris.distanceKm(start + (end - start) / 2)))
     val moonHorizon = 0.7275 * parallax - 0.5667
+    val sunTimes = SunTimes.forDay(date, zone, latitude, longitude)
     return CelestialDay(
       date = date,
       zone = zone,
@@ -133,33 +131,15 @@ object CelestialCurve {
       endMillis = end,
       sun = sun,
       moon = moon,
-      sunrise = crossings(sun, sunAltitude, SUN_HORIZON_DEG, rising = true).firstOrNull(),
-      // Come SunTimes: il tramonto e' l'ultimo passaggio in discesa della giornata.
-      sunset = crossings(sun, sunAltitude, SUN_HORIZON_DEG, rising = false).lastOrNull(),
+      sunrise = sunTimes.sunriseMillis,
+      sunset = sunTimes.sunsetMillis,
       moonrise = crossings(moon, moonAltitude, moonHorizon, rising = true).firstOrNull(),
       moonset = crossings(moon, moonAltitude, moonHorizon, rising = false).firstOrNull(),
       goldenHours = spans(sun, sunAltitude, GOLDEN_LOW_DEG, GOLDEN_HIGH_DEG),
       blueHours = spans(sun, sunAltitude, BLUE_LOW_DEG, GOLDEN_LOW_DEG),
-      solarNoon = peak(sun, sunAltitude),
+      solarNoon = CelestialSample(sunTimes.noonMillis, sunTimes.noonElevationDegrees),
+      daylightMillis = sunTimes.lengthMillis,
     )
-  }
-
-  /**
-   * Il punto piu' alto della curva, raffinato fra i due campioni vicini con la ricerca per terzi (la curva li' ha una
-   * cima sola): il mezzogiorno solare, anche quando nella notte polare la cima resta sotto l'orizzonte.
-   */
-  private fun peak(samples: List<CelestialSample>, altitude: (Long) -> Double): CelestialSample? {
-    if (samples.isEmpty()) return null
-    val i = samples.indices.maxBy { samples[it].altitudeDegrees }
-    var low = samples[(i - 1).coerceAtLeast(0)].timeMillis
-    var high = samples[(i + 1).coerceAtMost(samples.lastIndex)].timeMillis
-    repeat(40) {
-      val a = low + (high - low) / 3
-      val b = high - (high - low) / 3
-      if (altitude(a) < altitude(b)) low = a else high = b
-    }
-    val t = (low + high) / 2
-    return CelestialSample(t, altitude(t))
   }
 
   /** Gli istanti in cui l'altezza passa [threshold] salendo ([rising]) o scendendo, raffinati per bisezione. */
