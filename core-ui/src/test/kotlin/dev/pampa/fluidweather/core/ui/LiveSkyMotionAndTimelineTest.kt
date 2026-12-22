@@ -14,7 +14,10 @@ import dev.pampa.fluidweather.core.model.PrecipitationState
 import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.model.WeatherKind
 import java.time.ZoneId
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -60,11 +63,12 @@ class LiveSkyMotionAndTimelineTest {
         var clock = 0L
         var asked = 0
         val drawn = mutableListOf<Long>()
+        val beat = LiveSkyMotion.Beat()
         repeat(40) {
           drawn += LiveSkyMotion.nextFrame(drawn.lastOrNull() ?: 0L, step * 1_000_000L,
             // Un risveglio arriva sempre un po' tardi.
             sleep = { if (sleeps) clock += it * 1_000_000L + 400_000L },
-            frame = { asked++; clock = (clock / vsync + 1) * vsync; clock })
+            frame = { asked++; clock = (clock / vsync + 1) * vsync; clock }, beat = beat)
         }
         drawn to asked
       }
@@ -72,6 +76,36 @@ class LiveSkyMotionAndTimelineTest {
       val (some, asked) = frames(sleeps = true)
       assertEquals("$hertz Hz, $step ms", every, some)
       assertTrue("$hertz Hz, $step ms: $asked richieste contro $allAsked", asked <= 2 * some.size && asked < allAsked)
+    }
+  }
+
+  @Test
+  fun `il cielo e le icone si disegnano negli stessi fotogrammi`() = runBlocking {
+    for (hertz in listOf(60, 90, 120)) {
+      val vsync = 1_000_000_000L / hertz
+      var clock = 0L
+      val beat = LiveSkyMotion.Beat()
+      suspend fun loop(drawn: MutableList<Long>) {
+        while (true) drawn += LiveSkyMotion.nextFrame(drawn.lastOrNull() ?: 0L, 33_000_000L,
+          sleep = { millis -> val until = clock + millis * 1_000_000L; while (clock < until) yield() },
+          frame = { val next = (clock / vsync + 1) * vsync; while (clock < next) yield(); next },
+          beat = beat)
+      }
+      val sky = mutableListOf<Long>()
+      val icons = mutableListOf<Long>()
+      val skyLoop = launch { loop(sky) }
+      var iconLoop: Job? = null
+      // Il tempo passa un millisecondo alla volta; le icone partono dopo, a meta' del passo del cielo.
+      repeat(2_000) { millis ->
+        clock += 1_000_000L
+        if (millis == 20) iconLoop = launch { loop(icons) }
+        repeat(4) { yield() }
+      }
+      skyLoop.cancel()
+      iconLoop!!.cancel()
+      val last = (sky + icons).filter { it > clock - 1_000_000_000L }.toSet()
+      assertTrue("$hertz Hz: ${last.size} fotogrammi al secondo", last.size in 28..31)
+      assertEquals("$hertz Hz", sky.filter { it in last }, icons.filter { it in last })
     }
   }
 

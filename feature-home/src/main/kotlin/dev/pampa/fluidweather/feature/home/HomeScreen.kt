@@ -166,7 +166,6 @@ import dev.pampa.fluidweather.core.ui.ProvideWeatherIconClock
 import dev.pampa.fluidweather.core.ui.PublishScreenBackdrop
 import dev.pampa.fluidweather.core.ui.SceneBudget
 import dev.pampa.fluidweather.core.ui.SceneBudgetPolicy
-import dev.pampa.fluidweather.core.ui.SceneQuality
 import dev.pampa.fluidweather.core.ui.WidgetPlaceTarget
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
@@ -597,7 +596,7 @@ private fun HomeShell(
     val liveCanvasBackdrop = canvasBackdrop.takeIf { glassLevel != GlassLevel.OFF }
     // Le icone restano vive anche dentro i fogli dettaglio a detent Large: si fermano solo
     // quando un'altra schermata di navigazione copre la Home o il budget scena e' statico.
-    ProvideWeatherIconClock(active = !coveredByPage && sceneBudget.quality != SceneQuality.STATIC) {
+    ProvideWeatherIconClock(active = !coveredByPage, frameIntervalMillis = sceneBudget.frameIntervalMillis) {
     CompositionLocalProvider(
       LocalContentColor provides MaterialTheme.colorScheme.onSurface,
       LocalFluidCanvasBackdrop provides liveCanvasBackdrop,
@@ -612,7 +611,7 @@ private fun HomeShell(
       val todayContent: @Composable BoxScope.() -> Unit = {
         // Le icone nella griglia si mettono in pausa dietro un foglio opaco Large o LocationPane,
         // mentre l'orologio esterno resta attivo per le icone dentro i fogli visibili.
-        ProvideWeatherIconClock(active = !covered && sceneBudget.quality != SceneQuality.STATIC) {
+        ProvideWeatherIconClock(active = !covered, frameIntervalMillis = sceneBudget.frameIntervalMillis) {
         HomeGrid(
           state = state,
           headerWeather = headerWeather,
