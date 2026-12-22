@@ -120,7 +120,9 @@ class RainAlertAndScreenTest {
             } else {
               sure++
               assertTrue(all, title.endsWith("in arrivo"))
-              if (change.atMillis > now) { assertEquals(all, from, change.atMillis); assertTrue(all, clock in plan.notification.text) } else assertTrue(all, rainsNow)
+              if (change.atMillis > now) { assertEquals(all, from, change.atMillis); assertTrue(all, clock in plan.notification.text) }
+              // Gia' cominciata: «adesso», non «verso le 14:20».
+              else assertTrue(all, rainsNow && clock !in plan.notification.text)
               // Il numero e' quello dell'ora sullo schermo.
               Regex("(\\d+)%").find(plan.notification.text)?.let { percent ->
                 assertEquals(all, home.fusedHours.hourContaining(change.atMillis)!!.values.getValue(FusionVariables.PRECIP_PROBABILITY).value, percent.groupValues[1].toDouble(), 0.51)
