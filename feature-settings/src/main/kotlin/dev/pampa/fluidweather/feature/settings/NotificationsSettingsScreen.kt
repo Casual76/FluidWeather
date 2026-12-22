@@ -35,12 +35,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidIcon
 import dev.antigravity.fluidengine.ui.fluid.FluidScreen
 import dev.antigravity.fluidengine.ui.fluid.FluidSectionHeader
 import dev.antigravity.fluidengine.ui.fluid.FluidToggleRow
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.Settings as SettingsIcon
+import dev.antigravity.fluidengine.ui.fluid.icons.Warning
 import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
@@ -165,6 +167,14 @@ fun NotificationsSettingsScreen(
             checked = settings.enabled(kind),
             onCheckedChange = { setEnabled(kind, it) },
           )
+          if (kind == NotificationChannelKind.OFFICIAL_ALERTS && settings.officialAlerts && ledger.officialAlertsUnverified) {
+            FluidListDivider()
+            FluidListRow(
+              title = stringResource(R.string.notif_official_unverified),
+              subtitle = stringResource(R.string.notif_official_unverified_desc),
+              leading = { FluidIcon(FluidIcons.Warning, contentDescription = null, size = 20.dp) },
+            )
+          }
           if (kind == NotificationChannelKind.DAILY_SUMMARY) {
             FluidListDivider()
             FluidListRow(

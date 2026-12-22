@@ -325,12 +325,9 @@ private fun FluidWeatherRoutes(
               if (!graph.notificationSettingsStore.current().officialAlerts) {
                 CapResolution(emptyList(), coverage = AlertCoverage.OFF)
               } else {
+                // Senza geocoder non si sa nemmeno il paese: e' «non verificabile», come nel ciclo in background.
                 val ctx = graph.placeContextResolver.resolve(lat, lon)
-                if (ctx == null) {
-                  null
-                } else {
-                  graph.officialAlertsClient.forPointResolved(lat, lon, ctx.countryCode, ctx.areaCandidates)
-                }
+                graph.officialAlertsClient.forPointResolved(lat, lon, ctx?.countryCode, ctx?.areaCandidates.orEmpty())
               }
             }
           },

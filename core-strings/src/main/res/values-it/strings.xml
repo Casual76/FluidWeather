@@ -1452,7 +1452,11 @@
   <string name="alert_hazard_rain_flood">Pioggia e alluvioni</string>
   <string name="alert_hazard_marine">Pericoli in mare</string>
   <string name="alert_hazard_drought">Siccità</string>
-  <string name="home_official_alerts_unverified">Le allerte ufficiali non si possono verificare per questo posto. Guarda su meteoalarm.org.</string>
+  <string name="home_official_alerts_unverified">Le allerte ufficiali non si possono verificare per questo posto.</string>
+  <string name="official_alerts_see_site">Guarda su %1$s.</string>
+  <string name="home_official_alerts_kept">Adesso non si possono verificare: sono quelle dell\'ultimo controllo riuscito.</string>
+  <string name="notif_official_unverified">Non verificabili all\'ultimo controllo</string>
+  <string name="notif_official_unverified_desc">Nel posto dell\'ultimo giro non si riesce a sapere se ci sono allerte: un avviso potrebbe non arrivare. Guarda anche il sito del servizio meteo.</string>
   <string name="home_barometer_watch">Il barometro è all\'erta</string>
   <string name="home_official_alerts_title">Allerte ufficiali</string>
   <string name="home_official_alert_instruction">Cosa fare</string>

@@ -1,9 +1,17 @@
 package dev.pampa.fluidweather.feature.home
 
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -12,19 +20,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidCanvasBackdrop
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidGlassModalHostState
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassModalHostState
+import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.model.OfficialAlert
+import dev.pampa.fluidweather.core.model.OfficialAlertLevel
 import dev.pampa.fluidweather.core.model.OfficialAlertSource
 import dev.pampa.fluidweather.core.model.Place
+import dev.pampa.fluidweather.core.weather.AlertCoverage
+import dev.pampa.fluidweather.core.weather.CapResolution
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
+import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.strings.TimeFormats
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,6 +54,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -108,6 +128,100 @@ class OfficialAlertsHomeTest {
 
   @Test fun ilTitoloSiLeggeIntero() = titleIsWhole(1f)
   @Test fun ilTitoloSiLeggeInteroColTestoDoppio() = titleIsWhole(2f)
+
+  // --- un controllo non riuscito ---
+
+  @Test fun unControlloNonRiuscitoTieneLeAllerteAncoraValideELoDice() {
+    val state = HomeUiState(officialAlerts = listOf(lasting, expiring))
+    val lost = state.withOfficialAlerts(CapResolution(emptyList()), now + hour)
+    assertTrue(lost.officialAlertsUnverified)
+    assertEquals("quella scaduta no", listOf(lasting), lost.officialAlerts)
+    val fine = lost.withOfficialAlerts(CapResolution(emptyList(), coverage = AlertCoverage.COVERED), now + hour)
+    assertFalse(fine.officialAlertsUnverified)
+    assertTrue("un controllo riuscito che non ne trova le toglie", fine.officialAlerts.isEmpty())
+    val off = state.withOfficialAlerts(CapResolution(emptyList(), coverage = AlertCoverage.OFF), now)
+    assertFalse(off.officialAlertsUnverified)
+  }
+
+  @Test fun siMandaAlServizioDelPosto() {
+    assertEquals("meteoalarm.org", officialAlertsSite(43.8, 11.2))
+    assertEquals("weather.gov", officialAlertsSite(40.7, -74.0))
+    assertNull(officialAlertsSite(35.7, 139.7))
+    assertNull(officialAlertsSite(null, null))
+  }
+
+  // --- quando comincia, da dove viene, quando e' stata emessa ---
+
+  private val zone = ZoneId.of("Europe/Rome")
+  private val soon = System.currentTimeMillis()
+  private val future = lasting.copy(
+    onsetMillis = soon + 5 * hour, expiresMillis = soon + 9 * hour, sentMillis = soon - hour, link = "https://meteoalarm.org?geocode=EMMA_ID:IT009",
+  )
+  private fun text(id: Int, vararg args: Any) = compose.activity.getString(id, *args)
+  private fun seen(text: String) = compose.onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+  @Test fun laBarraDiceDaQuandoValeEDaDoveViene() {
+    var shown by mutableStateOf(future)
+    scene { OfficialAlertBanner(listOf(shown), zone) {} }
+    val starts = text(R.string.home_official_alert_from, TimeFormats.dayTime(future.onsetMillis!!, zone))
+    assertTrue(seen(starts))
+    assertTrue(seen("EUMETNET – MeteoAlarm · " + text(R.string.official_alert_sent, TimeFormats.dayTime(future.sentMillis!!, zone))))
+    shown = future.copy(onsetMillis = soon - hour)
+    compose.waitForIdle()
+    assertFalse("gia' cominciata", seen(text(R.string.home_official_alert_from, "").trim()))
+  }
+
+  @Test fun ilFoglioPortaFonteEmissioneInizioELAvvisoSuiRitardi() {
+    var unverified by mutableStateOf(false)
+    compose.setContent {
+      FluidTheme(settings = EngineSettings(reducedMotion = true), systemBars = false) {
+        val backdrop = rememberGlassBackdrop()
+        val host = rememberFluidGlassModalHostState()
+        Box(Modifier.fillMaxSize()) {
+          CompositionLocalProvider(LocalFluidCanvasBackdrop provides backdrop, LocalFluidGlassModalHostState provides host) {
+            OfficialAlertsSheet(visible = true, alerts = listOf(future), zone = zone, unverified = unverified, onDetentChange = {}, onDismiss = {})
+            FluidGlassModalHost(state = host, backdrop = backdrop)
+          }
+        }
+      }
+    }
+    compose.waitForIdle()
+    assertTrue(seen("EUMETNET – MeteoAlarm"))
+    assertTrue(seen(TimeFormats.dayTime(future.sentMillis!!, zone)))
+    assertTrue(seen(TimeFormats.dayTime(future.onsetMillis!!, zone)))
+    assertTrue(seen(text(R.string.official_alert_delay)))
+    assertFalse(seen(text(R.string.home_official_alerts_kept)))
+    unverified = true
+    compose.waitForIdle()
+    assertTrue("non sono fresche: si dice", seen(text(R.string.home_official_alerts_kept)))
+  }
+
+  /** Il colore del livello, contato sui pixel: e' la prima cosa che si vede e nessun testo la controlla. */
+  @Test fun ogniLivelloHaIlSuoColoreNellaBarra() {
+    var shown by mutableStateOf(alert("Yellow", "Wind"))
+    scene { OfficialAlertBanner(listOf(shown), zone) {} }
+    for (level in listOf(OfficialAlertLevel.YELLOW, OfficialAlertLevel.ORANGE, OfficialAlertLevel.RED)) {
+      shown = alert(level.name.lowercase().replaceFirstChar { it.uppercase() }, "Wind")
+      compose.waitForIdle()
+      val pixels = screen()
+      val counts = OfficialAlertLevel.entries.associateWith { candidate -> pixels.count { it == candidate.argb.toInt() } }
+      assertTrue("$level: $counts", counts.getValue(level) > 100)
+      assertEquals("solo il suo: $counts", 1, counts.count { it.value > 100 })
+    }
+  }
+
+  private fun screen(): IntArray {
+    System.setProperty("robolectric.pixelCopyRenderMode", "hardware")
+    val view = compose.activity.window.decorView
+    val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+    var status = -1
+    PixelCopy.request(
+      compose.activity.window, Rect(0, 0, view.width, view.height), image, { status = it }, Handler(Looper.getMainLooper()),
+    )
+    shadowOf(Looper.getMainLooper()).idle()
+    assertEquals(PixelCopy.SUCCESS, status)
+    return IntArray(image.width * image.height).also { image.getPixels(it, 0, image.width, 0, 0, image.width, image.height) }
+  }
 
   @Test fun lAvvisoDelBarometroSiTocca() {
     var opened = 0

@@ -1452,7 +1452,11 @@
   <string name="alert_hazard_rain_flood">Rain and flooding</string>
   <string name="alert_hazard_marine">Marine hazard</string>
   <string name="alert_hazard_drought">Drought</string>
-  <string name="home_official_alerts_unverified">Official alerts can\'t be checked for this place. See meteoalarm.org.</string>
+  <string name="home_official_alerts_unverified">Official alerts can\'t be checked for this place.</string>
+  <string name="official_alerts_see_site">See %1$s.</string>
+  <string name="home_official_alerts_kept">They can\'t be checked right now: these are from the last successful check.</string>
+  <string name="notif_official_unverified">Not verifiable at the last check</string>
+  <string name="notif_official_unverified_desc">In the place of the last check there\'s no way to know about alerts: one might not arrive. Check the weather service\'s website too.</string>
   <string name="home_barometer_watch">The barometer is watching</string>
   <string name="home_official_alerts_title">Official alerts</string>
   <string name="home_official_alert_instruction">What to do</string>

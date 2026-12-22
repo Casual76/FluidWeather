@@ -94,6 +94,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -140,6 +141,7 @@ import dev.pampa.fluidweather.core.model.AppearanceSettings
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.GlassLevel
 import dev.pampa.fluidweather.core.model.OfficialAlert
+import dev.pampa.fluidweather.core.model.OfficialAlertSource
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.PlaceCycle
 import dev.pampa.fluidweather.core.model.SunTimes
@@ -174,11 +176,12 @@ import dev.pampa.fluidweather.core.ui.rememberLocationAccess
 import dev.pampa.fluidweather.core.ui.toGlassCeiling
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
-import dev.pampa.fluidweather.strings.TimeFormats
 import java.time.ZoneId
 import kotlinx.coroutines.launch
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.displayTitle
+import dev.pampa.fluidweather.strings.sourceLine
+import dev.pampa.fluidweather.strings.whenLine
 import androidx.compose.ui.res.stringResource
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.strings.labelRes
@@ -775,6 +778,7 @@ private fun HomeShell(
       OfficialAlertsSheet(
         visible = officialAlertsOpen && state.officialAlerts.isNotEmpty(),
         alerts = state.officialAlerts,
+        unverified = state.officialAlertsUnverified,
         zone = state.placeZone(),
         onDetentChange = { detent -> officialAlertsLarge = detent == FluidSheetDetent.Large },
         onDismiss = {
@@ -988,7 +992,9 @@ private fun HomeGrid(
         OfficialAlertBanner(alerts = state.officialAlerts, zone = state.placeZone(), onClick = onOpenOfficialAlerts)
       }
     } else if (state.officialAlerts.isEmpty() && state.officialAlertsUnverified) {
-      item(key = OFFICIAL_ALERTS_KEY, span = { GridItemSpan(maxLineSpan) }) { OfficialAlertsUnverifiedRow() }
+      item(key = OFFICIAL_ALERTS_KEY, span = { GridItemSpan(maxLineSpan) }) {
+        OfficialAlertsUnverifiedRow(officialAlertsSite(state.latitude, state.longitude))
+      }
     }
     item(key = ROUTINES_KEY, span = { GridItemSpan(maxLineSpan) }) {
       HomeRoutineWindows(state.weatherBrief?.routines.orEmpty(), state.routineReadError, onOpenRoutines)
@@ -1393,13 +1399,17 @@ internal fun OfficialAlertBanner(alerts: List<OfficialAlert>, zone: ZoneId, modi
         )
         Text(
           text = listOfNotNull(
-            lead.areaDescription ?: lead.source.label,
-            lead.expiresMillis?.let { stringResource(R.string.home_official_alert_until, TimeFormats.dayTime(it, zone)) },
+            lead.areaDescription, lead.whenLine(LocalContext.current, zone, System.currentTimeMillis()),
           ).joinToString(" · "),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
-          maxLines = 3,
+          maxLines = 5,
           overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = lead.sourceLine(LocalContext.current, zone),
+          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Normal, letterSpacing = TextUnit.Unspecified),
+          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.76f),
         )
         if (ordered.size > 1) {
           Spacer(Modifier.height(6.dp))
@@ -1420,13 +1430,26 @@ internal fun OfficialAlertBanner(alerts: List<OfficialAlert>, zone: ZoneId, modi
   }
 }
 
-/** Il servizio c'e' ma il posto non si riconosce fra le sue aree: si dice, invece di lasciar credere che sia tutto tranquillo. */
+/** Dove guardare a mano le allerte di un punto: MeteoAlarm in Europa, NWS negli Stati Uniti; altrove non si sa. */
+internal fun officialAlertsSite(latitude: Double?, longitude: Double?): String? = when {
+  latitude == null || longitude == null || latitude < 15.0 -> null
+  longitude in -32.0..60.0 -> "meteoalarm.org"
+  longitude < -60.0 -> "weather.gov"
+  else -> null
+}
+
+/**
+ * Il posto non si riconosce fra le aree del servizio, o il servizio non ha risposto: si dice, invece di lasciar credere
+ * che sia tutto tranquillo.
+ */
 @Composable
-internal fun OfficialAlertsUnverifiedRow() {
+internal fun OfficialAlertsUnverifiedRow(site: String?) {
   val uriHandler = LocalUriHandler.current
-  GlassTile(onClick = { runCatching { uriHandler.openUri("https://meteoalarm.org") } }) {
+  GlassTile(onClick = site?.let { { runCatching { uriHandler.openUri("https://$it") } } }) {
     Text(
-      text = stringResource(R.string.home_official_alerts_unverified),
+      text = listOfNotNull(
+        stringResource(R.string.home_official_alerts_unverified), site?.let { stringResource(R.string.official_alerts_see_site, it) },
+      ).joinToString(" "),
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
     )
@@ -1438,6 +1461,8 @@ internal fun OfficialAlertsSheet(
   visible: Boolean,
   alerts: List<OfficialAlert>,
   zone: ZoneId,
+  /** L'ultimo controllo non e' riuscito: queste sono di quello prima. */
+  unverified: Boolean = false,
   onDetentChange: (FluidSheetDetent) -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -1449,6 +1474,10 @@ internal fun OfficialAlertsSheet(
     visible = visible,
     onDetentChange = onDetentChange,
   ) {
+    if (unverified) {
+      BlackSheetNote(stringResource(R.string.home_official_alerts_kept))
+      Spacer(Modifier.height(10.dp))
+    }
     ordered.forEachIndexed { index, alert ->
       if (index > 0) Spacer(Modifier.height(12.dp))
       val accent = WeatherColors.alertLevel(alert.level)
@@ -1469,9 +1498,7 @@ internal fun OfficialAlertsSheet(
       alert.areaDescription?.takeIf { it.isNotBlank() }?.let { area ->
         BlackSheetNote("${stringResource(R.string.notif_official_area).trimEnd()} $area")
       }
-      alert.expiresMillis?.let { expires ->
-        BlackSheetNote(stringResource(R.string.home_official_alert_until, TimeFormats.dayTime(expires, zone)))
-      }
+      alert.whenLine(LocalContext.current, zone, System.currentTimeMillis())?.let { BlackSheetNote(it) }
       alert.headline?.takeIf { it.isNotBlank() }?.let { headline ->
         Spacer(Modifier.height(6.dp))
         Text(text = headline, style = MaterialTheme.typography.bodyMedium, color = Color.White)
@@ -1486,10 +1513,11 @@ internal fun OfficialAlertsSheet(
         Text(text = instr, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.9f))
       }
       Spacer(Modifier.height(6.dp))
+      val context = LocalContext.current
       val sourceLine = buildString {
         append(stringResource(R.string.notif_official_source).trimEnd())
         append(' ')
-        append(alert.source.label)
+        append(alert.sourceLine(context, zone))
         alert.sender?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
       }
       BlackSheetNote(sourceLine)
@@ -1511,6 +1539,11 @@ internal fun OfficialAlertsSheet(
           onClick = { runCatching { uriHandler.openUri(link) } },
         )
       }
+    }
+    // L'avvertenza che i termini di MeteoAlarm chiedono a chi ne ridistribuisce gli avvisi.
+    if (ordered.any { it.source == OfficialAlertSource.METEOALARM }) {
+      Spacer(Modifier.height(12.dp))
+      BlackSheetNote(stringResource(R.string.official_alert_delay))
     }
   }
 }

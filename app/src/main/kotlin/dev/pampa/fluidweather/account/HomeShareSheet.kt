@@ -56,6 +56,8 @@ import dev.pampa.fluidweather.feedback.FeedbackStorageBarrier
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.TimeFormats
 import dev.pampa.fluidweather.strings.displayTitle
+import dev.pampa.fluidweather.strings.sourceLine
+import dev.pampa.fluidweather.strings.whenLine
 import dev.pampa.fluidweather.strings.labelRes
 import java.io.File
 import java.time.ZoneId
@@ -227,6 +229,7 @@ internal fun HomeForecastShareHost(
     shareTitle = title
     payload = builtPayload
 
+    val alert = st.leadOfficialAlert(request.requestedAtMillis)
     val safeName = "fluidweather-forecast-${request.requestedAtMillis}.png"
     val rendered = try {
       renderer.renderToFile(FluidShareImageFormat.Square, safeName) {
@@ -246,7 +249,12 @@ internal fun HomeForecastShareHost(
             }
           },
           precipPct = builtPayload.precipPct,
-          alert = st.leadOfficialAlert(request.requestedAtMillis),
+          alert = alert,
+          alertDetail = alert?.let {
+            val context = LocalContext.current
+            listOfNotNull(it.whenLine(context, st.placeZone, request.requestedAtMillis), it.sourceLine(context, st.placeZone))
+              .joinToString(" · ")
+          },
           updatedText = stringResource(R.string.share_card_footer_time, TimeFormats.dayTime(builtPayload.atMillis, zone)),
         )
       }
@@ -362,6 +370,8 @@ private fun ForecastSharePostcard(
   rangeText: String?,
   precipPct: Int?,
   alert: OfficialAlert?,
+  /** Quando vale, da dove viene e quando e' stata emessa. */
+  alertDetail: String?,
   updatedText: String,
 ) {
   FluidShareImageFrame(signature = "FluidWeather") {
@@ -414,6 +424,11 @@ private fun ForecastSharePostcard(
           text = alert.displayTitle(LocalContext.current),
           style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
           color = WeatherColors.alertLevel(alert.level),
+        )
+        if (alertDetail != null) Text(
+          text = alertDetail,
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
       Spacer(Modifier.height(4.dp))
