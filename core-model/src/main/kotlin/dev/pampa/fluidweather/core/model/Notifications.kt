@@ -93,8 +93,12 @@ data class NotificationLedger(
   /** L'inizio e la fine di precipitazione gia' annunciati (ora dell'evento, non dell'avviso). */
   val precipitationOnsetMillis: Long? = null,
   val precipitationEndMillis: Long? = null,
-  /** L'ultimo ciclo che ha visto piovere (o la pioggia probabile), finche' la fine non e' stata detta; null = niente da dire. */
+  /** L'ultimo ciclo che ha visto piovere (o la pioggia probabile), finche' non si arriva all'asciutto; null = non piove. */
   val rainOpenAtMillis: Long? = null,
+  /** La fine di quella pioggia e' gia' stata detta: se cambia si corregge in silenzio, non si annuncia di nuovo. */
+  val rainEndSaid: Boolean = false,
+  /** L'ultimo ciclo che ha potuto guardare la pioggia qui: i giri senza posizione o senza dati non contano. */
+  val rainLookedAtMillis: Long? = null,
   /** Gli identificativi delle allerte ufficiali gia' notificate, dalla piu' vecchia. */
   val officialAlertIds: List<String> = emptyList(),
   /** Il giorno (epoch day locale) dell'ultimo riepilogo inviato. */
@@ -135,24 +139,28 @@ data class NotificationLedger(
 ) {
   /**
    * La memoria della pioggia vale nel suo posto: quella annunciata a Roma non deve zittire quella di qui, e
-   * tornando qui la stessa pioggia non deve suonare di nuovo.
+   * tornando qui la stessa pioggia non deve suonare di nuovo. [samePlace] dice se due chiavi sono lo stesso posto: quella
+   * del GPS porta le coordinate, e in viaggio il telefono arriva altrove.
    */
-  fun forPlace(placeKey: String): NotificationLedger {
+  fun forPlace(placeKey: String, samePlace: (String, String) -> Boolean = { a, b -> a == b }): NotificationLedger {
     // Un registro scritto prima di [rainPlaceKey] conosce solo il posto dell'ultimo giro.
     val known = rainPlaceKey ?: lastCyclePlaceKey?.takeIf { it != NO_PLACE } ?: placeKey
-    if (known == placeKey) return copy(rainPlaceKey = placeKey)
-    val rain = rainElsewhere[placeKey] ?: RainMemory()
+    if (samePlace(known, placeKey)) return copy(rainPlaceKey = placeKey)
+    val back = rainElsewhere.keys.lastOrNull { samePlace(it, placeKey) }
+    val rain = back?.let(rainElsewhere::get) ?: RainMemory()
     val left = RainMemory(
       precipitationOnsetMillis, precipitationEndMillis, rainEpisodeActive, rainEpisodeClearSinceMillis, rainEpisodeEtaMillis,
-      rainOpenAtMillis,
+      rainOpenAtMillis, rainEndSaid, rainLookedAtMillis,
     )
     return copy(
       rainPlaceKey = placeKey,
-      rainElsewhere = (rainElsewhere - placeKey - known + (known to left)).entries.toList().takeLast(MAX_RAIN_PLACES)
+      rainElsewhere = (rainElsewhere - setOfNotNull(back, known) + (known to left)).entries.toList().takeLast(MAX_RAIN_PLACES)
         .associate { it.key to it.value },
       precipitationOnsetMillis = rain.onsetMillis,
       precipitationEndMillis = rain.endMillis,
       rainOpenAtMillis = rain.openAtMillis,
+      rainEndSaid = rain.endSaid,
+      rainLookedAtMillis = rain.lookedAtMillis,
       rainEpisodeActive = rain.episodeActive,
       rainEpisodeClearSinceMillis = rain.episodeClearSinceMillis,
       rainEpisodeEtaMillis = rain.episodeEtaMillis,
@@ -177,6 +185,8 @@ data class RainMemory(
   val episodeClearSinceMillis: Long? = null,
   val episodeEtaMillis: Long? = null,
   val openAtMillis: Long? = null,
+  val endSaid: Boolean = false,
+  val lookedAtMillis: Long? = null,
 )
 
 /**
