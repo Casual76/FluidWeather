@@ -108,25 +108,33 @@ internal fun CelestialDaySection(day: CelestialDay, focus: CelestialFocus, nowMi
   }
 }
 
-/** La legenda sotto la curva: i tratti colorati con gli orari, che vanno a capo col testo grande. */
+/** La legenda sotto la curva: i tratti colorati con gli orari e la curva tratteggiata, che vanno a capo col testo grande. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CelestialLegend(day: CelestialDay, focus: CelestialFocus, time: (Long) -> String) {
-  if (focus != CelestialFocus.SUN) return
   // Decorativa per TalkBack: gli stessi orari li dice gia' la curva, a parole e senza trattini da leggere.
   FlowRow(
     horizontalArrangement = Arrangement.spacedBy(14.dp),
     verticalArrangement = Arrangement.spacedBy(4.dp),
     modifier = Modifier.clearAndSetSemantics { },
   ) {
-    if (day.goldenHours.isNotEmpty()) {
+    val sun = focus == CelestialFocus.SUN
+    if (sun && day.goldenHours.isNotEmpty()) {
       LegendItem(PageAmber, stringResource(R.string.celestial_golden_hour), day.goldenHours.joinToString(" · ") { time(it.startMillis) + "–" + time(it.endMillis) })
     }
-    if (day.blueHours.isNotEmpty()) {
+    if (sun && day.blueHours.isNotEmpty()) {
       LegendItem(PageBlue, stringResource(R.string.celestial_blue_hour), day.blueHours.joinToString(" · ") { time(it.startMillis) + "–" + time(it.endMillis) })
+    }
+    // Di chi e' la curva tratteggiata.
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+      Canvas(Modifier.size(width = 20.dp, height = 2.dp)) { drawLine(Dim, Offset(0f, center.y), Offset(size.width, center.y), 1.5.dp.toPx(), StrokeCap.Round, dashes()) }
+      Text(stringResource(if (sun) R.string.widget_moon else R.string.widget_sun), style = MaterialTheme.typography.labelSmall, color = Faint)
     }
   }
 }
+
+/** Il tratteggio dell'altro astro. */
+private fun DrawScope.dashes() = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
 
 @Composable
 private fun LegendItem(color: Color, label: String, value: String) {
@@ -173,7 +181,7 @@ private fun CelestialCanvas(day: CelestialDay, focus: CelestialFocus, nowMillis:
     val secondaryPath = curve(secondary, ::x, ::y)
     drawPath(
       secondaryPath, secondaryColor.copy(alpha = 0.45f),
-      style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))),
+      style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round, pathEffect = dashes()),
     )
     val primaryPath = curve(primary, ::x, ::y)
     // Sotto l'orizzonte la curva c'e' (l'astro c'e'), ma velata; sopra, piena.

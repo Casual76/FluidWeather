@@ -1102,8 +1102,9 @@
   <string name="tile_no_fused_temperature">No fused temperature available.</string>
   <string name="tile_no_rain_6h">No rain expected in the next 6 hours</string>
   <string name="tile_nowcast_waiting">The barometer is still building up history (about 13 hours).</string>
-  <string name="tile_pressure_provider">%1$s · from the providers</string>
-  <string name="tile_pressure_raw">%1$s · raw</string>
+  <string name="tile_pressure_raw">%1$s · sensor reading</string>
+  <string name="tile_pressure_sea">At sea level</string>
+  <string name="tile_pressure_sea_unsure">Unknown altitude: rough value</string>
   <string name="tile_rain_6h">About %1$s in the next 6 hours</string>
   <string name="tile_sun_no_crossing">Today the sun does not cross the horizon here.</string>
   <string name="tile_top_factor">Main factor: %1$s</string>

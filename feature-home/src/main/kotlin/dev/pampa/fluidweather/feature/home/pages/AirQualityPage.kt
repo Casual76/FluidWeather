@@ -107,13 +107,20 @@ internal fun AirQualityPage(state: HomeUiState) {
     if (aqiSeries != null) {
       HourChart(
         regular = aqiSeries,
-        series = FluidChartSeries(label = stringResource(R.string.aq_index_title), color = WeatherColors.Warning),
+        series = FluidChartSeries(label = stringResource(R.string.aq_index_title), color = White),
         height = 124.dp,
         valueText = { "${it.roundToInt()}" },
         deltaText = { from, to -> formatSignedNumber(to - from, 0, "") },
         rangeHighlight = FluidChartRangeHighlight.Band,
         contentDescription = stringResource(R.string.aq_forecast),
         startAtZero = true,
+        // Ogni ora col colore della sua fascia, lo stesso del quadrante.
+        bands = remember(aqiSeries) {
+          ribbon(aqiSeries.values, least = 0.08f, floor = 0f) { at ->
+            val worse = maxOf(aqiSeries.values[at - 1] ?: return@ribbon null, aqiSeries.values[at] ?: return@ribbon null)
+            WeatherColors.aqi(AqiBand.of(worse.roundToInt()))
+          }
+        },
       )
     }
     val worst = forecast.maxByOrNull { it.europeanAqi }

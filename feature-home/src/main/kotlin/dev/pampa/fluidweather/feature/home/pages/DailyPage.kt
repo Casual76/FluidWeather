@@ -130,7 +130,6 @@ internal fun DailyPage(state: HomeUiState) {
           dayMax = dayMax,
           nowValue = if (date == today) state.temperatureC else null,
           trackColor = White.copy(alpha = 0.16f),
-          colors = listOf(PageBlue, PageAmber),
           modifier = modifier.height(6.dp),
         )
       }

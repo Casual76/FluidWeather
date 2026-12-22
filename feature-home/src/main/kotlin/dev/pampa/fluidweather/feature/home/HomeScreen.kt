@@ -1071,7 +1071,7 @@ internal fun HomeGrid(
               shadowElevation = 30f
             }
           }
-          .heightIn(min = if (widget.span == 2) 148.dp else 168.dp),
+          .heightIn(min = if (widget.span == 2) 148.dp else if (state.airQuality == null) 168.dp else HalfTileMinHeight),
       ) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
@@ -1116,6 +1116,9 @@ private val TileGap = 12.dp
 private val TileTitleGap = 4.dp
 
 /** Quello che in una tessera sta accanto al titolo: i margini, l'icona, il suo spazio e la freccia. */
+/** Quanto e' alta la tessera della pressione: quella dell'aria, accanto, arriva fin li' e la riga resta pari. */
+private val HalfTileMinHeight = 204.dp
+
 private val TileTitleChrome = 16.dp * 2 + 16.dp + TileTitleGap + 15.dp
 
 /** Nelle tessere a mezza larghezza le lettere stanno piu' vicine: «QUALITÀ ARIA» ci sta tutta anche a 360 dp. */
@@ -1138,11 +1141,11 @@ private fun widgetIcon(widget: HomeWidget) = when (widget) {
 
 private fun widgetIconTint(widget: HomeWidget): Color = when (widget) {
   HomeWidget.NOWCAST -> WeatherColors.Storm
-  HomeWidget.HOURLY -> WeatherColors.RainLight
+  HomeWidget.HOURLY -> WeatherColors.CloudLight
   HomeWidget.DAILY -> WeatherColors.SunSoft
   HomeWidget.PRECIPITATION -> WeatherColors.Rain
-  HomeWidget.PRESSURE -> WeatherColors.Twilight
-  HomeWidget.AIR_QUALITY -> WeatherColors.Positive
+  HomeWidget.PRESSURE -> WeatherColors.Pressure
+  HomeWidget.AIR_QUALITY -> WeatherColors.CloudLight
   HomeWidget.SUN -> WeatherColors.Sun
   HomeWidget.MOON -> WeatherColors.Moon
   HomeWidget.DETAILS -> WeatherColors.CloudLight

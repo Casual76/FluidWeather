@@ -1102,8 +1102,9 @@
   <string name="tile_no_fused_temperature">Nessuna temperatura fusa disponibile.</string>
   <string name="tile_no_rain_6h">Niente pioggia attesa nelle prossime 6 ore</string>
   <string name="tile_nowcast_waiting">Il barometro sta ancora accumulando storia (circa 13 ore).</string>
-  <string name="tile_pressure_provider">%1$s · dai provider</string>
-  <string name="tile_pressure_raw">%1$s · grezza</string>
+  <string name="tile_pressure_raw">%1$s · letta dal sensore</string>
+  <string name="tile_pressure_sea">Al livello del mare</string>
+  <string name="tile_pressure_sea_unsure">Quota ignota: valore incerto</string>
   <string name="tile_rain_6h">Circa %1$s nelle prossime 6 ore</string>
   <string name="tile_sun_no_crossing">Oggi il sole non attraversa l\'orizzonte qui.</string>
   <string name="tile_top_factor">Fattore principale: %1$s</string>

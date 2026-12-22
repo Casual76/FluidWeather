@@ -235,7 +235,7 @@ private fun ProbabilityChart(slots: List<ForecastRainSlot>, zone: ZoneId, compac
           }
           p == 0.0 -> drawCircle(WeatherColors.RainLight.copy(alpha = 0.65f), 2.2.dp.toPx(), Offset(x + width / 2, baseline))
           else -> {
-            val height = ((baseline - top) * p.toFloat() / 100f).coerceAtLeast(4.dp.toPx())
+            val height = ((baseline - top) * p.toFloat() / 100f).coerceAtLeast(2.dp.toPx())
             val barTop = baseline - height
             drawRoundRect(
               brush = Brush.verticalGradient(

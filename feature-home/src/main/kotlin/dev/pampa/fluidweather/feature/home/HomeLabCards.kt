@@ -84,7 +84,7 @@ private fun HomeLabCard(page: HomeLabPage, model: HomeLabModel, selected: Boolea
   val iconTint = when (page) {
     HomeLabPage.ACTIVITIES -> WeatherColors.Positive
     HomeLabPage.YESTERDAY -> WeatherColors.SunSoft
-    HomeLabPage.WELLBEING -> WeatherColors.RainLight
+    HomeLabPage.WELLBEING -> WeatherColors.Pressure
     HomeLabPage.DIARY -> WeatherColors.Storm
   }
   GlassTile(
