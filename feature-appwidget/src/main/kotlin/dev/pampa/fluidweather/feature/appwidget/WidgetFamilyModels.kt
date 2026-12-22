@@ -183,6 +183,8 @@ data class BarometerWidgetModel(
   val observedAtMillis: Long?,
   val ageMinutes: Long?,
   val stale: Boolean,
+  /** Del posto non si sa la quota: il valore al livello del mare puo' sbagliare di molto. */
+  val altitudeUnknown: Boolean = false,
 ) {
   val isEmpty: Boolean get() = pressureHpa == null
 
@@ -444,7 +446,7 @@ object BarometerWidgetModels {
       .minByOrNull { abs(it.timestampMillis - target) }
       ?.takeIf { abs(it.timestampMillis - target) <= THREE_HOURS_TOLERANCE_MILLIS && it.levelHpa.isFinite() }
     val delta = before?.let { latest.levelHpa - it.levelHpa }
-    return model(PressureSource.SENSOR, latest.levelHpa, delta, latest.timestampMillis, nowMillis)
+    return model(PressureSource.SENSOR, latest.levelHpa, delta, latest.timestampMillis, nowMillis).copy(altitudeUnknown = !cleaning.altitudeKnown)
   }
 
   /** Dai provider: l'ora fusa piu' vicina ad adesso e quella di tre ore prima, se l'istantanea le ha tutte e due. */
@@ -469,8 +471,8 @@ object BarometerWidgetModels {
     val sensor = if (barometerApplies) fromSensor(cleaning, nowMillis) else null
     val providers = fromProviders(hours, fetchedAtMillis, nowMillis)
     return when {
-      sensor != null && !sensor.stale -> sensor
-      // R1 · Un barometro fermo da oltre novanta minuti lascia il posto ai provider freschi; la fonte cambia e si dice.
+      sensor != null && !sensor.stale && !sensor.altitudeUnknown -> sensor
+      // R1 · Un barometro fermo da oltre novanta minuti, o senza quota, lascia il posto ai provider freschi; la fonte cambia e si dice.
       sensor != null && providers != null && !providers.stale -> providers
       sensor != null -> sensor
       providers != null -> providers

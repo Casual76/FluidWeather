@@ -122,4 +122,21 @@ class RadarSamplerTest {
     }, clock = { t0 + 3 * frameStep })
     assertTrue(sampler.sample(lat, lon) is RadarSample.Unavailable)
   }
+
+  /** Con l'ora del telefono sbagliata di venti minuti il fotogramma di adesso sembrerebbe scaduto, o di domani. */
+  @Test
+  fun `chi guarda l'eta' con l'ora del telefono trova il fotogramma datato con quella`() = runBlocking {
+    val frames = frames(pastCount = 7, nowcastCount = 3)
+    val truth = t0 + 6 * frameStep + 3 * 60_000L
+    for (ahead in listOf(0L, 20 * 60_000L, -20 * 60_000L, 86_400_000L)) {
+      val sampler = RadarSampler(frames = { frames }, tiles = World(), clock = { truth }, phoneAhead = { ahead })
+      val own = (sampler.sample(lat, lon) as RadarSample.Ok).reading
+      val reading = (sampler.samplePhoneTime(lat, lon) as RadarSample.Ok).reading
+      assertEquals(t0 + 6 * frameStep, own.frameTimeMillis)
+      assertEquals(own.frameTimeMillis + ahead, reading.frameTimeMillis)
+      assertEquals(truth + ahead, reading.sampledAtMillis)
+      assertTrue("$ahead", reading.isUsableAt(truth + ahead))
+      assertEquals("il resto e' uguale", own, reading.copy(frameTimeMillis = own.frameTimeMillis, sampledAtMillis = own.sampledAtMillis))
+    }
+  }
 }

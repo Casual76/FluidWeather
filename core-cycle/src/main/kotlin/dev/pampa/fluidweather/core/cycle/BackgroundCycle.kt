@@ -511,6 +511,7 @@ class BackgroundCycle(
         routineAssessments = routineAssessments,
         cancelledOfficialLineages = capResolution.cancelledLineages,
         officialArea = capResolution.area,
+        officialCheckedAtMillis = capResolution.downloadedAtMillis,
         placeName = point.placeName,
         placeZone = placeZone,
       ),
@@ -529,6 +530,10 @@ class BackgroundCycle(
       },
       refresh = { notification ->
         if (epoch != null) epoch.write { notifier.refresh(notification) } else notifier.refresh(notification)
+      },
+      isShowing = notifier::isShowing,
+      restore = { notification ->
+        if (epoch != null) epoch.write { notifier.restore(notification) } else notifier.restore(notification)
       },
     )
     val delivered = delivery.delivered.toMutableList()
@@ -923,7 +928,7 @@ class BackgroundCycle(
 
     /** La taratura limata su [referenceHpa]; null se la lettura e' vecchia o ridotta al mare con la quota di un altro posto. */
     internal fun refinedCalibration(record: CalibrationRecord, cleaning: CleaningResult?, referenceHpa: Double, nowMillis: Long): CalibrationRecord? {
-      val local = cleaning?.takeIf { it.altitudeKnown }?.cleaned?.lastOrNull()
+      val local = cleaning?.calibrationPoint
         ?.takeIf { abs(it.timestampMillis - nowMillis) <= 30 * 60_000L } ?: return null
       return CalibrationMath.refine(record, local.seaLevelPressureHpa, referenceHpa, nowMillis, local.reductionAltitudeMeters)
     }
@@ -1022,6 +1027,8 @@ class BackgroundCycle(
       deliver: suspend (AppNotification) -> Boolean,
       cancel: suspend (Int) -> Unit,
       refresh: suspend (AppNotification) -> Unit = {},
+      isShowing: suspend (Int) -> Boolean = { true },
+      restore: suspend (AppNotification) -> Boolean = { false },
     ): DeliveryOutcome {
       val delivered = mutableListOf<AppNotification>()
       val cancelled = mutableListOf<Int>()
@@ -1056,7 +1063,14 @@ class BackgroundCycle(
         cancel(officialId)
         cancelled += officialId
       }
+      for ((key, id) in decision.withdrawn) {
+        val mark = nextLedger.officialLineages[key] ?: continue
+        nextLedger = nextLedger.copy(officialLineages = nextLedger.officialLineages + (key to mark.copy(withdrawn = isShowing(id))))
+        cancel(id)
+        cancelled += id
+      }
       decision.refreshed.forEach { refresh(it) }
+      for (item in decision.restored) if (restore(item.notification)) nextLedger = item.applyToLedger(nextLedger)
       return DeliveryOutcome(delivered = delivered, ledger = nextLedger, cancelledIds = cancelled)
     }
 

@@ -24,6 +24,8 @@ class NotificationLedgerCodecTest {
         "METEOALARM|toscana|rain warning|20619" to OfficialLineageMark(rank = 3, untilMillis = 1_781_604_000_000L, notificationId = 41_234),
         "NWS|urn:A" to OfficialLineageMark(rank = 2, untilMillis = 1_781_600_000_000L),
         "METEOALARM|it009|wind|20619" to OfficialLineageMark(2, 1_781_600_000_000L, null, rankUntilMillis = 1_781_590_000_000L, shown = -77, area = "IT toscana"),
+        "METEOALARM|it009|snow|20619" to OfficialLineageMark(2, 1_781_600_000_000L, area = "IT toscana", missedAtMillis = 1_781_580_000_000L, withdrawn = true),
+        "METEOALARM|it009|fog|20619" to OfficialLineageMark(2, 1_781_600_000_000L, area = "IT toscana", missedAtMillis = 1_781_580_000_000L, withdrawn = false),
       ),
       officialAlertsUnverified = true,
       nowcastShownUntilMillis = 1_781_521_200_000L,

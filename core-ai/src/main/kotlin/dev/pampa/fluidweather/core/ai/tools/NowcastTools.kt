@@ -111,6 +111,7 @@ class BarometerStateTool(private val resolver: PlaceResolver) : WeatherTool() {
       if (latest != null) {
         line("livello del mare (filtro di Kalman)", "${u.pressure(latest.levelHpa, 1)} (incertezza ${u.pressureSigma(latest.levelSigmaHpa)})")
         line("tendenza (Kalman)", "${u.pressureRate(latest.trendHpaPerHour)} ± ${u.pressureRate(latest.trendSigmaHpaPerHour)}")
+        if (!cleaning.altitudeKnown) line("quota del posto", "ignota: il livello del mare puo' sbagliare di molto, la tendenza e' buona")
       }
       cleaning?.filtered?.let { filtered ->
         listOf(1, 3, 6, 12).forEach { hours ->

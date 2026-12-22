@@ -79,7 +79,22 @@ class RadarSampler(
   private val zoom: Int = ZOOM,
   private val windowSize: Int = WINDOW,
   private val prune: () -> Unit = {},
+  /** Di quanto il telefono e' avanti su chi fa i fotogrammi. */
+  private val phoneAhead: () -> Long = { 0L },
 ) {
+
+  /**
+   * Come [sample], con le date del quadrante. Chi mette il radar accanto al barometro e alle previsioni ne guarda l'eta' con l'ora
+   * del telefono: se e' avanti di un quarto d'ora ogni fotogramma sembrerebbe scaduto, e se e' indietro di domani.
+   */
+  suspend fun samplePhoneTime(latitude: Double, longitude: Double): RadarSample {
+    val sample = sample(latitude, longitude)
+    val ahead = phoneAhead()
+    if (sample !is RadarSample.Ok || ahead == 0L) return sample
+    return RadarSample.Ok(sample.reading.run {
+      copy(frameTimeMillis = frameTimeMillis + ahead, sampledAtMillis = sampledAtMillis?.plus(ahead))
+    })
+  }
 
   suspend fun sample(latitude: Double, longitude: Double): RadarSample {
     if (!latitude.isFinite() || !longitude.isFinite() || longitude !in -180.0..180.0 || abs(latitude) > TileMath.MAX_LATITUDE) return RadarSample.Unavailable("fuori dalla copertura del radar")

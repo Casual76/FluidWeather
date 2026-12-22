@@ -21,6 +21,8 @@ import dev.pampa.fluidweather.core.data.NowcastHistoryStore
 import dev.pampa.fluidweather.core.data.PressureRepository
 import dev.pampa.fluidweather.core.data.SamplingSettingsStore
 import dev.pampa.fluidweather.core.model.ActivityKind
+import dev.pampa.fluidweather.core.model.ForecastBundle
+import dev.pampa.fluidweather.core.model.FusedForecast
 import dev.pampa.fluidweather.core.model.LastFix
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.SampleSource
@@ -36,11 +38,14 @@ import dev.pampa.fluidweather.core.sensor.movement
 import dev.pampa.fluidweather.core.cycle.resolveStoredGps
 import dev.pampa.fluidweather.core.weather.NowcastSnapshot
 import dev.pampa.fluidweather.core.weather.NowcastUseCase
+import dev.pampa.fluidweather.core.weather.WeatherSnapshot
+import dev.pampa.fluidweather.nowcast.cleaning.AltitudeSource
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline
 import dev.pampa.fluidweather.nowcast.features.FeatureExtractorV3
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -220,10 +225,13 @@ class LocationCostTest {
   // --- la quota ---
 
   private val altitudes = mutableListOf<Pair<Double, Double>>()
+  /** I posti di cui la previsione ha gia' dato il terreno. */
+  private val grounds = mutableListOf<Double>()
   private var gpsAnswers = true
   private val measuring = LocationProvider(
     app, lastFix, clock = { now },
     altitudeNear = { latitude, _, _ -> altitudes.firstOrNull { kotlin.math.abs(it.first - latitude) < 0.003 }?.second },
+    groundNear = { latitude, _ -> grounds.any { kotlin.math.abs(it - latitude) < 0.003 } },
     request = { name ->
       asked += name
       when {
@@ -235,15 +243,26 @@ class LocationCostTest {
   )
   private var spot = 43.8
 
-  /** La rete non promette la quota, e senza il barometro ridurrebbe al mare con quella di un altro posto. */
-  @Test fun inUnPostoNuovoLaQuotaSiChiedeAlGpsUnaVoltaSola() = runBlocking {
+  /** La rete non promette la quota: basta il terreno, che arriva con la previsione. Il GPS solo se non arriva. */
+  @Test fun inUnPostoNuovoSenzaTerrenoLaQuotaSiChiedeAlGpsUnaVoltaSola() = runBlocking {
     altitudes += 43.8 to 60.0
     assertEquals("a casa si sa gia'", 60.0, measuring.routineFix(moving)!!.altitudeMeters!!, 0.0)
     assertEquals(listOf(LocationManager.NETWORK_PROVIDER), asked)
-    // In montagna.
+    // In montagna: la previsione di lassu' e' appena stata chiesta.
     spot = 44.1
     now += 90 * minute
     asked.clear()
+    assertNull(measuring.routineFix(moving)!!.altitudeMeters)
+    grounds += 44.1
+    repeat(8) {
+      now += 15 * minute
+      assertNull(measuring.routineFix(moving)!!.altitudeMeters)
+    }
+    assertEquals("col terreno il GPS non si accende", setOf(LocationManager.NETWORK_PROVIDER), asked.toSet())
+    // Senza rete la previsione non arriva, e neanche il terreno.
+    grounds.clear()
+    asked.clear()
+    now += 15 * minute
     val arrived = measuring.routineFix(moving)!!
     assertEquals(900.0, arrived.altitudeMeters!!, 0.0)
     assertEquals(listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER), asked)
@@ -277,6 +296,68 @@ class LocationCostTest {
     assertEquals(listOf(LocationManager.NETWORK_PROVIDER), asked)
   }
 
+  /** Chi gira tutto il giorno, un posto nuovo ogni ora e mezza: quante volte si accende il GPS per la quota. */
+  @Test fun ogniPostoNuovoColTerrenoNonAccendeIlGps() = runBlocking {
+    suspend fun round(terrain: Boolean): Int {
+      forget()
+      val start = now
+      for (pass in 0 until 24 * 4) {
+        now = start + pass * 15 * minute
+        spot = 43.8 + pass / 6 * 0.1
+        measuring.routineFix(moving)
+        if (terrain) grounds += spot
+      }
+      grounds.clear()
+      return asked.count { it == LocationManager.GPS_PROVIDER }
+    }
+    assertEquals("con la rete", 0, round(terrain = true))
+    assertEquals("senza", 16, round(terrain = false))
+  }
+
+  /** Con le sole celle il terreno non basta: a telefono fermo la quota si misura una volta, e si tiene finche' non si muove. */
+  @Test fun fermoConLeSoleCelleIlGpsMisuraUnaVolta() = runBlocking {
+    val cells = LocationProvider(app, lastFix, clock = { now }, altitudeNear = { _, _, _ -> null }, request = { name ->
+      asked += name
+      if (name == LocationManager.NETWORK_PROVIDER) LocationSnapshot(43.81, 11.2, null, now, accuracyMeters = 1_500.0)
+      else LocationSnapshot(43.8, 11.2, 60.0, now, verticalAccuracyMeters = 8.0, accuracyMeters = 10.0)
+    })
+    val start = now
+    val altitudes = (0 until 24 * 4).map {
+      now = start + it * 15 * minute
+      cells.routineFix(Movement(stillSinceMillis = start))!!.altitudeMeters
+    }
+    assertEquals(1, asked.count { it == LocationManager.GPS_PROVIDER })
+    assertEquals("dalla misura in poi", listOf(null, 60.0), altitudes.distinct())
+  }
+
+  /** Un GPS spento da ore ci mette venti secondi. */
+  @Test fun ilGpsHaIlTempoDiPartire() = runTest {
+    val cold = LocationProvider(app, clock = { now }, request = { name ->
+      if (name == LocationManager.NETWORK_PROVIDER) null else LocationSnapshot(43.8, 11.2, 60.0, now).also { delay(20_000L) }
+    })
+    assertEquals(60.0, cold.routineFix(moving)!!.altitudeMeters!!, 0.0)
+  }
+
+  /** Con le sole celle la quota si copiava al paese accanto, e da li' al prossimo: lassu' sono novecento metri. */
+  @Test fun laQuotaNonSiCopiaDiPaeseInPaese() = runBlocking {
+    val repository = PressureRepository(db.pressureDao())
+    fun sample(altitude: Double?, latitude: Double, error: Double? = null) = PressureSample(
+      now, 1_005.8, SampleSource.PERIODIC, altitudeMeters = altitude, latitude = latitude, longitude = 11.2, activity = ActivityKind.STILL,
+      activityConfidence = 85, verticalAccuracyMeters = error,
+    )
+    repository.record(listOf(sample(60.0, 43.8, error = 8.0)))
+    suspend fun climb(positionError: Double, step: Double) = (1..4).map {
+      spot = 43.8 + it * step
+      now += 90 * minute
+      LocationProvider(app, lastFix, clock = { now }, altitudeNear = repository::altitudeNear, request = { name ->
+        if (name == LocationManager.NETWORK_PROVIDER) LocationSnapshot(spot, 11.2, null, now, accuracyMeters = positionError) else null
+      }).routineFix(moving)!!.altitudeMeters.also { altitude -> repository.record(listOf(sample(altitude, spot))) }
+    }
+    assertEquals("sole celle", listOf(null, null, null, null), climb(positionError = 1_500.0, step = 0.0126))
+    assertNull("una cella vicino a casa non e' casa", climb(positionError = 1_500.0, step = 0.0018).first())
+    assertEquals("a passi di duecento metri vale solo il primo", listOf(60.0, null, null, null), climb(positionError = 20.0, step = 0.0018))
+  }
+
   /** La memoria della quota sono i campioni gia' in archivio: niente dati di posizione in piu'. */
   @Test fun laQuotaSiRitrovaDaiCampioniPresiLi() = runBlocking {
     val repository = PressureRepository(db.pressureDao())
@@ -293,18 +374,77 @@ class LocationCostTest {
     assertNull(repository.altitudeNear(43.8, 11.2, 300.0))
   }
 
+  /** Le preferenze sopravvivono da una classe all'altra: la taratura di un'altra prova sposterebbe la pressione di casa. */
+  private suspend fun nowcast(repository: PressureRepository): NowcastUseCase {
+    val baseline = BarometerBaselineStore(app)
+    baseline.clear()
+    baseline.observeAltitude(60.0, 43.8 to 11.2)
+    baseline.saveNormal(1_013.0, now)
+    CalibrationStore(app).clear()
+    return NowcastUseCase(
+      repository, CleaningPipeline(), CalibrationStore(app), LearningRepository(db.learningDao()), LearningStore(app),
+      NowcastHistoryStore(db.nowcastHistoryDao()), baseline, lastFix = lastFix::current,
+    )
+  }
+
+  /** In treno in pianura mentre la pressione crolla: il terreno delle due previsioni basta, nel verdetto e nel grafico. */
+  @Test fun ilTerrenoDellePrevisioniArrivaAlMotore() = runBlocking {
+    val repository = PressureRepository(db.pressureDao())
+    val nowcast = nowcast(repository)
+    val baseline = BarometerBaselineStore(app)
+    baseline.clear()
+    repository.clear()
+    fun samples(range: IntRange, latitude: Double, altitude: Double?) = range.map {
+      PressureSample(
+        now - (72 - it) * 15 * minute, 1_005.8 - 0.5 * (it - 60).coerceAtLeast(0), SampleSource.PERIODIC, altitudeMeters = altitude, latitude = latitude,
+        longitude = 11.2, activity = ActivityKind.STILL, activityConfidence = 85, verticalAccuracyMeters = altitude?.let { 8.0 },
+      )
+    }
+    suspend fun arrive(latitude: Double, elevation: Double): NowcastSnapshot {
+      lastFix.clear()
+      lastFix.record(LastFix(latitude, 11.2, now, accuracyMeters = 30.0))
+      val forecast = ForecastBundle("open-meteo", now, latitude, 11.2, emptyList(), elevationMeters = elevation)
+      return nowcast.evaluate(WeatherSnapshot(WeatherSnapshot.GPS_KEY, latitude, 11.2, now, emptyList(), FusedForecast(emptyList(), emptyMap()), forecast), now)
+    }
+    repository.record(samples(0..63, 43.8, 60.0))
+    arrive(43.8, 15.0)
+    assertEquals("la quota di casa sa dov'e' casa", 43.8 to 11.2, baseline.current().referencePlace)
+    repository.record(samples(66..72, 43.92, null))
+    val there = arrive(43.92, 17.0).cleaning!!
+    for (cleaning in listOf(there, nowcast.clean(now - 24 * 60 * minute)!!)) {
+      assertEquals(AltitudeSource.TERRAIN, cleaning.altitudeSource)
+      assertEquals(62.0, cleaning.reductionAltitudeMeters, 1.0)
+      assertTrue("${cleaning.latest}", cleaning.latest!!.trendHpaPerHour < -1.0)
+    }
+  }
+
+  /** Casa a quota nota, ufficio sessanta metri piu' in basso a quota ignota: la sera, a casa, non e' cambiato niente. */
+  @Test fun ilRitornoACasaNonAnnunciaLaPioggia() = runBlocking {
+    val repository = PressureRepository(db.pressureDao())
+    val nowcast = nowcast(repository)
+    suspend fun verdict(office: Boolean): NowcastSnapshot {
+      repository.clear()
+      // Tre giri in auto all'andata e tre al ritorno: la pulizia li scarta.
+      repository.record((0..96).filter { !office || (it !in 49..51 && it !in 89..91) }.map {
+        val down = office && it in 52..88
+        PressureSample(
+          now - (96 - it) * 15 * minute, if (down) 1_013.0 else 1_005.8, SampleSource.PERIODIC, altitudeMeters = 60.0.takeUnless { down },
+          latitude = if (down) 43.92 else 43.8, longitude = 11.2, activity = ActivityKind.STILL, activityConfidence = 85,
+        )
+      })
+      return nowcast.evaluate(null, now)
+    }
+    val home = verdict(office = false)
+    val back = verdict(office = true)
+    assertEquals(home.verdict!!.level, back.verdict!!.level)
+    back.verdict!!.windows.zip(home.verdict!!.windows).forEach { (after, there) -> assertEquals("$there", there.probability, after.probability, 0.1) }
+    assertEquals(0.0, back.cleaning!!.filtered.last().levelHpa - back.cleaning!!.filtered.first().levelHpa, 1.5)
+  }
+
   /** Arrivati in montagna senza saperne la quota: ottocento metri non devono sembrare un crollo che annuncia la pioggia. */
   @Test fun unaSalitaSenzaQuotaNonAnnunciaLaPioggia() = runBlocking {
     val repository = PressureRepository(db.pressureDao())
-    val baseline = BarometerBaselineStore(app)
-    baseline.observeAltitude(60.0)
-    baseline.saveNormal(1_013.0, now)
-    // Le preferenze sopravvivono da una classe all'altra: la taratura di un'altra prova sposterebbe la pressione di casa.
-    CalibrationStore(app).clear()
-    val nowcast = NowcastUseCase(
-      repository, CleaningPipeline(), CalibrationStore(app), LearningRepository(db.learningDao()), LearningStore(app),
-      NowcastHistoryStore(db.nowcastHistoryDao()), baseline,
-    )
+    val nowcast = nowcast(repository)
     suspend fun verdict(climb: Boolean): NowcastSnapshot {
       repository.clear()
       repository.record((0..80).filter { !climb || it !in 66..69 }.map {
@@ -325,6 +465,28 @@ class LocationCostTest {
     assertEquals(0.0, home.features!![FeatureExtractorV3.NORMAL_MISSING], 0.0)
     assertTrue(mountain.features!![FeatureExtractorV3.SEA_LEVEL].isNaN())
     assertEquals(1.0, mountain.features!![FeatureExtractorV3.NORMAL_MISSING], 0.0)
+  }
+
+  /** Un mese a sessanta metri e tre giorni a novecento, misurati: la normale e' di casa, e lassu' non c'e' nessuna anomalia. */
+  @Test fun laNormaleDelMeseNonSiRiduceConLaQuotaDiAdesso() = runBlocking {
+    val repository = PressureRepository(db.pressureDao())
+    suspend fun normal(climb: Boolean): Double {
+      val nowcast = nowcast(repository)
+      BarometerBaselineStore(app).saveNormal(0.0, 0L) // da rifare
+      repository.clear()
+      repository.record((0 until 25 * 48).map {
+        val up = climb && it < 3 * 48
+        PressureSample(
+          now - it * 30 * minute, if (up) 911.0 else 1_005.8, SampleSource.PERIODIC, altitudeMeters = if (up) 900.0 else 60.0,
+          latitude = if (up) 44.2 else 43.8, longitude = 11.2, activity = ActivityKind.STILL, activityConfidence = 85, verticalAccuracyMeters = 8.0,
+        )
+      })
+      nowcast.evaluate(null, now)
+      return BarometerBaselineStore(app).current().normalHpa!!
+    }
+    val home = normal(climb = false)
+    assertEquals(1_013.0, home, 0.5)
+    assertEquals(home, normal(climb = true), 0.1)
   }
 
   /** Taratura e raffica manuale: la quota la si misura davvero, anche se la rete risponde per prima. */
@@ -418,7 +580,9 @@ class LocationCostTest {
   private val barometerSensor: Sensor by lazy { ShadowSensor.newInstance(Sensor.TYPE_PRESSURE).also { shadowOf(sensors).addSensor(it) } }
 
   /** [source]: chi la chiede; [pressure] falso = telefono senza barometro, col giro programmato intero. */
-  private fun pass(shaking: Boolean, source: SampleSource = SampleSource.SURVEILLANCE, pressure: Boolean = true, provider: LocationProvider = this.provider): Unit = runBlocking {
+  private fun pass(
+    shaking: Boolean, source: SampleSource = SampleSource.SURVEILLANCE, pressure: Boolean = true, provider: LocationProvider = this.provider, seconds: Int = 0,
+  ): Unit = runBlocking {
     now = System.currentTimeMillis()
     val barometer = if (pressure) barometerSensor else null
     accelerometer
@@ -441,7 +605,11 @@ class LocationCostTest {
         delay(50)
       }
     }
-    if (pressure) assertEquals(1, engine.collect(source, durationSeconds = 0)) else engine.runScheduledPass()
+    when {
+      !pressure -> engine.runScheduledPass()
+      seconds > 0 -> assertTrue(engine.collect(source, seconds, contextRefreshSeconds = 1) > 1)
+      else -> assertEquals(1, engine.collect(source, durationSeconds = 0))
+    }
     events.cancel()
   }
 
@@ -481,6 +649,20 @@ class LocationCostTest {
     pass(shaking = false, source = SampleSource.MANUAL_BURST, provider = measuring)
     val sample = runBlocking { PressureRepository(db.pressureDao()).samplesSince(0L) }.single()
     assertEquals(900.0, sample.altitudeMeters!!, 0.0)
+  }
+
+  /** I dieci minuti della taratura camminando in salita: ogni campione porta la quota di dov'e' nato. */
+  @Test fun laTaraturaRileggeAncheLaQuota() {
+    var climbed = 850.0
+    val climbing = LocationProvider(app, lastFix, clock = { now }, altitudeNear = { _, _, _ -> null }, request = { name ->
+      if (name == LocationManager.NETWORK_PROVIDER) LocationSnapshot(43.8, 11.2, null, now) else {
+        climbed += 50.0
+        LocationSnapshot(43.8, 11.2, climbed, now, verticalAccuracyMeters = 8.0)
+      }
+    })
+    pass(shaking = true, source = SampleSource.MANUAL_BURST, provider = climbing, seconds = 12)
+    val seen = runBlocking { PressureRepository(db.pressureDao()).samplesSince(0L) }.map { it.altitudeMeters }.distinct()
+    assertTrue("$seen", seen.size > 1 && null !in seen)
   }
 
   @Test fun laPassataInMovimentoLaChiedeUnaVolta() {

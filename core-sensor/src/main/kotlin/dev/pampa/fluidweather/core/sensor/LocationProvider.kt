@@ -11,6 +11,7 @@ import androidx.core.location.LocationManagerCompat
 import androidx.core.util.Consumer
 import dev.pampa.fluidweather.core.data.DataWipeGuard
 import dev.pampa.fluidweather.core.data.LastFixStore
+import dev.pampa.fluidweather.core.model.GroundPoint
 import dev.pampa.fluidweather.core.model.LastFix
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -88,6 +89,8 @@ class LocationProvider(
    * c'e' il barometro: la quota serve solo a lui, e un giro da solo non accende il GPS per cercarla.
    */
   private val altitudeNear: (suspend (Double, Double, Double) -> Double?)? = null,
+  /** Se di un punto si sa gia' il terreno, dalla previsione: al barometro basta per capire quanto si e' saliti. */
+  private val groundNear: suspend (Double, Double) -> Boolean = { _, _ -> false },
   /** Una domanda a un provider di Android; le prove mettono la loro, per contarle. */
   private val request: (suspend (provider: String) -> LocationSnapshot?)? = null,
 ) {
@@ -124,8 +127,9 @@ class LocationProvider(
    * La posizione per un giro che parte da solo: chiede solo se [LocationBudget] dice che serve, altrimenti rida' l'ultima
    * con la sua eta'.
    *
-   * La quota serve al barometro: dieci metri sono 1,2 hPa. Se il fix non la porta si usa quella gia' misurata li', e in
-   * un posto nuovo la si chiede al GPS, dentro lo stesso tetto; in viaggio no, quei campioni si scartano comunque.
+   * La quota serve al barometro: dieci metri sono 1,2 hPa. Se il fix non la porta si usa quella gia' misurata li'. In un
+   * posto nuovo prima si aspetta il terreno, che arriva con la previsione; solo se non arriva, o se la posizione e' di
+   * sole celle, la si chiede al GPS, dentro lo stesso tetto.
    */
   suspend fun routineFix(movement: Movement, observedWipeGeneration: Long? = null): LocationSnapshot? = read(observedWipeGeneration) { observed ->
     val now = clock()
@@ -135,7 +139,9 @@ class LocationProvider(
       listOfNotNull(
         latest?.takeIf { it.first == observed }?.second,
         lastKnownFix(),
-        stored?.let { LocationSnapshot(it.latitude, it.longitude, altitudeMeters = null, fixedAtMillis = it.fixedAtMillis) },
+        stored?.let {
+          LocationSnapshot(it.latitude, it.longitude, altitudeMeters = null, fixedAtMillis = it.fixedAtMillis, accuracyMeters = it.accuracyMeters)
+        },
       ).filter { now - (it.fixedAtMillis ?: now) >= -LocationSnapshot.CLOCK_SKEW_MILLIS },
     )
     // Chiesta da un'altra app: e' nuova anche per noi, e la velocita' si conta dall'ultima nostra.
@@ -152,8 +158,13 @@ class LocationProvider(
     if (fresh != null) {
       val fix = withTravelSpeed(fresh)
       if (altitudeNear == null || fix.altitudeMeters != null || (fix.speedMetersPerSecond ?: 0.0) >= MotionClassifier.TRANSIT_SPEED) return@read fix
-      knownAltitude(fix)?.let { return@read fix.copy(altitudeMeters = it) }
-      val due = LocationBudget.gpsDue(clock(), fix.fixedAtMillis, movement, past())
+      // Fermo da prima, la quota e' ancora quella anche se la posizione adesso e' di sole celle.
+      val unmoved = known?.takeIf { it.fixedAtMillis != null && movement.stillSinceMillis != null && movement.stillSinceMillis <= it.fixedAtMillis }
+      (unmoved?.altitudeMeters ?: knownAltitude(fix))?.let { return@read fix.copy(altitudeMeters = it) }
+      val asks = past()
+      val waited = asks.sameSpotSinceMillis?.let { now - it >= GROUND_WAIT_MILLIS } == true && stored != null &&
+        TravelSpeed.distanceMeters(stored.latitude, stored.longitude, fix.latitude, fix.longitude) <= ALTITUDE_RADIUS_METERS
+      val due = waited && !knowsGround(fix) && LocationBudget.gpsDue(clock(), fix.fixedAtMillis, movement, asks)
       return@read (if (due) measuredAltitude(fix, GPS_TIMEOUT_MILLIS, observed, routine = true) else null) ?: fix
     }
     val fixedAt = known?.fixedAtMillis
@@ -182,20 +193,30 @@ class LocationProvider(
     /** Un GPS spento da ore ci mette mezzo minuto: accenderlo per meno sarebbe batteria sprecata. */
     const val GPS_TIMEOUT_MILLIS = 30_000L
 
-    /** Attorno a un fix preciso la quota misurata prima vale entro trecento metri; con le sole celle entro il loro errore. */
-    const val ALTITUDE_RADIUS_METERS = 300.0
-    const val MAX_ALTITUDE_RADIUS_METERS = 2_000.0
+    /** Fin dove vale la quota misurata prima. Una posizione che sbaglia di piu' potrebbe essere sull'altro versante. */
+    const val ALTITUDE_RADIUS_METERS = GroundPoint.SPOT_METERS
+
+    /** Il tempo di un giro del meteo in un posto nuovo. */
+    const val GROUND_WAIT_MILLIS = 20 * 60_000L
   }
 
   private suspend fun past(): LocationBudget.Past = stored { asks() }
     ?.let { LocationBudget.Past(it.atMillis, it.gpsAtMillis, it.sameSpotSinceMillis) } ?: LocationBudget.Past()
 
   private suspend fun knownAltitude(fix: LocationSnapshot): Double? = try {
-    altitudeNear?.invoke(fix.latitude, fix.longitude, (fix.accuracyMeters ?: 0.0).coerceIn(ALTITUDE_RADIUS_METERS, MAX_ALTITUDE_RADIUS_METERS))
+    if ((fix.accuracyMeters ?: 0.0) > ALTITUDE_RADIUS_METERS) null else altitudeNear?.invoke(fix.latitude, fix.longitude, ALTITUDE_RADIUS_METERS)
   } catch (cancelled: CancellationException) {
     throw cancelled
   } catch (_: Exception) {
     null
+  }
+
+  private suspend fun knowsGround(fix: LocationSnapshot): Boolean = try {
+    groundNear(fix.latitude, fix.longitude)
+  } catch (cancelled: CancellationException) {
+    throw cancelled
+  } catch (_: Exception) {
+    false
   }
 
   /** [fix] con la quota presa adesso dal GPS; null se il GPS non risponde. La velocita' resta quella di [fix]. */
@@ -237,7 +258,7 @@ class LocationProvider(
       val store = lastFixStore
       if (guard != null && observed != null) {
         if (store != null) {
-          val record = LastFix(fix.latitude, fix.longitude, fix.fixedAtMillis ?: clock())
+          val record = LastFix(fix.latitude, fix.longitude, fix.fixedAtMillis ?: clock(), fix.accuracyMeters)
           val stillCurrent = try {
             guard.writeIfUnchanged(observed) {
               store.record(record)
@@ -255,7 +276,7 @@ class LocationProvider(
         }
       } else if (store != null) {
         try {
-          store.record(LastFix(fix.latitude, fix.longitude, fix.fixedAtMillis ?: clock()))
+          store.record(LastFix(fix.latitude, fix.longitude, fix.fixedAtMillis ?: clock(), fix.accuracyMeters))
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (_: Exception) {

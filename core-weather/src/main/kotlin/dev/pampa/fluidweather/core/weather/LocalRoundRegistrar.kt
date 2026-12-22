@@ -117,6 +117,8 @@ class LocalRoundRegistrar(
    * lungo, e una cancellazione nel mezzo non deve essere seguita da righe e archivio del giro.
    */
   private val wipeGuard: DataWipeGuard = DataWipeGuard(),
+  /** Di quanto il telefono e' avanti sui servizi: le righe si datano con la loro ora, che e' quella con cui le si giudica. */
+  private val phoneAhead: () -> Long = { 0L },
 ) {
 
   /** Un giro alla volta: due iscrizioni intrecciate scriverebbero righe e archivio in ordine sparso. */
@@ -135,8 +137,10 @@ class LocalRoundRegistrar(
     if (wipeGuard.generation() != generation) return null
     val snapshot = round.snapshot
     if (snapshot.placeKey != WeatherSnapshot.GPS_KEY) return null
-    val roundId = round.roundId
-    if (abs(clock() - roundId) > MAX_ROUND_LAG_MILLIS) return null
+    // Il barometro ha letture e contesto con l'ora del telefono, giusta o no: si valuta con quella.
+    val phoneRound = round.roundId
+    if (abs(clock() - phoneRound) > MAX_ROUND_LAG_MILLIS) return null
+    val roundId = phoneRound - phoneAhead()
 
     // Le coordinate a cento metri, come le vedono i provider: la verita' si scarichera' li'.
     val (latitude, longitude) = WeatherPoint.round(snapshot.latitude, snapshot.longitude)
@@ -146,13 +150,13 @@ class LocalRoundRegistrar(
     val hasBarometer = try { sensorAvailable() } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: Exception) { false }
-    val evaluation = if (hasBarometer) try { evaluator.evaluate(snapshot, roundId) } catch (cancelled: CancellationException) {
+    val evaluation = if (hasBarometer) try { evaluator.evaluate(snapshot, phoneRound) } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (_: Exception) { null } else null
     currentCoroutineContext().ensureActive()
     // Il livello lo dichiara chi ha calcolato il verdetto: ricalcolarlo qui poteva dare un livello
     // diverso da quello con cui il verdetto e' stato corretto (e la riga imparerebbe sulla mappa sbagliata).
-    val tier = if (hasBarometer) evaluation?.tier ?: tierOf(snapshot, roundId, hasClimatology = climate != null) else null
+    val tier = if (hasBarometer) evaluation?.tier ?: tierOf(snapshot, phoneRound, hasClimatology = climate != null) else null
     val soloTier = evaluation?.soloTier
       ?: if (climate != null) ContextTier.NONE else ContextTier.NONE_NOCLIMA
 

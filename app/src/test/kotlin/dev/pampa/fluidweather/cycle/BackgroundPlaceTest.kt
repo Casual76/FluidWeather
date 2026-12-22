@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.cycle
 import android.Manifest
 import android.app.AlarmManager
 import android.app.Application
+import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.location.Address
@@ -107,6 +108,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -714,8 +716,10 @@ class BackgroundPlaceTest {
   private val notifications = app.getSystemService(NotificationManager::class.java)
   private val alarms = app.getSystemService(AlarmManager::class.java)
   private fun shown() = shadowOf(Looper.getMainLooper()).idle().let { notifications.activeNotifications.map { it.tag }.filter { "fw-" in it.orEmpty() } }
-  /** Fra quanto scatta la sveglia che toglie l'avviso, al minuto: conta il tempo che passa, che il quadrante non tocca. */
-  private fun endsIn() = shadowOf(alarms).scheduledAlarms.map { (it.triggerAtMs - SystemClock.elapsedRealtime() + 30_000L) / 60_000L * 60_000L }
+  /** Fra quanto scatta la sveglia che toglie l'avviso, al minuto, se nessuno tocca piu' l'ora. */
+  private fun endsIn() = shadowOf(alarms).scheduledAlarms.map {
+    (it.triggerAtMs - (if (it.type == AlarmManager.RTC) phone else SystemClock.elapsedRealtime()) + 30_000L) / 60_000L * 60_000L
+  }
   private fun rain(expires: Long?, text: String = "Inizia verso le 13.") =
     AppNotification(NotificationChannelKind.PRECIPITATION, 200, "Pioggia in arrivo", text, expiresAtMillis = expires)
 
@@ -802,6 +806,33 @@ class BackgroundPlaceTest {
     assertFalse(ledger.current().officialAlertsUnverified)
   }
 
+  /**
+   * Arrivata col telefono avanti di un giorno e poi rimesso a posto, un'allerta di un giorno e mezzo resta in tendina fino alla fine
+   * che ha scritto chi l'ha emessa. Un avviso nostro invece dura il tempo che gli si era dato.
+   */
+  @Test fun unAllertaArrivataColTelefonoSbagliatoRestaFinoAllaSuaFine() = runBlocking {
+    for ((jump, lasts) in listOf(24 * hour to 36, 3 * hour to 12, -3 * hour to 12, 0L to 12)) {
+      now += 48 * hour
+      ledger.update { NotificationLedger() }
+      notifications.cancelAll()
+      inTuscany()
+      skew = jump
+      lastFix.record(LastFix(43.8, 11.2, phone))
+      feed = atom(entry("a$jump", "Yellow", -4, lasts))
+      // Nello stesso secondo l'engine metterebbe gli avvisi in fila.
+      shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+      assertEquals("$jump", 1, cycle.run(CycleTrigger.SAMPLING_PASS).delivered.size)
+      assertEquals(1, shown().size)
+      skew = 0L
+      assertEquals("$jump", listOf(lasts * hour), endsIn())
+      SystemNotifier(app).cancel(shadowOf(shadowOf(alarms).scheduledAlarms.single().operation).savedIntent.getIntExtra("notification_id", 0))
+    }
+    skew = 24 * hour
+    SystemNotifier(app) { phone }.post(rain(phone + 2 * hour))
+    skew = 0L
+    assertEquals(listOf(2 * hour), endsIn())
+  }
+
   /** Con l'app davanti l'avviso e' un banner, ma quello gia' in tendina non deve restare al livello di prima. */
   @Test fun unAggravamentoConLAppApertaCorreggeAncheLaTendina() = runBlocking {
     inTuscany()
@@ -817,7 +848,7 @@ class BackgroundPlaceTest {
     assertEquals("Arancione · Vento", inTray.notification.extras.getString("android.title"))
   }
 
-  /** Meteoalarm non manda i `Cancel`: un'allerta annullata sparisce dal feed, e deve sparire anche dalla tendina. */
+  /** Meteoalarm non manda i `Cancel`: un'allerta annullata sparisce dal feed, e al secondo controllo anche dalla tendina. */
   @Test fun unAllertaAnnullataEsceDallaTendinaUnControlloFallitoNo() = runBlocking {
     inTuscany()
     feed = atom(entry("a", "Orange", 0, 9))
@@ -831,8 +862,59 @@ class BackgroundPlaceTest {
     feed = atom()
     cycle.run(CycleTrigger.SAMPLING_PASS)
     assertFalse(ledger.current().officialAlertsUnverified)
+    assertEquals("un feed puo' sbagliare un giro", 1, shown().size)
+    now += 5 * 60_000L
+    cycle.run(CycleTrigger.SAMPLING_PASS)
+    assertEquals("la stessa copia riletta non e' un secondo controllo", 1, shown().size)
+    now += 15 * 60_000L
+    cycle.run(CycleTrigger.SAMPLING_PASS)
     assertTrue(shown().isEmpty())
     assertTrue("e la sveglia con lei", endsIn().isEmpty())
+  }
+
+  /** Il feed la perde per mezz'ora e poi la ridice: torna com'era, senza suonare. Chi l'aveva chiusa non la rivede. */
+  @Test fun unAllertaCheRicompareTornaInTendinaSenzaSuonare() = runBlocking {
+    inTuscany()
+    val alert = atom(entry("a", "Orange", 0, 9))
+    feed = alert
+    cycle.run(CycleTrigger.SAMPLING_PASS)
+    suspend fun lost() {
+      feed = atom()
+      repeat(2) {
+        now += 15 * 60_000L
+        cycle.run(CycleTrigger.SAMPLING_PASS)
+      }
+      assertTrue(shown().isEmpty())
+      feed = alert
+      now += 15 * 60_000L
+      // Da un altro filo, come nell'app: cio' che l'engine pubblica aspetta il principale.
+      assertTrue("non e' una notizia", withContext(Dispatchers.IO) { cycle.run(CycleTrigger.SAMPLING_PASS) }.delivered.isEmpty())
+    }
+    lost()
+    assertEquals("prima una muta", Notification.GROUP_ALERT_SUMMARY, notifications.activeNotifications.single().notification.groupAlertBehavior)
+    assertEquals(1, shown().size)
+    val back = notifications.activeNotifications.single { "fw-" in it.tag.orEmpty() }.notification
+    assertEquals("Arancione · Vento", back.extras.getString("android.title"))
+    assertTrue(back.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+    assertEquals(1, endsIn().size)
+    notifications.cancelAll()
+    lost()
+    assertTrue(shown().isEmpty())
+  }
+
+  /** Android fa tacere solo l'aggiornamento di cio' che c'e' gia': prima dell'avviso vero ce ne deve essere uno muto. */
+  @Test fun rimettereInTendinaNonSuona() {
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    val notifier = SystemNotifier(app)
+    val alert = AppNotification(NotificationChannelKind.OFFICIAL_ALERTS, 40_123, "Arancione · Vento", "Fino alle 21.")
+    // Da un altro filo l'engine aspetta il principale: si vede in tendina cio' che c'e' prima di lui.
+    val first = runBlocking(Dispatchers.IO) { assertTrue(notifier.restore(alert)); notifications.activeNotifications.single().notification }
+    assertEquals(Notification.GROUP_ALERT_SUMMARY, first.groupAlertBehavior)
+    assertEquals(0, first.flags and Notification.FLAG_GROUP_SUMMARY)
+    val after = shown().size.let { notifications.activeNotifications.single().notification }
+    assertEquals("Fino alle 21.", after.extras.getString("android.text"))
+    assertTrue("e' lo stesso avviso, aggiornato", after.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+    assertTrue(notifier.isShowing(40_123))
   }
 
   /** Chi ha chiuso l'arancione non se la ritrova gialla: ne' dal giro, ne' dalla sveglia di fine finestra. */

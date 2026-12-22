@@ -2,7 +2,9 @@ package dev.pampa.fluidweather.core.data
 
 import android.app.Application
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -121,5 +123,25 @@ class ProvenClockTest {
     assertNull(clock.bootedAtMillis())
     error = 0
     assertEquals(bootedAt, clock.bootedAtMillis())
+  }
+
+  @Test fun `di quanto sbaglia il telefono, al minuto e servizio per servizio`() {
+    val clock = process()
+    assertEquals("nessuno ha risposto", 0L, clock.phoneAheadMillis())
+    assertFalse(clock.confirmed())
+    clock.heard(truth - 2_000L, "radar")
+    assertEquals("due secondi non sono un errore", 0L, clock.phoneAheadMillis("radar"))
+    assertTrue(clock.confirmed())
+    for (minutes in listOf(11L, -11L, 60L)) {
+      error = minutes * 60_000L
+      assertEquals(minutes * 60_000L, clock.phoneAheadMillis("radar"))
+      assertFalse(clock.confirmed())
+    }
+    clock.heard(truth + 60 * 60_000L, "previsioni")
+    assertEquals(0L, clock.phoneAheadMillis("previsioni"))
+    assertEquals(60 * 60_000L, clock.phoneAheadMillis("radar"))
+    error = 4 * 60_000L
+    clock.heard(truth, "radar")
+    assertTrue(clock.confirmed())
   }
 }

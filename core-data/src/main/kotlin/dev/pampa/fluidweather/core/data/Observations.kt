@@ -128,15 +128,19 @@ private fun ObservationEntity.dedupKey(): ObservationDedupKey = ObservationDedup
 /**
  * L'archivio delle osservazioni: poche righe, ma sono le uniche scritte da un essere umano. Quelle oltre adesso non si leggono
  * ([DataAge.CLOCK_SKEW_MILLIS]); chi le copia o le conta passa [Long.MAX_VALUE] e le ha tutte.
+ *
+ * Portano l'ora dei servizi: [phoneAhead] dice di quanto il telefono e' avanti. Fatta col telefono avanti di un giorno, una
+ * segnalazione sparirebbe dall'elenco per tornarci il giorno dopo.
  */
 class ObservationRepository(
   private val dao: ObservationDao,
   private val wipeGuard: DataWipeGuard? = null,
   private val provisionalGate: StateFlow<Boolean>? = null,
   private val clock: () -> Long = System::currentTimeMillis,
+  private val phoneAhead: () -> Long = { 0L },
 ) {
 
-  private fun until() = clock() + DataAge.CLOCK_SKEW_MILLIS
+  private fun until() = clock() - phoneAhead() + DataAge.CLOCK_SKEW_MILLIS
 
   private fun latest(limit: Int): Flow<List<ObservationEntity>> = dao.changes().map { dao.recent(limit, until()) }
 
@@ -219,11 +223,12 @@ class ObservationRepository(
 
   private suspend fun insertRow(
     condition: ObservedCondition,
-    timestampMillis: Long,
+    phoneMillis: Long,
     latitude: Double?,
     longitude: Double?,
     placeName: String?,
   ): Observation {
+    val timestampMillis = phoneMillis - phoneAhead()
     val id = dao.insert(
       ObservationEntity(
         timestampMillis = timestampMillis,

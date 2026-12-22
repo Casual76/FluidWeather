@@ -70,6 +70,8 @@ class AlertTrayTest {
         },
         cancel = { tray.remove(it) },
         refresh = { if (it.id in tray) tray[it.id] = it },
+        isShowing = { it in tray },
+        restore = { tray[it.id] = it; true },
       ).ledger
     }
 
@@ -179,10 +181,85 @@ class AlertTrayTest {
     phone.round(0.75, area = "IT lazio")
     assertEquals("il feed di un altro posto non ne dice niente", orange, phone.shown(0.75)?.title)
     phone.round(1.0, area = "IT calabria")
-    assertEquals(null, phone.shown(1.0))
+    assertEquals("un controllo a vuoto non basta", orange, phone.shown(1.0)?.title)
+    phone.round(1.25, area = "IT calabria")
+    assertEquals(null, phone.shown(1.25))
     assertEquals("e non torna la finestra della sera, annullata anche lei", null, phone.shown(7.0))
     phone.round(8.0, listOf(alert("o2", "Orange", 6.0, 11.0)))
     assertEquals("riemessa, e' una notizia", listOf(orange, orange), phone.rung)
+  }
+
+  /** Il feed esce vuoto un giro, o ne tiene fuori una per ore: finche' vale, un'allerta torna in tendina. Senza risuonare. */
+  @Test fun `un'allerta sparita dal feed e poi ricomparsa torna in silenzio`() = runTest {
+    val red = "RED · THUNDERSTORM"
+    val feed = listOf(alert("r", "Red", 0.0, 12.0))
+    val phone = Phone()
+    phone.round(0.0, feed)
+    phone.round(0.25, area = "IT calabria")
+    phone.round(0.5, feed)
+    phone.round(0.75, area = "IT calabria")
+    assertEquals("il conto riparte ogni volta che si trova", red, phone.shown(0.75)?.title)
+    phone.round(1.0, feed)
+
+    for (h in listOf(1.25, 1.5, 1.75)) phone.round(h, area = "IT calabria")
+    assertEquals(null, phone.shown(1.75))
+    phone.round(2.0, feed)
+    assertEquals(red, phone.shown(2.0)?.title)
+    assertEquals("ha gia' suonato", listOf(red), phone.rung)
+    phone.round(2.25, listOf(alert("r2", "Red", 0.0, 9.0)))
+    assertEquals("e da li' si aggiorna come sempre", at(9.0), phone.shown(2.25)?.expiresAtMillis)
+
+    // Tolta di nuovo, torna piu' grave: quella si' che suona.
+    val worse = Phone()
+    worse.round(0.0, listOf(alert("g", "Yellow", 0.0, 12.0)))
+    for (h in listOf(0.25, 0.5)) worse.round(h, area = "IT calabria")
+    worse.round(1.0, feed)
+    assertEquals(listOf(yellow, red), worse.rung)
+  }
+
+  @Test fun `chi l'aveva chiusa non se la ritrova nemmeno se sparisce e ricompare`() = runTest {
+    val feed = listOf(alert("o", "Orange", 0.0, 12.0))
+    val phone = Phone()
+    phone.round(0.0, feed)
+    phone.tray.clear()
+    for (h in listOf(0.25, 0.5)) phone.round(h, area = "IT calabria")
+    phone.round(1.0, feed)
+    phone.round(1.25, feed)
+    assertEquals(null, phone.shown(1.25))
+    assertEquals(listOf(orange), phone.rung)
+  }
+
+  /** NWS risponde per punto, ma l'area di controllo e' la contea: dal lavoro, fuori dalla zona dell'allerta, si torna a casa. */
+  @Test fun `tornando nella zona dell'allerta la si ritrova`() = runTest {
+    val wind = OfficialAlert(
+      "urn:oid:1", OfficialAlertSource.NWS, "High Wind Warning", "Severe", "High Wind Warning issued", null, null, "Western San Gabriel Mountains",
+      null, at(0.0), at(30.0), null, msgType = "Alert",
+    )
+    val county = "US california/california los angeles county"
+    val phone = Phone()
+    phone.round(0.0, listOf(wind), area = county)
+    val shown = phone.shown(0.0)!!.title
+    for (h in listOf(2.0, 2.25, 5.0)) phone.round(h, area = county)
+    assertEquals(null, phone.shown(5.0))
+    phone.round(9.0, listOf(wind), area = county)
+    assertEquals(shown, phone.shown(9.0)?.title)
+    assertEquals(listOf(shown), phone.rung)
+  }
+
+  /** Due giri possono leggere la stessa copia scaricata: e' un controllo solo. */
+  @Test fun `la stessa copia del feed letta due volte non conta doppio`() = runTest {
+    val feed = listOf(alert("o", "Orange", 0.0, 12.0))
+    fun decide(ledger: NotificationLedger, hours: Double, live: List<OfficialAlert>, checked: Double) = AlertPolicy.decide(
+      AlertInputs(
+        at(hours), rome, NotificationSettings(officialAlerts = true), ledger, null, emptyList(), live, officialArea = "IT calabria",
+        officialCheckedAtMillis = at(checked),
+      ),
+      ItalianTexts,
+    )
+    val sent = decide(NotificationLedger(), 0.0, feed, 0.0).ledger
+    val once = decide(sent, 0.25, emptyList(), 0.25).ledger
+    assertEquals(emptyMap<String, Int>(), decide(once, 0.5, emptyList(), 0.25).withdrawn)
+    assertEquals(1, decide(once, 0.5, emptyList(), 0.5).withdrawn.size)
   }
 
   @Test fun `un'arancione nuova suona anche se una gialla teneva viva la famiglia`() = runTest {

@@ -131,7 +131,7 @@ class PhoneClockJumpTest {
     skew = 0L
     passes(17 * 6 - 1)
     saw(ObservedCondition.RAIN)
-    // Dal secondo giro dopo il ritorno: il primo recupera l'iscrizione che col telefono avanti non si fa.
+    // Dal secondo giro dopo il ritorno: il primo parte subito, invece che un'ora dopo quello di prima.
     return whatItKnows(since = start + 30 * hour + 30 * 60_000L)
   }
 

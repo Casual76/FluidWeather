@@ -132,6 +132,8 @@ data class ForecastBundle(
   val minutelyPrecipitation: PrecipitationAccumulation? = null,
   /** True means native sub-hourly resolution is NOT established; null means unknown. */
   val minutelyPossiblyInterpolated: Boolean? = null,
+  /** La quota del terreno in [latitude], [longitude], cioe' nel punto chiesto; null se il provider non la da' ([GroundPoint]). */
+  val elevationMeters: Double? = null,
 ) {
 
   fun at(timestampMillis: Long): HourlyPoint? =

@@ -45,7 +45,9 @@ internal object MeteoalarmAreas {
       val twin = words(name) - germanKinds
       twin !in germanTwins || germanTwins[twin]?.let { haversineKm(it.first, it.second, latitude, longitude) <= GermanAreas.TWIN_RADIUS_KM } == true
     }
-    return listOfNotNull(district, city)
+    // Osterode am Harz e' un'area a se' dentro il circondario di Göttingen: la citta' che da' il nome a un'area e' quella.
+    val own = city?.let { words("DE", it) }?.takeIf { name -> name in known.getValue("DE") && district?.let { words("DE", it) } != name }
+    return if (own != null) listOf(city) else listOfNotNull(district, city)
   }
 
   /** L'area che il controllo di un punto copre, uguale finche' il punto ci resta dentro: dice se un'allerta e' sparita davvero. */

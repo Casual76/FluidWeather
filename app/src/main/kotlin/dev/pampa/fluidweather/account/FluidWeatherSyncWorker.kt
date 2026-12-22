@@ -1,6 +1,8 @@
 package dev.pampa.fluidweather.account
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -9,12 +11,17 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dev.antigravity.fluidengine.sync.FluidSyncWork
 import dev.pampa.fluidweather.FluidWeatherApp
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /**
  * Worker di sincronizzazione multi-dispositivo di FluidWeather:
@@ -157,6 +164,17 @@ class FluidWeatherSyncWorker(
   }
 }
 
+/** L'ora del telefono e' cambiata: la sincronizzazione che aspetta conta ancora con quella di prima. */
+class SyncClockReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    if (intent.action != Intent.ACTION_TIME_CHANGED) return
+    val pending = goAsync()
+    CoroutineScope(Dispatchers.Default).launch {
+      try { FluidWeatherSyncWork.restart(context) } finally { pending.finish() }
+    }
+  }
+}
+
 /** Programmazione e cancellazione dei job WorkManager della sincronizzazione multi-dispositivo. */
 internal object FluidWeatherSyncWork {
   const val UNIQUE_NAME: String = "fluidweather-sync"
@@ -173,14 +191,28 @@ internal object FluidWeatherSyncWork {
     .setRequiredNetworkType(NetworkType.CONNECTED)
     .build()
 
-  fun request(context: Context, delayMillis: Long = DEBOUNCE_MILLIS) {
+  /**
+   * WorkManager non fa partire un lavoro prima dell'ora che si e' segnato: dopo un giro col telefono avanti di un anno il prossimo
+   * sarebbe fra un anno, e chiederlo di nuovo (`KEEP`) non lo sblocca. Quello che aspetta riparte da capo.
+   */
+  suspend fun restart(context: Context) {
+    val manager = WorkManager.getInstance(context.applicationContext)
+    suspend fun waits(name: String) = manager.getWorkInfosForUniqueWorkFlow(name).first().any { it.state == WorkInfo.State.ENQUEUED }
+    if (waits(PERIODIC_NAME)) schedulePeriodic(context, policy = ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE)
+    if (waits(UNIQUE_NAME)) request(context, policy = ExistingWorkPolicy.REPLACE)
+    if (waits(FOLLOWUP_NAME)) requestFollowup(context)
+    // Quanto mancava davvero non si sa piu': l'attesa piu' lunga che un server puo' chiedere.
+    if (waits(RETRY_AFTER_NAME)) scheduleRetryAfter(context, MAX_RETRY_AFTER_MILLIS)
+  }
+
+  fun request(context: Context, delayMillis: Long = DEBOUNCE_MILLIS, policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
     val work = OneTimeWorkRequestBuilder<FluidWeatherSyncWorker>()
       .setConstraints(constraints)
       .setInitialDelay(delayMillis, TimeUnit.MILLISECONDS)
       .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
       .build()
     WorkManager.getInstance(context.applicationContext)
-      .enqueueUniqueWork(UNIQUE_NAME, ExistingWorkPolicy.KEEP, work)
+      .enqueueUniqueWork(UNIQUE_NAME, policy, work)
   }
 
   /**
@@ -230,12 +262,12 @@ internal object FluidWeatherSyncWork {
     WorkManager.getInstance(context.applicationContext).cancelUniqueWork(RETRY_AFTER_NAME)
   }
 
-  fun schedulePeriodic(context: Context, hours: Long = 6L) {
+  fun schedulePeriodic(context: Context, hours: Long = 6L, policy: ExistingPeriodicWorkPolicy = ExistingPeriodicWorkPolicy.KEEP) {
     val work = PeriodicWorkRequestBuilder<FluidWeatherSyncWorker>(hours, TimeUnit.HOURS)
       .setConstraints(constraints)
       .build()
     WorkManager.getInstance(context.applicationContext)
-      .enqueueUniquePeriodicWork(PERIODIC_NAME, ExistingPeriodicWorkPolicy.KEEP, work)
+      .enqueueUniquePeriodicWork(PERIODIC_NAME, policy, work)
   }
 
   fun cancelAll(context: Context) {

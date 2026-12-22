@@ -12,10 +12,13 @@ import dev.pampa.fluidweather.core.model.BarometerReadiness
 import dev.pampa.fluidweather.core.model.CalibrationRecord
 import dev.pampa.fluidweather.core.model.DeviceCalibration
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.GroundPoint
+import dev.pampa.fluidweather.core.model.LastFix
 import dev.pampa.fluidweather.core.model.NowcastReadiness
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.SamplingCoverage
 import dev.pampa.fluidweather.core.model.nearestHour
+import dev.pampa.fluidweather.nowcast.cleaning.CalibrationMath
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
 import dev.pampa.fluidweather.nowcast.features.ContextTier
@@ -120,6 +123,8 @@ class NowcastUseCase(
    * riprodurle. Senza, il riferimento di tutti i posti ([V3Priors.pooled]).
    */
   private val localClimate: suspend (latitude: Double, longitude: Double) -> LocalClimate? = { _, _ -> null },
+  /** L'ultima posizione letta: dice quanto fidarsi del punto di cui si e' chiesta la previsione, e quindi del suo terreno. */
+  private val lastFix: suspend () -> LastFix? = { null },
   /** Guardiano condiviso col wipe: impedisce di scrivere storico verdetti o baseline dopo una cancellazione. */
   private val wipeGuard: DataWipeGuard? = null,
 ) {
@@ -172,6 +177,8 @@ class NowcastUseCase(
     val calibration = localRead(failOnLocalReadError) { calibrationStore.current() }
     val deviceCalibration = calibration?.toDeviceCalibration() ?: DeviceCalibration()
     val refAltitude = baseline?.referenceAltitudeMeters ?: calibration?.altitudeMeters
+    val ground = groundOf(snapshot)
+    ground?.let { point -> writeGuarded(epoch) { baselineStore.observeGround(point) } }
     val cleanLat = snapshot?.latitude ?: baseline?.latitude
     val cleanLon = snapshot?.longitude ?: baseline?.longitude
     val fittedTide = try {
@@ -198,6 +205,8 @@ class NowcastUseCase(
         // La quota di casa, la stessa a ogni giro. Passarla e' cio' che impedisce alla curva di
         // traslare quando la finestra scorre, e al ballonzolamento del GPS di entrare nel segnale.
         referenceAltitudeMeters = refAltitude,
+        referencePlace = baseline?.referencePlace,
+        grounds = baseline?.grounds.orEmpty() + listOfNotNull(ground),
         latitude = cleanLat,
         longitude = cleanLon,
         tidalModelOverride = fittedTide,
@@ -353,6 +362,8 @@ class NowcastUseCase(
         calibration = calibration?.toDeviceCalibration() ?: DeviceCalibration(),
         temperatureCelsius = temperatureCelsius ?: baseline?.lastTemperatureC,
         referenceAltitudeMeters = baseline?.referenceAltitudeMeters ?: calibration?.altitudeMeters,
+        referencePlace = baseline?.referencePlace,
+        grounds = baseline?.grounds.orEmpty(),
         latitude = baseline?.latitude,
         longitude = baseline?.longitude,
         // Usa la stessa marea salvata di `evaluate()` (sola lettura, zero query extra) e non
@@ -481,11 +492,22 @@ class NowcastUseCase(
     if (days < BarometerBaselineStore.MIN_NORMAL_DAYS) return null
 
     val windowStart = nowMillis - BarometerBaselineStore.NORMAL_WINDOW_DAYS * 86_400_000L
-    val averageStation = pressureRepository.averageStationPressureSince(windowStart) ?: return baseline?.normalHpa
     // La riduzione e' una moltiplicazione: la media delle ridotte e' la ridotta della media, a
     // quota e temperatura fisse. Si usano quelle di adesso, le stesse con cui si riduce il
     // livello — cosi' l'anomalia e' una differenza fra grandezze omogenee, non fra due righelli.
-    val altitude = cleaning?.reductionAltitudeMeters ?: baseline?.referenceAltitudeMeters ?: 0.0
+    val here = cleaning?.reductionAltitudeMeters ?: baseline?.referenceAltitudeMeters ?: 0.0
+    // Il mese pero' si e' passato quasi tutto a casa. Chi e' stato a un'altra quota, o c'e' adesso, la media la fa solo coi
+    // giorni di casa e con la quota di casa: ridotta con quella di lassu' sarebbe il dislivello, cento hPa per ottocento metri.
+    val halfHours = pressureRepository.halfHourlyStationarySamplesSince(windowStart)
+    val home = CalibrationMath.median(halfHours.mapNotNull { it.altitudeMeters }) ?: here
+    fun away(altitude: Double) = abs(altitude - home) > BarometerBaselineStore.SNAP_METERS
+    val travelled = away(here) || halfHours.any { it.altitudeMeters?.let(::away) == true }
+    val altitude = if (travelled) home else here
+    val averageStation = if (travelled) {
+      halfHours.filter { it.altitudeMeters?.let(::away) == false }.map { it.pressureHpa }.average()
+    } else {
+      pressureRepository.averageStationPressureSince(windowStart) ?: return baseline?.normalHpa
+    }
     val normal = SeaLevel.reduce(
       averageStation - calibration.biasHpa,
       altitude,
@@ -594,9 +616,28 @@ class NowcastUseCase(
    * trasloca ridurrebbe per sempre alla quota della casa vecchia.
    */
   private suspend fun rememberAltitude(cleaning: CleaningResult?) {
-    val altitudes = cleaning?.cleaned?.mapNotNull { it.altitudeMeters }?.sorted().orEmpty()
+    val measured = cleaning?.measuredHere.orEmpty()
+    val altitudes = measured.mapNotNull { it.altitudeMeters }.sorted()
     if (altitudes.size < MIN_ALTITUDES_TO_LEARN) return
-    baselineStore.observeAltitude(altitudes[altitudes.size / 2])
+    val place = measured.last().let { point -> point.latitude?.let { latitude -> point.longitude?.let { latitude to it } } }
+    baselineStore.observeAltitude(altitudes[altitudes.size / 2], place)
+  }
+
+  /**
+   * Il terreno del punto della previsione, quando e' quella di qui. La posizione da cui e' nata dice quanto puo' sbagliare;
+   * se non si sa, si presume quella delle celle.
+   */
+  private suspend fun groundOf(snapshot: WeatherSnapshot?): GroundPoint? {
+    val forecast = snapshot?.takeIf { it.placeKey == WeatherSnapshot.GPS_KEY }?.context ?: return null
+    val point = GroundPoint(forecast.latitude, forecast.longitude, forecast.elevationMeters ?: return null, CELL_ERROR_METERS)
+    val fix = try {
+      lastFix()
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      null
+    }
+    return point.copy(errorMeters = fix?.takeIf { point.isNear(it.latitude, it.longitude) }?.accuracyMeters ?: CELL_ERROR_METERS)
   }
 
   /**
@@ -656,6 +697,9 @@ class NowcastUseCase(
 
     /** Sotto una decina di fix la mediana delle quote non e' una mediana, e' un caso. */
     const val MIN_ALTITUDES_TO_LEARN: Int = 10
+
+    /** L'errore di una posizione di sole celle: e' quello che si presume quando non lo dichiara. */
+    const val CELL_ERROR_METERS: Double = 1_000.0
 
     /** Copertura minima (giorni) per tentare il fit armonico locale S1/S2 (coerente con `TideEstimator`). */
     const val TIDE_MIN_FIT_DAYS: Double = 5.0

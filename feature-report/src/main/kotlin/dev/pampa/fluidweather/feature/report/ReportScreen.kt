@@ -101,9 +101,11 @@ import dev.pampa.fluidweather.strings.labelRes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
@@ -122,12 +124,18 @@ private val Faint = Color.White.copy(alpha = 0.5f)
 private val ConditionShape = ContinuousCornerShape(FluidRadius.Group)
 private const val SubmitOriginKey = "report_submit"
 internal const val ReportActionsTag = "report_actions"
+private const val RECENT = 5
+
+/** Una segnalazione partita: [row] e' la riga in archivio, o null se non si e' salvata. */
+private class Sending(val condition: ObservedCondition, val row: Deferred<Observation?>)
 
 /**
- * L'ultima segnalazione partita. Vive fuori dal foglio: rifatto a meta' da una rotazione, il foglio nuovo la ritrova e non ne
- * manda un'altra.
+ * La segnalazione partita e non ancora salvata. Vive fuori dal foglio: rifatto a meta' da una rotazione, o chiuso e riaperto, il
+ * foglio nuovo la ritrova, dice com'e' andata e non ne manda un'altra.
  */
-private var sending: Deferred<Observation?>? = null
+@Volatile private var sending: Sending? = null
+
+private enum class Failure(val text: Int) { SEND(R.string.report_failed), UNDO(R.string.report_undo_failed) }
 
 /** Dove e quando: risolto una volta all'apertura, legato alla generazione di wipe corrente. */
 private data class ReportPlace(
@@ -210,14 +218,18 @@ internal fun ReportContent(deps: ReportDependencies) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val sweep = rememberFluidSweepController()
-  val recent by deps.observations.recent(5).collectAsState(initial = emptyList())
-  var selected by rememberSaveable { mutableStateOf<ObservedCondition?>(null) }
+  val recent by deps.observations.recent(RECENT).collectAsState(initial = emptyList())
+  // La segnalazione che questo foglio segue: la sua, o quella partita da un foglio gia' chiuso.
+  var followed by remember { mutableStateOf(sending) }
+  var selected by rememberSaveable { mutableStateOf(followed?.condition) }
   var sent by rememberSaveable(stateSaver = SentSaver) { mutableStateOf<Observation?>(null) }
-  var submitting by rememberSaveable { mutableStateOf(false) }
+  var submitting by rememberSaveable { mutableStateOf(followed != null) }
+  // L'ultima riga che c'era prima di premere: se il processo muore durante l'invio, quella nuova si riconosce da qui.
+  var lastRow by rememberSaveable { mutableStateOf<Long?>(null) }
   // Chi ha premuto e' questo foglio: l'onda parte da qui. Dopo una rotazione c'e' solo da dire com'e' andata.
   var pressedHere by remember { mutableStateOf(false) }
   // La scrittura che non e' riuscita, detta sotto il tasto che la ripete.
-  var failure by remember { mutableStateOf<Int?>(null) }
+  var failure by rememberSaveable { mutableStateOf<Failure?>(null) }
   // La ricerca del posto non e' del foglio: chi ha gia' premuto «Segnala» lo puo' chiudere, e la segnalazione si salva.
   var lookup by remember { mutableStateOf(deps.saveScope.async { locate(deps) }) }
   DisposableEffect(lookup) {
@@ -241,8 +253,9 @@ internal fun ReportContent(deps: ReportDependencies) {
     submitting = true
     pressedHere = true
     failure = null
+    lastRow = recent.maxOfOrNull { it.id } ?: 0L
     val search = lookup
-    sending = deps.saveScope.async {
+    val row = deps.saveScope.async(start = CoroutineStart.LAZY) {
       try {
         // Si aspetta la posizione (dieci secondi al massimo): senza, l'osservazione non serve a verificare niente.
         val here = search.await()
@@ -253,29 +266,31 @@ internal fun ReportContent(deps: ReportDependencies) {
           longitude = here.longitude,
           placeName = place?.name,
           expectedWipeGeneration = here.wipeGeneration ?: deps.observations.snapshotWipeGeneration(),
-        )
+        )?.also { sending = null }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
         null
       }
     }
+    followed = Sending(condition, row).also { sending = it }
+    row.start()
   }
 
   LaunchedEffect(submitting) {
     if (!submitting) return@LaunchedEffect
-    val saving = sending
-    val recorded = saving?.await()
+    val recorded = followed?.row?.await() ?: lastRow?.let { before ->
+      deps.observations.recent(RECENT).first().firstOrNull { it.id > before && it.condition == selected }
+    }
+    sending = null
     fun settle() {
       if (recorded != null) sent = recorded
       submitting = false
     }
     when {
-      // Il processo e' ripartito: se e' stata salvata la dice l'elenco qui sotto.
-      saving == null -> settle()
       recorded == null -> {
         settle()
-        failure = R.string.report_failed
+        failure = Failure.SEND
         // Se nel frattempo i dati sono stati cancellati, la posizione letta prima non vale piu': il prossimo tentativo la rilegge.
         lookup = deps.saveScope.async { locate(deps) }
         haptics.play(FluidHapticEvent.Error)
@@ -300,7 +315,7 @@ internal fun ReportContent(deps: ReportDependencies) {
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
-        failure = R.string.report_undo_failed
+        failure = Failure.UNDO
         haptics.play(FluidHapticEvent.Error)
       }
     }
@@ -420,7 +435,7 @@ internal fun ReportContent(deps: ReportDependencies) {
         val failed = failure
         Box(Modifier.semantics(mergeDescendants = true) { if (done != null || failed != null) liveRegion = LiveRegionMode.Polite }) {
           if (failed != null) {
-            Text(stringResource(failed), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            Text(stringResource(failed.text), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
           } else BlackSheetNote(
             stringResource(
               when {
