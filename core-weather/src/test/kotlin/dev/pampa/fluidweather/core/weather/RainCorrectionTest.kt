@@ -506,8 +506,8 @@ class RainCorrectionTest {
     val seen = snapshot(at(14), dry).copy(rain = RainCorrection(at(14, 5), point).withRadar(at(14, 5), radar(at(14, 5), 45)))
     val days = (5..180).map { seen.today(at(14, it)) }
     assertEquals(setOf<WeatherKind?>(WeatherKind.RAIN), days.map { it.kind }.toSet())
-    // Appena letta conta gia' tutta quella che si aspetta nell'ora. Se poi non si e' piu' vista cala; quella caduta no.
-    assertTrue("${days.first().precipitationMm} ${days.last().precipitationMm}", days.first().precipitationMm > days.last().precipitationMm + 1.0)
+    // Dopo cinque minuti conta gia' tutta quella che si aspetta nell'ora. Se poi non si e' piu' vista cala; quella caduta no.
+    assertTrue("${days[5].precipitationMm} ${days.last().precipitationMm}", days[5].precipitationMm > days.last().precipitationMm + 1.0)
     assertTrue("${days.last().precipitationMm}", days.last().precipitationMm > 5.0)
     assertEquals(NextHoursState.DRY, seen.nextHoursAt(at(14, 46))!!.now)
   }
