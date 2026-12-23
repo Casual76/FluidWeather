@@ -31,9 +31,12 @@ object HomeRainPresentation {
   fun icon(brief: WeatherBrief?, wet: Boolean, now: Long, zone: ZoneId): RainIcon? {
     val current = brief?.current?.kind
     val kind = if (wet) current?.takeIf { it.isPrecipitation } ?: WeatherKind.RAIN else current ?: return null
-    val point = brief?.precipitation?.coordinates
-    return RainIcon(kind, isNightAt(now, point?.latitude, point?.longitude, zone))
+    return RainIcon(kind, night(brief, now, zone))
   }
+
+  /** E' notte nel posto di [brief]? La regola di tutte le icone ([isNightAt]). */
+  fun night(brief: WeatherBrief?, now: Long, zone: ZoneId): Boolean =
+    brief?.precipitation?.coordinates.let { isNightAt(now, it?.latitude, it?.longitude, zone) }
 
   /** Fill holes explicitly; clipped amounts are omitted rather than prorated. */
   fun timeline(brief: WeatherBrief?, now: Long): List<RainTimelinePart> = NextHoursRainPolicy.timeline(brief, now)

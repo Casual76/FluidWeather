@@ -73,13 +73,13 @@ import dev.antigravity.fluidengine.ui.tutorial.fluidTutorialAnchor
 import dev.pampa.fluidweather.core.data.ObservationRepository
 import dev.pampa.fluidweather.core.model.Observation
 import dev.pampa.fluidweather.core.model.ObservedCondition
-import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.sensor.PhoneGeocoder
 import dev.pampa.fluidweather.core.ui.AnimatedObservedConditionIcon
 import dev.pampa.fluidweather.core.ui.BlackSheet
 import dev.pampa.fluidweather.core.ui.BlackSheetNote
 import dev.pampa.fluidweather.core.ui.BlackSheetSectionTitle
+import dev.pampa.fluidweather.core.ui.Celestial
 import dev.pampa.fluidweather.core.ui.GlassAction
 import dev.pampa.fluidweather.core.ui.GlassActionRow
 import dev.pampa.fluidweather.core.ui.SideOrBelow
@@ -554,9 +554,8 @@ internal fun conditionIcon(condition: ObservedCondition): ImageVector = when (co
   ObservedCondition.HAIL -> FluidIcons.Hail
 }
 
-/** Di notte il sereno osservato ha la luna, come nella previsione. Senza posizione resta il giorno. */
-private fun isNight(at: Long, latitude: Double?, longitude: Double?): Boolean =
-  latitude != null && longitude != null && SolarEphemeris.elevationDegrees(at, latitude, longitude) < -0.83
+/** Di notte il sereno osservato ha la luna, come nella previsione: la stessa regola del cielo ([Celestial.sunUp]). */
+internal fun isNight(at: Long, latitude: Double?, longitude: Double?): Boolean = !Celestial.sunUp(at, latitude, longitude, ZoneId.systemDefault())
 
 private fun fmtTime(millis: Long): String = TimeFormats.time(millis, ZoneId.systemDefault())
 
