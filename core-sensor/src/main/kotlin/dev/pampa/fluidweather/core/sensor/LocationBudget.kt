@@ -25,15 +25,19 @@ data class Movement(
   val inTransitMillis: Long? = null,
   /** I sensori non hanno detto niente (Android li zittisce ad app in sfondo): parlano solo le posizioni. */
   val unknown: Boolean = false,
+  /** L'ultima volta che si e' mosso di sicuro: anche coi sensori muti lo puo' aver detto il barometro. */
+  val movedMillis: Long? = null,
 )
 
 /** Il movimento secondo l'ultima misura, per chi non ne fa una sua. */
 suspend fun LatestActivityStore.movement(nowMillis: Long): Movement {
   val fresh = current()?.takeIf { nowMillis - it.observedAtMillis <= SamplingEngine.ACTIVITY_FRESHNESS_MILLIS }
+  val moved = lastMovedMillis()
   return Movement(
-    stillSinceMillis = if (fresh?.kind == ActivityKind.STILL) lastMovedMillis() ?: Long.MIN_VALUE else null,
+    stillSinceMillis = if (fresh?.kind == ActivityKind.STILL) moved ?: Long.MIN_VALUE else null,
     inTransitMillis = lastInTransitMillis(),
     unknown = fresh == null,
+    movedMillis = moved,
   )
 }
 
@@ -97,7 +101,7 @@ internal object LocationBudget {
 
   /** Senza sensori: le posizioni dicono da un po' lo stesso punto, e l'ultima e' recente. */
   fun settled(nowMillis: Long, fixedAtMillis: Long, movement: Movement, past: Past): Boolean =
-    movement.unknown && nowMillis - fixedAtMillis < SETTLED_REUSE_MILLIS && past.sameSpotSinceMillis?.let { fixedAtMillis - it >= SETTLED_MILLIS } == true
+    movement.unknown && (movement.movedMillis ?: Long.MIN_VALUE) <= fixedAtMillis && nowMillis - fixedAtMillis < SETTLED_REUSE_MILLIS && past.sameSpotSinceMillis?.let { fixedAtMillis - it >= SETTLED_MILLIS } == true
 
   /** Se il GPS si puo' accendere adesso: quanto spesso dipende da quanto in fretta la risposta puo' cambiare. */
   fun gpsDue(nowMillis: Long, fixedAtMillis: Long?, movement: Movement, past: Past): Boolean {
