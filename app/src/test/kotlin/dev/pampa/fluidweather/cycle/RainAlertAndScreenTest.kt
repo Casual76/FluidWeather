@@ -112,6 +112,7 @@ class RainAlertAndScreenTest {
         val plan = decision.planned.singleOrNull()
         val said = plan?.notification?.let { "${it.title} · ${it.text}" }
         val all = "$where: «$said», $chips, $headline"
+        val heavyAt = home.rainOutlook!!.stretches.firstOrNull { it.strong }?.startMillis
         when (val change = plan?.mutation) {
           is LedgerMutation.PrecipitationOnset -> {
             val title = plan.notification.title
@@ -126,7 +127,8 @@ class RainAlertAndScreenTest {
             } else {
               sure++
               assertTrue(all, title.endsWith("in arrivo"))
-              if (change.atMillis > now) { assertEquals(all, from, change.atMillis); assertTrue(all, clock in plan.notification.text) }
+              // L'ora dello schermo; se sta gia' piovendo piano, quella della forte che segue.
+              if (change.atMillis > now) { assertEquals(all, from ?: heavyAt, change.atMillis); assertTrue(all, clock in plan.notification.text) }
               // Gia' cominciata: «adesso», non «verso le 14:20».
               else assertTrue(all, rainsNow && clock !in plan.notification.text)
               // Il numero e' quello dell'ora sullo schermo.
@@ -141,6 +143,8 @@ class RainAlertAndScreenTest {
             assertNull(all, change)
             // Se lo schermo promette una pioggia probabile fra poco l'avviso c'e'.
             assertTrue(all, from == null || from - now > PrecipitationTransitions.LEAD_MILLIS)
+            // Ne' tace una forte che deve cominciare entro due ore, anche se pioviggina gia'.
+            assertTrue(all, heavyAt == null || heavyAt <= now || heavyAt > now + 2 * hour)
           }
         }
         // La fine, per chi ne ha letto l'inizio un'ora fa.
