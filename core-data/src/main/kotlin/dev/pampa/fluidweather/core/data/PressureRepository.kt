@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.core.data
 
 import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.core.model.DataAge
+import dev.pampa.fluidweather.core.model.GroundPoint
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.SampleSource
 import kotlin.math.abs
@@ -88,18 +89,22 @@ class PressureRepository(private val dao: PressureDao, private val clock: () -> 
     dao.samplesOfBurst(burstId).map { it.toModel() }
 
   /**
-   * La quota gia' misurata attorno a un punto, dagli ultimi campioni presi li'. Null se non ce ne sono, o se non vanno
-   * d'accordo: un paese in salita ha piu' di una quota, e sceglierne una a caso varrebbe hPa interi. [remembered]: quella
-   * tenuta da parte per quando i campioni sono scaduti ([BarometerBaseline.altitudeAt]).
+   * La quota di un punto: la mediana delle ultime misure entro [radiusMeters]. Al chiuso una sola puo' sbagliare di cinquanta
+   * metri, e un paese in salita ha piu' di una quota: se e' sola, o se non vanno d'accordo, vale quella che si sa gia' proprio di
+   * li' ([known]). La prima misura di un posto nuovo vale; accanto a uno che si conosce, si aspetta la seconda. Senza misure,
+   * quella tenuta da parte per quando i campioni sono scaduti.
    */
-  suspend fun altitudeNear(latitude: Double, longitude: Double, radiusMeters: Double, remembered: Double? = null): Double? {
+  suspend fun altitudeNear(latitude: Double, longitude: Double, radiusMeters: Double, known: BarometerBaseline? = null): Double? {
     val north = radiusMeters / METERS_PER_DEGREE
     val east = north / cos(Math.toRadians(latitude)).coerceAtLeast(0.01)
-    val altitudes = dao.samplesWithAltitude(latitude - north, latitude + north, longitude - east, longitude + east, ALTITUDE_SAMPLES)
+    val altitudes = dao.samplesWithAltitude(latitude - north, latitude + north, longitude - east, longitude + east, ALTITUDE_MEASURES)
       .mapNotNull { it.altitudeMeters }.sorted()
-    if (altitudes.isEmpty()) return remembered
+    if (altitudes.isEmpty()) return known?.altitudeAt(latitude, longitude)
+    val alone = altitudes.first() == altitudes.last()
     val spread = altitudes[altitudes.size * 9 / 10] - altitudes[altitudes.size / 10]
-    return altitudes[altitudes.size / 2].takeIf { spread <= BarometerBaselineStore.SNAP_METERS }
+    if (!alone && spread <= BarometerBaselineStore.SNAP_METERS) return (altitudes[(altitudes.size - 1) / 2] + altitudes[altitudes.size / 2]) / 2
+    return known?.altitudeWithin(GroundPoint.OWN_METERS, latitude, longitude)
+      ?: altitudes.first().takeIf { alone && known?.altitudeWithin(GroundPoint.SPOT_METERS, latitude, longitude) == null }
   }
 
   /** Dati e privacy: l'archivio intero. */
@@ -122,7 +127,7 @@ class PressureRepository(private val dao: PressureDao, private val clock: () -> 
     const val KEEP_MILLIS: Long = 30L * 24 * 3_600_000L
 
     private const val METERS_PER_DEGREE = 111_195.0
-    private const val ALTITUDE_SAMPLES = 300
+    private const val ALTITUDE_MEASURES = 300
   }
 
   private fun PressureSample.toEntity() = PressureSampleEntity(

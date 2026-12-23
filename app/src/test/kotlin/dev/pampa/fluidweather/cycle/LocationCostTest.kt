@@ -8,6 +8,7 @@ import android.hardware.SensorManager
 import android.location.LocationManager
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import dev.pampa.fluidweather.core.data.BarometerBaseline
 import dev.pampa.fluidweather.core.data.BarometerBaselineStore
 import dev.pampa.fluidweather.core.data.CalibrationStore
 import dev.pampa.fluidweather.core.data.DataWipeGuard
@@ -23,6 +24,7 @@ import dev.pampa.fluidweather.core.data.SamplingSettingsStore
 import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.core.model.ForecastBundle
 import dev.pampa.fluidweather.core.model.FusedForecast
+import dev.pampa.fluidweather.core.model.GroundPoint
 import dev.pampa.fluidweather.core.model.LastFix
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.SampleSource
@@ -371,12 +373,18 @@ class LocationCostTest {
       now, 1_013.0, SampleSource.PERIODIC, altitudeMeters = altitude, latitude = latitude, longitude = 11.2, activity = kind, activityConfidence = 85,
       verticalAccuracyMeters = error,
     )
+    val known = BarometerBaseline(grounds = listOf(GroundPoint(43.8, 11.2, 0.0, 30.0, 45.0)))
     assertNull(repository.altitudeNear(43.8, 11.2, 300.0))
-    assertEquals("quella tenuta da parte", 45.0, repository.altitudeNear(43.8, 11.2, 300.0, remembered = 45.0)!!, 0.0)
+    assertEquals("quella tenuta da parte", 45.0, repository.altitudeNear(43.8, 11.2, 300.0, known = known)!!, 0.0)
     repository.record(listOf(sample(58.0), sample(60.0), sample(63.0), sample(null), sample(250.0, error = 40.0), sample(400.0, kind = ActivityKind.IN_VEHICLE)))
     assertEquals(60.0, repository.altitudeNear(43.801, 11.2, 300.0)!!, 3.0)
-    assertEquals("si e' cambiato piano: valgono le misure di adesso", 60.0, repository.altitudeNear(43.8, 11.2, 300.0, remembered = 45.0)!!, 3.0)
+    assertEquals("si e' cambiato piano: valgono le misure di adesso", 60.0, repository.altitudeNear(43.8, 11.2, 300.0, known = known)!!, 3.0)
     assertNull("a un chilometro e' un altro posto", repository.altitudeNear(43.809, 11.2, 300.0))
+    // Una misura sola: di un posto nuovo vale, dove una quota la si sa gia' no, e accanto si aspetta la seconda.
+    repository.record(listOf(sample(150.0, latitude = 43.82)))
+    assertEquals(150.0, repository.altitudeNear(43.82, 11.2, 300.0, known = known)!!, 0.0)
+    assertEquals(45.0, repository.altitudeNear(43.82, 11.2, 300.0, known = known.copy(referenceAltitudeMeters = 45.0, referencePlace = 43.8191 to 11.2))!!, 0.0)
+    assertNull(repository.altitudeNear(43.82, 11.2, 300.0, known = known.copy(referenceAltitudeMeters = 45.0, referencePlace = 43.8178 to 11.2)))
     // In un paese in salita le quote non vanno d'accordo: meglio non sapere.
     repository.record(List(4) { sample(180.0, latitude = 43.801) })
     assertNull(repository.altitudeNear(43.8, 11.2, 300.0))
