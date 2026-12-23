@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Il bordo scuro di una barra della temperatura sul cielo: `TemperatureColors.Rim`. Non e' una maschera: tinta, perderebbe la trasparenza. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+  <corners android:radius="4dp" />
+  <solid android:color="#66000000" />
+</shape>

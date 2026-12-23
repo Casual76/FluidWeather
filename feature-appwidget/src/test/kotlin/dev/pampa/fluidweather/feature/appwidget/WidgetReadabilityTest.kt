@@ -11,6 +11,7 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.DpSize
 import androidx.glance.appwidget.ExperimentalGlanceRemoteViewsApi
 import androidx.glance.appwidget.GlanceRemoteViews
@@ -18,6 +19,7 @@ import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.pampa.fluidweather.core.model.BriefRainHeadline
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WeatherEvidenceType
+import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.model.WidgetStyle
 import dev.pampa.fluidweather.core.ui.TemperatureColors
 import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
@@ -208,6 +210,52 @@ class WidgetReadabilityTest {
     fun near(argb: Int) = Color(argb).let { maxOf(abs(it.red - cold.red), abs(it.green - cold.green), abs(it.blue - cold.blue)) < 0.02f }
     val seen = IntArray(image.width * image.height).also { image.getPixels(it, 0, image.width, 0, 0, image.width, image.height) }.count(::near)
     assertTrue("punti del colore di 22 gradi sotto zero: $seen", seen > 100)
+  }
+
+  /** Coi colori che ha, dal gelo al caldo, e con ogni cielo di mezzogiorno dietro: almeno 3:1 con quello che ha subito sopra e subito sotto. */
+  @Test
+  fun `la barra di un giorno si stacca dal fondo`() {
+    val context = context(Locale.ITALY, 1f)
+    val noon = now - 160 * 60_000L
+    val size = AppWidgetSizes.Expanded
+    val units = UnitFormatter(context.resources, UnitPreferences.METRIC, Locale.ITALY)
+    val ranges = listOf(-34.0 to -18.0, -12.0 to -2.0, 6.0 to 16.0, 24.0 to 34.0, 36.0 to 42.0)
+    val poor = mutableListOf<String>()
+    for (style in WidgetStyle.entries) for (kind in WeatherKind.entries) {
+      val weather = WidgetShowcaseSample.models(place, noon, zone).mapValues { (_, model) ->
+        model.copy(kind = kind, cloudCover = null, days = model.days.mapIndexed { i, day -> day.copy(minC = ranges[i].first, maxC = ranges[i].second) })
+      }
+      val model = weather.getValue(tierFor(size))
+      val surface = when (style) {
+        // Il cielo del widget meteo: quello di `widgetFamilySurfaces` e' piu' scuro.
+        WidgetStyle.SKY -> WeatherWidgetSurface.PaintedSky(SkyScene.of(tierFor(size), model.skyKind, null, model.latitude, model.longitude, noon, zone))
+        WidgetStyle.APP_THEME -> appThemeWidgetSurface(context, EngineSettings(), null)
+      }
+      val shown = show(context, "meteo", size) { WeatherWidgetContent(model, units, noon, target, surface, size) }
+      shoot("barre-${style.name.lowercase()}-${kind.name.lowercase()}", listOf(shown))
+      val image = Bitmap.createBitmap(shown.root.width, shown.root.height, Bitmap.Config.ARGB_8888).also { shown.root.draw(Canvas(it)) }
+      for ((low, high) in ranges) {
+        val (left, right) = listOf(low, high).map { degrees -> shown.texts.last { it.text.toString() == "${degrees.toInt()}°" } }
+        fun start(view: View) = generateSequence(view) { (it.parent as? View)?.takeIf { up -> up !== shown.root } }.sumOf { it.left }
+        val y = bottomOf(shown.root, left) - left.height / 2
+        val scale = (low.toInt()..high.toInt()).map { TemperatureColors.at(it.toDouble()) }
+        fun drawn(argb: Int) = Color(argb).let { seen -> scale.any { maxOf(abs(it.red - seen.red), abs(it.green - seen.green), abs(it.blue - seen.blue)) < 0.03f } }
+        val seen = (start(left) + left.width until start(right)).filter { drawn(image.getPixel(it, y)) }.map { x ->
+          val bar = Color(image.getPixel(x, y)).luminance() + 0.05f
+          listOf(-1, 1).minOf { step ->
+            val out = generateSequence(y) { it + step }.first { !drawn(image.getPixel(x, it)) }
+            (0..1).maxOf { (Color(image.getPixel(x, out + it * step)).luminance() + 0.05f).let { back -> maxOf(bar, back) / minOf(bar, back) } }
+          }
+        }
+        val name = "$style $kind ${low.toInt()}..${high.toInt()}°"
+        assertTrue("$name: la barra non c'e'", seen.isNotEmpty())
+        // Le punte tonde toccano il fondo di sbieco.
+        val worst = seen.subList(seen.size / 3, seen.size - seen.size / 3).min()
+        println("$name: $worst")
+        if (worst < 3f) poor += "$name: $worst"
+      }
+    }
+    assertEquals("Barre che si perdono nel fondo", "", poor.joinToString("\n"))
   }
 
   /** Quanto e' certa la pioggia di una risposta; [MIXED] se nelle due ore cambia, e la frase dice quando. */
