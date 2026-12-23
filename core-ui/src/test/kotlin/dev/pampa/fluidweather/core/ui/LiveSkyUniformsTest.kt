@@ -280,6 +280,15 @@ class LiveSkyUniformsTest {
     assertTrue(LiveSkyUniforms.closed(uniforms(sky(WeatherKind.CLOUDY, cover = 80.0)).cover) > 0.2f)
   }
 
+  /** Il varco del sole c'e' gia' quando arrivano le prime nuvole: aprendosi insieme a loro, a meta' il disco era a pezzi. */
+  @Test
+  fun `da sereno a poche nuvole il varco e' sempre aperto`() {
+    val sun = CelestialBody(CelestialBody.Kind.SUN, 0.5f, 0.3f, 1f, true, 40.0)
+    fun of(kind: WeatherKind) = sky(kind).let { LiveSkyUniforms.of(SkyPalette.sky(it), it, sun, 180.0, LiveSkyWind.Calm, SceneQuality.FULL) }
+    for (kind in listOf(WeatherKind.MOSTLY_CLEAR, WeatherKind.PARTLY_CLOUDY)) for (t in 0..10) assertEquals(1f, LiveSkyUniforms.lerp(of(WeatherKind.CLEAR), of(kind), t / 10f).gap, 0f)
+    assertEquals(0f, of(WeatherKind.CLOUDY).gap, 0f)
+  }
+
   @Test
   fun `la qualita' del budget decide ottave e piani`() {
     val full = uniforms(sky(WeatherKind.RAIN), SceneQuality.FULL)

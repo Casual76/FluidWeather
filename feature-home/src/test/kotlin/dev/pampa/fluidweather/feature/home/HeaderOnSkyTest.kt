@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -17,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
@@ -35,10 +37,13 @@ import androidx.core.view.WindowInsetsCompat
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.GlassLevel
+import dev.pampa.fluidweather.core.ui.CelestialBody
 import dev.pampa.fluidweather.core.ui.SceneBudget
 import dev.pampa.fluidweather.core.ui.SceneThrottleReason
+import dev.pampa.fluidweather.core.ui.SkyPalette
 import dev.pampa.fluidweather.core.ui.TextOnSky
 import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.model.WeatherKind
@@ -317,6 +322,39 @@ class HeaderOnSkyTest {
       line.takeIf { next.kind in open && disc() < 2.0 }
     }
     assertEquals("Il sole o la luna non si vede", "", hidden.joinToString("\n"))
+  }
+
+  /** Nomi lunghi, tre cifre, schermi stretti e testo grande: il sole trova sempre un posto suo, e non resta velato. */
+  @Test
+  fun `accanto a ogni testata il sole e' intero`() {
+    data class Case(val width: Int, val scale: Float, val place: String, val degrees: Double)
+    val cases = listOf(320, 360, 411).flatMap { width -> listOf(1f, 1.3f, 2f).flatMap { scale ->
+      listOf("Bologna", "Castellammare di Stabia").flatMap { place -> listOf(10.0, -28.0, 104.0).map { Case(width, scale, place, it) } }
+    } }
+    var case by mutableStateOf(cases.first())
+    compose.setContent {
+      CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, case.scale)) {
+        FluidTheme(settings = EngineSettings(themeMode = ThemeMode.DARK, reducedMotion = true), systemBars = false) {
+          key(case) {
+            Box(Modifier.requiredSize(case.width.dp, 800.dp).padding(horizontal = 14.dp)) {
+              val home = HomeUiState(locationName = case.place, loading = false, maxC = 9.0, minC = 7.0, dataAtMillis = 0L)
+              HomeWeatherHero(home, HomeHeaderWeather(case.degrees, WeatherKind.PARTLY_CLOUDY), rememberLazyGridState(), remember { HeaderCollapseState() }.also { header = it })
+            }
+          }
+        }
+      }
+    }
+    val veiled = cases.flatMap { next ->
+      case = next
+      compose.waitForIdle()
+      val size = Size(next.width.toFloat(), 800f) * compose.density.density
+      listOf(0.12f to 0.46f, 0.5f to 0.1f, 0.88f to 0.46f).mapNotNull { (x, y) ->
+        val sky = SkyPalette.sky(SkyState(DayPhase.DAY, WeatherKind.PARTLY_CLOUDY, 45.0))
+        val sun = TextOnSky.clear(CelestialBody(CelestialBody.Kind.SUN, x, y, 1f, true, 40.0), header!!.text, size, sky)
+        "$next, sole a $x: ${sun.strength}".takeIf { sun.strength < 1f }
+      }
+    }
+    assertEquals("Il sole resta velato", "", veiled.joinToString("\n"))
   }
 
   /** Solo immagini: il sole dall'alba al tramonto, e la luna. Che non salti e non si nasconda lo prova `LiveSkyContrastTest`. */
