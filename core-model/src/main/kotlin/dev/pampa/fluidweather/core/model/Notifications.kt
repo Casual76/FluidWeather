@@ -239,8 +239,8 @@ data class NotificationLedger(
   }
 }
 
-/** Quanto era sicura una pioggia quando la si e' annunciata; [STRONG] = da [RainLevels.STRONG_MM]. */
-enum class OnsetWord { POSSIBLE, LIKELY, STRONG }
+/** Quanto era sicura una pioggia quando la si e' annunciata; [STRONG] = da [RainLevels.STRONG_MM], [HEAVIER] = lo stesso, ma si era gia' detta [LIKELY]. */
+enum class OnsetWord { POSSIBLE, LIKELY, STRONG, HEAVIER }
 
 /** Un avviso d'inizio gia' dato. */
 data class OnsetNotice(

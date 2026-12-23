@@ -700,6 +700,9 @@
   <string name="notif_official_area">Area:\u0020</string>
   <string name="notif_official_source">Source:\u0020</string>
   <string name="notif_official_verbatim">\nText reported as issued, without reinterpretation.</string>
+  <string name="notif_onset_heavier_rain_title">Heavier rain on the way</string>
+  <string name="notif_onset_heavier_sleet_title">Heavier freezing rain on the way</string>
+  <string name="notif_onset_heavier_snow_title">Heavier snow on the way</string>
   <string name="notif_onset_possible_now">Possibly right now.</string>
   <string name="notif_onset_possible_text">Around %1$s where you are.</string>
   <string name="notif_onset_possible_text_elsewhere">Around %1$s.</string>

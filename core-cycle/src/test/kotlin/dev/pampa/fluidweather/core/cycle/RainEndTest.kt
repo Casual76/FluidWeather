@@ -244,7 +244,7 @@ class RainEndTest {
     // Annunciata debole, scesa in tendina a possibile e poi forte: chi ha sentito della debole sente anche di lei (D-27).
     val again = Tray()
     rounds(noon + 7 * minute, noon + 4 * hour, 15, tray = again, rain = barometer(0.05)) { if (it < noon + 110 * minute) day("..llll.....") else day("..llLL.....") }
-    assertEquals(listOf("Pioviggine in arrivo", "Pioggia in arrivo"), again.sounds.map { it.drop(6).substringBefore(" ·") })
+    assertEquals(listOf("Pioviggine in arrivo", "Pioggia più forte in arrivo"), again.sounds.map { it.drop(6).substringBefore(" ·") })
     assertEquals(emptyList<String>(), again.clashes)
     // Mezzo millimetro invece non e' forte: la tendina dice da quando, ma non suona, nemmeno se e' passato da un pezzo il primo avviso.
     for (day in listOf("..mu......", "..mmmu......")) for (p in listOf(0.0, 0.05)) {
@@ -406,6 +406,49 @@ class RainEndTest {
     }
   }
 
+  private fun Tray.titles() = arrivals().map { it.drop(6).substringBefore(" ·") }
+
+  @Test
+  fun `il secondo avviso dice che e' piu' forte, il primo no`() {
+    for (every in listOf(5, 15, 30)) {
+      fun titles(raining: Boolean = false, hours: (Long) -> List<FusedHour>) =
+        Tray().also { rounds(noon + 7 * minute, noon + 8 * hour, every, tray = it, raining = { raining }, hours = hours) }.titles()
+      fun snow(levels: String) = day(levels).map { if (it.kind == WeatherKind.RAIN) it.copy(kind = WeatherKind.SNOW) else it }
+      assertEquals(listOf("Pioggia in arrivo", "Pioggia più forte in arrivo"), titles { day("..uuLL....") })
+      assertEquals(listOf("Neve in arrivo", "Neve più forte in arrivo"), titles { snow("..uuLL....") })
+      assertEquals("lo dice gia' il nome", listOf("Pioviggine in arrivo", "Temporale in arrivo"), titles { day("..llTT....") })
+      assertEquals("era gia' forte", listOf("Pioggia in arrivo"), titles { day("..LL......") })
+      assertEquals("della pioviggine di adesso non aveva detto niente nessuno", listOf("Pioggia in arrivo"), titles(raining = true) { day("llLL......") })
+      assertEquals("e' un'altra pioggia, dopo la fine della prima", listOf("Pioviggine in arrivo", "Pioggia in arrivo"), titles { day("..l...LL..") })
+    }
+    // Da «possibile» a «in arrivo» si capisce da solo perche' suona, e puo' essere aumentata solo la certezza.
+    val possible = Tray().also { rounds(noon + 35 * minute, noon + 4 * hour, 15, tray = it, rain = barometer(0.05)) { day("..mLL.....") } }
+    assertEquals(listOf("Pioviggine possibile", "Pioggia in arrivo"), possible.sounds.map { it.drop(6).substringBefore(" ·") }.take(2))
+  }
+
+  @Test
+  fun `dopo il secondo avviso la tendina non torna a pioggia in arrivo, finche' e' la stessa`() {
+    for (every in listOf(5, 15, 30)) {
+      // Risuona come forte; poi ogni giro la sposta di un'ora o la abbassa, e alle 14 comincia.
+      var k = 0
+      val tray = Tray()
+      rounds(noon + 7 * minute, noon + 160 * minute, every, tray = tray) {
+        day(if (it < noon + 40 * minute) "..uu......" else if (it > noon + 110 * minute) "..LL......" else listOf("..LL......", "...LL.....", "..uu......")[k++ % 3])
+      }
+      assertEquals("ogni $every", listOf("Pioggia in arrivo", "Pioggia più forte in arrivo"), tray.titles())
+      val after = tray.seen.filterKeys { it >= noon + (40 + every) * minute }.values.filterNotNull()
+      assertTrue("ogni $every: $after", after.any { "Probabile adesso" in it } && after.all { it.startsWith("Pioggia più forte in arrivo · ") })
+      // Quella sparisce, e la tendina passa in silenzio a una debole di stasera: e' un'altra.
+      val other = Tray()
+      rounds(noon + 7 * minute, noon + 2 * hour, every, two, tray = other, start = spent.copy(ordinarySentCount = 1)) {
+        day(if (it < noon + 40 * minute) "..uu......" else if (it < noon + 80 * minute) "..LL......" else "......uu..")
+      }
+      assertEquals(listOf("Pioggia in arrivo", "Pioggia più forte in arrivo"), other.titles())
+      val evening = other.seen.values.filterNotNull().filter { "18:00" in it }
+      assertTrue("ogni $every: ${other.seen}", evening.isNotEmpty() && evening.all { it.startsWith("Pioggia in arrivo · ") })
+    }
+  }
+
   @Test
   fun `una pioggia forte gia' annunciata tace, anche se va e viene nella previsione o prima cadono due gocce`() {
     for ((settings, start) in budgets) for (every in listOf(5, 15, 30)) {
@@ -518,7 +561,7 @@ class RainEndTest {
     fun hours(now: Long) = day("..m") + (3..4).map { fused(noon + it * hour, 85.0, if (now < noon + 140 * minute) 0.9 else 1.1, WeatherKind.RAIN) } + (5..9).map { fused(noon + it * hour, 5.0, 0.0) }
     val tray = Tray()
     rounds(noon + 65 * minute, noon + 3 * hour, 15, tray = tray, rain = barometer(0.05), hours = ::hours)
-    assertEquals("${tray.sounds}", listOf("Pioggia in arrivo", "Pioggia in arrivo"), tray.sounds.map { it.drop(6).substringBefore(" ·") })
+    assertEquals("${tray.sounds}", listOf("Pioggia in arrivo", "Pioggia più forte in arrivo"), tray.sounds.map { it.drop(6).substringBefore(" ·") })
     assertTrue("${tray.sounds}", tray.sounds.all { "15:00" in it })
   }
 
