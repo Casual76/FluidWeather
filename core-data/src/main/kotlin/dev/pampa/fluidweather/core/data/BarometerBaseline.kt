@@ -153,9 +153,9 @@ class BarometerBaselineStore(private val store: DataStore<Preferences>) {
   }
 
   /** La previsione del posto dove si e'. */
-  suspend fun observeForecast(bundle: ForecastBundle) {
+  suspend fun observeForecast(bundle: ForecastBundle, nowMillis: Long) {
     store.edit { preferences ->
-      val forecast = decodeForecast(preferences[Keys.Forecast]).updated(bundle)
+      val forecast = decodeForecast(preferences[Keys.Forecast]).updated(bundle, nowMillis)
       preferences[Keys.Forecast] = "${forecast.takenAtMillis}\n" + forecast.hours.entries.joinToString("\n") { "${it.key}\t${it.value}" }
     }
   }

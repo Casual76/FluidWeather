@@ -187,11 +187,11 @@ class NowcastUseCase(
     val here = snapshot?.takeIf { it.placeKey == WeatherSnapshot.GPS_KEY }?.context
     val ground = here?.let { groundOf(it, samples) }
     val grounds = baseline?.grounds.orEmpty().seen(ground, nowMillis)
-    val forecast = (baseline?.forecast ?: ForecastPressure()).let { if (here == null) it else it.updated(here) }
+    val forecast = (baseline?.forecast ?: ForecastPressure()).let { if (here == null) it else it.updated(here, nowMillis) }
     writeGuarded(epoch) {
       if (refAltitude != null && usual != null) baselineStore.observeAltitude(refAltitude, usual)
       baselineStore.observeGround(ground, nowMillis)
-      here?.let { baselineStore.observeForecast(it) }
+      here?.let { baselineStore.observeForecast(it, nowMillis) }
     }
     val cleanLat = snapshot?.latitude ?: baseline?.latitude
     val cleanLon = snapshot?.longitude ?: baseline?.longitude

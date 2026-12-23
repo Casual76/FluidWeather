@@ -114,19 +114,22 @@ class GroundMemoryTest {
   @Test fun `la pressione prevista resta quella dei posti dove si era`() = runBlocking {
     store.clear()
     assertNull(store.current().forecast.at(now))
-    store.observeForecast(bundle(now, -24..48) { 1_010.0 + it })
+    store.observeForecast(bundle(now, -24..48) { 1_010.0 + it }, now)
     assertEquals(1_010.5, store.current().forecast.at(now + 1_800_000L)!!, 1e-9)
     // Tre ore dopo, altrove: da qui in poi vale la nuova, le ore gia' passate restano.
-    store.observeForecast(bundle(now + 3 * 3_600_000L, -21..51) { if (it == 40) null else 1_000.0 })
+    store.observeForecast(bundle(now + 3 * 3_600_000L, -21..51) { if (it == 40) null else 1_000.0 }, now + 3 * 3_600_000L)
     val moved = store.current().forecast
     assertEquals(1_005.0, moved.at(now - 5 * 3_600_000L)!!, 0.0)
     assertEquals(1_000.0, moved.at(now + 5 * 3_600_000L)!!, 0.0)
     assertEquals("un'ora che manca", 1_000.0, moved.at(now + 40 * 3_600_000L)!!, 0.0)
     assertEquals("senza rete da giorni vale l'ultima", 1_000.0, moved.at(now + 30 * day)!!, 0.0)
-    // L'orologio era avanti di un giorno: cio' che si e' scritto allora non zittisce la previsione di oggi.
-    store.observeForecast(bundle(now, -24..48) { 990.0 })
+    // La Home tiene in mano l'istantanea di prima: non dice niente di nuovo, e la storia resta.
+    store.observeForecast(bundle(now, -24..48) { 990.0 }, now + 4 * 3_600_000L)
+    assertEquals(moved, store.current().forecast)
+    // L'orologio era avanti di tre ore: cio' che si e' scritto allora non zittisce la previsione di oggi.
+    store.observeForecast(bundle(now, -24..48) { 990.0 }, now)
     assertEquals(990.0, store.current().forecast.at(now - 5 * 3_600_000L)!!, 0.0)
-    store.observeForecast(bundle(now + 60 * day, -24..48) { null })
+    store.observeForecast(bundle(now + 60 * day, -24..48) { null }, now + 60 * day)
     assertEquals("una previsione vuota non cancella", 990.0, store.current().forecast.at(now)!!, 0.0)
   }
 
