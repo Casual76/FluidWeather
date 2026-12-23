@@ -38,6 +38,7 @@ import dev.pampa.fluidweather.core.ui.icons.WaterDrop
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.strings.*
 import dev.pampa.fluidweather.strings.R
+import java.time.ZoneId
 
 @Composable
 internal fun GlanceMetric(icon: ImageVector, value: String, label: String, tint: Color = LocalContentColor.current.copy(alpha = 0.85f)) {
@@ -157,7 +158,7 @@ internal fun HomeGlanceSummaryContent(document: WeatherSummaryDocument, brief: W
   var complete by rememberSaveable(document.contextKey) { mutableStateOf(false) }
   Text(place, style = MaterialTheme.typography.titleMedium, modifier = Modifier.testTag("weather_summary_text"))
   if (current != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-    WeatherKindIcon(current.kind, 38.dp)
+    WeatherKindIcon(current.kind, 38.dp, night = HomeRainPresentation.night(validBrief, now, ZoneId.systemDefault()))
     current.temperatureC?.let { Text(units.degrees(it), style = MaterialTheme.typography.headlineLarge) }
     current.kind?.labelRes()?.let { Text(stringResource(it), style = MaterialTheme.typography.bodyMedium) }
   }

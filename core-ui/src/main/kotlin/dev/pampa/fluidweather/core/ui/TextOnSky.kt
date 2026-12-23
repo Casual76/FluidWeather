@@ -71,7 +71,21 @@ class SkyFollow internal constructor(text: SkyText) {
     return if (progress >= 1f) there else lerp(TextOnSky.place(x, y, from, width, height), there, progress)
   }
 
+  /**
+   * Quanto l'astro sta lontano dalle scritte, in px. Mentre scivola va dalla distanza di prima a quella nuova: misurata dalla
+   * scritta gia' larga, il sole che ci passa accanto si spegnerebbe per un attimo.
+   */
+  internal fun apart(x: Float, y: Float, width: Float, height: Float): Float {
+    fun at(text: SkyText) = TextOnSky.apart(TextOnSky.place(x, y, text, width, height), text)
+    return if (progress >= 1f) at(to) else lerp(at(from), at(to), progress)
+  }
+
   internal suspend fun follow(text: SkyText, animated: Boolean) = snapshotFlow { text.copy() }.distinctUntilChanged(SkyText::sameAs).collect { next ->
+    // Riaperta la Home le misure sono quelle di prima: niente da muovere, e il cielo non si ridisegna.
+    if (next.sameAs(to)) {
+      progress = 1f
+      return@collect
+    }
     // La prima misura, e la finestra che cambia larghezza, si prendono subito.
     val glide = animated && to.measured && next.measured && to.openPx == next.openPx
     from = to
@@ -184,22 +198,25 @@ object TextOnSky {
 
   /**
    * [body] al suo posto accanto a [text] su una tela di [size], e quanto ne e' lontano, che dice fin dove puo' arrivare la sua
-   * luce ([SunLight]); [sky] e' il cielo che ci sta dietro. Dove il testo prende tutto lo schermo non si vede. Se mentre
-   * scivola al suo posto ([follow]) passa dietro una scritta, si spegne quel tanto.
+   * luce ([SunLight]); [sky] e' il cielo che ci sta dietro. Dove il testo prende tutto lo schermo non si vede. [follow]: chi lo
+   * porta al suo posto.
    */
   fun clear(body: CelestialBody, text: SkyText, size: Size, sky: SkyPalette.Sky, follow: SkyFollow? = null): CelestialBody {
     val at = follow?.place(body.x, body.y, size.width, size.height) ?: place(body.x, body.y, text, size.width, size.height)
-    val aside = at.x - text.rightPx
-    val apart = if (aside >= 0f || at.y > text.bottomPx) {
-      hypot(maxOf(aside, 0f), maxOf(0f, at.y - text.bottomPx))
-    } else {
-      minOf(at.x - text.numberRightPx, at.y - text.numberTopPx, text.numberBottomPx - at.y)
-    }
-    val away = apart / size.minDimension
+    val away = (follow?.apart(body.x, body.y, size.width, size.height) ?: apart(at, text)) / size.minDimension
     return body.copy(
       x = at.x / size.width, y = CelestialPainter.arcY(at.y / size.height, size.width, size.height),
       clear = away, paper = paper(sky, text.end(size.height)), strength = (away / TOUCHING).coerceIn(0f, 1f),
     )
+  }
+
+  /**
+   * Quanto il punto [at] sta lontano dalle scritte di [text], in px. Dal loro bordo, o dentro la riga del numero dalle sue cifre e
+   * dalle righe sopra e sotto: vale la piu' larga, perche' una riga che finisce appena prima di lui non gli sta accanto.
+   */
+  internal fun apart(at: Offset, text: SkyText): Float {
+    val out = hypot(maxOf(at.x - text.rightPx, 0f), maxOf(at.y - text.bottomPx, 0f))
+    return maxOf(out, minOf(at.x - text.numberRightPx, at.y - text.numberTopPx, text.numberBottomPx - at.y))
   }
 
   /** [color] portato alla luminanza [target] tenendo la tinta: verso il bianco se schiarisce, piu' pieno se scurisce. */

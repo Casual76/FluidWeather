@@ -563,8 +563,12 @@ data class LiveSkyUniforms(
       return if (lit <= 0f) 1f else (mix(litA * shadeA, litB * shadeB, t) / lit).coerceAtMost(1f)
     }
 
-    /** Con poche nuvole il sole e la luna si vedono sempre: intorno a loro le nuvole si diradano. */
-    internal fun gapOf(kind: WeatherKind?): Float = if (kind == WeatherKind.MOSTLY_CLEAR || kind == WeatherKind.PARTLY_CLOUDY) 1f else 0f
+    /**
+     * Con poche nuvole il sole e la luna si vedono sempre: intorno a loro le nuvole si diradano. Il sereno di nuvole non ne ha, ma il
+     * varco e' gia' li' quando arrivano.
+     */
+    internal fun gapOf(kind: WeatherKind?): Float =
+      if (kind == WeatherKind.CLEAR || kind == WeatherKind.MOSTLY_CLEAR || kind == WeatherKind.PARTLY_CLOUDY) 1f else 0f
 
     /** Un cielo con poche nuvole non e' mai una coltre, qualunque copertura dica il dato: sotto questa [closed] e' zero. */
     const val OPEN_COVER_CEILING = 0.62f

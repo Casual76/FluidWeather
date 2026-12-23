@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -39,6 +40,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.fluid.FluidEdgeOverscrollState
@@ -49,7 +51,9 @@ import dev.pampa.fluidweather.core.model.AqiBand
 import dev.pampa.fluidweather.core.model.AqiPoint
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.GeoPoint
 import dev.pampa.fluidweather.core.model.QuantileBand
+import dev.pampa.fluidweather.core.model.SunTimes
 import dev.pampa.fluidweather.core.model.TemperatureUnit
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WeatherKind
@@ -63,8 +67,13 @@ import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.feature.home.pages.hourlyPage
 import dev.pampa.fluidweather.feature.home.pages.rememberHourlyModel
 import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.strings.UnitFormatter
+import dev.pampa.fluidweather.strings.WeatherBriefFormatter
 import dev.pampa.fluidweather.testing.pixels
+import dev.pampa.fluidweather.testing.shoot
+import dev.pampa.fluidweather.testing.sunPoints
 import dev.pampa.fluidweather.testing.textContrasts
+import java.util.Locale
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -142,6 +151,52 @@ class HomeWiringTest {
     assertTrue("pagina: ${chart.count(green, at)}", chart.count(green, at) > 1_000)
     // Quasi ferma, sembra ferma: sei gradi almeno, che in Fahrenheit sono undici.
     ticks(text(R.string.hourly_chart_title)).let { assertTrue("$it", it.size >= 3 && it.toSet().size == it.size && it.max() - it.min() >= 10) }
+  }
+
+  /** Le ore di [HomeScenes] tutte serene, dalla corrente alle cinque dopo, in un altro posto. */
+  private fun clearAt(point: GeoPoint, zone: String) = HomeScenes.state.copy(
+    weatherBrief = null, latitude = point.latitude, longitude = point.longitude, snapshotZoneId = zone,
+    sunTimesToday = SunTimes.around(HomeScenes.now, point.latitude, point.longitude),
+    fusedHours = HomeScenes.state.fusedHours.filter { it.timestampMillis in HomeScenes.now - 3_600_000L..HomeScenes.now + 5 * 3_600_000L }
+      .map { it.copy(values = it.values + (FusionVariables.PRECIPITATION to FusedValue(0.0, emptyList())) + (FusionVariables.PRECIP_PROBABILITY to FusedValue(0.0, emptyList())), kind = WeatherKind.CLEAR) },
+  )
+
+  /** Il riepilogo rapido con un cielo sereno in [point], alle [now]. */
+  @Composable
+  private fun Summary(point: GeoPoint, now: Long) {
+    val brief = HomeScenes.state.weatherBrief!!.let { base ->
+      val model = base.current!!.evidence.first().copy(sourceTimestampMillis = now - 20 * 60_000L, downloadedAtMillis = now - 9 * 60_000L)
+      base.copy(
+        precipitation = base.precipitation.copy(evaluatedAtMillis = now, coordinates = point, evidence = listOf(model)),
+        current = base.current!!.copy(kind = WeatherKind.CLEAR, evidence = listOf(model)), routines = emptyList(), timeline = emptyList(),
+      )
+    }
+    val resources = compose.activity.resources
+    Column(Modifier.padding(20.dp)) {
+      HomeGlanceSummaryContent(WeatherBriefFormatter.document(resources, brief, "Bologna", UnitFormatter(resources, UnitPreferences.METRIC), Locale.ITALY, now), brief, "Bologna", null, now)
+    }
+  }
+
+  /** Alle 14:20 di Bologna a Tokyo sono le 22:20: le icone guardano il posto, non il telefono. */
+  @Test fun `dove e' notte le icone hanno la luna`() {
+    val (bologna, tokyo) = GeoPoint(44.5, 11.34) to GeoPoint(35.68, 139.69)
+    val places = listOf("Bologna" to clearAt(bologna, "Europe/Rome"), "Tokyo" to clearAt(tokyo, "Asia/Tokyo"))
+    val scenes: Map<String, @Composable (HomeUiState) -> Unit> = mapOf(
+      "striscia" to { WidgetTileContent(HomeWidget.HOURLY, it) },
+      "pagina" to { state -> rememberHourlyModel(state).let { model -> LazyColumn { hourlyPage(model) } } },
+      "riepilogo" to { Summary(GeoPoint(it.latitude!!, it.longitude!!), HomeScenes.now) },
+      "riepilogo-di-sera" to { Summary(GeoPoint(it.latitude!!, it.longitude!!), HomeScenes.now + 9 * 3_600_000L) },
+    )
+    var shown by mutableStateOf(scenes.values.first() to places.first().second)
+    show { key(shown) { shown.first(shown.second) } }
+    val seen = scenes.flatMap { (name, scene) -> places.map { (place, state) ->
+      shown = scene to state
+      compose.waitForIdle()
+      compose.activity.shoot("notte/$name-$place", height = 900)
+      "$name, $place" to compose.activity.pixels().sunPoints()
+    } }.toMap()
+    val sunny = setOf("striscia, Bologna", "pagina, Bologna", "riepilogo, Bologna", "riepilogo-di-sera, Tokyo")
+    assertEquals("$seen", seen.keys.associateWith { it in sunny }, seen.mapValues { it.value > 500 })
   }
 
   @Test fun `senza pioggia l'azzurro della pioggia non c'e'`() {

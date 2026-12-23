@@ -38,8 +38,25 @@ data class SkyState(
   val solarMorning: Boolean? = null,
 )
 
-/** Unknown/conflicting input keeps atmosphere but cannot animate a certain rain shower. */
-fun SkyState.forRendering(): SkyState {
+/**
+ * Lo stato come si disegna: ci passa ogni cielo, della Home, dei widget e dell'orologio.
+ * Unknown/conflicting input keeps atmosphere but cannot animate a certain rain shower.
+ */
+fun SkyState.forRendering(): SkyState = assessed().asItsSymbolSays()
+
+/**
+ * Il cielo disegna la condizione che si legge accanto: simbolo e copertura possono venire da due fonti, e sotto «Sereno» un 100%
+ * farebbe un cielo grigio senza sole. La copertura non passa quella che il simbolo ammette ([SkyPalette.mostCover]).
+ */
+private fun SkyState.asItsSymbolSays(): SkyState {
+  val most = SkyPalette.mostCover(kind) ?: return this
+  return copy(
+    cloudCoverPercent = cloudCoverPercent?.coerceAtMost(most),
+    atmosphere = atmosphere?.let { SkyAtmospherePolicy.thinned(it, (most / 100.0).toFloat()) },
+  )
+}
+
+private fun SkyState.assessed(): SkyState {
   if (!assessmentKnown) return this
   val wetKinds = setOf(WeatherKind.RAIN, WeatherKind.HEAVY_RAIN, WeatherKind.DRIZZLE, WeatherKind.SLEET, WeatherKind.SNOW, WeatherKind.HEAVY_SNOW, WeatherKind.THUNDERSTORM)
   val renderedKind = when {

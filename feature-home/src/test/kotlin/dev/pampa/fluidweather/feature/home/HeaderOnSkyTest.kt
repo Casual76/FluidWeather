@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -17,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
@@ -35,10 +37,13 @@ import androidx.core.view.WindowInsetsCompat
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.GlassLevel
+import dev.pampa.fluidweather.core.ui.CelestialBody
 import dev.pampa.fluidweather.core.ui.SceneBudget
 import dev.pampa.fluidweather.core.ui.SceneThrottleReason
+import dev.pampa.fluidweather.core.ui.SkyPalette
 import dev.pampa.fluidweather.core.ui.TextOnSky
 import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.model.WeatherKind
@@ -275,24 +280,81 @@ class HeaderOnSkyTest {
     for (next in all) {
       turn(next)
       save(next.name, "sole-nuvole") { compose.activity.pixels() }
-      val image = compose.activity.pixels()
-      val (width, height) = image.width.toFloat() to image.height.toFloat()
-      val body = Celestial.at(now, 44.5, 11.34, zone)!!
-      val center = TextOnSky.place(body.x, body.y, header!!.text, width, height)
-      fun light(from: Float, to: Float) = buildList {
-        val reach = (to * width).toInt()
-        for (dy in -reach..reach) for (dx in -reach..reach) {
-          if (kotlin.math.hypot(dx.toFloat(), dy.toFloat()) / width !in from..to) continue
-          val (x, y) = (center.x + dx).toInt() to (center.y + dy).toInt()
-          if (x in 0 until image.width && y in 0 until image.height) add(Color(image.getPixel(x, y)).luminance())
-        }
-      }.average()
-      val seen = (light(0f, 0.022f) + 0.05) / (light(0.075f, 0.10f) + 0.05)
+      val seen = disc()
       val line = "${next.name}, ore ${next.at.takeLast(5)}, ${next.kind} ${next.cover}: %.2f".format(java.util.Locale.ROOT, seen)
       println(line)
       if ((seen < 1.5) != (next.kind == WeatherKind.CLOUDY)) hidden += line
     }
     assertEquals("Il sole o la luna non si vede (o si vede sotto una coltre)", "", hidden.joinToString("\n"))
+  }
+
+  /** Il contrasto del sole o della luna, li' dove lo mette la testata, col cielo che ha intorno. */
+  private fun disc(): Double {
+    val image = compose.activity.pixels()
+    val width = image.width.toFloat()
+    val body = Celestial.at(now, 44.5, 11.34, zone)!!
+    val center = TextOnSky.place(body.x, body.y, header!!.text, width, image.height.toFloat())
+    fun light(from: Float, to: Float) = buildList {
+      val reach = (to * width).toInt()
+      for (dy in -reach..reach) for (dx in -reach..reach) {
+        if (kotlin.math.hypot(dx.toFloat(), dy.toFloat()) / width !in from..to) continue
+        val (x, y) = (center.x + dx).toInt() to (center.y + dy).toInt()
+        if (x in 0 until image.width && y in 0 until image.height) add(Color(image.getPixel(x, y)).luminance())
+      }
+    }.average()
+    return (light(0f, 0.022f) + 0.05) / (light(0.075f, 0.10f) + 0.05)
+  }
+
+  /** Simbolo e copertura possono venire da due fonti: sotto «Sereno» un 100% faceva un cielo grigio, senza sole. */
+  @Test
+  fun `il cielo e' quello che dice la testata, qualunque copertura dica il dato`() {
+    val covers = if (shots == null) listOf(10.0, 100.0) else listOf(10.0, 40.0, 60.0, 70.0, 80.0, 90.0, 100.0)
+    val open = listOf(WeatherKind.CLEAR, WeatherKind.MOSTLY_CLEAR, WeatherKind.PARTLY_CLOUDY)
+    val all = listOf("giorno" to "2026-06-21T13:15", "notte" to "2026-12-23T21:00").flatMap { (name, at) ->
+      (if (shots == null) open else open + WeatherKind.CLOUDY).flatMap { kind -> covers.map { Sky("$name ${kind.name.lowercase()} al ${it.toInt()}", at, kind, it) } }
+    }
+    show(all.first(), 1f)
+    val hidden = all.mapNotNull { next ->
+      turn(next)
+      save(next.name, "simbolo") { compose.activity.pixels() }
+      val line = "${next.name}: %.2f".format(java.util.Locale.ROOT, disc())
+      println("disco, $line")
+      line.takeIf { next.kind in open && disc() < 2.0 }
+    }
+    assertEquals("Il sole o la luna non si vede", "", hidden.joinToString("\n"))
+  }
+
+  /** Nomi lunghi, tre cifre, schermi stretti e testo grande: il sole trova sempre un posto suo, e non resta velato. */
+  @Test
+  fun `accanto a ogni testata il sole e' intero`() {
+    data class Case(val width: Int, val scale: Float, val place: String, val degrees: Double)
+    val cases = listOf(320, 360, 411).flatMap { width -> listOf(1f, 1.3f, 2f).flatMap { scale ->
+      listOf("Bologna", "Castellammare di Stabia").flatMap { place -> listOf(10.0, -28.0, 104.0).map { Case(width, scale, place, it) } }
+    } }
+    var case by mutableStateOf(cases.first())
+    compose.setContent {
+      CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, case.scale)) {
+        FluidTheme(settings = EngineSettings(themeMode = ThemeMode.DARK, reducedMotion = true), systemBars = false) {
+          key(case) {
+            Box(Modifier.requiredSize(case.width.dp, 800.dp).padding(horizontal = 14.dp)) {
+              val home = HomeUiState(locationName = case.place, loading = false, maxC = 9.0, minC = 7.0, dataAtMillis = 0L)
+              HomeWeatherHero(home, HomeHeaderWeather(case.degrees, WeatherKind.PARTLY_CLOUDY), rememberLazyGridState(), remember { HeaderCollapseState() }.also { header = it })
+            }
+          }
+        }
+      }
+    }
+    val veiled = cases.flatMap { next ->
+      case = next
+      compose.waitForIdle()
+      val size = Size(next.width.toFloat(), 800f) * compose.density.density
+      listOf(0.12f to 0.46f, 0.5f to 0.1f, 0.88f to 0.46f).mapNotNull { (x, y) ->
+        val sky = SkyPalette.sky(SkyState(DayPhase.DAY, WeatherKind.PARTLY_CLOUDY, 45.0))
+        val sun = TextOnSky.clear(CelestialBody(CelestialBody.Kind.SUN, x, y, 1f, true, 40.0), header!!.text, size, sky)
+        "$next, sole a $x: ${sun.strength}".takeIf { sun.strength < 1f }
+      }
+    }
+    assertEquals("Il sole resta velato", "", veiled.joinToString("\n"))
   }
 
   /** Solo immagini: il sole dall'alba al tramonto, e la luna. Che non salti e non si nasconda lo prova `LiveSkyContrastTest`. */

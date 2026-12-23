@@ -62,9 +62,9 @@ object SkyAtmospherePolicy {
     val strength = rainTrust * (rate?.let { it / (it + 3.0) } ?: 0.12)
     val currentRate = positive(c?.precipitationRateMmPerHour) ?: 0.0
     val wetCloud = currentRate / (currentRate + 3.0)
-    var depth = (0.12 + coverage * 0.55 + wetCloud * 0.22) * coverage
-    var darkness = coverage * (depth * 0.48 + wetCloud * 0.22)
-    var filtered = coverage * (0.32 + depth * 0.68)
+    var depth = depth(coverage, wetCloud)
+    var darkness = darkness(coverage, wetCloud)
+    var filtered = filtered(coverage, wetCloud)
     val f = input.approaching
     val lead = f?.let { (it.validAtMillis.toDouble() - now) / MINUTE }
     val approach = if (f != null && lead != null && lead > 0 && lead <= 120) {
@@ -94,6 +94,21 @@ object SkyAtmospherePolicy {
       storminess = 0f,
     )
   }
+
+  /** [air] con al piu' [coverage] di nuvole: ogni tratto cala quanto calerebbe in [derive], e sotto quella copertura non cambia niente. */
+  fun thinned(air: SkyAtmosphere, coverage: Float): SkyAtmosphere {
+    if (!(air.cloudCoverage > coverage)) return air
+    fun less(value: Float, trait: (coverage: Double, wet: Double) -> Double) =
+      (value * trait(coverage.toDouble(), 0.0) / trait(air.cloudCoverage.toDouble(), 0.0)).toFloat()
+    return air.copy(
+      cloudCoverage = coverage, cloudDepth = less(air.cloudDepth, ::depth), cloudDarkness = less(air.cloudDarkness, ::darkness),
+      diffuseLight = less(air.diffuseLight, ::filtered),
+    )
+  }
+
+  private fun depth(coverage: Double, wet: Double) = (0.12 + coverage * 0.55 + wet * 0.22) * coverage
+  private fun darkness(coverage: Double, wet: Double) = coverage * (depth(coverage, wet) * 0.48 + wet * 0.22)
+  private fun filtered(coverage: Double, wet: Double) = coverage * (0.32 + depth(coverage, wet) * 0.68)
 
   private fun percent(v: Double?) = v?.takeIf { it.isFinite() && it in 0.0..100.0 }?.div(100.0)
   private fun positive(v: Double?) = v?.takeIf { it.isFinite() && it >= 0.0 }
