@@ -14,10 +14,15 @@ import dev.pampa.fluidweather.core.model.WeatherKind
  */
 object WeatherColors {
 
-  /** Precipitazioni / pressione principale / serie meteo primarie. */
+  /** Precipitazioni. L'azzurro e' solo loro: la temperatura ha [TemperatureColors], le altre misure i colori qui sotto. */
   val Rain: Color = Color(0xFF6FAAE8)
   val RainLight: Color = Color(0xFF8FC7F0)
   val RainHeavy: Color = Color(0xFF4A88CC)
+
+  /** Le altre misure, ognuna col suo colore: sobrio, e lontano dall'azzurro della pioggia. La visibilita' ha [Fog]. */
+  val Pressure: Color = Color(0xFFD3A9C6)
+  val Wind: Color = Color(0xFFB4C7A6)
+  val Humidity: Color = Color(0xFF86C9BC)
 
   /** Neve / ghiaccio. */
   val Snow: Color = Color(0xFFDCE8F4)

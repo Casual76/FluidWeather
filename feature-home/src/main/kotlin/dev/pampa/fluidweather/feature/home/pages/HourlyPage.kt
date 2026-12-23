@@ -109,6 +109,8 @@ internal class HourlyModel(
   val chartLabels: List<String> = emptyList(),
   /** Ondata 2c-2 · L'istante di ogni punto dei grafici (le stesse 24 ore): lo scrub lo passa al cielo della Home. */
   val chartTimes: List<Long> = emptyList(),
+  /** Le stesse ore in gradi Celsius, per i colori della scala: non cambiano con l'unita' dell'app. */
+  val chartCelsius: List<Double?> = emptyList(),
   /** Ondata 2c-1 · FW-08 · La fascia P10–P90 della temperatura sulle stesse 24 ore; null dove i dati non la danno. */
   val chartTempBand: ForecastBand? = null,
   /** Ondata 2c-1 · La pioggia fusa delle 24 ore, nell'unita' dell'app; vuota se non c'e' niente da mostrare. */
@@ -136,11 +138,8 @@ internal class HourlyModel(
       val hours = state.fusedHours.overlapping(nowMillis)
       if (hours.isEmpty()) return null
       val next24 = hours.take(24)
-      val chartTemps = next24.map { h ->
-        h.values[FusionVariables.TEMPERATURE]?.value
-          ?.takeIf { it.isFinite() }
-          ?.let { UnitMath.temperature(it, units.units.temperature).toFloat() }
-      }
+      val chartCelsius = next24.map { h -> h.values[FusionVariables.TEMPERATURE]?.value?.takeIf { it.isFinite() } }
+      val chartTemps = chartCelsius.map { celsius -> celsius?.let { UnitMath.temperature(it, units.units.temperature).toFloat() } }
       // «11 PM» non va a capo sotto il grafico.
       val chartLabels = next24.map { TimeFormats.hour(it.timestampMillis, zone).replace(' ', '\u00A0') }
       val temperatureUnit = units.units.temperature
@@ -210,6 +209,7 @@ internal class HourlyModel(
         chartTemps = if (tempChart) chartTemps else emptyList(),
         chartLabels = if (tempChart || precipWorthDrawing) chartLabels else emptyList(),
         chartTimes = if (tempChart || precipWorthDrawing) next24.map { it.timestampMillis } else emptyList(),
+        chartCelsius = if (tempChart) chartCelsius else emptyList(),
         chartTempBand = if (tempChart) tempBand else null,
         chartPrecip = if (precipWorthDrawing) chartPrecip else emptyList(),
         chartPrecipBand = if (precipWorthDrawing) precipBand else null,
@@ -246,7 +246,7 @@ internal fun LazyListScope.hourlyPage(model: HourlyModel?, onSkyHour: (Long?) ->
       model.agreement?.let { SourceAgreementChip(it) }
       val band = model.chartTempBand
       FluidLineChart(
-        series = listOf(FluidChartSeries(label = stringResource(R.string.common_temperature), color = WeatherColors.Twilight)),
+        series = listOf(FluidChartSeries(label = stringResource(R.string.common_temperature), color = White)),
         points = listOf(model.chartTemps),
         xLabels = model.chartLabels,
         fill = false,
@@ -258,8 +258,8 @@ internal fun LazyListScope.hourlyPage(model: HourlyModel?, onSkyHour: (Long?) ->
         rangeHighlight = FluidChartRangeHighlight.Band,
         onScrub = onScrub,
         contentDescription = if (band != null) stringResource(R.string.hourly_chart_band_a11y, title) else title,
-        // FW-08: la fascia P10–P90 sotto la linea, col colore della serie; nessuna fascia se i dati non la danno.
-        bands = band?.let { listOf(FluidChartBand(lower = it.lower, upper = it.upper)) } ?: emptyList(),
+        // FW-08: la fascia P10–P90 sotto la linea, ora per ora col colore della scala della temperatura.
+        bands = remember(model) { temperatureRibbon(model.chartTemps, model.chartCelsius, band) },
       )
     }
   }
@@ -454,7 +454,7 @@ private fun HeaderRow(columns: HourlyColumns) {
   }
 }
 
-private val HourlyRowShape = ContinuousCornerShape(10.dp)
+private val HourlyRowShape = ContinuousCornerShape(FluidRadius.Small)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

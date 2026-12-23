@@ -79,7 +79,7 @@ class WeatherStartupReliabilityTest {
     val units = UnitFormatter(app.resources, io { graph.unitsStore.preferences.first() })
     val firstPressure = 987.3
     val nextPressure = 988.6
-    assertNotEquals(units.pressureValue(firstPressure, 1), units.pressureValue(nextPressure, 1))
+    assertNotEquals(units.pressureValue(firstPressure), units.pressureValue(nextPressure))
     try {
       io {
         // A second Room handle is used ONLY for isolated SQL fixtures/cleanup. Home reads the
@@ -107,9 +107,9 @@ class WeatherStartupReliabilityTest {
         hasText(it, app.getString(R.string.rain_quality_now_unknown))
       }
       // Accessibility scrolling only reveals the persisted value; it never pulls to refresh.
-      reveal("persisted raw pressure", launchedAt + 8_000) {
-        hasText(it, units.pressureValue(firstPressure, 1)) &&
-          hasText(it, app.getString(R.string.tile_pressure_raw, units.pressureSymbol()))
+      // The fixture has no altitude: the gauge shows the reading as it is, and says so.
+      reveal("persisted pressure", launchedAt + 8_000) {
+        gaugeSays(it, units.pressureValue(firstPressure)) && hasText(it, app.getString(R.string.tile_pressure_sea_unsure))
       }
 
       click("open production Nowcast tile", SystemClock.uptimeMillis() + 8_000) { node ->
@@ -136,11 +136,9 @@ class WeatherStartupReliabilityTest {
       }
       // Exercise production Back rather than requiring a scrolled-away header control.
       instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-      reveal("updated raw pressure in the original Home", SystemClock.uptimeMillis() + 5_000,
+      reveal("updated pressure in the original Home", SystemClock.uptimeMillis() + 5_000,
         direction = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) {
-        hasText(it, units.pressureValue(nextPressure, 1)) &&
-          hasText(it, app.getString(R.string.tile_pressure_raw, units.pressureSymbol())) &&
-          !hasText(it, units.pressureValue(firstPressure, 1))
+        hasText(it, app.getString(R.string.tile_pressure_sea_unsure)) && !gaugeSays(it, units.pressureValue(firstPressure))
       }
       assertEnvironment()
       assertNull(io { graph.weatherSnapshotStore.read(WeatherSnapshot.keyFor(Place.GPS_ID)) })
@@ -202,6 +200,10 @@ class WeatherStartupReliabilityTest {
   private fun hasText(root: AccessibilityNodeInfo, text: String): Boolean = find(root) {
     it.text?.toString()?.split('\n')?.contains(text) == true || it.contentDescription?.toString() == text
   }
+
+  /** The gauge tells its number in the state of the tile. */
+  private fun gaugeSays(root: AccessibilityNodeInfo, value: String): Boolean =
+    find(root) { it.stateDescription?.startsWith(value) == true }
 
   /** Native semantics only; never waits for global animation idleness or prints user data. */
   private fun await(label: String, deadline: Long, predicate: (AccessibilityNodeInfo) -> Boolean) {

@@ -2,7 +2,7 @@
   <string name="glance_partial_dry">No rain in covered periods</string>
   <string name="glance_details">Details</string>
   <string name="glance_less">Less</string>
-  <string name="glance_sources">Sources &amp; method</string>
+  <string name="glance_sources">Method and sources</string>
   <string name="glance_complete">Complete summary</string>
   <string name="glance_ai">AI highlights</string>
   <string name="glance_partial">Partial</string>

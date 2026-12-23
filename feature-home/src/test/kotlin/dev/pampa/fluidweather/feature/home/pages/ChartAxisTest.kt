@@ -47,25 +47,34 @@ class ChartAxisTest {
     assertEquals(at("2026-12-22T14:00"), series.timestamps.first())
     assertEquals(at("2026-12-23T14:00"), series.timestamps.last())
     assertEquals((0..24).map { it.toFloat() }, series.values)
+    // Solo l'ora, come nella pagina Orario; con piu' giorni la data la precede.
+    assertEquals(TimeFormats.hour(series.timestamps.first(), rome), series.labels.first())
+    val days = buildRegularChartSeries((0..72).map { from + it * 3_600_000L to it.toDouble() }, maxGapMillis = 7_200_000L, zone = rome)!!
+    assertTrue(days.labels.first(), days.labels.first().endsWith(" " + TimeFormats.time(days.timestamps.first(), rome)))
   }
 
   @Test
   fun `l'engine non spinge l'ultima etichetta addosso a quella prima`() {
     // Un carattere vale 7 px, lo spazio unito 4: come col testo grande su 360 dp.
     fun width(text: String) = text.sumOf { if (it == '\u00A0') 4L else 7L }.toInt()
-    for (count in 12..72) for (slot in listOf(5f, 8f, 11f, 14f, 24f)) {
+    // Le ore di un giorno non sono larghe uguali: «2 PM» entra dove «12 PM» non entra.
+    val hours = listOf("2\u00A0PM", "8\u00A0PM", "12\u00A0AM", "11\u00A0AM")
+    for (text in listOf(listOf("23\u00A0dic 20:00"), hours)) for (count in 12..72) for (slot in listOf(5f, 8f, 11f, 14f, 24f)) {
       if (count * slot < 300f) continue
-      val labels = spacedLabels(List(count) { "23\u00A0dic 20:00" }, slot, gap = 12f, ::width)
-      // Come sceglie l'engine: il primo passo a cui ogni parola scritta sta nel suo posto.
-      val stride = (1..count).firstOrNull { s -> (0 until count step s).all { i -> labels[i].split(' ').all { width(it) <= s * slot - 12f } } } ?: continue
-      val places = (0 until count step stride).map { i ->
-        val half = (stride * slot - 12f) / 2f
-        val center = (i + 0.5f) * slot
-        // Anche l'ultima resta dentro il grafico, che a destra finisce 6 px dopo l'ultima casella.
-        min(max(center, half - 60f), count * slot + 6f - half)
+      // Le tacche le sceglie l'engine: la casella vera puo' essere un po' piu' stretta o piu' larga.
+      val labels = spacedLabels(List(count) { text[it % text.size] }, slot * 0.99f..slot * 1.01f, gap = 12f, ::width)
+      for (real in listOf(slot * 0.99f, slot, slot * 1.01f)) {
+        // Come sceglie l'engine: il primo passo a cui ogni parola scritta sta nel suo posto.
+        val stride = (1..count).firstOrNull { s -> (0 until count step s).all { i -> labels[i].split(' ').all { width(it) <= s * real - 12f } } } ?: continue
+        val places = (0 until count step stride).map { i ->
+          val half = (stride * real - 12f) / 2f
+          val center = (i + 0.5f) * real
+          // Anche l'ultima resta dentro il grafico, che a destra finisce 6 px dopo l'ultima casella.
+          min(max(center, half - 60f), count * real + 6f - half)
+        }
+        val pushed = abs(places.last() - ((places.size - 1) * stride + 0.5f) * real)
+        if (places.size > 1) assertTrue("$count punti da $real px: l'ultima si sposta di $pushed", pushed <= 12f)
       }
-      val pushed = abs(places.last() - ((places.size - 1) * stride + 0.5f) * slot)
-      if (places.size > 1) assertTrue("$count punti da $slot px: l'ultima si sposta di $pushed", pushed <= 12f)
     }
   }
 }

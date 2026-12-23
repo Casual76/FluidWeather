@@ -16,7 +16,7 @@
   <string name="location">Località, %1$s</string>
   <string name="current">%1$s. Temperatura %2$s</string>
   <string name="feels">Percepita %1$s</string>
-  <string name="range">Minima %1$s, massima %2$s</string>
+  <string name="range">Massima %1$s, minima %2$s</string>
   <string name="wind">Vento %1$s</string>
   <string name="humidity">Umidità %1$s</string>
   <string name="chance">Probabilità di pioggia %1$s</string>

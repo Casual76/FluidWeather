@@ -16,7 +16,7 @@
   <string name="location">Location, %1$s</string>
   <string name="current">%1$s. Temperature %2$s</string>
   <string name="feels">Feels like %1$s</string>
-  <string name="range">Low %1$s, high %2$s</string>
+  <string name="range">High %1$s, low %2$s</string>
   <string name="wind">Wind %1$s</string>
   <string name="humidity">Humidity %1$s</string>
   <string name="chance">Chance of rain %1$s</string>

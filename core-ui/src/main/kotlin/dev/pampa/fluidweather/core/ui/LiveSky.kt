@@ -636,21 +636,33 @@ object LiveSkyMotion {
     return budgetIntervalMillis.coerceAtLeast(MIN_FRAME_MILLIS)
   }
 
+  /** L'ultimo fotogramma chiesto dalle animazioni d'ambiente: il cielo e le icone tengono lo stesso battito. */
+  class Beat {
+    var atNanos: Long = 0L
+  }
+
+  private val sharedBeat = Beat()
+
   /**
    * Il prossimo fotogramma da disegnare, almeno [stepNanos] dopo [lastNanos]. In mezzo dorme: chiedere tutti i vsync per
    * scartarne tre su quattro tiene svegli processore e schermo, e sul polso e' batteria. Si sveglia un po' prima, cosi'
    * il primo vsync utile e' lo stesso di chi li guarda tutti.
+   *
+   * Chi condivide [beat] disegna insieme: il cielo a 30 e le icone a 30, ognuno per conto suo, farebbero 60 fotogrammi al
+   * secondo. Il primo che trova passato il passo dal battito decide il fotogramma, gli altri prendono lo stesso.
    */
   suspend fun nextFrame(
     lastNanos: Long,
     stepNanos: Long,
     sleep: suspend (Long) -> Unit,
     frame: suspend () -> Long,
+    beat: Beat = sharedBeat,
   ): Long {
     val nap = stepNanos / 1_000_000L - WAKE_EARLY_MILLIS
     if (nap > 0L) sleep(nap)
     var now = frame()
-    while (now - lastNanos < stepNanos) now = frame()
+    while (now - lastNanos < stepNanos || (now > beat.atNanos && now - beat.atNanos < stepNanos)) now = frame()
+    beat.atNanos = now
     return now
   }
 

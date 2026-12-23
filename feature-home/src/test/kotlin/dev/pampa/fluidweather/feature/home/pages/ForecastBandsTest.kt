@@ -6,6 +6,7 @@ import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.QuantileBand
 import dev.pampa.fluidweather.core.model.TemperatureUnit
+import dev.pampa.fluidweather.core.ui.TemperatureColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -40,6 +41,21 @@ class ForecastBandsTest {
     assertEquals(listOf(9f, 10f, 10.5f), band.lower)
     assertEquals(listOf(11.5f, 12f, 14f), band.upper)
     assertEquals(3, band.finiteCells)
+  }
+
+  @Test
+  fun `il nastro ha i colori della scala dell'app anche coi gradi Fahrenheit, e contiene la fascia`() {
+    val celsius = listOf(10.0, 20.0, null, 30.0, 32.0)
+    val fahrenheit = celsius.map { it?.let { c -> (c * 9 / 5 + 32).toFloat() } }
+    val band = ForecastBand(listOf(45f, 66f, Float.NaN, 80f, Float.NaN), listOf(52f, 75f, Float.NaN, 88f, Float.NaN))
+    val ribbon = temperatureRibbon(fahrenheit, celsius, band)
+    // Un tratto per ogni coppia di ore vicine: dove un'ora manca, niente.
+    assertEquals(listOf(TemperatureColors.at(15.0), TemperatureColors.at(31.0)), ribbon.map { it.color })
+    assertEquals(45f to 52f, ribbon[0].lower[0] to ribbon[0].upper[0])
+    assertEquals(66f to 75f, ribbon[0].lower[1] to ribbon[0].upper[1])
+    assertTrue(ribbon[0].lower.drop(2).all { it.isNaN() })
+    // Senza fascia resta un nastro attorno alla linea, che si vede.
+    assertTrue(ribbon[1].lower[4] < 89.6f && ribbon[1].upper[4] > 89.6f)
   }
 
   @Test

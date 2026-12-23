@@ -31,6 +31,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.Info
 import dev.antigravity.fluidengine.ui.fluid.icons.Schedule
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.pampa.fluidweather.core.model.*
+import dev.pampa.fluidweather.core.ui.TemperatureColors
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.icons.Thermostat
 import dev.pampa.fluidweather.core.ui.icons.WaterDrop
@@ -91,7 +92,8 @@ internal fun HomeMomentContent(a: RoutineWindowAssessment, now: Long, valid: Boo
         GlanceMetric(FluidIcons.WaterDrop, units.num(it, 0) + "%", stringResource(R.string.glance_probability), tint = WeatherColors.RainLight)
       }
       if (valid) WeatherGlanceSummary.temperature(a, units)?.let {
-        GlanceMetric(FluidIcons.Thermostat, it, stringResource(R.string.glance_temperature), tint = WeatherColors.SunSoft)
+        GlanceMetric(FluidIcons.Thermostat, it, stringResource(R.string.glance_temperature),
+          tint = TemperatureColors.at((a.minTemperatureC!! + a.maxTemperatureC!!) / 2))
       }
     }
     // Samples are not full-window extrema, even when precipitation coverage is complete.

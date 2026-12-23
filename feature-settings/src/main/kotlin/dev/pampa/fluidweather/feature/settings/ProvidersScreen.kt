@@ -17,7 +17,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -26,7 +25,6 @@ import dev.antigravity.fluidengine.ui.fluid.FluidAlertAction
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidConfirmationDialog
-import dev.antigravity.fluidengine.ui.fluid.FluidGlassBadge
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassSize
 import dev.antigravity.fluidengine.ui.fluid.FluidNotification
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationTone
@@ -59,9 +57,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val BadgeOkColor = Color(0xFF2E9A57)
-private val BadgeNeededColor = Color(0xFFD9822B)
-
 /** Tutto quello che la categoria "Provider e chiavi" tocca. */
 class ProvidersDependencies(
   val providerKeys: ProviderKeysStore,
@@ -70,8 +65,8 @@ class ProvidersDependencies(
 
 /**
  * Provider e chiavi (fase 15, aggiornata a R35): le chiavi dei servizi a registrazione si inseriscono
- * QUI e vivono cifrate in `engine-vault` sul telefono — mai nel codice, mai nei log. La costellazione
- * mostra capsule di stato [FluidGlassBadge]; il salvataggio usa [FluidDropletActionButton] e la
+ * QUI e vivono cifrate in `engine-vault` sul telefono — mai nel codice, mai nei log. Sotto,
+ * i servizi che rispondono davvero; il salvataggio usa [FluidDropletActionButton] e la
  * rimozione chiede conferma con [FluidConfirmationDialog].
  */
 @Composable
@@ -105,19 +100,10 @@ fun ProvidersScreen(deps: ProvidersDependencies, onBack: () -> Unit) {
     item { FluidSectionHeader(title = stringResource(R.string.prov_constellation)) }
     item {
       FluidListGroup {
-        ProviderRegistry.all.forEachIndexed { index, descriptor ->
+        // Quelli che rispondono davvero: chi vuole una chiave ci entra quando la chiave c'e'.
+        ProviderRegistry.all.filter { !it.requiresKey || keys[it.id] != null }.forEachIndexed { index, descriptor ->
           if (index > 0) FluidListDivider()
-          val hasKey = keys[descriptor.id] != null
-          val (badgeText, badgeColor) = when {
-            !descriptor.requiresKey -> stringResource(R.string.prov_keyless) to MaterialTheme.colorScheme.primary
-            hasKey -> stringResource(R.string.prov_key_ok) to BadgeOkColor
-            else -> stringResource(R.string.prov_key_needed) to BadgeNeededColor
-          }
-          FluidListRow(
-            title = descriptor.label,
-            subtitle = stringResource(descriptor.whyRes),
-            labels = { FluidGlassBadge(text = badgeText, color = badgeColor) },
-          )
+          FluidListRow(title = descriptor.label, subtitle = stringResource(descriptor.whyRes))
         }
       }
     }

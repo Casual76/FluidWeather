@@ -52,7 +52,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Quello che sta sul vetro sotto la testata, col vetro che legge davvero il cielo: ogni scritta ad almeno 4,5:1, coi pixel. */
+/** Allerte e scheda della posizione sotto la testata, col vetro che legge davvero il cielo: ogni scritta ad almeno 4,5:1, coi pixel. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "it-rIT-w360dp-h800dp-hdpi", instrumentedPackages = ["dev.pampa.fluidweather"])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -123,13 +123,6 @@ class HomeGlassTest {
     Scene("inverno, allerte", winter, WeatherKind.SNOW, 2f) { yellow(); orange() },
     Scene("inverno, scheda", winter, WeatherKind.SNOW, 2f) { card() },
   )
-
-  /** Col sereno e senza allerte. Gli altri cieli, piu' chiari, si aggiungono quando le etichette ci si leggono. */
-  @Test
-  fun `le etichette sotto la testata si leggono`() {
-    val labels = @Composable { HomeDecisionChipRow(listOf(DecisionChipSpec.UmbrellaFrom(HomeScenes.now), DecisionChipSpec.PoorAir(118)), {}, zone) }
-    legible(Scene("etichette", summer, WeatherKind.CLEAR, 1f, labels), Scene("etichette", summer, WeatherKind.CLEAR, 2f, labels))
-  }
 
   private fun legible(vararg scenes: Scene) {
     show()

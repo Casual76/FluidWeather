@@ -136,7 +136,7 @@ class WeatherPageTest {
     for (old in listOf(weather.copy(staleAfterMillis = now),
       weather.copy(location = place.copy(current = place.current!!.copy(staleAfterMillis = now))))) {
       assertEquals("Non aggiornato alle 14:20", page(old).notice)
-      assertEquals("15°C", page(old).line("temperature").text)
+      assertEquals("15°", page(old).line("temperature").text)
     }
   }
 
@@ -195,12 +195,12 @@ class WeatherPageTest {
   @Test fun phoneLanguageAndUnitsWinOverWatch() {
     val en = page(weather.copy(languageTag = "en-US", units = UnitPreferences.forCountry("US")))
     assertEquals("Now", en.rows.first { it.style == LineStyle.Section }.text)
-    assertEquals("59°F", en.line("temperature").text)
+    assertEquals("59°", en.line("temperature").text)
     assertTrue(en.line("temperature").speech.contains("°F"))
     assertTrue(en.line("wind").speech.contains("9 mph"))
     assertEquals("Refresh", en.refreshLabel)
     assertEquals("Aggiorna", page().refreshLabel)
-    assertEquals("15°C", page().line("temperature").text)
+    assertEquals("15°", page().line("temperature").text)
   }
 
   @Test fun everyConditionSeverityAndBothIconVariants() {
@@ -293,7 +293,7 @@ class WeatherPageTest {
       WindUnit.KMH to "14 km/h",
       WindUnit.MS to "3,9 m/s",
       WindUnit.MPH to "9 mph",
-      WindUnit.KNOTS to "8 kt",
+      WindUnit.KNOTS to "8 kn",
       WindUnit.BEAUFORT to "3 Bft",
     )
     for ((unit, expected) in spellings) {

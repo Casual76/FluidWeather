@@ -28,7 +28,10 @@ import org.robolectric.util.ReflectionHelpers
 /**
  * Il vetro come sul telefono. In Robolectric la sonda dell'engine non legge che cosa ha dietro, e il vetro resta quello di
  * serie: le immagini di tessere, barra e tasti sopra il cielo non dicono la verita', e i contrasti nemmeno. Con questa regola,
- * messa prima di quella di Compose, la sonda legge davvero lo sfondo; dopo ogni cambio di scena si chiama [settle].
+ * messa prima di quella di Compose, la sonda legge davvero lo sfondo; dopo ogni cambio di scena si chiama [settle]. Il metodo e'
+ * della review del lotto 4, coi valori del Tab S9.
+ *
+ * Qui lo shader di un contenitore porta meno pezzi che sul telefono (due): dal terzo in poi un pezzo resta senza vetro.
  */
 class RealGlass : ExternalResource() {
   private val shaders get() = ReflectionHelpers.getStaticField<MutableMap<String, RuntimeShader>>(SharedRuntimeShaders::class.java, "shaders")
@@ -59,11 +62,18 @@ class RealGlass : ExternalResource() {
     FluidGlassProbeDiagnostics.resetForTesting()
   }
 
-  /** Lascia al vetro il tempo di leggere lo sfondo e di prendere il lato giusto. */
-  fun settle(rule: AndroidComposeTestRule<*, *>) {
+  /** Quante volte la sonda ha letto davvero. */
+  val readings: Long get() = FluidGlassProbeDiagnostics.totalReadings
+
+  /**
+   * Lascia al vetro il tempo di leggere lo sfondo e di prendere il lato giusto: la sonda legge ogni tanto, e il vetro cambia in
+   * mezzo secondo. [fresh]: lo sfondo e' nuovo, e deve averlo letto.
+   */
+  fun settle(rule: AndroidComposeTestRule<*, *>, fresh: Boolean = true) {
+    val before = readings
     rule.mainClock.autoAdvance = false
-    for (frames in listOf(6, 60, 70)) {
-      repeat(frames) {
+    for (count in listOf(6, 40, 14)) {
+      repeat(count) {
         Snapshot.sendApplyNotifications()
         rule.mainClock.advanceTimeByFrame()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
@@ -71,6 +81,7 @@ class RealGlass : ExternalResource() {
       // Il disegno e' quello che fa chiedere la lettura dopo.
       rule.activity.pixels().recycle()
     }
+    if (fresh) check(readings > before) { "il vetro non ha letto lo sfondo" }
   }
 
   /** Lo sfondo in 64 x 64 punti, come lo chiede la sonda. */

@@ -193,7 +193,7 @@ class SettingsReadabilityTest {
     // Il primo avvio guarda l'orologio vero: si sceglie il fuso dove adesso e' mezzogiorno.
     TimeZone.setDefault(TimeZone.getTimeZone("GMT%+d".format(12 - LocalTime.now(ZoneOffset.UTC).hour)))
     val poor = onboarding(Locale.ITALY) { page ->
-      glass.settle(compose)
+      glass.settle(compose, fresh = page == 1)
       compose.activity.shoot("primo-avvio-di-giorno-$page")
       // Il tasto principale ha la tinta e il bianco dell'engine: qui conta quello che sta scritto sul cielo.
       val button = compose.onNodeWithTag(GlassActionTags.Primary).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }

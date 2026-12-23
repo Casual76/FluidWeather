@@ -30,8 +30,6 @@ import dev.pampa.fluidweather.nowcast.cleaning.AltitudeSource
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
 import dev.pampa.fluidweather.nowcast.cleaning.RejectionReason
 import dev.pampa.fluidweather.nowcast.tide.TideSource
-import dev.pampa.fluidweather.strings.formatNumber
-import java.util.Locale
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -139,20 +137,11 @@ internal fun PressurePage(state: HomeUiState, clean: suspend (sinceMillis: Long,
         seriesLabel = stringResource(R.string.pressure_clean_msl),
         unitSymbol = units.pressureSymbol(),
         decimals = units.pressureChartDecimals() + 1,
-        color = WeatherColors.RainLight,
       )
     }
     PageDisclosure(title = stringResource(R.string.quality_pressure_signal)) {
       PageSection(stringResource(R.string.pressure_raw_station))
-      CurveWithLabels(
-        values = units.pressureSeries(shown.cleaned.map { it.stationPressureHpa }),
-        labels = timeLabels(shown.cleaned.map { it.timestampMillis }, state.placeZone),
-        zone = state.placeZone,
-        timestamps = shown.cleaned.map { it.timestampMillis },
-        color = PageAmber,
-        unit = " " + units.pressureSymbol(),
-        decimals = units.pressureChartDecimals() + 1,
-      )
+      PressureCurve(shown.cleaned.map { it.timestampMillis to it.stationPressureHpa }, state.placeZone, maxGapMillis = 30 * 60_000L)
       StatRow(stringResource(R.string.pressure_points), "${shown.cleaned.size}", stringResource(R.string.pressure_of_aggregates, shown.cleaned.size + shown.rejected.size))
       val altitudes = shown.cleaned.mapNotNull { it.altitudeMeters }
       if (shown.altitudeSource == AltitudeSource.TERRAIN) {
@@ -264,7 +253,6 @@ fun ProviderPressurePage(state: HomeUiState) {
     seriesLabel = stringResource(R.string.pressure_provider_series),
     unitSymbol = units.pressureSymbol(),
     decimals = units.pressureChartDecimals() + 1,
-    color = WeatherColors.RainLight,
   )
 
   PageDisclosure {
@@ -281,8 +269,8 @@ private fun PressureFluidChart(
   seriesLabel: String,
   unitSymbol: String,
   decimals: Int,
-  color: androidx.compose.ui.graphics.Color,
 ) {
+  val units = rememberUnitFormatter().units
   val regular = remember(samples, maxGapMillis, zone) {
     buildRegularChartSeries(samples = samples, maxGapMillis = maxGapMillis, zone = zone, maxSlots = 72)
   }
@@ -293,14 +281,14 @@ private fun PressureFluidChart(
   var scrubRange by remember(regular) { mutableStateOf<IntRange?>(null) }
   HourChart(
     regular = regular,
-    series = FluidChartSeries(label = seriesLabel, color = color),
+    series = FluidChartSeries(label = seriesLabel, color = WeatherColors.Pressure),
     height = 148.dp,
-    // «1024» e «1013,2»: i decimali solo quando dicono qualcosa.
-    valueText = { v -> formatNumber(v.toDouble(), if (abs(v - Math.round(v)) < 0.05f) 0 else decimals, Locale.getDefault()) },
+    valueText = { chartNumber(it, decimals) },
     deltaText = { from, to -> formatSignedNumber(to - from, decimals, " $unitSymbol") },
     rangeHighlight = FluidChartRangeHighlight.Signed,
     contentDescription = seriesLabel,
     unit = unitSymbol,
+    axis = steadyAxis(samples.map { it.second }, UnitMath.pressure(PressureAxisHpa, units.pressure)),
     onScrub = { scrubRange = it },
   )
   // Sotto al grafico cosi' la comparsa durante lo scrub a due dita non sposta mai il grafico sotto le dita.
@@ -318,13 +306,23 @@ private fun PressureFluidChart(
       Text(
         text = stringResource(R.string.pressure_compare_interval, deltaStr, spanStr),
         style = MaterialTheme.typography.titleSmall,
-        color = if (delta >= 0f) WeatherColors.Positive else WeatherColors.Danger,
+        color = WeatherColors.Pressure,
       )
     }
   }
   if (regular.hasGaps) {
     PageNote(stringResource(R.string.quality_curve_gaps, (maxGapMillis / 60_000).toInt()))
   }
+}
+
+/** La pressione nel tempo dentro un'altra pagina: [samples] in hPa, scritti nell'unita' di chi guarda. */
+@Composable
+internal fun PressureCurve(samples: List<Pair<Long, Double>>, zone: ZoneId, maxGapMillis: Long = 90 * 60_000L) {
+  val units = rememberUnitFormatter()
+  val shown = samples.map { (at, hpa) -> at to UnitMath.pressure(hpa, units.units.pressure) }
+  TimeCurve(shown, stringResource(R.string.widget_pressure), WeatherColors.Pressure, zone,
+    axis = steadyAxis(shown.map { it.second }, UnitMath.pressure(PressureAxisHpa, units.units.pressure)),
+    unit = units.pressureSymbol(), decimals = units.pressureChartDecimals() + 1, maxGapMillis = maxGapMillis)
 }
 
 /** Quanto fidarsi del livello del mare di qui; niente se la quota e' misurata. */

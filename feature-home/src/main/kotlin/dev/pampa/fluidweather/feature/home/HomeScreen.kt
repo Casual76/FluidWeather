@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -136,6 +137,7 @@ import dev.antigravity.fluidengine.ui.fluid.LocalFluidCanvasBackdrop
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidGlassQuality
 import dev.antigravity.fluidengine.ui.fluid.fluidGlassQualityScrollConnection
 import dev.antigravity.fluidengine.ui.fluid.glassBackdropSource
+import dev.antigravity.fluidengine.ui.fluid.glassMaterialSource
 import dev.antigravity.fluidengine.ui.fluid.rememberCombinedGlassBackdrop
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassQuality
 import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
@@ -165,7 +167,6 @@ import dev.pampa.fluidweather.core.ui.ProvideWeatherIconClock
 import dev.pampa.fluidweather.core.ui.PublishScreenBackdrop
 import dev.pampa.fluidweather.core.ui.SceneBudget
 import dev.pampa.fluidweather.core.ui.SceneBudgetPolicy
-import dev.pampa.fluidweather.core.ui.SceneQuality
 import dev.pampa.fluidweather.core.ui.WidgetPlaceTarget
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
@@ -427,6 +428,11 @@ private fun HomeShell(
   val canvasBackdrop = rememberGlassBackdrop()
   val contentBackdrop = rememberGlassBackdrop()
   val chromeBackdrop = rememberCombinedGlassBackdrop(canvasBackdrop, contentBackdrop)
+  // La barra e la pillola guardano la pagina attraverso un velo scuro. Ogni vetro sceglie da solo se stare sul lato chiaro o
+  // scuro, da quello che ha dietro: su un cielo chiaro due tasti giravano e due no. Col velo il bianco piu' bianco resta sotto
+  // la soglia dell'engine (0,62), quindi restano scuri tutti, come le tessere.
+  val shade = rememberGlassBackdrop()
+  val barBackdrop = rememberCombinedGlassBackdrop(chromeBackdrop, shade)
   val glassLevel = sceneBudget.glassLevel
   val levelState = rememberUpdatedState(glassLevel)
   val glassQuality = rememberFluidGlassQuality(ceiling = { levelState.value.toGlassCeiling() })
@@ -578,6 +584,8 @@ private fun HomeShell(
   }
 
   Box(Modifier.fillMaxSize()) {
+    // Il velo sta solo nella registrazione: il cielo, disegnato dopo, lo copre tutto.
+    Box(Modifier.fillMaxSize().glassMaterialSource(shade).background(BarShade))
     HomeSkyScene(
       state = state,
       headerWeather = headerWeather,
@@ -596,7 +604,7 @@ private fun HomeShell(
     val liveCanvasBackdrop = canvasBackdrop.takeIf { glassLevel != GlassLevel.OFF }
     // Le icone restano vive anche dentro i fogli dettaglio a detent Large: si fermano solo
     // quando un'altra schermata di navigazione copre la Home o il budget scena e' statico.
-    ProvideWeatherIconClock(active = !coveredByPage && sceneBudget.quality != SceneQuality.STATIC) {
+    ProvideWeatherIconClock(active = !coveredByPage, frameIntervalMillis = sceneBudget.frameIntervalMillis) {
     CompositionLocalProvider(
       LocalContentColor provides MaterialTheme.colorScheme.onSurface,
       LocalFluidCanvasBackdrop provides liveCanvasBackdrop,
@@ -611,7 +619,7 @@ private fun HomeShell(
       val todayContent: @Composable BoxScope.() -> Unit = {
         // Le icone nella griglia si mettono in pausa dietro un foglio opaco Large o LocationPane,
         // mentre l'orologio esterno resta attivo per le icone dentro i fogli visibili.
-        ProvideWeatherIconClock(active = !covered && sceneBudget.quality != SceneQuality.STATIC) {
+        ProvideWeatherIconClock(active = !covered, frameIntervalMillis = sceneBudget.frameIntervalMillis) {
         HomeGrid(
           state = state,
           headerWeather = headerWeather,
@@ -651,11 +659,10 @@ private fun HomeShell(
         )
 
         CompactHeader(
-          locationName = state.locationName,
           temperatureC = headerWeather.temperatureC,
           gridState = gridState,
           collapse = collapse,
-          backdrop = chromeBackdrop,
+          backdrop = barBackdrop,
           onTap = { scope.launch { if (reducedMotion) gridState.scrollToItem(0) else gridState.animateScrollToItem(0) } },
           hidden = assistant?.active == true,
           kind = headerWeather.kind,
@@ -667,7 +674,7 @@ private fun HomeShell(
       val todayBar: @Composable BoxScope.() -> Unit = {
         HomeFloatingBar(
           locationName = if (selectedPlace.isGps) state.locationName else selectedPlace.name,
-          backdrop = chromeBackdrop,
+          backdrop = barBackdrop,
           menuState = morphMenu,
           locationExpanded = locationOpen,
           onLocationBounds = { pillBounds = it },
@@ -795,7 +802,7 @@ private fun HomeShell(
       sheets { detent -> externalSheetLarge = detent == FluidSheetDetent.Large }
 
       if (!twoPane) todayBar()
-      FluidMorphMenuHost(state = morphMenu, backdrop = chromeBackdrop)
+      FluidMorphMenuHost(state = morphMenu, backdrop = barBackdrop)
 
       LocationPane(
         open = locationOpen,
@@ -1071,7 +1078,7 @@ internal fun HomeGrid(
               shadowElevation = 30f
             }
           }
-          .heightIn(min = if (widget.span == 2) 148.dp else 168.dp),
+          .heightIn(min = if (widget.span == 2) 148.dp else if (state.airQuality == null) 168.dp else HalfTileMinHeight),
       ) {
         TileTitle(stringResource(widget.titleRes), widgetIcon(widget), widgetIconTint(widget), half = widget.span == 1)
         WidgetTileContent(widget = widget, state = state)
@@ -1083,6 +1090,12 @@ internal fun HomeGrid(
     }
   }
 }
+
+/** Quanto e' alta la tessera della pressione: quella dell'aria, accanto, arriva fin li' e la riga resta pari. */
+private val HalfTileMinHeight = 204.dp
+
+/** Il velo dietro i vetri della barra: il bianco pieno scende a 0,58. */
+internal val BarShade = Color.Black.copy(alpha = 0.42f)
 
 /** La griglia di adesso: larga (tablet), quante colonne, e se nelle tessere a mezza larghezza ci stanno i titoli. */
 private data class GridShape(val wide: Boolean, val columns: Int, val halvesFit: Boolean)
@@ -1140,11 +1153,11 @@ private fun widgetIcon(widget: HomeWidget) = when (widget) {
 
 private fun widgetIconTint(widget: HomeWidget): Color = when (widget) {
   HomeWidget.NOWCAST -> WeatherColors.Storm
-  HomeWidget.HOURLY -> WeatherColors.RainLight
+  HomeWidget.HOURLY -> WeatherColors.CloudLight
   HomeWidget.DAILY -> WeatherColors.SunSoft
   HomeWidget.PRECIPITATION -> WeatherColors.Rain
-  HomeWidget.PRESSURE -> WeatherColors.Twilight
-  HomeWidget.AIR_QUALITY -> WeatherColors.Positive
+  HomeWidget.PRESSURE -> WeatherColors.Pressure
+  HomeWidget.AIR_QUALITY -> WeatherColors.CloudLight
   HomeWidget.SUN -> WeatherColors.Sun
   HomeWidget.MOON -> WeatherColors.Moon
   HomeWidget.DETAILS -> WeatherColors.CloudLight
@@ -1177,18 +1190,20 @@ internal fun HomeHeader(
     HomeDecisionChips.evaluate(state, chipNowMillis, placeZone)
   }
   Column(Modifier.fillMaxWidth()) {
-    HomeWeatherHero(state, headerWeather, gridState, collapse)
-    // Arancione e rossa vengono prima di tutto il resto.
-    if (state.hasSevereAlert) {
-      OfficialAlertBanner(state.officialAlerts, placeZone, Modifier.padding(bottom = 12.dp), onOpenOfficialAlerts)
-    }
-    if (decisionChips.isNotEmpty()) {
-      HomeDecisionChipRow(
-        chips = decisionChips,
-        onOpenWidget = onOpenWidget,
-        zone = placeZone,
-        modifier = Modifier.padding(bottom = 12.dp),
-      )
+    Column(Modifier.fillMaxWidth().onSizeChanged { collapse.labelsPx = it.height.toFloat() }) {
+      HomeWeatherHero(state, headerWeather, gridState, collapse)
+      // Arancione e rossa vengono prima di tutto il resto.
+      if (state.hasSevereAlert) {
+        OfficialAlertBanner(state.officialAlerts, placeZone, Modifier.padding(bottom = HeaderGap), onOpenOfficialAlerts)
+      }
+      if (decisionChips.isNotEmpty()) {
+        HomeDecisionChipRow(
+          chips = decisionChips,
+          onOpenWidget = onOpenWidget,
+          zone = placeZone,
+          modifier = Modifier.padding(bottom = HeaderGap),
+        )
+      }
     }
     HomeRainOverview(
       brief = state.weatherBrief,
@@ -1365,14 +1380,19 @@ internal fun HomeWeatherHero(
 /** Lo spazio sotto l'ultima riga della testata. */
 private val HeroBottom = 18.dp
 
+/** Lo spazio sotto l'allerta e sotto le etichette della testata. */
+private val HeaderGap = 12.dp
+
+/** La pillola compatta, sotto la barra di stato. */
+private val CompactTop = 6.dp
+
 /**
- * La pillola compatta che prende il posto della testata quando questa se n'e' andata. Vetro
- * vero, dello stesso backdrop della barra in basso: la prima versione non riceveva nessun
- * backdrop e sul telefono era solo trasparente (2026-09-02). Un tocco riporta in cima.
+ * La pillola compatta che prende il posto della testata quando questa e le sue etichette se ne sono andate: prima le
+ * coprirebbe. Dice com'e' adesso e non dove: il nome del posto sta gia' nella barra in basso. Stesso vetro della barra. Un
+ * tocco riporta in cima.
  */
 @Composable
 internal fun CompactHeader(
-  locationName: String?,
   temperatureC: Double?,
   gridState: LazyGridState,
   collapse: HeaderCollapseState,
@@ -1384,22 +1404,20 @@ internal fun CompactHeader(
   kind: WeatherKind? = null,
   night: Boolean = false,
 ) {
-  val collapsed by remember(gridState, collapse) {
-    derivedStateOf { HeaderCollapse.compactVisible(collapse.progress(gridState)) }
+  // L'ultima etichetta e' sopra la pillola: da qui la pillola non copre piu' niente della testata.
+  val above = with(LocalDensity.current) { (HeaderGap + CompactTop).toPx() } + WindowInsets.statusBars.getTop(LocalDensity.current)
+  val collapsed by remember(gridState, collapse, above) {
+    derivedStateOf { collapse.scrolledPx(gridState) >= collapse.labelsPx - above }
   }
   // Compare e se ne va **per lente**, dal piano flottante dell'engine: prima scivolava dal bordo. Il contenitore e' largo
   // quanto la Home e ha sempre la stessa altezza: chi se ne va resta disegnato dov'era.
-  FluidGlassContainer(modifier.statusBarsPadding().padding(top = 6.dp).fillMaxWidth().heightIn(min = 48.dp)) {
+  FluidGlassContainer(modifier.statusBarsPadding().padding(top = CompactTop).fillMaxWidth().heightIn(min = 48.dp)) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-      if (collapsed && !hidden) {
-        val units = rememberUnitFormatter()
+      val units = rememberUnitFormatter()
+      val now = listOfNotNull(temperatureC?.let { units.degrees(it) }, kind?.labelRes()?.let { stringResource(it) })
+      if (collapsed && !hidden && now.isNotEmpty()) {
         FluidGlassButton(
-          // `units.degrees` e non `toInt()`: la riga compatta scriveva i gradi a mano, quindi con
-          // Fahrenheit selezionato mostrava i Celsius e tagliava i decimali verso lo zero.
-          text = buildString {
-            append(locationName ?: stringResource(R.string.place_my_location))
-            temperatureC?.let { append("  ·  ${units.degrees(it)}") }
-          },
+          text = now.joinToString("  ·  "),
           leading = kind?.let { activeKind ->
             { AnimatedWeatherIcon(kind = activeKind, size = 20.dp, night = night) }
           },

@@ -18,12 +18,10 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -62,6 +60,8 @@ import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.nearestHour
 import dev.pampa.fluidweather.core.model.overlapping
 import dev.pampa.fluidweather.core.ui.HomeWidget
+import dev.pampa.fluidweather.core.ui.SkyGlass
+import dev.pampa.fluidweather.core.ui.TemperatureColors
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.icons.Air
 import dev.pampa.fluidweather.core.ui.icons.Thermostat
@@ -71,15 +71,13 @@ import dev.pampa.fluidweather.core.weather.RainOutlook
 import dev.pampa.fluidweather.core.weather.RainStretch
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.TimeFormats
+import dev.pampa.fluidweather.strings.labelRes
 import java.time.Instant
 import java.time.ZoneId
-
-enum class DecisionChipTone { RAIN, POSITIVE, WARNING, DANGER }
 
 /** Chip decisionale puro e deterministico per la testata Home: nessuna IA, nessuna I/O. */
 sealed interface DecisionChipSpec {
   val targetWidget: HomeWidget
-  val tone: DecisionChipTone
   val tag: String
 
   /** Il posto nella riga: i chip della pioggia si danno il cambio sullo stesso vetro, che cambia scritta. */
@@ -88,7 +86,6 @@ sealed interface DecisionChipSpec {
   /** Pioggia probabile da [atMillis]. */
   data class UmbrellaFrom(val atMillis: Long) : DecisionChipSpec {
     override val targetWidget: HomeWidget = HomeWidget.PRECIPITATION
-    override val tone: DecisionChipTone = DecisionChipTone.RAIN
     override val tag: String = "decision_chip_umbrella"
     override val slot: String = RAIN_SLOT
   }
@@ -96,7 +93,6 @@ sealed interface DecisionChipSpec {
   /** La zona in mezzo: ne' asciutto ne' pioggia probabile, da [atMillis] o gia' adesso (null). */
   data class RainPossible(val atMillis: Long?) : DecisionChipSpec {
     override val targetWidget: HomeWidget = HomeWidget.PRECIPITATION
-    override val tone: DecisionChipTone = DecisionChipTone.RAIN
     override val tag: String = "decision_chip_rain_possible"
     override val slot: String = RAIN_SLOT
   }
@@ -104,44 +100,37 @@ sealed interface DecisionChipSpec {
   /** [seen]: lo dice chi la pioggia la vede; altrimenti la danno i modelli, e resta «probabile». */
   data class RainNow(val seen: Boolean = false) : DecisionChipSpec {
     override val targetWidget: HomeWidget = HomeWidget.PRECIPITATION
-    override val tone: DecisionChipTone = DecisionChipTone.RAIN
     override val tag: String = "decision_chip_rain_now"
     override val slot: String = RAIN_SLOT
   }
 
   data class DryWindow(val startMillis: Long, val endMillis: Long) : DecisionChipSpec {
     override val targetWidget: HomeWidget = HomeWidget.PRECIPITATION
-    override val tone: DecisionChipTone = DecisionChipTone.POSITIVE
     override val tag: String = "decision_chip_dry_window"
   }
 
   data class JacketFeels(val apparentC: Double) : DecisionChipSpec {
     override val targetWidget: HomeWidget = HomeWidget.DETAILS
-    override val tone: DecisionChipTone = DecisionChipTone.WARNING
     override val tag: String = "decision_chip_jacket"
   }
 
   data class HeatFeels(val apparentC: Double) : DecisionChipSpec {
     override val targetWidget: HomeWidget = HomeWidget.DETAILS
-    override val tone: DecisionChipTone = DecisionChipTone.DANGER
     override val tag: String = "decision_chip_heat"
   }
 
   data class WindGusts(val gustKmh: Double) : DecisionChipSpec {
     override val targetWidget: HomeWidget = HomeWidget.DETAILS
-    override val tone: DecisionChipTone = DecisionChipTone.WARNING
     override val tag: String = "decision_chip_wind"
   }
 
   data class HighUv(val startMillis: Long, val endMillis: Long) : DecisionChipSpec {
     override val targetWidget: HomeWidget = HomeWidget.DETAILS
-    override val tone: DecisionChipTone = DecisionChipTone.WARNING
     override val tag: String = "decision_chip_uv"
   }
 
-  data class PoorAir(val eaqi: Int) : DecisionChipSpec {
+  data class PoorAir(val eaqi: Int, val band: AqiBand) : DecisionChipSpec {
     override val targetWidget: HomeWidget = HomeWidget.AIR_QUALITY
-    override val tone: DecisionChipTone = DecisionChipTone.DANGER
     override val tag: String = "decision_chip_aqi"
   }
 }
@@ -247,7 +236,7 @@ object HomeDecisionChips {
     // 4. Qualita' aria scarsa (`AqiBand.POOR` o peggiore, EAQI >= 61).
     val air = state.airQuality
     if (air != null && air.band >= AqiBand.POOR) {
-      chips += DecisionChipSpec.PoorAir(air.europeanAqi)
+      chips += DecisionChipSpec.PoorAir(air.europeanAqi, air.band)
     }
 
     return chips.take(MAX_CHIPS)
@@ -269,6 +258,17 @@ object HomeDecisionChips {
     return DecisionChipSpec.DryWindow(dry.first().startMillis, dry.last().endMillis).takeIf { it.endMillis - it.startMillis >= HOUR_MILLIS }
   }
 }
+
+/**
+ * Il vetro dei chip e dei tasti sotto i momenti: scuro come le tessere e fermo, abbastanza da leggerci la scritta bianca
+ * anche sopra il bianco. Il colore della cosa sta nell'icona, non nel vetro: tinto d'azzurro diventava chiaro sopra la neve.
+ */
+internal val DarkSkyTint = GlassTint(
+  overlay = SkyGlass.copy(alpha = 0.62f),
+  fallback = Color(0xFF141822).copy(alpha = 0.90f),
+  hairline = Color.White.copy(alpha = 0.14f),
+  mode = GlassTintMode.Fixed,
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -292,17 +292,14 @@ internal fun HomeDecisionChipRow(
     ) {
       chips.forEach { spec ->
         key(spec.slot) {
-        val accent = when (spec.tone) {
-          DecisionChipTone.RAIN -> WeatherColors.RainLight
-          DecisionChipTone.POSITIVE -> WeatherColors.Positive
-          DecisionChipTone.WARNING -> WeatherColors.Warning
-          DecisionChipTone.DANGER -> WeatherColors.Danger
-        }
-        val icon: ImageVector = when (spec) {
-          is DecisionChipSpec.UmbrellaFrom, is DecisionChipSpec.RainPossible, is DecisionChipSpec.RainNow -> FluidIcons.WaterDrop
-          is DecisionChipSpec.DryWindow, is DecisionChipSpec.HighUv -> FluidIcons.WbSunny
-          is DecisionChipSpec.JacketFeels, is DecisionChipSpec.HeatFeels -> FluidIcons.Thermostat
-          is DecisionChipSpec.WindGusts, is DecisionChipSpec.PoorAir -> FluidIcons.Air
+        val (icon, accent) = when (spec) {
+          is DecisionChipSpec.UmbrellaFrom, is DecisionChipSpec.RainPossible, is DecisionChipSpec.RainNow -> FluidIcons.WaterDrop to WeatherColors.RainLight
+          is DecisionChipSpec.DryWindow -> FluidIcons.WbSunny to WeatherColors.Positive
+          is DecisionChipSpec.HighUv -> FluidIcons.WbSunny to WeatherColors.Warning
+          is DecisionChipSpec.JacketFeels -> FluidIcons.Thermostat to TemperatureColors.at(spec.apparentC)
+          is DecisionChipSpec.HeatFeels -> FluidIcons.Thermostat to TemperatureColors.at(spec.apparentC)
+          is DecisionChipSpec.WindGusts -> FluidIcons.Air to WeatherColors.Wind
+          is DecisionChipSpec.PoorAir -> FluidIcons.Air to WeatherColors.aqi(spec.band)
         }
         val label = when (spec) {
           is DecisionChipSpec.UmbrellaFrom -> stringResource(R.string.chip_umbrella_from, TimeFormats.time(spec.atMillis, zone))
@@ -323,30 +320,22 @@ internal fun HomeDecisionChipRow(
             TimeFormats.hour(spec.startMillis, zone),
             TimeFormats.hour(spec.endMillis, zone),
           )
-          is DecisionChipSpec.PoorAir -> stringResource(R.string.chip_aqi_poor, spec.eaqi)
+          is DecisionChipSpec.PoorAir -> stringResource(R.string.chip_aqi_poor, stringResource(spec.band.labelRes()).lowercase(), spec.eaqi)
         }
         val press = rememberFluidPressState(FluidPressFeedback.Expand)
-        val chipTint = remember(accent) {
-          GlassTint(
-            overlay = accent.copy(alpha = 0.28f),
-            fallback = Color(0xFF151923).copy(alpha = 0.88f),
-            hairline = accent.copy(alpha = 0.50f),
-            mode = GlassTintMode.Colored,
-          )
-        }.forSystemContrast()
         val pillSurface = if (backdrop != null) {
           Modifier.fluidGlassId(spec.slot, glass).glassControlSurface(
             backdrop = backdrop,
             shape = FluidCapsuleShape,
-            tint = chipTint,
+            tint = DarkSkyTint.forSystemContrast(),
             interactive = true,
             pressState = press,
           )
         } else {
           Modifier
             .clip(FluidCapsuleShape)
-            .background(Color(0xFF151923).copy(alpha = 0.85f), FluidCapsuleShape)
-            .border(1.dp, accent.copy(alpha = 0.52f), FluidCapsuleShape)
+            .background(DarkSkyTint.fallback, FluidCapsuleShape)
+            .border(1.dp, DarkSkyTint.hairline, FluidCapsuleShape)
         }
         Box(
           contentAlignment = Alignment.Center,

@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.feature.home
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -13,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -44,10 +46,17 @@ fun HomeRoutineWindows(assessments: List<RoutineWindowAssessment>, readFailed: B
     }
   }
   if (!readFailed && assessments.isEmpty()) {
-    RoutineAction(
-      text = stringResource(R.string.routines_add), icon = FluidIcons.Add, sizing = FluidButtonSizing.Flexible, onClick = onOpenRoutines,
-      modifier = Modifier.testTag("home_routines_action"),
-    )
+    // Da solo sul cielo: lo stesso vetro scuro delle etichette della testata, che si legge anche sopra il bianco.
+    GlassTile(Modifier.testTag("home_routines_action"), onClick = onOpenRoutines, tint = DarkSkyTint) {
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.align(Alignment.CenterHorizontally),
+      ) {
+        FluidIcon(FluidIcons.Add, contentDescription = null, size = 18.dp)
+        Text(stringResource(R.string.routines_add), style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
+      }
+    }
     return
   }
   GlassTile(Modifier.testTag("home_routine_windows")) {
@@ -69,7 +78,7 @@ fun HomeRoutineWindows(assessments: List<RoutineWindowAssessment>, readFailed: B
         itemVerticalAlignment = Alignment.CenterVertically,
       ) {
         RoutineAction(
-          text = stringResource(R.string.routines_edit), icon = FluidIcons.Edit, sizing = FluidButtonSizing.Fitted, onClick = onOpenRoutines,
+          text = stringResource(R.string.routines_edit), icon = FluidIcons.Edit, onClick = onOpenRoutines,
           modifier = Modifier.testTag("home_routines_action"),
         )
         // Accanto al vetro, il tasto piano del riquadro della pioggia: bianco, perche' sta su una tessera.
@@ -87,9 +96,9 @@ fun HomeRoutineWindows(assessments: List<RoutineWindowAssessment>, readFailed: B
   }
 }
 
-/** Il tasto dei momenti, di vetro: largo quanto la Home quando e' solo sul cielo, piccolo dentro la tessera. */
+/** Il tasto dei momenti dentro la loro tessera, di vetro. */
 @Composable
-private fun RoutineAction(text: String, icon: ImageVector, sizing: FluidButtonSizing, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun RoutineAction(text: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier) {
   val leading = @Composable { FluidIcon(icon, contentDescription = null, size = 18.dp) }
   val canvas = LocalFluidCanvasBackdrop.current
   if (canvas != null) {
@@ -99,8 +108,8 @@ private fun RoutineAction(text: String, icon: ImageVector, sizing: FluidButtonSi
         onClick = onClick,
         backdrop = canvas,
         shape = RoutineActionShape,
-        size = if (sizing == FluidButtonSizing.Fitted) FluidGlassSize.Compact else FluidGlassSize.Regular,
-        sizing = sizing,
+        size = FluidGlassSize.Compact,
+        sizing = FluidButtonSizing.Fitted,
         grip = FluidPressGrip.YieldsToScroll,
         leading = leading,
         modifier = modifier,
@@ -110,7 +119,7 @@ private fun RoutineAction(text: String, icon: ImageVector, sizing: FluidButtonSi
     FluidButton(
       text = text,
       style = FluidButtonStyle.Tinted,
-      fillWidth = sizing == FluidButtonSizing.Flexible,
+      fillWidth = false,
       grip = FluidPressGrip.YieldsToScroll,
       leading = leading,
       onClick = onClick,

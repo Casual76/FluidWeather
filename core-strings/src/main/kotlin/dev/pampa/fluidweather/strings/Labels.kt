@@ -89,7 +89,7 @@ fun WeatherKind?.precipitationNounRes(): Int = when (this) {
 @StringRes
 fun ObservedCondition.labelRes(): Int = when (this) {
   ObservedCondition.CLEAR -> R.string.kind_clear
-  ObservedCondition.PARTLY_CLOUDY -> R.string.observed_partly_cloudy
+  ObservedCondition.PARTLY_CLOUDY -> R.string.kind_partly_cloudy
   ObservedCondition.CLOUDY -> R.string.kind_cloudy
   ObservedCondition.FOG -> R.string.kind_fog
   ObservedCondition.DRIZZLE -> R.string.kind_drizzle

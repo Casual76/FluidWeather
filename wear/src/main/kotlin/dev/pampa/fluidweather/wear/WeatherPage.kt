@@ -139,7 +139,7 @@ private class WeatherText(private val context: Context, private val data: WatchW
       WindUnit.KMH -> "km/h"
       WindUnit.MS -> "m/s"
       WindUnit.MPH -> "mph"
-      WindUnit.KNOTS -> "kt"
+      WindUnit.KNOTS -> "kn"
       WindUnit.BEAUFORT -> "Bft"
     }
     val precision = UnitMath.windDecimals(unit, 0)
@@ -148,10 +148,10 @@ private class WeatherText(private val context: Context, private val data: WatchW
 
   private fun percent(value: Number?) = value?.let { "${it.toDouble().roundToInt().coerceIn(0, 100)}%" } ?: "—"
 
-  private fun range(min: Double?, max: Double?) = "↓ ${temperature(min)}   ↑ ${temperature(max)}"
+  private fun range(min: Double?, max: Double?) = "↑ ${temperature(max)}   ↓ ${temperature(min)}"
   private fun spoken(value: String) = if (value == "—") missing else value
   private fun spokenRange(min: Double?, max: Double?) = string(R.string.range,
-    spoken(temperature(min, true)), spoken(temperature(max, true)))
+    spoken(temperature(max, true)), spoken(temperature(min, true)))
 
   fun status(): FluidWearListStatus {
     val fetched = data?.fetchedAtMillis
@@ -180,9 +180,8 @@ private class WeatherText(private val context: Context, private val data: WatchW
     val current = place.current
     if (current != null) {
       val icon = conditionFor(current.kind)
-      val value = temperature(current.temperatureC, unit = true)
-      add(WeatherLine("temperature", value, LineStyle.Current,
-        string(R.string.temperature, spoken(value)), icon.icon(data.nightAt(now))))
+      add(WeatherLine("temperature", temperature(current.temperatureC), LineStyle.Current,
+        string(R.string.temperature, spoken(temperature(current.temperatureC, unit = true))), icon.icon(data.nightAt(now))))
     }
     // La colonna mantiene al centro la temperatura quando si aggiorna. Una riga inserita
     // prima del titolo all'istante della scadenza finirebbe fuori schermo.
@@ -258,7 +257,7 @@ private class WeatherText(private val context: Context, private val data: WatchW
       val chance = percent(entry.rainPercent)
       val speech = "${entry.date.format(spokenDay)}. ${string(icon.label)}. ${spokenRange(entry.minC, entry.maxC)}. " +
         string(R.string.chance, spoken(chance))
-      add(WeatherLine("day-${entry.date}", "$title   $chance", LineStyle.Forecast, speech, icon.day, range(entry.minC, entry.maxC)))
+      add(WeatherLine("day-${entry.date}", "$title   ${range(entry.minC, entry.maxC)}", LineStyle.Forecast, speech, icon.day, string(R.string.rain) + " $chance"))
     }
   }
 

@@ -73,6 +73,7 @@ import dev.antigravity.fluidengine.ui.tutorial.fluidTutorialAnchor
 import dev.pampa.fluidweather.core.data.ObservationRepository
 import dev.pampa.fluidweather.core.model.Observation
 import dev.pampa.fluidweather.core.model.ObservedCondition
+import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.sensor.PhoneGeocoder
 import dev.pampa.fluidweather.core.ui.AnimatedObservedConditionIcon
@@ -106,6 +107,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
@@ -297,8 +299,9 @@ internal fun ReportContent(deps: ReportDependencies) {
       }
       pressedHere -> {
         // Il tasto resta in scena durante il micro-affondo e il lancio dell'onda: il passaggio alla
-        // conferma scatta a meta' onda (`onMidpoint`), anche con reducedMotion.
-        sweep.triggerFromButton(key = SubmitOriginKey, palette = FluidSweepPalette.Emerald, onMidpoint = ::settle)
+        // conferma scatta a meta' onda (`onMidpoint`), anche con reducedMotion. Un foglio smontato in quell'istante non tocca
+        // piu' lo stato: com'e' andata lo dice quello nuovo.
+        sweep.triggerFromButton(key = SubmitOriginKey, palette = FluidSweepPalette.Emerald, onMidpoint = { if (scope.isActive) settle() })
         haptics.play(FluidHapticEvent.Confirm)
       }
       else -> settle()
@@ -352,7 +355,7 @@ internal fun ReportContent(deps: ReportDependencies) {
       ) {
         BlackSheetSectionTitle(stringResource(R.string.report_done), heading = false)
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 10.dp)) {
-          AnimatedObservedConditionIcon(done.condition, size = 48.dp)
+          AnimatedObservedConditionIcon(done.condition, size = 48.dp, night = isNight(done.timestampMillis, done.latitude, done.longitude))
           Spacer(Modifier.width(14.dp))
           Column {
             Text(stringResource(done.condition.labelRes()), style = MaterialTheme.typography.titleLarge, color = White)
@@ -386,10 +389,12 @@ internal fun ReportContent(deps: ReportDependencies) {
         )
 
         TutorialSlot(screen = TutorialScreen.REPORT)
+        val night = isNight(System.currentTimeMillis(), place?.latitude, place?.longitude)
         WordGrid(most = 3, modifier = Modifier.fillMaxWidth().selectableGroup()) {
           ObservedCondition.entries.forEachIndexed { index, condition ->
             ConditionTile(
               condition = condition,
+              night = night,
               selected = condition == selected,
               visible = index < revealed,
               onClick = {
@@ -457,7 +462,12 @@ internal fun ReportContent(deps: ReportDependencies) {
                 .fillMaxWidth()
                 .padding(vertical = 8.dp),
             ) {
-              AnimatedObservedConditionIcon(observation.condition, size = 24.dp, animated = false)
+              AnimatedObservedConditionIcon(
+                observation.condition,
+                size = 24.dp,
+                night = isNight(observation.timestampMillis, observation.latitude, observation.longitude),
+                animated = false,
+              )
               Spacer(Modifier.width(10.dp))
               SideOrBelow(
                 start = { Text(stringResource(observation.condition.labelRes()), style = MaterialTheme.typography.bodyMedium, color = White) },
@@ -482,6 +492,7 @@ internal fun ReportContent(deps: ReportDependencies) {
 @Composable
 private fun ConditionTile(
   condition: ObservedCondition,
+  night: Boolean,
   selected: Boolean,
   visible: Boolean,
   onClick: () -> Unit,
@@ -520,6 +531,7 @@ private fun ConditionTile(
     AnimatedObservedConditionIcon(
       condition = condition,
       size = 34.dp,
+      night = night,
     )
     Spacer(Modifier.height(6.dp))
     Text(
@@ -543,6 +555,10 @@ internal fun conditionIcon(condition: ObservedCondition): ImageVector = when (co
   ObservedCondition.SNOW -> FluidIcons.AcUnit
   ObservedCondition.HAIL -> FluidIcons.Hail
 }
+
+/** Di notte il sereno osservato ha la luna, come nella previsione. Senza posizione resta il giorno. */
+private fun isNight(at: Long, latitude: Double?, longitude: Double?): Boolean =
+  latitude != null && longitude != null && SolarEphemeris.elevationDegrees(at, latitude, longitude) < -0.83
 
 private fun fmtTime(millis: Long): String = TimeFormats.time(millis, ZoneId.systemDefault())
 
