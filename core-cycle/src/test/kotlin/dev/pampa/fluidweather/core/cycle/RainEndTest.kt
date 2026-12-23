@@ -373,6 +373,14 @@ class RainEndTest {
       rounds(noon + start * minute, noon + 12 * hour, every, tray = tray, rain = barometer(0.05)) { day(".LPPPPPPmTTT..") }
       assertEquals("ogni $every da :$start: ${tray.sounds}", 1, tray.sounds.count { "Temporale in arrivo" in it })
     }
+    // Lo stesso se l'avviso delle 13 non e' piu' in tendina, l'episodio non si e' mai chiuso e nessun giro ha visto da sola la pioviggine.
+    val gone = NotificationLedger(rainOnset = OnsetNotice(OnsetWord.LIKELY, noon + hour, shown = null), precipitationOnsetMillis = noon + hour, rainOpenAtMillis = noon + 2 * hour,
+      rainSeenAtMillis = noon + 3 * hour, rainPlaceKey = "gps", rainEpisodeActive = true)
+    val hourly = Tray()
+    rounds(noon + 187 * minute, noon + 12 * hour, 60, tray = hourly, rain = barometer(0.05), start = gone) {
+      day(".LPPPPPPmTTT..").map { if (it.timestampMillis in noon + 2 * hour..noon + 7 * hour) fused(it.timestampMillis, 50.0, 0.1) else it }
+    }
+    assertEquals("${hourly.sounds}", 1, hourly.sounds.count { "Temporale in arrivo" in it })
   }
 
   @Test
