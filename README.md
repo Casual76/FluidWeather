@@ -39,10 +39,12 @@ passa a una l'ora, e fra l'una e l'altra gli avvisi tornano alla prima localita'
 
 La quota misurata viene dal GPS, e vale entro trecento metri da dove e' stata presa: due posti piu' lontani di cosi' sono
 due posti, se le posizioni sono abbastanza precise da dirlo. Di un posto dove si torna si ricorda, ma solo se l'ha
-misurata il GPS proprio li'; dopo trenta giorni senza tornarci la si dimentica, coordinate comprese. Altrove si usa il
-dislivello del terreno: `elevation` di Open-Meteo, un modello a novanta metri, arriva gia' con la previsione. Solo il
-dislivello, mai il valore: il GPS conta dall'ellissoide, che in Italia sta piu' di quaranta metri sotto il mare. E mai
-per il tempo: il terreno e' la strada, non il piano a cui si sta.
+misurata il GPS proprio li', entro centocinquanta metri: e' la mediana delle ultime volte, perche' al chiuso una misura
+sola puo' sbagliare di cinquanta metri. Dopo trenta giorni senza tornarci la si dimentica, coordinate comprese. La quota
+di una taratura vecchia non dice dov'e' stata presa: va al posto dove il telefono passa piu' tempo, se li' torna con la
+previsione. Altrove si usa il dislivello del terreno: `elevation` di Open-Meteo, un modello a novanta metri, arriva gia'
+con la previsione. Solo il dislivello, mai il valore: il GPS conta dall'ellissoide, che in Italia sta piu' di quaranta
+metri sotto il mare. E mai per il tempo: il terreno e' la strada, non il piano a cui si sta.
 
 Mentre ci si sposta il barometro non distingue una salita da un temporale. Da un posto all'altro, e finche' si cammina, il
 tempo e' quello che vede la previsione; appena ci si ferma torna a dirlo il barometro. Un crollo improvviso che nessuna
@@ -51,6 +53,20 @@ inventato. Dove la quota non si sa, cioe' senza rete o con una posizione di sole
 e' quello della previsione e il modello non usa il livello del mare. La taratura si tocca solo con una quota misurata li':
 dieci metri sono 1,2 hPa. Senza «Consenti sempre», ad app chiusa, il barometro non sa dove si e': riconosce le salite solo da
 quanto sono piu' rapide del tempo previsto.
+
+Che cosa resta aperto, e si sa:
+
+- Chi aggiorna l'app lontano da casa: se il GPS misura una quota diversa da quella creduta fin li', la serie fa un salto e
+  per due ore e mezza puo' dire ALLERTA. Una volta sola.
+- Dove il terreno non basta e il GPS tace, lo si riprova ogni giorno: sei volte in montagna a telefono fermo, quattordici col
+  telefono in mano, tre in un ufficio trecento metri sotto casa. Sempre dentro il tetto di ventiquattro.
+- In una citta' molto ripida chi torna a casa e tiene il telefono in mano puo' avere un numero lontano piu' di tre hPa, a volte
+  per mezza giornata: fra l'uno e il tre per cento del tempo a casa. In pianura non succede.
+- Una misura sbagliata del GPS al chiuso vale finche' non ci si muove: non insegna piu' la quota di casa, ma il numero di
+  quelle ore e' sbagliato.
+- Un piano diverso dello stesso palazzo, fra ventitre' e ventisette metri: a volte la salita si riconosce e la discesa no, e a
+  casa si legge «quota ignota».
+- Con le sole celle, ovunque: in un posto vicino la quota di casa puo' passare per quella di li'.
 
 ```bash
 ./gradlew.bat --no-daemon :app:assembleDebug testDebugUnitTest :core-model:test :nowcast:test :testbench:test
