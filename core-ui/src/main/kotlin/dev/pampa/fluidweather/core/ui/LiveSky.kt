@@ -411,6 +411,10 @@ data class LiveSkyUniforms(
   val textHaze: Color,
   val textDrop: Color,
   val textRelief: Float,
+  /** Dov'e' l'astro nell'arco di [Celestial], e quanto le nuvole gli fanno posto (0..1). */
+  val bodyX: Float,
+  val bodyY: Float,
+  val gap: Float,
   val detail: Float,
   val layers: Float,
 ) {
@@ -502,6 +506,9 @@ data class LiveSkyUniforms(
         textHaze = tint.textHaze,
         textDrop = tint.textDrop,
         textRelief = unit(tint.textRelief),
+        bodyX = finite(body?.x ?: 0f),
+        bodyY = finite(body?.y ?: 0f),
+        gap = if (body == null) 0f else gapOf(rendered.kind),
         detail = if (full) 5f else 3f,
         layers = if (full) 3f else 2f,
       )
@@ -531,18 +538,40 @@ data class LiveSkyUniforms(
         drop = mix(a.drop, b.drop, t),
         hazeAmount = mix(a.hazeAmount, b.hazeAmount, t),
         headerVeil = mix(a.headerVeil, b.headerVeil, t),
-        textShade = mix(a.textShade, b.textShade, t),
+        textShade = Color(
+          shadeBetween(a.cloudLit.red, a.textShade.red, b.cloudLit.red, b.textShade.red, t),
+          shadeBetween(a.cloudLit.green, a.textShade.green, b.cloudLit.green, b.textShade.green, t),
+          shadeBetween(a.cloudLit.blue, a.textShade.blue, b.cloudLit.blue, b.textShade.blue, t),
+        ),
         textHaze = mix(a.textHaze, b.textHaze, t),
         textDrop = mix(a.textDrop, b.textDrop, t),
         textRelief = mix(a.textRelief, b.textRelief, t),
+        bodyX = mix(a.bodyX, b.bodyX, t),
+        bodyY = mix(a.bodyY, b.bodyY, t),
+        gap = mix(a.gap, b.gap, t),
         detail = mix(a.detail, b.detail, t),
         layers = mix(a.layers, b.layers, t),
       )
     }
 
     /**
+     * L'ombra di un canale delle nuvole dietro il testo, a meta' fra due cieli: quella che porta a meta' strada le nuvole gia' in
+     * ombra. Interpolando la faccia e l'ombra ognuna per conto suo, nel passaggio il loro prodotto era piu' chiaro dei due estremi.
+     */
+    internal fun shadeBetween(litA: Float, shadeA: Float, litB: Float, shadeB: Float, t: Float): Float {
+      val lit = mix(litA, litB, t)
+      return if (lit <= 0f) 1f else (mix(litA * shadeA, litB * shadeB, t) / lit).coerceAtMost(1f)
+    }
+
+    /** Con poche nuvole il sole e la luna si vedono sempre: intorno a loro le nuvole si diradano. */
+    internal fun gapOf(kind: WeatherKind?): Float = if (kind == WeatherKind.MOSTLY_CLEAR || kind == WeatherKind.PARTLY_CLOUDY) 1f else 0f
+
+    /** Un cielo con poche nuvole non e' mai una coltre, qualunque copertura dica il dato: sotto questa [closed] e' zero. */
+    const val OPEN_COVER_CEILING = 0.62f
+
+    /**
      * La copertura da disegnare. Segue il Canvas nelle sue scelte: il sereno, la nebbia e un tempo sconosciuto non
-     * hanno nuvole; pioggia, neve e coperto hanno almeno il loro banco. Sotto il 10% non c'e' nuvola da disegnare.
+     * hanno nuvole; pioggia, neve e coperto hanno almeno il loro banco, e poco nuvoloso non si chiude. Sotto il 10% non c'e' nuvola da disegnare.
      */
     internal fun coverOf(state: SkyState, atmosphere: SkyAtmosphere?): Float {
       val kind = state.kind
@@ -555,7 +584,7 @@ data class LiveSkyUniforms(
         WeatherKind.PARTLY_CLOUDY -> 0.25f
         else -> WET_COVER_FLOOR
       }
-      return maxOf(visible, floor)
+      return maxOf(visible, floor).coerceAtMost(if (gapOf(kind) > 0f) OPEN_COVER_CEILING else 1f)
     }
 
     private fun unit(value: Float): Float = if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
