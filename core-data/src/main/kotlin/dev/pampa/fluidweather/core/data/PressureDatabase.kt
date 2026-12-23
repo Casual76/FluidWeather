@@ -11,6 +11,7 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
+import dev.pampa.fluidweather.core.model.GroundPoint
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 
@@ -146,7 +147,7 @@ interface PressureDao {
    * copiarla ancora la porterebbe di paese in paese.
    */
   @Query(
-    "SELECT * FROM pressure_samples WHERE altitudeMeters IS NOT NULL AND verticalAccuracyMeters <= 25 " +
+    "SELECT * FROM pressure_samples WHERE altitudeMeters IS NOT NULL AND verticalAccuracyMeters <= ${GroundPoint.MAX_VERTICAL_ERROR_METERS} " +
       "AND latitude BETWEEN :south AND :north AND longitude BETWEEN :west AND :east " +
       "AND NOT (activity IN ('IN_VEHICLE', 'ON_BICYCLE') AND COALESCE(activityConfidence, 0) >= 50) " +
       "ORDER BY timestampMillis DESC LIMIT :limit",

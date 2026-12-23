@@ -677,7 +677,7 @@ class NowcastUseCase(
     }
     // Solo le quote del GPS prese li': una copiata, dai campioni di prima o da casa, farebbe durare per sempre un errore.
     val measured = samples.filter {
-      (it.verticalAccuracyMeters ?: return@filter false) <= CleaningPipeline.MAX_USABLE_VERTICAL_ACCURACY_METERS &&
+      (it.verticalAccuracyMeters ?: return@filter false) <= GroundPoint.MAX_VERTICAL_ERROR_METERS &&
         (it.horizontalAccuracyMeters ?: 0.0) <= GroundPoint.SPOT_METERS && it.place?.let { (latitude, longitude) -> point.metersFrom(latitude, longitude) <= GroundPoint.OWN_METERS } == true
     }.mapNotNull { it.altitudeMeters }
     return point.copy(

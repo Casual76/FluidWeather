@@ -166,9 +166,7 @@ internal class AltitudeTracker(private val stepMeters: Double, private val media
       // Le letture vecchie non sanno quanto sbagliavano: dove si e' chiesta la previsione con una posizione precisa, poco.
       val place = Place(latitude, longitude, point.horizontalAccuracyMeters ?: grounds.near(Place(latitude, longitude, null))?.errorMeters)
       val known = best
-      val apart = known != null && place.errorMeters != null &&
-        // Android dichiara l'errore di due volte su tre: al doppio ci si puo' credere.
-        known.metersTo(place) > max(GroundPoint.SPOT_METERS, 2 * (known.errorMeters!! + place.errorMeters))
+      val apart = known != null && place.errorMeters != null && !GroundPoint.mayBeSameSpot(known.metersTo(place), known.errorMeters!!, place.errorMeters)
       if (places.isNotEmpty() && (apart || places.first().metersTo(place) > SAME_PLACE_METERS)) {
         close(i - 1)
         from = i

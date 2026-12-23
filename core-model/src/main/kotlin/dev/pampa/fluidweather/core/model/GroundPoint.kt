@@ -47,6 +47,9 @@ data class GroundPoint(
 
     /** Una quota presa piu' in la' vale per chi passa di li', ma puo' essere del posto accanto: non dice quella di qui. */
     const val OWN_METERS = 150.0
+
+    /** Un GPS che dichiara di sbagliare la quota di piu' non la dice. */
+    const val MAX_VERTICAL_ERROR_METERS = 25.0
     private const val METERS_PER_DEGREE = 111_195.0
 
     private const val FLOOR_METERS = 10.0
@@ -55,6 +58,10 @@ data class GroundPoint(
 
     /** Oltre, cinque hPa, il terreno non dice piu' niente. */
     private const val MAX_ERROR_METERS = 40.0
+
+    /** Se due posizioni lontane [meters] possono essere lo stesso punto. Android dichiara l'errore di due volte su tre: al doppio ci si puo' credere. */
+    fun mayBeSameSpot(meters: Double, errorMeters: Double, otherErrorMeters: Double): Boolean =
+      meters <= max(SPOT_METERS, 2 * (errorMeters + otherErrorMeters))
 
     /** Su distanze da citta' la Terra e' piatta. */
     fun distanceMeters(latitude: Double, longitude: Double, otherLatitude: Double, otherLongitude: Double): Double = hypot(

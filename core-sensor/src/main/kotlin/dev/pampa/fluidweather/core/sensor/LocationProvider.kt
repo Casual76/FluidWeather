@@ -218,10 +218,9 @@ class LocationProvider(
     const val GROUND_WAIT_MILLIS = 20 * 60_000L
   }
 
-  /** Come nella pulizia del segnale: Android dichiara l'errore di due volte su tre, al doppio ci si puo' credere. */
-  private fun mayBeSameSpot(before: LocationSnapshot, now: LocationSnapshot): Boolean =
-    TravelSpeed.distanceMeters(before.latitude, before.longitude, now.latitude, now.longitude) <=
-      maxOf(ALTITUDE_RADIUS_METERS, 2 * ((before.accuracyMeters ?: 0.0) + (now.accuracyMeters ?: 0.0)))
+  private fun mayBeSameSpot(before: LocationSnapshot, now: LocationSnapshot): Boolean = GroundPoint.mayBeSameSpot(
+    TravelSpeed.distanceMeters(before.latitude, before.longitude, now.latitude, now.longitude), before.accuracyMeters ?: 0.0, now.accuracyMeters ?: 0.0,
+  )
 
   private suspend fun past(): LocationBudget.Past = stored { asks() }
     ?.let { LocationBudget.Past(it.atMillis, it.gpsAtMillis, it.sameSpotSinceMillis) } ?: LocationBudget.Past()

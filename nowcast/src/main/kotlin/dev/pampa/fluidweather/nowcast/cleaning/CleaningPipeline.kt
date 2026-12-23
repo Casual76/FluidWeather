@@ -404,7 +404,7 @@ class CleaningPipeline(
   private fun usableAltitude(point: AggregatedPoint): Double? {
     val alt = point.altitudeMeters?.takeIf { it.isFinite() } ?: return null
     val vAcc = point.verticalAccuracyMeters?.takeIf { it.isFinite() && it > 0.0 }
-    if (vAcc != null && vAcc > MAX_USABLE_VERTICAL_ACCURACY_METERS) return null
+    if (vAcc != null && vAcc > GroundPoint.MAX_VERTICAL_ERROR_METERS) return null
     return alt
   }
 
@@ -589,9 +589,6 @@ class CleaningPipeline(
   private fun medianAltitude(points: List<AggregatedPoint>): Double = CalibrationMath.median(points.mapNotNull { usableAltitude(it) }) ?: 0.0
 
   companion object {
-    /** Oltre 25 m di errore verticale dichiarato il fix non deve spostare la quota di riduzione. */
-    const val MAX_USABLE_VERTICAL_ACCURACY_METERS = 25.0
-
     /** MAD -> sigma per rumore gaussiano. */
     private const val MAD_TO_SIGMA = 1.4826
 
