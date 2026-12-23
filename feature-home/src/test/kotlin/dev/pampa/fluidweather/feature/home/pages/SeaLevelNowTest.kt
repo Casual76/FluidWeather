@@ -5,11 +5,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.model.FusedHour
@@ -72,5 +75,29 @@ class SeaLevelNowTest {
     assertNotes(unknown = 0, terrain = 1)
     state = at(60.0)
     assertNotes(unknown = 0, terrain = 0)
+  }
+
+  /** Anche dove il numero sta in un riquadro da aprire; e una quota che non si sa non e' «usata», tanto meno «dal GPS». */
+  @Test fun ancheIRiquadriDaAprireLoDicono() {
+    var shown by mutableStateOf(true to at(null))
+    compose.setContent {
+      FluidTheme(settings = EngineSettings(reducedMotion = true), systemBars = false) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+          key(shown) { shown.let { (nowcast, state) -> if (nowcast) NowcastPage(state) else PressurePage(state) { _, _ -> state.cleaning } } }
+        }
+      }
+    }
+    fun text(id: Int) = compose.activity.getString(id)
+    val grounds = listOf(GroundPoint(43.8, 11.2, 15.0, 50.0), GroundPoint(43.9, 11.2, 40.0, 50.0))
+    for ((note, state) in listOf(R.string.pressure_altitude_unknown to at(null), R.string.pressure_altitude_terrain to at(null, grounds), null to at(60.0))) {
+      shown = true to state
+      compose.onNodeWithText(text(R.string.quality_signal_history)).performClick()
+      for (id in listOf(R.string.pressure_altitude_unknown, R.string.pressure_altitude_terrain)) {
+        assertEquals(text(id), if (id == note) 1 else 0, compose.onAllNodesWithText(text(id)).fetchSemanticsNodes().size)
+      }
+      shown = false to state
+      compose.onNodeWithText(text(R.string.quality_pressure_signal)).performClick()
+      assertEquals(if (note == R.string.pressure_altitude_unknown) 0 else 1, compose.onAllNodesWithText(text(R.string.pressure_altitude_used)).fetchSemanticsNodes().size)
+    }
   }
 }

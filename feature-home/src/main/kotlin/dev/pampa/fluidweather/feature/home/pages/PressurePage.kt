@@ -146,7 +146,7 @@ internal fun PressurePage(state: HomeUiState, clean: suspend (sinceMillis: Long,
       val altitudes = shown.cleaned.mapNotNull { it.altitudeMeters }
       if (shown.altitudeSource == AltitudeSource.TERRAIN) {
         StatRow(stringResource(R.string.pressure_altitude_used), stringResource(R.string.pressure_meters, fmt0(shown.reductionAltitudeMeters)), stringResource(R.string.pressure_altitude_source_terrain))
-      } else if (altitudes.isNotEmpty()) {
+      } else if (altitudes.isNotEmpty() && shown.altitudeKnown) {
         StatRow(stringResource(R.string.pressure_altitude_used), stringResource(R.string.pressure_meters, fmt0(altitudes.average())), stringResource(R.string.pressure_altitude_source))
       }
 

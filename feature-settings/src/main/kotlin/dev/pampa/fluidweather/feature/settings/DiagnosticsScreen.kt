@@ -346,7 +346,7 @@ fun DiagnosticsScreen(deps: DiagnosticsDependencies, onBack: () -> Unit, onOpenH
         } else {
           FluidListRow(
             title = stringResource(R.string.diag_level_msl),
-            subtitle = stringResource(R.string.diag_level_msl_desc),
+            subtitle = stringResource(if (cleaning?.altitudeKnown == false) R.string.tile_pressure_sea_unsure else R.string.diag_level_msl_desc),
             meta = String.format(
               Locale.getDefault(),
               "%.2f ± %.2f hPa",

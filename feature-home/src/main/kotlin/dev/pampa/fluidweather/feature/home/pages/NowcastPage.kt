@@ -158,6 +158,7 @@ fun NowcastPage(state: HomeUiState) {
     val cleaning = state.cleaning
     if (cleaning != null && cleaning.filtered.size >= 2) {
       PageSection(stringResource(R.string.nowcast_clean_signal))
+      AltitudeNote(cleaning)
       PressureCurve(cleaning.filtered.map { it.timestampMillis to it.levelHpa }, state.placeZone, maxGapMillis = 30 * 60_000L)
       val latest = cleaning.latest
       if (latest != null) {
