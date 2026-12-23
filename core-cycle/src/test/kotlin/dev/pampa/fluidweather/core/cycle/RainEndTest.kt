@@ -151,6 +151,8 @@ class RainEndTest {
     walk("..L.l......").let { assertEquals(listOf(2.0), it.onsets()); assertEquals(listOf(3.0), it.ends()) }
     // Una pioggia forte invece, a chi ha letto «dovrebbe smettere», si dice: una volta, con la sua fine.
     walk("..l.TT......").let { assertEquals(listOf(2.0, 4.0), it.onsets()); assertEquals(listOf(3.0, 6.0), it.ends()) }
+    // Anche se era forte anche la prima, due ore prima.
+    walk("..L.L......").let { assertEquals(listOf(2.0, 4.0), it.onsets()); assertEquals(listOf(3.0, 5.0), it.ends()) }
     // Un temporale di sera e' un'altra pioggia, con la sua fine.
     walk("..L......LP.....").let { assertEquals(listOf(2.0, 9.0), it.onsets()); assertEquals(listOf(3.0, 11.0), it.ends()) }
     walk("..LL...L......").let { assertEquals(listOf(2.0, 7.0), it.onsets()); assertEquals(listOf(4.0, 8.0), it.ends()) }
@@ -357,6 +359,8 @@ class RainEndTest {
       assertEquals(why, if (full) 1 else 2, tray.arrivals().size)
       val strongAt = levels.indexOfFirst { it in "TL" } + 12
       assertTrue(why, "$strongAt:00" in tray.arrivals().last())
+      // Mentre pioviggina la tendina resta su quella forte: non torna a dire della debole di adesso.
+      assertTrue("$why ${tray.seen}", "$strongAt:00" in tray.at(noon + (strongAt - 12) * hour - 40 * minute)!!)
       assertEquals(why, emptyList<String>(), tray.clashes)
     }
   }
@@ -383,6 +387,9 @@ class RainEndTest {
       rounds(noon + 7 * minute, noon + 4 * hour, every, tray = tray, rain = { if (it < noon + 125 * minute) null else radar(45)(it) }) { day("..uu......") }
       assertEquals("ogni $every: ${tray.sounds}", 1, tray.arrivals().size)
     }
+    // Nemmeno se l'episodio non risulta aperto: l'inizio l'ha letto un'ora fa.
+    val told = NotificationLedger(rainOnset = OnsetNotice(OnsetWord.LIKELY, noon - hour, shown = null), precipitationOnsetMillis = noon - hour, rainPlaceKey = "gps")
+    assertEquals(emptyList<String>(), Tray().also { rounds(noon + 7 * minute, noon + 2 * hour, 15, tray = it, start = told) { day("LLLLLLLL") } }.sounds)
   }
 
   @Test
@@ -406,6 +413,9 @@ class RainEndTest {
         Tray().also { rounds(noon + 7 * minute, noon + 11 * hour, every, settings, tray = it, start = start, raining = raining, hours = hours) }.arrivals()
       val why = "spesi ${start.ordinarySentCount}, ogni $every"
       for (levels in listOf("..LLLLLL....", "..LlLlLlL...", "..TuTuuT....")) arrivals { day(levels) }.let { assertEquals("$why, $levels: $it", 1, it.size) }
+      // Un giro si' e uno no scende a «possibile», e la tendina con lei: chi l'ha sentita forte non la risente.
+      var turn = 0
+      arrivals { day(if (turn++ % 2 == 0) "......TT...." else "......PP....") }.let { assertEquals("$why: $it", 1, it.size) }
       // Un giro si' e uno no la prima sparisce, e la tendina passa in silenzio a quella delle 21: sono due piogge, due avvisi.
       for (gap in listOf("P", ".")) {
         var k = 0
