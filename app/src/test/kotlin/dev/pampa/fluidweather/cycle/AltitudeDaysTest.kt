@@ -82,6 +82,7 @@ class AltitudeDaysTest {
     },
   )
   private var forecast: WeatherSnapshot? = null
+  private var online = true
 
   @Before fun setUp() = runBlocking {
     shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
@@ -116,7 +117,7 @@ class AltitudeDaysTest {
         verticalAccuracyMeters = fix.verticalAccuracyMeters, horizontalAccuracyMeters = fix.errorAt(now),
       )))
       val last = forecast
-      if (last == null || now - last.fetchedAtMillis >= hour || abs(last.latitude - here.latitude) * 111.195 > 3) {
+      if (online && (last == null || now - last.fetchedAtMillis >= hour || abs(last.latitude - here.latitude) * 111.195 > 3)) {
         val bundle = ForecastBundle(
           "open-meteo", now, here.latitude, 11.2, (-24..48).map { HourlyPoint((now / hour + it) * hour, pressureMslHpa = 1_015.0) }, elevationMeters = here.ground,
         )
@@ -207,17 +208,19 @@ class AltitudeDaysTest {
   @Test fun inUnPostoIgnotoIlNumeroNonSalta() = runBlocking {
     measuredAt(home)
     live(6) { home }
-    val offline = forecast
-    repeat(3) {
+    online = false
+    repeat(3) { day ->
       now += hour
-      live(23) { forecast = offline; Spot(44.2, 1_400.0, indoor = true) }.forEach { (hour, snapshot) ->
+      live(23) { Spot(44.2, 1_400.0, indoor = true) }.forEach { (hour, snapshot) ->
         val cleaning = snapshot.cleaning!!
-        assertEquals("giorno $it ore $hour", 1_014.0, cleaning.latest!!.levelHpa, 1.6)
+        assertEquals("giorno $day ore $hour", 1_014.0, cleaning.latest!!.levelHpa, 1.6)
         assertEquals(AltitudeSource.UNKNOWN, cleaning.altitudeSource)
         assertNull(cleaning.calibrationPoint)
       }
+      assertEquals("anche nel grafico, giorno $day", 1_014.0, nowcast.clean(now - 20 * hour)!!.latest!!.levelHpa, 1.6)
     }
-    // Ridiscesi in un posto col terreno: ne' su ne' giu'.
+    // Ridiscesi in un posto col terreno, e con la rete: ne' su ne' giu'.
+    online = true
     now += 2 * hour
     live(4) { Spot(44.0, 160.0) }.forEach { (hour, snapshot) -> assertCalm(snapshot, "al lago, ore $hour") }
   }

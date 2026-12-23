@@ -295,6 +295,18 @@ class CleaningPipelineTest {
     for (hour in listOf(evening, morning)) assertNull("e nessuno dei due insegna", hour.calibrationPoint)
   }
 
+  /** Otto hPa in un quarto d'ora, fermi e senza che niente li spieghi: un groppo, o l'ottavo piano dei vicini. La quota scritta e' copiata. */
+  @Test
+  fun `dopo un salto inspiegato la taratura aspetta il GPS`() {
+    fun after(jump: Double, gps: Double?) = cleanAt((0..24).map { i ->
+      sample(i * 900L, 1013.0 / factor(60.0) - (if (i >= 12) jump else 0.0) + zigzag(i), altitude = 60.0, latitude = 43.8)
+        .copy(verticalAccuracyMeters = gps.takeIf { i == 24 })
+    }).calibrationPoint
+    assertTrue("niente salti", after(jump = 0.0, gps = null) != null)
+    assertNull(after(jump = 8.0, gps = null))
+    assertTrue("la quota e' sempre quella: era tempo", after(jump = 8.0, gps = 8.0) != null)
+  }
+
   /** Con la localizzazione spenta la quota di casa vale finche' un salto non dice che ci si e' mossi; altrove no. */
   @Test
   fun `la quota di casa vale dove e' stata misurata, e per chi non dice dov'e'`() {
