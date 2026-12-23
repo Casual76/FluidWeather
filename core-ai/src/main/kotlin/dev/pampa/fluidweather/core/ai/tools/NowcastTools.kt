@@ -51,7 +51,7 @@ class NowcastVerdictTool(private val resolver: PlaceResolver) : WeatherTool() {
     val readiness = nowcast.readiness
     val explanation = nowcast.explanation
     if (!readiness.sensorAvailable) {
-      return "nessun verdetto: questo dispositivo non ha il barometro, il nowcast locale non esiste; per la pioggia usa le previsioni dei provider"
+      return "nessun verdetto: questo dispositivo non ha il barometro, la previsione del barometro non esiste; per la pioggia usa le previsioni dei servizi meteo"
     }
     return ToolText.build {
       line("luogo", place?.label ?: "posizione attuale")
@@ -140,10 +140,10 @@ class BarometerStateTool(private val resolver: PlaceResolver) : WeatherTool() {
       cleaning?.rejectionCounts()?.takeIf { it.isNotEmpty() }?.let { counts ->
         line("campioni scartati", counts.entries.joinToString(", ") { "${ctx.string(it.key.labelRes())}: ${it.value}" })
       }
-      cleaning?.discardedBursts?.takeIf { it.isNotEmpty() }?.let { line("raffiche scartate (rumore)", it.size) }
+      cleaning?.discardedBursts?.takeIf { it.isNotEmpty() }?.let { line("gruppi di letture scartati (rumore)", it.size) }
       line("modalita' di campionamento", "${ctx.string(sampling.mode.labelRes())} (ogni ${sampling.mode.cadenceMinutes} min)" + if (sampling.continuousWhileOpen) ", continuo con l'app aperta" else "")
       ctx.sources.calibrationController.progress.value?.let { line("taratura in corso", "${it.completedSeconds}/${it.totalSeconds} s") }
-      ctx.sources.manualBurst.progress.value?.let { line("raffica manuale in corso", "${it.completedSeconds}/${it.totalSeconds} s") }
+      ctx.sources.manualBurst.progress.value?.let { line("misure ravvicinate in corso", "${it.completedSeconds}/${it.totalSeconds} s") }
     }
   }
 }

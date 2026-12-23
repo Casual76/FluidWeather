@@ -48,10 +48,13 @@ class StringsTest {
   @Test
   fun `niente gergo fuori da Laboratorio e Diagnostica`() {
     val explained = Regex("^(bench_rain_|lab_|learning_|diag_|hapt_|provider_why_|data_ai_|ai_).*")
-    val jargon = Regex("""\b(costellazione|constellation|override|nowcast|provider|providers|MAE|Brier|bias|benchmark|cache|budget)\b""", RegexOption.IGNORE_CASE)
+    val jargon = Regex("""\b(costellazione|constellation|override|nowcast|provider|providers|MAE|Brier|bias|benchmark|cache|budget|climatolog\w+)\b""", RegexOption.IGNORE_CASE)
     for (strings in listOf(english, italian)) {
       assertEquals(emptyMap<String, String>(), strings.filter { (key, text) -> !explained.matches(key) && jargon.containsMatchIn(text) })
     }
+    // Queste non si spiegano da nessuna parte: una raffica e' di vento, e «feature» in italiano non vuol dire niente.
+    val unknown = listOf(english to Regex("""\b(bursts?|fused)\b""", RegexOption.IGNORE_CASE), italian to Regex("""\b(raffica|features?|fus[ae])\b""", RegexOption.IGNORE_CASE))
+    for ((strings, words) in unknown) assertEquals(emptyMap<String, String>(), strings.filterValues(words::containsMatchIn))
   }
 
   @Test

@@ -21,7 +21,7 @@
   <string name="aria_include_page_default_desc">You can turn it off before any question in What Aria sees</string>
   <string name="aria_tools_section">Weather tools for Aria</string>
   <string name="aria_tools_title">%1$d federated tools · 9 visual cards</string>
-  <string name="aria_tools_desc">Aria can read fused forecasts, radar, barometer, alerts and places directly from FluidWeather. Actions that save or change data always ask your confirmation in PampAI.</string>
+  <string name="aria_tools_desc">Aria can read forecasts, radar, barometer, alerts and places directly from FluidWeather. Actions that save or change data always ask your confirmation in PampAI.</string>
   <string name="aria_what_sees_title">What Aria sees</string>
   <string name="aria_what_sees_page_row">Page «%1$s»</string>
   <string name="aria_what_sees_chars">%1$s of %2$s characters · sent only with your question</string>

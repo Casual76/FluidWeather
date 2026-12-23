@@ -271,7 +271,7 @@
   <string name="data_export_csv_desc">Una riga per lettura, UTC, nella cartella Download: è ciò che il banco di prova rigioca.</string>
   <string name="data_export_failed">Esportazione fallita: %1$s</string>
   <string name="data_export_learning">Archivio dell\'apprendimento in CSV</string>
-  <string name="data_export_learning_desc">I verdetti del barometro con probabilità grezze, feature ed esiti: ciò da cui il telefono impara.</string>
+  <string name="data_export_learning_desc">I verdetti del barometro con probabilità grezze, fattori ed esiti: ciò da cui il telefono impara.</string>
   <string name="data_export_rain">Verifiche della pioggia in CSV</string>
   <string name="data_export_rain_desc">Una riga per finestra giudicata: previsione, esito, somma dei giudici e posto del giro (coordinate a cento metri).</string>
   <string name="data_nothing_rows">Ancora niente da esportare.</string>
@@ -285,7 +285,7 @@
   <string name="data_privacy_location">La posizione si legge anche ad app chiusa solo se scegli «Consenti sempre», con le stesse regole.</string>
   <string name="data_privacy_location_old_android">Su questa versione di Android chi consente la posizione la consente anche ad app chiusa, con le stesse regole.</string>
   <string name="data_readings">Letture del barometro</string>
-  <string name="data_readings_desc">L\'archivio grezzo, raffiche comprese</string>
+  <string name="data_readings_desc">L\'archivio grezzo, misure ravvicinate comprese</string>
   <string name="data_saved_download">Salvato in Download: %1$s. Letture: %2$s.</string>
   <string name="data_saved_download_rows">Salvato in Download: %1$s (%2$s righe).</string>
   <string name="data_saved_path">Salvato in %1$s. Letture: %2$s.</string>
@@ -340,7 +340,7 @@
   <string name="diag_bg_title">Cosa lascia fare il sistema</string>
   <string name="diag_bg_unrestricted">senza restrizioni</string>
   <string name="diag_burst_progress">%1$s / %2$s s</string>
-  <string name="diag_burst_running">Raffica in corso</string>
+  <string name="diag_burst_running">Misure ravvicinate in corso</string>
   <string name="diag_clean_title">Segnale pulito — stadi 1-2</string>
   <string name="diag_errors">Errori</string>
   <string name="diag_errors_clear">Svuota il quaderno</string>
@@ -371,9 +371,9 @@
   <string name="diag_level_alert">Precipitazione più probabile che no a breve</string>
   <string name="diag_level_msl">Livello (mare)</string>
   <string name="diag_level_msl_desc">Ridotto con la quota, filtrato, con la sua incertezza</string>
-  <string name="diag_level_quiet">Nessun segnale fuori dalla climatologia</string>
+  <string name="diag_level_quiet">Nessun segnale fuori dal solito</string>
   <string name="diag_level_watch">Qualcosa si muove: finestre sopra il 35%</string>
-  <string name="diag_manual_burst">Raffica manuale</string>
+  <string name="diag_manual_burst">Misure ravvicinate</string>
   <string name="diag_manual_burst_desc">%1$s minuti a %2$s Hz: abbastanza campioni da separare una caduta vera dal rumore</string>
   <string name="diag_meters_suffix">\u00A0· %1$s m</string>
   <string name="diag_no">no</string>
@@ -560,7 +560,7 @@
   <string name="hapt_ev_stop">Interrotta</string>
   <string name="hapt_ev_stop_desc">La richiesta fermata a mano</string>
   <string name="hapt_ev_success">Riuscita</string>
-  <string name="hapt_ev_success_desc">Una raffica che arriva in fondo, un aggiornamento installato</string>
+  <string name="hapt_ev_success_desc">Una misura che arriva in fondo, un aggiornamento installato</string>
   <string name="hapt_ev_switch">Provider cambiato</string>
   <string name="hapt_ev_switch_desc">La domanda passa al provider successivo</string>
   <string name="hapt_ev_tap">Tocco</string>
@@ -765,7 +765,7 @@
   <string name="nowcast_band_note">La fascia dice quanto sono distanti fra loro cinque modelli addestrati sugli stessi dati: stretta quando sono d\'accordo, larga quando la situazione è ambigua.</string>
   <string name="nowcast_clean_points">Letture buone in archivio</string>
   <string name="nowcast_clean_signal">La pressione al mare, 12 ore</string>
-  <string name="nowcast_climatological">climatologica</string>
+  <string name="nowcast_climatological">tipica della zona</string>
   <string name="nowcast_factors_title">I fattori del verdetto</string>
   <string name="nowcast_history_empty">I verdetti si stanno accumulando: torna fra qualche ora.</string>
   <string name="nowcast_history_note">Probabilità di pioggia a 1-3 ore, com\'era a ogni controllo.</string>
@@ -980,14 +980,14 @@
   <string name="readiness_ready">Barometro pronto</string>
   <string name="ref_always_zero">Sempre 0%</string>
   <string name="ref_barometer_solo">Solo barometro</string>
-  <string name="ref_climatology">Climatologia del posto</string>
+  <string name="ref_climatology">Clima del posto</string>
   <string name="reject_altitude">Cambio di quota (scale, ascensore)</string>
   <string name="reject_jump">Salto non meteorologico</string>
   <string name="reject_short_altitude">cambio di quota</string>
   <string name="reject_short_jump">salto non-meteo</string>
   <string name="reject_short_variance">varianza anomala</string>
   <string name="reject_short_vehicle">veicolo</string>
-  <string name="reject_variance">Varianza anomala nella raffica</string>
+  <string name="reject_variance">Letture troppo diverse fra loro</string>
   <string name="reject_vehicle">In veicolo (auto, bici, aereo)</string>
   <string name="report_another">Un\'altra</string>
   <string name="report_done">Segnalato</string>
@@ -1009,7 +1009,7 @@
   <string name="report_undo_failed">Non annullata: la segnalazione è ancora salvata. Riprova.</string>
   <string name="sample_source_calibration">taratura</string>
   <string name="sample_source_continuous">continuo</string>
-  <string name="sample_source_manual">raffica manuale</string>
+  <string name="sample_source_manual">misure ravvicinate</string>
   <string name="sample_source_periodic">giro periodico</string>
   <string name="sample_source_surveillance">sorveglianza</string>
   <string name="sampling_bilanciata">Bilanciata</string>
@@ -1093,7 +1093,7 @@
   <string name="tile_calibration_running">La taratura gira in sottofondo: puoi chiudere l\'app.</string>
   <string name="tile_history_needed">Servono %1$s ore di letture pulite prima del primo verdetto.</string>
   <string name="tile_level_alert">Allerta: precipitazione probabile a breve</string>
-  <string name="tile_level_quiet">Quiete: nessun segnale fuori dalla climatologia</string>
+  <string name="tile_level_quiet">Quiete: nessun segnale fuori dal solito</string>
   <string name="tile_level_watch">Sorveglianza: qualcosa si muove</string>
   <string name="tile_needs_location">Serve la posizione.</string>
   <string name="tile_no_barometer_device">Questo dispositivo non ha il barometro: la pressione arriva dai servizi meteo.</string>
@@ -1121,8 +1121,8 @@
   <string name="tut_ai_button_title">Chiedi ad Aria</string>
   <string name="tut_benchmark_text">Il barometro gareggia coi servizi meteo, sulle stesse verifiche.</string>
   <string name="tut_benchmark_title">La classifica</string>
-  <string name="tut_burst_text">Due minuti di misure fitte: il sensore da vicino.</string>
-  <string name="tut_burst_title">La raffica</string>
+  <string name="tut_burst_text">Cinque minuti di misure fitte: il sensore da vicino.</string>
+  <string name="tut_burst_title">Misure ravvicinate</string>
   <string name="tut_home_alert_text">Il barometro ha alzato la voce: tocca per vedere perché.</string>
   <string name="tut_home_alert_title">L\'avviso del barometro</string>
   <string name="tut_home_reorder_text">Tieni premuta una tessera e trascinala: la griglia è tua.</string>
@@ -1242,7 +1242,7 @@
   <string name="your_barometer">Il tuo barometro</string>
   <string name="a11y_assistant_button">Chiedi ad Aria</string>
   <string name="a11y_assistant_card">Risposta dell\'assistente</string>
-  <string name="ai_action_burst">Avviare la raffica del barometro (5 minuti)?</string>
+  <string name="ai_action_burst">Avviare cinque minuti di misure ravvicinate?</string>
   <string name="ai_action_observation">Registrare l\'osservazione \"%1$s\"?</string>
   <string name="ai_action_open">Apri %1$s</string>
   <string name="ai_action_save_place">Salvare %1$s?</string>
@@ -1252,7 +1252,7 @@
   <string name="ai_action_delete_observation">Cancellare l\'osservazione del %1$s?</string>
   <string name="ai_action_calibrate">Avviare la taratura del barometro?</string>
   <string name="ai_actions">Azioni nell\'app</string>
-  <string name="ai_actions_desc">Cambiare località, aprire pagine, avviare una raffica, registrare un\'osservazione, salvare un posto. Le scritture chiedono sempre prima.</string>
+  <string name="ai_actions_desc">Cambiare località, aprire pagine, avviare le misure ravvicinate, registrare un\'osservazione, salvare un posto. Le scritture chiedono sempre prima.</string>
   <string name="ai_answer_ready">Risposta pronta</string>
   <string name="ai_ask_placeholder">Chiedi a FluidWeather…</string>
   <string name="ai_cancel">Annulla</string>

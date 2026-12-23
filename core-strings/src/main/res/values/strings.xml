@@ -271,7 +271,7 @@
   <string name="data_export_csv_desc">One row per reading, UTC, in the Download folder: it is what the test bench replays.</string>
   <string name="data_export_failed">Export failed: %1$s</string>
   <string name="data_export_learning">Learning archive as CSV</string>
-  <string name="data_export_learning_desc">The barometer\'s verdicts with raw probabilities, features and outcomes: what the phone learns from.</string>
+  <string name="data_export_learning_desc">The barometer\'s verdicts with raw probabilities, factors and outcomes: what the phone learns from.</string>
   <string name="data_export_rain">Rain verifications as CSV</string>
   <string name="data_export_rain_desc">One row per judged window: forecast, outcome, the judges\' sum and the round\'s place (coordinates to a hundred metres).</string>
   <string name="data_nothing_rows">Nothing to export yet.</string>
@@ -285,7 +285,7 @@
   <string name="data_privacy_location">Your location is read with the app closed only if you choose “Allow all the time”, under the same rules.</string>
   <string name="data_privacy_location_old_android">On this version of Android, allowing location also allows it with the app closed, under the same rules.</string>
   <string name="data_readings">Barometer readings</string>
-  <string name="data_readings_desc">The raw archive, bursts included</string>
+  <string name="data_readings_desc">The raw archive, close readings included</string>
   <string name="data_saved_download">Saved in Download: %1$s. Readings: %2$s.</string>
   <string name="data_saved_download_rows">Saved in Download: %1$s (%2$s rows).</string>
   <string name="data_saved_path">Saved in %1$s. Readings: %2$s.</string>
@@ -340,7 +340,7 @@
   <string name="diag_bg_title">What the system allows</string>
   <string name="diag_bg_unrestricted">unrestricted</string>
   <string name="diag_burst_progress">%1$s / %2$s s</string>
-  <string name="diag_burst_running">Burst in progress</string>
+  <string name="diag_burst_running">Close readings in progress</string>
   <string name="diag_clean_title">Clean signal — stages 1-2</string>
   <string name="diag_errors">Errors</string>
   <string name="diag_errors_clear">Clear the log</string>
@@ -371,9 +371,9 @@
   <string name="diag_level_alert">Precipitation more likely than not, soon</string>
   <string name="diag_level_msl">Level (sea)</string>
   <string name="diag_level_msl_desc">Reduced with altitude, filtered, with its uncertainty</string>
-  <string name="diag_level_quiet">No signal beyond climatology</string>
+  <string name="diag_level_quiet">No signal out of the ordinary</string>
   <string name="diag_level_watch">Something is moving: windows above 35%</string>
-  <string name="diag_manual_burst">Manual burst</string>
+  <string name="diag_manual_burst">Close readings</string>
   <string name="diag_manual_burst_desc">%1$s minutes at %2$s Hz: enough samples to tell a real drop from noise</string>
   <string name="diag_meters_suffix">\u00A0· %1$s m</string>
   <string name="diag_no">no</string>
@@ -560,7 +560,7 @@
   <string name="hapt_ev_stop">Stopped</string>
   <string name="hapt_ev_stop_desc">The request stopped by hand</string>
   <string name="hapt_ev_success">Success</string>
-  <string name="hapt_ev_success_desc">A burst that reaches the end, an update installed</string>
+  <string name="hapt_ev_success_desc">A measurement that reaches the end, an update installed</string>
   <string name="hapt_ev_switch">Provider switched</string>
   <string name="hapt_ev_switch_desc">The question moves on to the next provider</string>
   <string name="hapt_ev_tap">Tap</string>
@@ -765,7 +765,7 @@
   <string name="nowcast_band_note">The band shows how far apart five models trained on the same data are: narrow when they agree, wide when the situation is ambiguous.</string>
   <string name="nowcast_clean_points">Good readings on record</string>
   <string name="nowcast_clean_signal">Sea-level pressure, 12 hours</string>
-  <string name="nowcast_climatological">climatological</string>
+  <string name="nowcast_climatological">typical for the area</string>
   <string name="nowcast_factors_title">The factors behind the verdict</string>
   <string name="nowcast_history_empty">Verdicts are building up: come back in a few hours.</string>
   <string name="nowcast_history_note">Rain probability at 1-3 hours, as it stood at each check.</string>
@@ -980,14 +980,14 @@
   <string name="readiness_ready">Barometer ready</string>
   <string name="ref_always_zero">Always 0%</string>
   <string name="ref_barometer_solo">Barometer alone</string>
-  <string name="ref_climatology">Local climatology</string>
+  <string name="ref_climatology">Local climate</string>
   <string name="reject_altitude">Altitude change (stairs, lift)</string>
   <string name="reject_jump">Non-meteorological jump</string>
   <string name="reject_short_altitude">altitude change</string>
   <string name="reject_short_jump">non-weather jump</string>
   <string name="reject_short_variance">anomalous variance</string>
   <string name="reject_short_vehicle">vehicle</string>
-  <string name="reject_variance">Anomalous variance in the burst</string>
+  <string name="reject_variance">Readings too far apart</string>
   <string name="reject_vehicle">In a vehicle (car, bike, plane)</string>
   <string name="report_another">Another</string>
   <string name="report_done">Reported</string>
@@ -1009,7 +1009,7 @@
   <string name="report_undo_failed">Not undone: your report is still saved. Try again.</string>
   <string name="sample_source_calibration">calibration</string>
   <string name="sample_source_continuous">continuous</string>
-  <string name="sample_source_manual">manual burst</string>
+  <string name="sample_source_manual">close readings</string>
   <string name="sample_source_periodic">periodic round</string>
   <string name="sample_source_surveillance">watch</string>
   <string name="sampling_bilanciata">Balanced</string>
@@ -1093,7 +1093,7 @@
   <string name="tile_calibration_running">Calibration runs in the background: you can close the app.</string>
   <string name="tile_history_needed">It takes %1$s hours of clean readings before the first verdict.</string>
   <string name="tile_level_alert">Alert: precipitation likely soon</string>
-  <string name="tile_level_quiet">Quiet: no signal beyond climatology</string>
+  <string name="tile_level_quiet">Quiet: no signal out of the ordinary</string>
   <string name="tile_level_watch">Watch: something is moving</string>
   <string name="tile_needs_location">Location needed.</string>
   <string name="tile_no_barometer_device">This device has no barometer: the pressure comes from the weather services.</string>
@@ -1121,8 +1121,8 @@
   <string name="tut_ai_button_title">Ask Aria</string>
   <string name="tut_benchmark_text">The barometer competes with the weather services, on the same checks.</string>
   <string name="tut_benchmark_title">The ranking</string>
-  <string name="tut_burst_text">Two minutes of dense sampling: the sensor up close.</string>
-  <string name="tut_burst_title">The burst</string>
+  <string name="tut_burst_text">Five minutes of dense sampling: the sensor up close.</string>
+  <string name="tut_burst_title">Close readings</string>
   <string name="tut_home_alert_text">The barometer raised its voice: tap to see why.</string>
   <string name="tut_home_alert_title">The barometer alert</string>
   <string name="tut_home_reorder_text">Press and hold a tile, then drag: the grid is yours.</string>
@@ -1242,7 +1242,7 @@
   <string name="your_barometer">Your barometer</string>
   <string name="a11y_assistant_button">Ask Aria</string>
   <string name="a11y_assistant_card">Assistant answer</string>
-  <string name="ai_action_burst">Start the barometer burst (5 minutes)?</string>
+  <string name="ai_action_burst">Start five minutes of close readings?</string>
   <string name="ai_action_observation">Record the observation \"%1$s\"?</string>
   <string name="ai_action_open">Open %1$s</string>
   <string name="ai_action_save_place">Save %1$s?</string>
@@ -1252,7 +1252,7 @@
   <string name="ai_action_delete_observation">Delete the observation of %1$s?</string>
   <string name="ai_action_calibrate">Start the barometer calibration?</string>
   <string name="ai_actions">Actions in the app</string>
-  <string name="ai_actions_desc">Change the location, open pages, start a burst, record an observation, save a place. Writes always ask first.</string>
+  <string name="ai_actions_desc">Change the location, open pages, take close readings, record an observation, save a place. Writes always ask first.</string>
   <string name="ai_answer_ready">Answer ready</string>
   <string name="ai_ask_placeholder">Ask FluidWeather…</string>
   <string name="ai_cancel">Cancel</string>
