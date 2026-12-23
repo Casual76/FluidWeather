@@ -328,7 +328,11 @@ class RealRainDaysTest {
       val glance = Glance(store.read(WeatherSnapshot.GPS_KEY) ?: continue)
       glance.disagreements().forEach(::note)
       if (round) glance.clash()?.let(::note)
-      if (round && following) followed.lastOrNull()?.let { if (("Piove" in it || "Sta piovendo" in it) && glance.title == BriefRainHeadline.MODEL_WET) note("«$it», e nessuno la vede") }
+      if (round && following) followed.lastOrNull()?.let {
+        if (("Piove" in it || "Sta piovendo" in it) != glance.title.seen && !("esaurimento" in it && glance.title.seen)) note("«$it», e la Home ${glance.title}")
+        // In quest'ora, o nel quarto d'ora in cui valeva ancora l'ultima lettura di quella prima.
+        if ("esaurimento" in it && (0..75).none { ago -> day.dbz(now - ago * minute) > 0 }) note("«$it», e nessuno l'ha vista")
+      }
       Regex("(?:arrivo|possibile) · .*\\((\\d+)%\\)").find(tray().orEmpty())?.let { if (it.groupValues[1].toInt() < 60) note("«${it.value}»") }
       if ((now - day.midnight) / minute % 15 == 11L && glance.home.weatherBrief?.current != null) aria().let { told ->
         val condition = app.getString(glance.condition!!.labelRes()!!)
@@ -360,7 +364,7 @@ class RealRainDaysTest {
 
   @Test fun parigiUnaGiornataDiRovesciConSeguiLaPioggia() = assertEquals(emptyList<String>(), live("Parigi", following = true).wrong)
 
-  /** Il barometro spende i due avvisi del giorno la mattina; la pioggia forte della sera suona lo stesso. */
+  /** Le piogge della mattina spendono i due avvisi del giorno; quella forte della sera suona lo stesso. */
   @Test fun bergenLaPioggiaForteSuonaAncheATettoPieno() {
     val lived = live("Bergen")
     assertEquals(emptyList<String>(), lived.wrong)

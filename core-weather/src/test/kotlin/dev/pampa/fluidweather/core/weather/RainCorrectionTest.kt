@@ -506,24 +506,22 @@ class RainCorrectionTest {
     val seen = snapshot(at(14), dry).copy(rain = RainCorrection(at(14, 5), point).withRadar(at(14, 5), radar(at(14, 5), 45)))
     val days = (5..180).map { seen.today(at(14, it)) }
     assertEquals(setOf<WeatherKind?>(WeatherKind.RAIN), days.map { it.kind }.toSet())
-    // Quella che si aspettava ancora nell'ora e non si e' piu' vista cala; quella caduta no.
+    // Dopo cinque minuti conta gia' tutta quella che si aspetta nell'ora. Se poi non si e' piu' vista cala; quella caduta no.
+    assertTrue("${days[5].precipitationMm} ${days.last().precipitationMm}", days[5].precipitationMm > days.last().precipitationMm + 1.0)
     assertTrue("${days.last().precipitationMm}", days.last().precipitationMm > 5.0)
     assertEquals(NextHoursState.DRY, seen.nextHoursAt(at(14, 46))!!.now)
   }
 
   @Test
-  fun `chi vede piovere va riletto finche' vale, e dice piove solo da poco`() {
+  fun `chi vede piovere va riletto finche' vale la sua lettura`() {
     val seen = RainCorrection(at(14, 5), point).withRadar(at(14, 5), radar(at(14, 5), 45))
-    val piove = dev.pampa.fluidweather.core.weather.radar.RadarSafety.MAX_FRAME_AGE_MILLIS
     assertTrue(seen.radarSeesRain(at(14, 45)) && !seen.radarSeesRain(at(14, 46)))
-    // Il fotogramma e' delle 14:00.
-    assertTrue(seen.radarSeesRain(at(14, 20), piove) && !seen.radarSeesRain(at(14, 21), piove))
     assertTrue(!RainCorrection(at(14, 5), point).withRadar(at(14, 5), radar(at(14, 5), 0)).radarSeesRain(at(14, 6)))
     assertTrue(!RainCorrection(at(14, 5), point).withBarometer(at(14, 5), verdict(0.9), 24.0).radarSeesRain(at(14, 6)))
     // Letto e confermato: conta l'ultima lettura, anche se i numeri restano quelli di prima.
     val again = RainCorrection(at(14, 7), point).withRadar(at(14, 7), radar(at(14, 7), 45)).after(seen, dry)
     assertNotNull(again.confirmedBy)
-    assertTrue(again.radarSeesRain(at(14, 22), piove))
+    assertTrue(again.radarSeesRain(at(14, 47)))
     // Se il radar stesso dice che finisce fra dieci minuti, dopo non la vede piu'.
     val moving = Motion(30.0, 270.0, 90.0, 4, 20.0, agreement = true, atSearchEdge = false, dxPxPer10Min = 1.0, dyPxPer10Min = 0.0)
     val ending = RainCorrection(at(14, 5), point).withRadar(at(14, 5), radar(at(14, 5), 45, eta = Eta(arrivesInMin = null, expectedDbz = null, endsInMin = 15, horizonMin = 60), motion = moving))

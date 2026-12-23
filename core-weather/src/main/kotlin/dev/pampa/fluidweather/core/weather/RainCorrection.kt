@@ -69,13 +69,10 @@ data class RainCorrection(
       past = emptyList(), confirmedBy = null).takeIf { it.radar != null || it.verdict != null }
   }
 
-  /**
-   * L'ultimo fotogramma vede piovere qui, e non dice che a [nowMillis] ha gia' smesso. Vale finche' vale lui, o [maxAgeMillis]:
-   * per dire «piove» e non «prevista» ce ne vuole uno di [RadarSafety.MAX_FRAME_AGE_MILLIS].
-   */
-  fun radarSeesRain(nowMillis: Long, maxAgeMillis: Long = RADAR_VALID_MILLIS): Boolean {
+  /** L'ultimo fotogramma vede piovere qui, e non dice che a [nowMillis] ha gia' smesso. Vale finche' vale lui. */
+  fun radarSeesRain(nowMillis: Long): Boolean {
     val radar = last.radar?.takeIf { last.radarAlive(nowMillis) && it.rainingNow } ?: return false
-    return nowMillis - radar.frameTimeMillis <= maxAgeMillis && radar.absoluteEta(last.radarAtMillis)?.endAtMillis?.let { it <= nowMillis } != true
+    return radar.absoluteEta(last.radarAtMillis)?.endAtMillis?.let { it <= nowMillis } != true
   }
 
   /** Una lettura nuova del barometro; il radar di prima resta finche' il suo fotogramma vale. */

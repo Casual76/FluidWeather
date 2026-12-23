@@ -96,6 +96,18 @@ class NextHoursPolicyTest {
   }
 
   @Test
+  fun `la condizione di adesso va d'accordo col titolo, nei due versi`() {
+    fun condition(current: WeatherKind?, hour: WeatherKind, percent: Double): WeatherKind? {
+      val b = brief(PrecipitationState.DRY, model).copy(current = CurrentWeatherSummary(current, 12.0, listOf(WeatherEvidence("open-meteo", model))))
+      return NextHoursRainPolicy.agreed(b, now, timeline { percent }, listOf(FusedHour(now - Math.floorMod(now, 3_600_000L), emptyMap(), hour)))!!.current!!.kind
+    }
+    assertEquals("asciutto non sta sopra l'icona della pioggia", WeatherKind.CLOUDY, condition(WeatherKind.RAIN, WeatherKind.RAIN, 5.0))
+    assertEquals(WeatherKind.PARTLY_CLOUDY, condition(WeatherKind.RAIN, WeatherKind.PARTLY_CLOUDY, 5.0))
+    assertEquals(WeatherKind.RAIN, condition(WeatherKind.CLOUDY, WeatherKind.CLOUDY, 95.0))
+    assertEquals(WeatherKind.THUNDERSTORM, condition(null, WeatherKind.THUNDERSTORM, 95.0))
+  }
+
+  @Test
   fun `il titolo dice chi vede la pioggia, e che i segnali discordano solo dove restano incerti`() {
     fun title(b: WeatherBrief, percent: Double) = WeatherBriefPresentation.headline(NextHoursRainPolicy.agreed(b, now, timeline { percent }, emptyList()))
     val conflict = brief(PrecipitationState.UNCERTAIN, model, radar, conflict = true)

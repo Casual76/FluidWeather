@@ -178,7 +178,7 @@ object HomeDecisionChips {
     when (outlook.now) {
       RainLevel.LIKELY -> {
         val headline = WeatherBriefPresentation.headline(state.weatherBrief)
-        chips += DecisionChipSpec.RainNow(seen = headline == BriefRainHeadline.WET || headline == BriefRainHeadline.RADAR_WET)
+        chips += DecisionChipSpec.RainNow(seen = headline.seen)
         // Se dopo la pioggia attuale si apre una finestra asciutta entro 6 h, segnalala!
         if (known) dryWindow(ahead.dropWhile { it.level != RainLevel.DRY })?.let { chips += it }
       }

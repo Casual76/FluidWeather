@@ -562,15 +562,15 @@ class Ondata2bNotificationsAndBatteryTest {
     RainStretch(noon + minute * 60_000L, noon + (stretches.getOrNull(i + 1)?.first ?: 360) * 60_000L, RainLevels.of(percent, 0.0), percent = percent)
   })
 
-  private fun follow(outlook: RainOutlook, rainingNow: Boolean = false, rainOpen: Boolean = false, active: Boolean = false, etaMinutes: Int? = null) =
-    BackgroundCycle.rainFollowSnapshotFor(outlook, rainingNow, rainOpen, active, null, etaMinutes?.let { noon + it * 60_000L })
+  private fun follow(outlook: RainOutlook, rainingNow: Boolean = false, fell: Boolean = rainingNow, active: Boolean = false, etaMinutes: Int? = null) =
+    BackgroundCycle.rainFollowSnapshotFor(outlook, rainingNow, fell, active, null, etaMinutes?.let { noon + it * 60_000L })
 
   private fun stage(decision: BackgroundCycle.RainFollowDecision) = (decision as BackgroundCycle.RainFollowDecision.Show).snapshot.let { it.stage to it.etaMinutes }
 
   @Test
   fun `Segui la pioggia senza dati aspetta invece di dire che la pioggia e' passata`() {
     assertEquals(BackgroundCycle.RainFollowDecision.Keep, follow(outlook(), active = true))
-    assertEquals(RainFollowStage.CLEARING to null, stage(follow(outlook(0 to 10.0), active = true)))
+    assertEquals(RainFollowStage.CLEARING to null, stage(follow(outlook(0 to 10.0), fell = true, active = true)))
     assertEquals(BackgroundCycle.RainFollowDecision.Finish, follow(outlook(0 to 10.0)))
   }
 
@@ -578,13 +578,17 @@ class Ondata2bNotificationsAndBatteryTest {
   fun `Segui la pioggia dice cio' che dice lo schermo e si chiude solo all'asciutto`() {
     // «Piove» lo dice chi la vede; senza e' «prevista», come nel titolo della Home, e la schiarita e' la stessa.
     for ((seen, stage) in listOf(true to RainFollowStage.RAINING, false to RainFollowStage.EXPECTED)) {
-      assertEquals(stage to null, stage(follow(outlook(0 to 80.0), rainingNow = seen, rainOpen = true, active = true)))
-      assertEquals(stage to 40, stage(follow(outlook(0 to 80.0, 40 to 10.0), rainingNow = seen, rainOpen = true, active = true)))
+      assertEquals(stage to null, stage(follow(outlook(0 to 80.0), rainingNow = seen, active = true)))
+      assertEquals(stage to 40, stage(follow(outlook(0 to 80.0, 40 to 10.0), rainingNow = seen, active = true)))
     }
-    assertEquals(RainFollowStage.CLEARING to 10, stage(follow(outlook(0 to 80.0, 10 to 10.0), rainOpen = true, active = true)))
+    assertEquals(RainFollowStage.CLEARING to 10, stage(follow(outlook(0 to 80.0, 10 to 10.0), fell = true, active = true)))
     // Sfuma: per lo schermo e' ancora «possibile» e l'avviso dice «dovrebbe smettere». Non e' passata.
-    assertEquals(RainFollowStage.CLEARING to null, stage(follow(outlook(0 to 30.0, 53 to 5.0), rainOpen = true)))
-    assertEquals("un'altra piu' tardi non cambia quella di adesso", RainFollowStage.CLEARING to null, stage(follow(outlook(0 to 30.0, 53 to 5.0, 110 to 80.0), rainOpen = true)))
+    assertEquals(RainFollowStage.CLEARING to null, stage(follow(outlook(0 to 30.0, 53 to 5.0), fell = true)))
+    assertEquals("un'altra piu' tardi non cambia quella di adesso", RainFollowStage.CLEARING to null, stage(follow(outlook(0 to 30.0, 53 to 5.0, 110 to 80.0), fell = true)))
+    // Se nessuno l'ha vista cadere non puo' essere «in esaurimento».
+    assertEquals(RainFollowStage.EXPECTED to 10, stage(follow(outlook(0 to 80.0, 10 to 10.0), active = true)))
+    assertEquals(RainFollowStage.POSSIBLE to null, stage(follow(outlook(0 to 30.0, 53 to 5.0), active = true)))
+    assertEquals(RainFollowStage.POSSIBLE to null, stage(follow(outlook(0 to 10.0), active = true)))
     assertEquals("possibile adesso: ne' in arrivo ne' in esaurimento", RainFollowStage.POSSIBLE to null, stage(follow(outlook(0 to 45.0))))
     assertEquals(RainFollowStage.APPROACHING to 60, stage(follow(outlook(0 to 5.0, 60 to 80.0))))
     // Il barometro contrario la fa «possibile» sullo schermo, e cosi' si dice: niente conto alla rovescia inventato.
@@ -732,7 +736,11 @@ class Ondata2bNotificationsAndBatteryTest {
     // Tutto asciutto, ma l'inizio annunciato e' fra venti minuti.
     assertEquals(RainFollowStage.APPROACHING to 20, stage(follow(outlook(0 to 20.0), active = true, etaMinutes = 20)))
     // Dopo l'inizio annunciato, asciutto ma ancora nell'isteresi: la schiarita.
-    assertEquals(RainFollowStage.CLEARING to null, stage(follow(outlook(0 to 20.0), active = true, etaMinutes = -10)))
+    assertEquals(RainFollowStage.CLEARING to null, stage(follow(outlook(0 to 20.0), fell = true, active = true, etaMinutes = -10)))
+    // Il conto alla rovescia sta anche nella pillola, vista o solo prevista che sia; in esaurimento no.
+    fun chip(stage: RainFollowStage, minutes: Int? = 40) = RainFollowLiveBuilder.build(RainFollowSnapshot(stage, minutes, 0.5f), "Pioggia", "", 0L).chip
+    for (stage in listOf(RainFollowStage.APPROACHING, RainFollowStage.EXPECTED, RainFollowStage.RAINING)) assertEquals("40 min", chip(stage))
+    assertEquals(listOf(null, null), listOf(chip(RainFollowStage.CLEARING), chip(RainFollowStage.EXPECTED, null)))
   }
 
   @Test
