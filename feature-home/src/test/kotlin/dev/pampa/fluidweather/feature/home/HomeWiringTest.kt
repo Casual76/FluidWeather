@@ -49,6 +49,7 @@ import dev.pampa.fluidweather.core.model.AqiBand
 import dev.pampa.fluidweather.core.model.AqiPoint
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.QuantileBand
 import dev.pampa.fluidweather.core.model.TemperatureUnit
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WeatherKind
@@ -63,6 +64,7 @@ import dev.pampa.fluidweather.feature.home.pages.hourlyPage
 import dev.pampa.fluidweather.feature.home.pages.rememberHourlyModel
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.testing.pixels
+import dev.pampa.fluidweather.testing.textContrasts
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -190,6 +192,48 @@ class HomeWiringTest {
     page = HomeWidget.PRESSURE
     compose.waitForIdle()
     ticks(text(R.string.pressure_provider_series)).let { assertTrue("pressione: $it", it.max() - it.min() >= 10) }
+  }
+
+  @Test fun `la nebbia fitta non diventa «0 km»`() {
+    show { Column { WidgetPageBody(HomeWidget.DETAILS, steady(FusionVariables.VISIBILITY, 300.0), HomeScenes.deps) } }
+    val said = compose.onNode(hasContentDescription(text(R.string.common_visibility), substring = true) and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
+      .fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString()
+    assertTrue(said, "0,3" in said)
+  }
+
+  @Test fun `la fascia fra le fonti si vede attorno alla temperatura`() {
+    var spread by mutableStateOf(0.0)
+    show {
+      val state = steady(FusionVariables.TEMPERATURE, 12.0).run {
+        copy(fusedHours = fusedHours.map { hour -> hour.copy(values = hour.values + (FusionVariables.TEMPERATURE to FusedValue(12.0, emptyList(), QuantileBand(12 - spread, 12.0, 12 + spread, 4)))) })
+      }
+      val model = rememberHourlyModel(state)
+      LazyColumn { hourlyPage(model) }
+    }
+    // Un velo grigio: non e' nero, non e' la linea bianca e non e' il nastro colorato.
+    fun veil(): Int {
+      val image = compose.activity.pixels()
+      val at = box(text(R.string.hourly_chart_title))
+      return (at.top.toInt() until at.bottom.toInt()).sumOf { y -> (at.left.toInt() until at.right.toInt()).count { x -> hue(Color(image.getPixel(x, y))).let { (_, s, v) -> s < 0.2f && v in 0.12f..0.4f } } }
+    }
+    val narrow = veil()
+    spread = 5.0
+    compose.waitForIdle()
+    assertTrue("stretta: $narrow, larga: ${veil()}", veil() > narrow + 20_000)
+  }
+
+  @Test fun `nella pagina Aria ogni numero sta sotto la sua intestazione`() {
+    show { Column { WidgetPageBody(HomeWidget.AIR_QUALITY, HomeScenes.state, HomeScenes.deps) } }
+    fun lefts(words: String) = compose.onAllNodes(hasText(words), useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot.left }
+    // Il PM2.5: 82,4 microgrammi, che valgono 118.
+    assertEquals(lefts("µg/m³").single(), lefts("82,4").single(), 1f)
+    assertTrue("118 a ${lefts("118")}", lefts(text(R.string.aq_col_subindex)).single() in lefts("118"))
+  }
+
+  @Test fun `nel Giornaliero l'alba viene prima del tramonto`() {
+    show { Column { WidgetPageBody(HomeWidget.DAILY, HomeScenes.state, HomeScenes.deps) } }
+    val times = compose.textContrasts().mapNotNull { Regex("(\\d\\d:\\d\\d)–(\\d\\d:\\d\\d)").matchEntire(it.first)?.destructured?.toList() }
+    assertTrue("$times", times.size >= 5 && times.all { (rise, set) -> rise < "12:00" && set > "12:00" })
   }
 
   @Test fun `fuori casa il quadrante ha la pressione dei servizi`() {

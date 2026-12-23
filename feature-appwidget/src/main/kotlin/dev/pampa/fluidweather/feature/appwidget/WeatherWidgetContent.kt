@@ -591,9 +591,17 @@ private fun RangeBar(
         val offset = (width * fractions.first).coerceAtMost(width - barWidth)
         if (offset > 0f) Spacer(GlanceModifier.width(offset.dp))
         Box(GlanceModifier.width(barWidth.dp).height(7.dp), contentAlignment = Alignment.Center) {
-          // Sul tema chiaro il giallo si perderebbe nel fondo: la barra ha il bordo scuro delle icone, e tiene i suoi colori.
-          val rim = if (surface is WeatherWidgetSurface.AppTheme) 1f else 0f
-          if (surface is WeatherWidgetSurface.AppTheme) Tinted(WidgetR.drawable.widget_pill_mask, surface.iconBadge, GlanceModifier.fillMaxSize())
+          // Sul tema chiaro il giallo si perderebbe nel fondo, e sul cielo di giorno il rosso e il viola: la barra ha un bordo scuro,
+          // sul tema quello delle icone, sul cielo quello delle barre dell'app, e tiene i suoi colori.
+          when (surface) {
+            is WeatherWidgetSurface.PaintedSky -> Image(
+              provider = ImageProvider(WidgetR.drawable.widget_bar_rim),
+              contentDescription = null,
+              contentScale = ContentScale.FillBounds,
+              modifier = GlanceModifier.fillMaxSize(),
+            )
+            is WeatherWidgetSurface.AppTheme -> Tinted(WidgetR.drawable.widget_pill_mask, surface.iconBadge, GlanceModifier.fillMaxSize())
+          }
           Row {
             val colors = widgetRangeColors(low, high, barWidth)
             colors.forEachIndexed { index, color ->
@@ -603,7 +611,7 @@ private fun RangeBar(
                 index == colors.lastIndex -> WidgetR.drawable.widget_bar_end_mask
                 else -> WidgetR.drawable.widget_bar_middle_mask
               }
-              Tinted(mask, ColorProvider(color), GlanceModifier.width(((barWidth - 2 * rim) / colors.size).dp).height(5.dp))
+              Tinted(mask, ColorProvider(color), GlanceModifier.width(((barWidth - 2) / colors.size).dp).height(5.dp))
             }
           }
         }

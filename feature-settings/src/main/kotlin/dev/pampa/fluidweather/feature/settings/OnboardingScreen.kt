@@ -64,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -654,6 +655,9 @@ internal fun OnboardingStage(
     moment = Triple(index, actions[index].question, inPage && pagerState.settledPage == index),
     // Mentre una pagina scorre la riga e' gia' quella d'arrivo: i tocchi non contano, e non vibrano.
     ready = { !pagerState.isScrollInProgress },
+    // Di giorno, all'alba e al tramonto il cielo dietro schiarisce il vetro: con la tinta della pagina il bianco della scritta
+    // non arriva a 4,5:1.
+    tint = lerp(MaterialTheme.colorScheme.primary, Color.Black, 0.15f),
   )
 
   BoxWithConstraints(modifier.semantics { paneTitle = title }) {

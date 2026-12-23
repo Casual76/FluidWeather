@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.core.ui
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.dp
 
 /**
  * Il colore di una temperatura: una scala sola per tutta l'app, e assoluta. 22° hanno lo stesso colore d'estate e d'inverno,
@@ -17,6 +18,13 @@ object TemperatureColors {
     -30.0 to 0xFFC991F2, -15.0 to 0xFFB39AF8, -6.0 to 0xFFBDB5F7, -2.0 to 0xFFD3DCEA, 2.0 to 0xFF7ADFC6,
     10.0 to 0xFFA5D65E, 20.0 to 0xFFFBE36A, 25.0 to 0xFFFBB84C, 30.0 to 0xFFF98A3C, 38.0 to 0xFFFF6C52,
   ).map { (celsius, argb) -> celsius to Color(argb) }
+
+  /**
+   * Il filo scuro attorno a una barra o a una linea coi colori della scala: i gradi estremi sono chiari quanto il vetro col
+   * sole o la neve dietro, in fondo allo schermo, e senza non arriverebbero a 3:1. Nel widget e' `widget_bar_rim`.
+   */
+  val Rim = Color.Black.copy(alpha = 0.4f)
+  val RimWidth = 1.dp
 
   fun at(celsius: Double): Color {
     val after = stops.indexOfFirst { it.first >= celsius }

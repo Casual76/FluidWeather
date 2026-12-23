@@ -21,7 +21,7 @@ private fun providerLabel(id: String): String = ProviderRegistry.all.firstOrNull
   RainBoardIds.BAROMETER -> "barometro del telefono"
   RainBoardIds.BAROMETER_SOLO -> "solo barometro"
   RainBoardIds.ALWAYS_ZERO -> "sempre 0%"
-  RainBoardIds.CLIMATOLOGY -> "climatologia del posto"
+  RainBoardIds.CLIMATOLOGY -> "clima del posto"
   else -> id
 }
 

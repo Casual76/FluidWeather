@@ -13,7 +13,8 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -25,6 +26,8 @@ import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.AppGraph
+import dev.pampa.fluidweather.core.model.AppearanceSettings
+import dev.pampa.fluidweather.core.model.GlassLevel
 import dev.pampa.fluidweather.core.ui.GlassActionTags
 import dev.pampa.fluidweather.core.ui.LocalLocationFacts
 import dev.pampa.fluidweather.core.ui.LocalWeatherEngineSettings
@@ -40,6 +43,7 @@ import dev.pampa.fluidweather.feature.settings.ProvidersDependencies
 import dev.pampa.fluidweather.feature.settings.ProvidersScreen
 import dev.pampa.fluidweather.feature.settings.UnitsDependencies
 import dev.pampa.fluidweather.feature.settings.UnitsScreen
+import dev.pampa.fluidweather.strings.labelRes
 import dev.pampa.fluidweather.testing.RealGlass
 import dev.pampa.fluidweather.testing.badlySpoken
 import dev.pampa.fluidweather.testing.shoot
@@ -142,6 +146,23 @@ class SettingsReadabilityTest {
   @Test @Config(qualifiers = EN, fontScale = 1.3f) fun `le impostazioni in inglese, testo grande`() = settingsRead(Locale.US)
   @Test @Config(qualifiers = EN, fontScale = 2f) fun `le impostazioni in inglese, testo doppio`() = settingsRead(Locale.US)
 
+  @Test fun `in Aspetto si accende il livello di vetro scelto, e solo lui`() {
+    compose.mainClock.autoAdvance = false
+    compose.setContent { Phone(ThemeMode.LIGHT) { screens.getValue("aspetto")() } }
+    val chosen = SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)
+    try {
+      for (level in GlassLevel.entries) {
+        runBlocking { graph.appearanceSettingsStore.replace(AppearanceSettings(autoGlass = false, manualLevel = level)) }
+        advance(800)
+        val lit = GlassLevel.entries.filter { compose.onAllNodes(hasText(app.getString(it.labelRes())) and chosen).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(listOf(level), lit)
+      }
+    } finally {
+      // Le preferenze passano da una prova all'altra.
+      runBlocking { graph.appearanceSettingsStore.replace(AppearanceSettings()) }
+    }
+  }
+
   /** Tutte le pagine del primo avvio, una dopo l'altra: che cosa ci trova [problems], e il numero di pagina. */
   private fun onboarding(locale: Locale, problems: (page: Int) -> List<String>): List<String> {
     Locale.setDefault(locale)
@@ -187,18 +208,19 @@ class SettingsReadabilityTest {
   @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-hdpi", fontScale = 2f) fun `il primo avvio in italiano, testo doppio`() = onboardingReads(Locale.ITALY)
   @Test @Config(qualifiers = "en-rUS-w360dp-h800dp-hdpi", fontScale = 2f) fun `il primo avvio in inglese, testo doppio`() = onboardingReads(Locale.US)
 
-  /** A mezzogiorno il cielo dietro e' chiaro, e qui si scrive in bianco da cima a fondo: ogni scritta ad almeno 4,5:1, coi pixel. */
-  @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-hdpi")
-  fun `il primo avvio si legge anche di giorno`() {
-    // Il primo avvio guarda l'orologio vero: si sceglie il fuso dove adesso e' mezzogiorno.
-    TimeZone.setDefault(TimeZone.getTimeZone("GMT%+d".format(12 - LocalTime.now(ZoneOffset.UTC).hour)))
+  /** Con la luce il cielo dietro e' chiaro, e qui si scrive in bianco da cima a fondo: ogni scritta, tasti compresi, ad almeno 4,5:1, coi pixel. */
+  private fun onboardingContrasts(hour: Int) {
+    // Il primo avvio guarda l'orologio vero: si sceglie il fuso dove adesso e' quell'ora.
+    TimeZone.setDefault(TimeZone.getTimeZone("GMT%+d".format(hour - LocalTime.now(ZoneOffset.UTC).hour)))
     val poor = onboarding(Locale.ITALY) { page ->
       glass.settle(compose, fresh = page == 1)
-      compose.activity.shoot("primo-avvio-di-giorno-$page")
-      // Il tasto principale ha la tinta e il bianco dell'engine: qui conta quello che sta scritto sul cielo.
-      val button = compose.onNodeWithTag(GlassActionTags.Primary).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
-      compose.textContrasts().filter { (text, ratio) -> ratio < 4.5f && text !in button }.map { (text, ratio) -> "«$text» %.2f".format(Locale.ROOT, ratio) }
+      compose.activity.shoot("primo-avvio-alle-$hour-$page")
+      compose.textContrasts().filter { (_, ratio) -> ratio < 4.5f }.map { (text, ratio) -> "«$text» %.2f".format(Locale.ROOT, ratio) }
     }
     assertEquals("", poor.joinToString("\n"))
   }
+
+  @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-hdpi") fun `il primo avvio si legge anche di giorno`() = onboardingContrasts(12)
+  @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-hdpi") fun `il primo avvio si legge all'alba`() = onboardingContrasts(6)
+  @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-hdpi") fun `il primo avvio si legge al tramonto`() = onboardingContrasts(19)
 }
