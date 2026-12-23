@@ -1,7 +1,10 @@
+@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
+
 package dev.pampa.fluidweather.core.ui
 
 import android.os.Looper
 import android.os.SystemClock
+import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.ScrollState
@@ -17,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -24,6 +28,8 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.ui.glass.quality.android.FluidGlassResources
+import dev.antigravity.fluidengine.ui.glass.quality.android.glassWindowFor
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.model.WeatherKind
 import kotlinx.coroutines.runBlocking
@@ -47,6 +53,7 @@ class WeatherIconClockTest {
   private var interval by mutableStateOf(SceneBudgetPolicy.FPS_30_MILLIS)
   private var clock: WeatherIconClock? = null
   private val scroll = ScrollState(0)
+  private var page: View? = null
   private val app = object : LifecycleOwner {
     override val lifecycle = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
   }
@@ -68,6 +75,8 @@ class WeatherIconClockTest {
     return phases.take(200).zipWithNext().count { (a, b) -> a != b }
   }
 
+  private fun marked(): Int = page!!.let { FluidGlassResources.get(it.context).renderState(glassWindowFor(it, true)).ambient.marks }
+
   private fun scrollTo(value: Int) = compose.runOnUiThread {
     runBlocking { scroll.scrollTo(value) }
     Snapshot.sendApplyNotifications()
@@ -83,6 +92,7 @@ class WeatherIconClockTest {
         CompositionLocalProvider(LocalLifecycleOwner provides app) {
           ProvideWeatherIconClock(active = active, frameIntervalMillis = interval) {
             clock = LocalWeatherIconClock.current
+            page = LocalView.current
             Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
               repeat(3) { AnimatedWeatherIcon(WeatherKind.CLEAR, 24.dp) }
               Spacer(Modifier.height(4_000.dp))
@@ -91,7 +101,13 @@ class WeatherIconClockTest {
         }
       }
     }
+    val before = marked()
     redraws().let { assertTrue("30 al secondo: $it in mezzo", it in 8..16) }
+    // L'engine sa che non e' la pagina a muoversi, e il battito e' quello del cielo.
+    assertTrue("fotogrammi segnati all'engine: ${marked() - before}", marked() - before >= 8)
+    val beat = LiveSkyMotion.sharedBeat.atNanos
+    redraws()
+    assertTrue("il battito del cielo e' fermo", LiveSkyMotion.sharedBeat.atNanos > beat)
     interval = 67L
     redraws().let { assertTrue("15 al secondo: $it in mezzo", it in 4..8) }
     interval = 0L
