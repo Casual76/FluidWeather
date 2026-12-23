@@ -179,10 +179,10 @@ internal fun DailyPage(state: HomeUiState) {
       }
       if (!roomy) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 2.dp)) {
-          Text(stringResource(R.string.daily_min, dayDegrees(units, dayMin)), style = MaterialTheme.typography.labelMedium, color = Dim,
-            modifier = Modifier.semantics { contentDescription = low })
           Text(stringResource(R.string.daily_max, dayDegrees(units, dayMax)), style = MaterialTheme.typography.labelMedium, color = White,
             modifier = Modifier.semantics { contentDescription = high })
+          Text(stringResource(R.string.daily_min, dayDegrees(units, dayMin)), style = MaterialTheme.typography.labelMedium, color = Dim,
+            modifier = Modifier.semantics { contentDescription = low })
         }
         range(Modifier.fillMaxWidth().padding(top = 4.dp))
       }

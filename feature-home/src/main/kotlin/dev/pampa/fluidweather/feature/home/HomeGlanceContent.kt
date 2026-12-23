@@ -72,7 +72,6 @@ internal fun HomeMomentContent(a: RoutineWindowAssessment, now: Long, valid: Boo
         Text(
           WeatherGlanceSummary.day(resources, a.occurrence, now, locale),
           style = MaterialTheme.typography.labelMedium,
-          color = LocalContentColor.current.copy(alpha = 0.72f),
         )
       }
       FluidGlassIconButton(onClick = { details = !details }, size = 32.dp,
@@ -107,6 +106,7 @@ internal fun HomeMomentContent(a: RoutineWindowAssessment, now: Long, valid: Boo
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier
           .clip(FluidCapsuleShape)
+          .background(SubTileFill)
           .background(stateAccent.copy(alpha = 0.16f))
           .padding(horizontal = 9.dp, vertical = 3.dp),
       ) {
@@ -121,7 +121,6 @@ internal fun HomeMomentContent(a: RoutineWindowAssessment, now: Long, valid: Boo
         Text(
           stringResource(R.string.glance_partial),
           style = MaterialTheme.typography.labelMedium,
-          color = LocalContentColor.current.copy(alpha = 0.72f),
         )
       }
     }

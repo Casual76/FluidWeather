@@ -205,7 +205,8 @@ fun GlassTile(
       colorScheme = if (canvas != null) {
         palette.copy(
           onSurface = Color.White,
-          onSurfaceVariant = Color.White.copy(alpha = 0.78f),
+          // Col cielo chiaro dietro un grigio non arriva a 4,5:1: le scritte secondarie le distingue la taglia.
+          onSurfaceVariant = Color.White,
         )
       } else {
         palette

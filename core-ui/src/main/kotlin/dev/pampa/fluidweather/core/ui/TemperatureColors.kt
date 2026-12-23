@@ -14,8 +14,8 @@ import androidx.compose.ui.graphics.lerp
 object TemperatureColors {
   /** Gradi Celsius e colore, dal freddo al caldo. Viola il gelo, ghiaccio a zero, poi verde, giallo, arancio e rosso. */
   private val stops = listOf(
-    -30.0 to 0xFF956BE4, -15.0 to 0xFFA48BF2, -6.0 to 0xFFBDB5F7, -2.0 to 0xFFD3DCEA, 2.0 to 0xFF7ADFC6,
-    10.0 to 0xFFA5D65E, 20.0 to 0xFFFBE36A, 25.0 to 0xFFFBB84C, 30.0 to 0xFFF98A3C, 38.0 to 0xFFEE5A44,
+    -30.0 to 0xFFC991F2, -15.0 to 0xFFB39AF8, -6.0 to 0xFFBDB5F7, -2.0 to 0xFFD3DCEA, 2.0 to 0xFF7ADFC6,
+    10.0 to 0xFFA5D65E, 20.0 to 0xFFFBE36A, 25.0 to 0xFFFBB84C, 30.0 to 0xFFF98A3C, 38.0 to 0xFFFF8467,
   ).map { (celsius, argb) -> celsius to Color(argb) }
 
   fun at(celsius: Double): Color {

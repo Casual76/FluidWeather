@@ -48,7 +48,7 @@ fun DailyForecastRows(rows: List<DailyForecastRow>, periodMin: Double?, periodMa
         Text(
           text = dayDegrees(units, row.minC),
           style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+          color = MaterialTheme.colorScheme.onSurface,
           textAlign = TextAlign.End,
           maxLines = 1,
           modifier = Modifier.widthIn(min = 28.dp),
@@ -79,7 +79,7 @@ fun DailyForecastRows(rows: List<DailyForecastRow>, periodMin: Double?, periodMa
           Text(stringResource(R.string.daily_max, dayDegrees(units, row.maxC)),
             style = MaterialTheme.typography.labelMedium, modifier = Modifier.testTag("daily_max_${row.id}").semantics { contentDescription = high })
           Text(stringResource(R.string.daily_min, dayDegrees(units, row.minC)),
-            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.testTag("daily_min_${row.id}").semantics { contentDescription = low })
         }
         Range(row, Modifier.fillMaxWidth().height(6.dp))

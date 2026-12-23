@@ -279,8 +279,6 @@ fun AppearanceScreen(deps: AppearanceDependencies, onBack: () -> Unit) {
             title = level.label(),
             subtitle = level.description(),
             selected = !appearance.autoGlass && appearance.manualLevel == level,
-            // Col vetro automatico la scelta a mano non vale: la riga sfuma e non risponde.
-            enabled = !appearance.autoGlass,
             onSelect = { scope.launch { deps.appearanceStore.setManualLevel(level) } },
           )
         }

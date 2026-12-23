@@ -10,6 +10,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
 import androidx.glance.appwidget.ExperimentalGlanceRemoteViewsApi
 import androidx.glance.appwidget.GlanceRemoteViews
@@ -18,6 +19,7 @@ import dev.pampa.fluidweather.core.model.BriefRainHeadline
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WeatherEvidenceType
 import dev.pampa.fluidweather.core.model.WidgetStyle
+import dev.pampa.fluidweather.core.ui.TemperatureColors
 import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
 import dev.pampa.fluidweather.core.weather.RainForecastKind
 import dev.pampa.fluidweather.core.weather.ShortRangeRainStep
@@ -28,6 +30,7 @@ import dev.pampa.fluidweather.strings.WidgetSharedRainFormatter
 import java.io.File
 import java.time.ZoneId
 import java.util.Locale
+import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -190,6 +193,21 @@ class WidgetReadabilityTest {
       val seen = shown.texts.map { it.text.toString() }.filter { it in names }
       assertTrue("$locale $scale: $seen", seen.size >= 2 && seen.distinct().size == seen.size)
     }
+  }
+
+  @Test
+  fun `la barra di un giorno ha i colori dei suoi gradi`() {
+    val context = context(Locale.ITALY, 1f)
+    val size = AppWidgetSizes.Expanded
+    val weather = WidgetShowcaseSample.models(place, now, zone).mapValues { (_, model) -> model.copy(days = model.days.map { it.copy(minC = -24.0, maxC = -20.0) }) }
+    val surfaces = widgetFamilySurfaces(context, WidgetStyle.SKY, EngineSettings(), null, weather.getValue(AppWidgetTier.SMALL), AppWidgetTier.entries.toSet(), now, zone)
+    val units = UnitFormatter(context.resources, UnitPreferences.METRIC, Locale.ITALY)
+    val shown = show(context, "meteo", size) { WeatherWidgetContent(weather.getValue(tierFor(size)), units, now, target, surfaces.getValue(tierFor(size)), size) }
+    val image = Bitmap.createBitmap(shown.root.width, shown.root.height, Bitmap.Config.ARGB_8888).also { shown.root.draw(Canvas(it)) }
+    val cold = TemperatureColors.at(-22.25)
+    fun near(argb: Int) = Color(argb).let { maxOf(abs(it.red - cold.red), abs(it.green - cold.green), abs(it.blue - cold.blue)) < 0.02f }
+    val seen = IntArray(image.width * image.height).also { image.getPixels(it, 0, image.width, 0, 0, image.width, image.height) }.count(::near)
+    assertTrue("punti del colore di 22 gradi sotto zero: $seen", seen > 100)
   }
 
   /** Quanto e' certa la pioggia di una risposta; [MIXED] se nelle due ore cambia, e la frase dice quando. */

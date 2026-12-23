@@ -355,7 +355,7 @@ class CalibrationStateTool internal constructor(
 
   override val name = "calibrazione_stato"
   override val group = ToolGroup.NOWCAST
-  override val description = "Lo stato della taratura del barometro (fatta o no, quanto e' affidabile, quando). Serve quando il nowcast sembra sbagliato."
+  override val description = "Lo stato della taratura del barometro (fatta o no, quanto e' affidabile, quando). Serve quando la previsione del barometro sembra sbagliata."
   override val parameters = Schema.obj(emptyMap())
 
   override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
@@ -383,7 +383,7 @@ class CalibrationStateTool internal constructor(
         ?.takeIf { it != CalibrationOutcome.OK }
         ?.let { line("ultimo esito", it.name.lowercase().replace('_', ' ')) }
       ctx.sources.calibrationStore.pendingBurst.first()?.let {
-        line("in sospeso", "una raffica e' in archivio e aspetta il riferimento dei provider")
+        line("in sospeso", "una taratura e' in archivio e aspetta il riferimento dei servizi meteo")
       }
     }
     return ToolOutput(text, result = ToolResultDetails(ToolOutcome.COMPLETED))

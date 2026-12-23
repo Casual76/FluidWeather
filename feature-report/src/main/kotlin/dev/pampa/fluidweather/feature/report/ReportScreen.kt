@@ -82,7 +82,6 @@ import dev.pampa.fluidweather.core.ui.BlackSheetNote
 import dev.pampa.fluidweather.core.ui.BlackSheetSectionTitle
 import dev.pampa.fluidweather.core.ui.GlassAction
 import dev.pampa.fluidweather.core.ui.GlassActionRow
-import dev.pampa.fluidweather.core.ui.ProvideWeatherIconClock
 import dev.pampa.fluidweather.core.ui.SideOrBelow
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
@@ -333,7 +332,7 @@ internal fun ReportContent(deps: ReportDependencies) {
     }
   }
 
-  ProvideWeatherIconClock {
+  // Le icone si muovono con l'orologio della Home, che apre questo foglio: fermo quando il telefono risparmia.
   FluidSweepHost(
     controller = sweep,
     enablePageLean = false,
@@ -485,7 +484,6 @@ internal fun ReportContent(deps: ReportDependencies) {
         }
       }
     }
-  }
   }
 }
 

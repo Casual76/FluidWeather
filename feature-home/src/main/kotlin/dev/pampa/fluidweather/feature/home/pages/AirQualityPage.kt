@@ -141,13 +141,12 @@ internal fun AirQualityPage(state: HomeUiState) {
         deltaText = { from, to -> formatSignedNumber(to - from, 0, "") },
         rangeHighlight = FluidChartRangeHighlight.Band,
         contentDescription = stringResource(R.string.aq_forecast),
-        startAtZero = true,
+        // Almeno la prima fascia.
+        axis = 0f..20f,
         // Ogni ora col colore della sua fascia, lo stesso del quadrante.
-        bands = remember(aqiSeries) {
-          ribbon(aqiSeries.values, least = 0.08f, floor = 0f) { at ->
-            val worse = maxOf(aqiSeries.values[at - 1] ?: return@ribbon null, aqiSeries.values[at] ?: return@ribbon null)
-            WeatherColors.aqi(AqiBand.of(worse.roundToInt()))
-          }
+        colorOf = { at ->
+          val worse = aqiSeries.values[at - 1]?.let { before -> aqiSeries.values[at]?.let { maxOf(before, it) } }
+          worse?.let { WeatherColors.aqi(AqiBand.of(it.roundToInt())) }
         },
       )
     }

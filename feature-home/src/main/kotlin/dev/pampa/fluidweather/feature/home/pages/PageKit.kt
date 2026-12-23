@@ -245,9 +245,9 @@ internal fun TimeCurve(
   if (regular.hasGaps) PageNote(stringResource(R.string.quality_curve_gaps, (maxGapMillis / MINUTE).toInt()))
 }
 
-/** «1024» e «1013,2»: i decimali solo quando dicono qualcosa. */
+/** «1024» e «1013,2»: i decimali solo quando dicono qualcosa. In pollici di mercurio lo dicono anche a 30,04. */
 internal fun chartNumber(value: Float, decimals: Int): String =
-  formatNumber(value.toDouble(), if (abs(value - Math.round(value)) < 0.05f) 0 else decimals, Locale.getDefault())
+  formatNumber(value.toDouble(), if (abs(value - Math.round(value)) < 0.5f / 10f.pow(maxOf(decimals, 1))) 0 else decimals, Locale.getDefault())
 
 /** L'asse di una grandezza che non parte da zero (la pressione): i suoi valori, e almeno [span] in tutto. */
 internal fun steadyAxis(values: Collection<Double>, span: Double): ClosedFloatingPointRange<Float> {
@@ -455,12 +455,13 @@ internal fun HourChart(
   deltaText: (Float, Float) -> String,
   rangeHighlight: FluidChartRangeHighlight,
   contentDescription: String,
+  /** Il tratto che l'asse copre anche se i valori stanno tutti in mezzo. */
+  axis: ClosedFloatingPointRange<Float>,
   /** L'unita' sta sotto il grafico, una volta sola, invece che accanto a ogni numero dell'asse. */
   unit: String? = null,
-  startAtZero: Boolean = false,
-  /** Il tratto che l'asse copre anche se i valori stanno tutti in mezzo. */
-  axis: ClosedFloatingPointRange<Float>? = null,
   bands: List<FluidChartBand> = emptyList(),
+  /** Il colore del tratto che finisce a ogni casella, in un nastro sottile attorno alla linea; null lo salta. */
+  colorOf: ((Int) -> Color?)? = null,
   onScrub: ((IntRange?) -> Unit)? = null,
 ) {
   val style = MaterialTheme.typography.labelSmall
@@ -468,21 +469,26 @@ internal fun HourChart(
   BoxWithConstraints(Modifier.fillMaxWidth()) {
     val density = LocalDensity.current
     val width = constraints.maxWidth
+    val reach = (regular.values.filterNotNull() + axis.start + axis.endInclusive + bands.flatMap { it.lower + it.upper }).filter { it.isFinite() }
     val labels = remember(regular, width, style, density) {
       fun widthOf(text: String) = measurer.measure(text, style, softWrap = false, maxLines = 1, density = density).size.width
       val gap = with(density) { 6.dp.toPx() }
-      val reach = regular.values.filterNotNull() + listOfNotNull(axis?.start, axis?.endInclusive, 0f.takeIf { startAtZero })
       // L'engine sceglie da se' quante tacche mettere, da due a sei: la colonna dei valori e' larga quanto la piu' larga.
       val scales = (1..5).map { parts -> axisTicks(reach.min().toDouble(), reach.max().toDouble(), parts).maxOf { widthOf(valueText(it.toFloat())) } }
       fun slot(scale: Int) = (width - gap * 2f - scale) / regular.labels.size
       spacedLabels(regular.labels, slot(scales.max())..slot(scales.min()), gap, ::widthOf)
     }
+    // Il nastro e' alto uguale in ogni grafico: la scala e' quella delle tacche che l'engine fa stare in [height].
+    val parts = with(density) { (height.toPx() / (style.lineHeight.toPx() * 2.4f)).toInt().coerceIn(2, 6) - 1 }
+    val ticks = axisTicks(reach.min().toDouble(), reach.max().toDouble(), parts)
+    val scale = ticks.first().toFloat()..ticks.last().toFloat()
+    val colors = colorOf?.let { ribbon(regular.values, (scale.endInclusive - scale.start) * (RibbonHeight / height), scale, it) }.orEmpty()
     FluidLineChart(
       series = listOf(series),
       points = listOf(regular.values),
       xLabels = labels,
       fill = false,
-      startAtZero = startAtZero,
+      startAtZero = false,
       showLegend = false,
       height = height,
       valueText = valueText,
@@ -492,10 +498,12 @@ internal fun HourChart(
       onScrub = onScrub,
       contentDescription = contentDescription,
       // L'engine allarga la scala fin dove arrivano le fasce: questa, che non si vede, le dice fin dove.
-      bands = bands + listOfNotNull(axis?.let { FluidChartBand(List(labels.size) { _ -> it.start }, List(labels.size) { _ -> it.endInclusive }, alpha = 0f) }),
+      bands = bands + colors + FluidChartBand(List(labels.size) { axis.start }, List(labels.size) { axis.endInclusive }, alpha = 0f),
     )
   }
 }
+
+private val RibbonHeight = 11.dp
 
 /** Le tacche dell'engine fra [lo] e [hi]: numeri tondi (1, 2, 5, 10), in circa [parts] parti. */
 private fun axisTicks(lo: Double, hi: Double, parts: Int): List<Double> {

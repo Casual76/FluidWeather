@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.feature.home
 
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInRoot
@@ -76,6 +77,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -939,6 +941,7 @@ internal fun HomeGrid(
       GridShape(isWide, columns, halvesFit = half - TileTitleChrome.value >= widestTitle)
     }
   }
+  val halfHeights = remember { mutableStateMapOf<String, Int>() }
   val sidePadding = if (gridShape.wide) 24.dp else 14.dp
   val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
   // Chi ha gia' l'app non ripassa dal primo avvio: «Consenti sempre» glielo si propone qui, una volta sola.
@@ -1078,10 +1081,12 @@ internal fun HomeGrid(
               shadowElevation = 30f
             }
           }
-          .heightIn(min = if (widget.span == 2) 148.dp else if (state.airQuality == null) 168.dp else HalfTileMinHeight),
+          .heightIn(min = if (widget.span == 2) 148.dp else 168.dp),
       ) {
-        TileTitle(stringResource(widget.titleRes), widgetIcon(widget), widgetIconTint(widget), half = widget.span == 1)
-        WidgetTileContent(widget = widget, state = state)
+        Column(if (widget.span == 1 && gridShape.halvesFit) Modifier.tallestOf(halfHeights, id) else Modifier) {
+          TileTitle(stringResource(widget.titleRes), widgetIcon(widget), widgetIconTint(widget), half = widget.span == 1)
+          WidgetTileContent(widget = widget, state = state)
+        }
       }
     }
 
@@ -1091,8 +1096,12 @@ internal fun HomeGrid(
   }
 }
 
-/** Quanto e' alta la tessera della pressione: quella dell'aria, accanto, arriva fin li' e la riga resta pari. */
-private val HalfTileMinHeight = 204.dp
+/** Alta almeno quanto la piu' alta di [heights], dove scrive la sua altezza: due tessere affiancate finiscono pari. */
+private fun Modifier.tallestOf(heights: MutableMap<String, Int>, id: String) = layout { measurable, constraints ->
+  val content = measurable.measure(constraints)
+  heights[id] = content.height
+  layout(content.width, heights.values.max()) { content.place(0, 0) }
+}
 
 /** Il velo dietro i vetri della barra: il bianco pieno scende a 0,58. */
 internal val BarShade = Color.Black.copy(alpha = 0.42f)
@@ -1125,7 +1134,7 @@ internal fun TileTitle(title: String, icon: ImageVector, tint: Color, half: Bool
     Text(
       text = title.uppercase(),
       style = tileTitleStyle(half),
-      color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+      color = MaterialTheme.colorScheme.onSurface,
       modifier = Modifier.weight(1f).then(if (opens) Modifier else Modifier.semantics { heading(); contentDescription = title }),
     )
     if (opens) {
@@ -1523,7 +1532,7 @@ internal fun OfficialAlertsUnverifiedRow(site: String?) {
         stringResource(R.string.home_official_alerts_unverified), site?.let { stringResource(R.string.official_alerts_see_site, it) },
       ).joinToString(" "),
       style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
+      color = MaterialTheme.colorScheme.onSurface,
     )
   }
 }
@@ -1649,7 +1658,7 @@ internal fun BarometerAlertRow(verdict: NowcastVerdict, onClick: () -> Unit) {
           Text(
             text = stringResource(R.string.home_banner_rain, stringResource(windowLabelRes(strongest.window)).lowercase(), (strongest.probability * 100).toInt()),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f),
+            color = MaterialTheme.colorScheme.onSurface,
           )
         }
       }

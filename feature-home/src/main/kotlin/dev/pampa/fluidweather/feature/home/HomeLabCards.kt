@@ -120,7 +120,7 @@ private fun HomeLabRow(page: HomeLabPage, model: HomeLabModel, selected: Boolean
       Text(
         text = title,
         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+        color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.weight(1f),
       )
       FluidIcon(
@@ -154,11 +154,11 @@ private fun HomeLabRow(page: HomeLabPage, model: HomeLabModel, selected: Boolean
         Text(
           text = line,
           style = if (index == 0) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (index == 0) 1f else 0.8f),
+          color = MaterialTheme.colorScheme.onSurface,
         )
       }
       if (age != null) {
-        Text(age, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+        Text(age, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
       }
     }
   }

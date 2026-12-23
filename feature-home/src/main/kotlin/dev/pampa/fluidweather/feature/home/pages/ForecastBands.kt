@@ -52,35 +52,26 @@ internal object ForecastBands {
 }
 
 /**
- * Il nastro colorato attorno a una linea: un tratto per ogni ora, alto quanto [band] (dove c'e') e mai meno di [least], la
- * parte dell'escursione che ci vuole a vederlo. [color] e' il colore del tratto che finisce alla casella data; null lo
- * salta. Sotto [floor] non scende: una grandezza che non va sotto lo zero non ci porta nemmeno l'asse. Pura.
+ * Il nastro colorato attorno a una linea: un tratto per ogni ora, alto [height] nell'unita' di [points] e mai fuori da [scale],
+ * il tratto coperto dall'asse. [color] e' il colore del tratto che finisce alla casella data; null lo salta. Pura.
  */
-internal fun ribbon(
-  points: List<Float?>,
-  band: ForecastBand? = null,
-  least: Float = 0.04f,
-  floor: Float = Float.NEGATIVE_INFINITY,
-  color: (Int) -> Color?,
-): List<FluidChartBand> {
-  val known = points.filterNotNull().ifEmpty { return emptyList() }
-  val half = maxOf((known.max() - known.min()) * least, 0.3f)
-  fun edge(side: List<Float>?, at: Int) = side?.getOrNull(at)?.takeIf { it.isFinite() }
-  val lower = points.mapIndexed { at, value -> value?.let { minOf(it - half, edge(band?.lower, at) ?: it).coerceAtLeast(floor) } ?: Float.NaN }
-  val upper = points.mapIndexed { at, value -> value?.let { maxOf(it + half, edge(band?.upper, at) ?: it) } ?: Float.NaN }
-  return (1..points.lastIndex).mapNotNull { at ->
-    fun hour(side: List<Float>) = side.mapIndexed { index, value -> if (index == at || index == at - 1) value else Float.NaN }
-    color(at)?.let { FluidChartBand(hour(lower), hour(upper), color = it, alpha = 0.75f) }
+internal fun ribbon(points: List<Float?>, height: Float, scale: ClosedFloatingPointRange<Float>, color: (Int) -> Color?): List<FluidChartBand> =
+  (1..points.lastIndex).mapNotNull { at ->
+    fun edge(offset: Float) = points.mapIndexed { index, value ->
+      value?.takeIf { index == at || index == at - 1 }?.let { (it + offset).coerceIn(scale) } ?: Float.NaN
+    }
+    color(at)?.let { FluidChartBand(edge(-height / 2), edge(height / 2), color = it, alpha = 0.75f) }
   }
+
+/** I colori del nastro della temperatura, dalla scala dell'app: sempre dai gradi [celsius], qualunque unita' abbia il grafico. */
+internal fun temperatureSteps(celsius: List<Double?>): (Int) -> Color? = { at ->
+  val from = celsius[at - 1]
+  val to = celsius[at]
+  if (from == null || to == null) null else TemperatureColors.at((from + to) / 2)
 }
 
-/** Il nastro della temperatura coi colori della scala dell'app. [celsius] sono le stesse ore di [points], che sta nell'unita' dell'app. */
-internal fun temperatureRibbon(points: List<Float?>, celsius: List<Double?>, band: ForecastBand?): List<FluidChartBand> =
-  ribbon(points, band) { at ->
-    val from = celsius[at - 1]
-    val to = celsius[at]
-    if (from == null || to == null) null else TemperatureColors.at((from + to) / 2)
-  }
+/** Quanto copre almeno l'asse della temperatura, in gradi Celsius: una giornata di nebbia ferma sui 3° deve sembrare ferma. */
+internal const val TemperatureAxisC = 6.0
 
 /**
  * Ondata 2c-1 · L'accordo fra le fonti sulla temperatura delle prossime ore, per il chip sopra il grafico: «4 fonti

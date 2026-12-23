@@ -107,7 +107,7 @@ private val SubTileShape = ContinuousCornerShape(FluidRadius.Control)
  * Il fondo dei riquadri dentro una tessera: piu' scuro del vetro, cosi' le scritte piccole restano sopra 4,5:1 anche col cielo
  * chiaro dietro. Fuori dai riquadri le scritte secondarie sono bianche come le altre: le distingue la taglia.
  */
-private val SubTileFill = Color.Black.copy(alpha = 0.14f)
+internal val SubTileFill = Color.Black.copy(alpha = 0.14f)
 
 /** Quanto e' bianca una scritta secondaria dentro un riquadro. */
 private const val SubTileInk = 0.85f
@@ -173,6 +173,7 @@ private fun NowcastTile(state: HomeUiState) {
     horizontalArrangement = Arrangement.spacedBy(7.dp),
     modifier = Modifier
       .clip(FluidCapsuleShape)
+      .background(SubTileFill)
       .background(levelAccent.copy(alpha = 0.16f))
       .padding(horizontal = 10.dp, vertical = 4.dp),
   ) {

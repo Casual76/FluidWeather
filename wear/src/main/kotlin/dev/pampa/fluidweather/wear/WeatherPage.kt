@@ -148,7 +148,7 @@ private class WeatherText(private val context: Context, private val data: WatchW
 
   private fun percent(value: Number?) = value?.let { "${it.toDouble().roundToInt().coerceIn(0, 100)}%" } ?: "—"
 
-  private fun range(min: Double?, max: Double?) = "↑ ${temperature(max)}   ↓ ${temperature(min)}"
+  private fun range(min: Double?, max: Double?) = "↑\u00A0${temperature(max)}   ↓\u00A0${temperature(min)}"
   private fun spoken(value: String) = if (value == "—") missing else value
   private fun spokenRange(min: Double?, max: Double?) = string(R.string.range,
     spoken(temperature(max, true)), spoken(temperature(min, true)))

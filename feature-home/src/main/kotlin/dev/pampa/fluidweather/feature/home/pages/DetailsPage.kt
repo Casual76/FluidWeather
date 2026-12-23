@@ -176,7 +176,7 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
   val visibilities = curve(FusionVariables.VISIBILITY) { UnitMath.distance(it / 1000, units.units.distance) }
   if (visibilities.isNotEmpty()) {
     TimeCurve(visibilities, stringResource(R.string.common_visibility), WeatherColors.Fog, zone, axis = 0f..UnitMath.distance(10.0, units.units.distance).toFloat(),
-      unit = units.distanceSymbol())
+      unit = units.distanceSymbol(), decimals = 1)
   }
 
   // ---------------------------------------------------------- pressione: provider vs barometro
