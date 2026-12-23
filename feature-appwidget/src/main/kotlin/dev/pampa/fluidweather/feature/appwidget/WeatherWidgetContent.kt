@@ -342,7 +342,9 @@ fun WeatherWidgetContent(
     WeatherTexts(
       place = place, temperature = temperature, condition = condition, validTime = validTime,
       range = rangeText(model.todayMinC, model.todayMaxC, units), age = ageText, stale = stale,
-      hours = model.hours.take(density.hourCount).map { hourDegrees(it, units) }, days = model.days.size,
+      hours = model.hours.take(density.hourCount).map { hourDegrees(it, units) },
+      hourNames = model.hours.take(density.hourCount).map { TimeFormats.hour(it.timestampMillis, model.zone, resources.configuration.locales[0]) },
+      days = model.days.size,
     ),
     badge = if (iconBadge == null) 0f else 6f,
   )
