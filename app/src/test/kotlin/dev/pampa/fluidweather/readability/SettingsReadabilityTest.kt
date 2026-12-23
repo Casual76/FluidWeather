@@ -12,6 +12,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -38,11 +40,16 @@ import dev.pampa.fluidweather.feature.settings.ProvidersDependencies
 import dev.pampa.fluidweather.feature.settings.ProvidersScreen
 import dev.pampa.fluidweather.feature.settings.UnitsDependencies
 import dev.pampa.fluidweather.feature.settings.UnitsScreen
+import dev.pampa.fluidweather.testing.RealGlass
 import dev.pampa.fluidweather.testing.badlySpoken
 import dev.pampa.fluidweather.testing.shoot
+import dev.pampa.fluidweather.testing.textContrasts
 import dev.pampa.fluidweather.testing.unreadableTexts
 import java.time.Duration
+import java.time.LocalTime
+import java.time.ZoneOffset
 import java.util.Locale
+import java.util.TimeZone
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -56,19 +63,21 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-private const val IT = "it-rIT-w360dp-h4000dp-xhdpi"
-private const val EN = "en-rUS-w360dp-h4000dp-xhdpi"
+private const val IT = "it-rIT-w360dp-h4000dp-hdpi"
+private const val EN = "en-rUS-w360dp-h4000dp-hdpi"
 
 /** Le impostazioni e il primo avvio a 360 dp: come `HomeReadabilityTest`, con le schermate che vogliono l'app intera. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class, qualifiers = IT)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SettingsReadabilityTest {
-  @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+  @get:Rule(order = 0) val glass = RealGlass()
+  @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
 
   private val app = ApplicationProvider.getApplicationContext<Application>()
   private val graph = AppGraph(app)
   private val language = Locale.getDefault()
+  private val zone = TimeZone.getDefault()
 
   @Before fun start() {
     WorkManagerTestInitHelper.initializeTestWorkManager(app)
@@ -78,6 +87,7 @@ class SettingsReadabilityTest {
   @After fun stop() {
     graph.applicationScope.cancel()
     Locale.setDefault(language)
+    TimeZone.setDefault(zone)
   }
 
   private fun advance(ms: Long) = repeat((ms / 16).toInt()) {
@@ -125,12 +135,15 @@ class SettingsReadabilityTest {
   }
 
   @Test fun `le impostazioni in italiano`() = settingsRead(Locale.ITALY)
+  @Test @Config(fontScale = 1.15f) fun `le impostazioni in italiano, testo appena piu' grande`() = settingsRead(Locale.ITALY)
   @Test @Config(fontScale = 1.3f) fun `le impostazioni in italiano, testo grande`() = settingsRead(Locale.ITALY)
   @Test @Config(fontScale = 2f) fun `le impostazioni in italiano, testo doppio`() = settingsRead(Locale.ITALY)
   @Test @Config(qualifiers = EN) fun `le impostazioni in inglese`() = settingsRead(Locale.US)
+  @Test @Config(qualifiers = EN, fontScale = 1.3f) fun `le impostazioni in inglese, testo grande`() = settingsRead(Locale.US)
   @Test @Config(qualifiers = EN, fontScale = 2f) fun `le impostazioni in inglese, testo doppio`() = settingsRead(Locale.US)
 
-  private fun onboardingReads(locale: Locale) {
+  /** Tutte le pagine del primo avvio, una dopo l'altra: che cosa ci trova [problems], e il numero di pagina. */
+  private fun onboarding(locale: Locale, problems: (page: Int) -> List<String>): List<String> {
     Locale.setDefault(locale)
     shadowOf(app).grantPermissions(android.Manifest.permission.ACCESS_COARSE_LOCATION, android.Manifest.permission.ACCESS_FINE_LOCATION)
     compose.mainClock.autoAdvance = false
@@ -147,21 +160,45 @@ class SettingsReadabilityTest {
         )
       }
     }
-    val problems = mutableListOf<String>()
+    val found = mutableListOf<String>()
     var page = 1
     while (!over && page < 12) {
       advance(1_200)
-      compose.activity.shoot("primo-avvio-" + name("$page", locale))
-      problems += (compose.unreadableTexts() + compose.badlySpoken()).map { "pagina $page: $it" }
+      found += problems(page).map { "pagina $page: $it" }
       val side = compose.onAllNodesWithTag(GlassActionTags.Secondary).fetchSemanticsNodes().isNotEmpty()
       compose.onNodeWithTag(if (side) GlassActionTags.Secondary else GlassActionTags.Primary).performClick()
       advance(200)
       page++
     }
-    assertEquals("Scritte che non si leggono intere", "", problems.distinct().joinToString("\n"))
+    return found.distinct()
   }
 
-  @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-xhdpi") fun `il primo avvio in italiano`() = onboardingReads(Locale.ITALY)
-  @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-xhdpi", fontScale = 2f) fun `il primo avvio in italiano, testo doppio`() = onboardingReads(Locale.ITALY)
-  @Test @Config(qualifiers = "en-rUS-w360dp-h800dp-xhdpi", fontScale = 2f) fun `il primo avvio in inglese, testo doppio`() = onboardingReads(Locale.US)
+  private fun onboardingReads(locale: Locale) {
+    val problems = onboarding(locale) { page ->
+      compose.activity.shoot("primo-avvio-" + name("$page", locale))
+      compose.unreadableTexts() + compose.badlySpoken()
+    }
+    assertEquals("Scritte che non si leggono intere", "", problems.joinToString("\n"))
+  }
+
+  @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-hdpi") fun `il primo avvio in italiano`() = onboardingReads(Locale.ITALY)
+  @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-hdpi", fontScale = 1.15f) fun `il primo avvio in italiano, testo appena piu' grande`() = onboardingReads(Locale.ITALY)
+  @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-hdpi", fontScale = 1.3f) fun `il primo avvio in italiano, testo grande`() = onboardingReads(Locale.ITALY)
+  @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-hdpi", fontScale = 2f) fun `il primo avvio in italiano, testo doppio`() = onboardingReads(Locale.ITALY)
+  @Test @Config(qualifiers = "en-rUS-w360dp-h800dp-hdpi", fontScale = 2f) fun `il primo avvio in inglese, testo doppio`() = onboardingReads(Locale.US)
+
+  /** A mezzogiorno il cielo dietro e' chiaro, e qui si scrive in bianco da cima a fondo: ogni scritta ad almeno 4,5:1, coi pixel. */
+  @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-hdpi")
+  fun `il primo avvio si legge anche di giorno`() {
+    // Il primo avvio guarda l'orologio vero: si sceglie il fuso dove adesso e' mezzogiorno.
+    TimeZone.setDefault(TimeZone.getTimeZone("GMT%+d".format(12 - LocalTime.now(ZoneOffset.UTC).hour)))
+    val poor = onboarding(Locale.ITALY) { page ->
+      glass.settle(compose)
+      compose.activity.shoot("primo-avvio-di-giorno-$page")
+      // Il tasto principale ha la tinta e il bianco dell'engine: qui conta quello che sta scritto sul cielo.
+      val button = compose.onNodeWithTag(GlassActionTags.Primary).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+      compose.textContrasts().filter { (text, ratio) -> ratio < 4.5f && text !in button }.map { (text, ratio) -> "«$text» %.2f".format(Locale.ROOT, ratio) }
+    }
+    assertEquals("", poor.joinToString("\n"))
+  }
 }

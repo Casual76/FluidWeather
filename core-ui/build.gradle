@@ -21,6 +21,8 @@ android {
   testOptions {
     unitTests.includeAndroidResources = true
   }
+  // Le prove condivise fra i moduli, provate qui per prime.
+  sourceSets.test.java.srcDir 'src/sharedTest/kotlin'
 
   compileOptions {
     sourceCompatibility engine.javaVersion

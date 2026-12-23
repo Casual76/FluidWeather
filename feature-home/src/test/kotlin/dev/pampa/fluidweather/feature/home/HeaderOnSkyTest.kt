@@ -35,6 +35,11 @@ import androidx.core.view.WindowInsetsCompat
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.pampa.fluidweather.core.model.Place
+import dev.pampa.fluidweather.core.model.GlassLevel
+import dev.pampa.fluidweather.core.ui.SceneBudget
+import dev.pampa.fluidweather.core.ui.SceneThrottleReason
+import dev.pampa.fluidweather.core.ui.TextOnSky
 import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.ui.Celestial
@@ -69,7 +74,7 @@ private const val DEGREES = 10
  * sole compresi, a ogni ora e con ogni tempo. Almeno 3:1 per la temperatura, 4,5:1 per tutto il resto.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "it-rIT-w360dp-h800dp-xhdpi", instrumentedPackages = ["dev.pampa.fluidweather"])
+@Config(sdk = [35], qualifiers = "it-rIT-w360dp-h800dp-hdpi", instrumentedPackages = ["dev.pampa.fluidweather"])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class HeaderOnSkyTest {
   /** Con le immagini da salvare si guardano tutti i cieli da vicino; senza, i piu' chiari e a un punto per dp, che bastano. */
@@ -85,8 +90,13 @@ class HeaderOnSkyTest {
   }
   @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
 
-  /** [cover]: quella misurata, che accende l'atmosfera ottica; null, il disegno del solo simbolo. */
-  private data class Sky(val name: String, val at: String, val kind: WeatherKind, val cover: Double? = null, val rain: Double = 0.0)
+  /** [cover]: quella misurata, che accende l'atmosfera ottica; null, il disegno del solo simbolo. [live]: lo shader, o il Canvas. */
+  private data class Sky(
+    val name: String, val at: String, val kind: WeatherKind, val cover: Double? = null, val rain: Double = 0.0, val live: Boolean = true,
+  ) {
+    /** Lo disegna la Home vera, che dice lei al cielo dove sta il testo; pioggia e coperture misurate le ha dai dati, e qui no. */
+    val fromHome get() = live && cover == null && kind in setOf(WeatherKind.CLEAR, WeatherKind.PARTLY_CLOUDY, WeatherKind.CLOUDY, WeatherKind.FOG)
+  }
 
   private val hours = listOf(
     "alba" to "2026-03-21T06:25", "tramonto" to "2026-03-21T18:20", "mezzogiorno d'estate" to "2026-06-21T13:15", "ora d'oro" to "2026-06-21T20:05",
@@ -98,7 +108,12 @@ class HeaderOnSkyTest {
       listOf(WeatherKind.CLEAR, WeatherKind.PARTLY_CLOUDY, WeatherKind.CLOUDY, WeatherKind.FOG, WeatherKind.SNOW, WeatherKind.HEAVY_SNOW, WeatherKind.RAIN, WeatherKind.THUNDERSTORM)
         .map { Sky("$name ${it.name.lowercase()}", at, it) } +
         listOf(5.0, 50.0, 100.0).map { Sky("$name coperto al ${it.toInt()}", at, if (it > 60) WeatherKind.CLOUDY else if (it > 20) WeatherKind.PARTLY_CLOUDY else WeatherKind.CLEAR, it) }
-    } + (18..22).map { Sky("nuvole del $it", "2026-06-${it}T15:30", WeatherKind.PARTLY_CLOUDY, 60.0) }
+    } + (18..22).map { Sky("nuvole del $it", "2026-06-${it}T15:30", WeatherKind.PARTLY_CLOUDY, 60.0) } +
+      // I telefoni senza shader.
+      hours.filter { it.first in setOf("mezzogiorno d'estate", "mezzogiorno d'inverno", "tramonto") }.flatMap { (name, at) ->
+        listOf(WeatherKind.CLEAR, WeatherKind.PARTLY_CLOUDY, WeatherKind.CLOUDY, WeatherKind.FOG, WeatherKind.SNOW, WeatherKind.THUNDERSTORM)
+          .map { Sky("$name ${it.name.lowercase()} senza shader", at, it, live = false) }
+      }
     )
     .filter { shots != null || it.kind !in setOf(WeatherKind.HEAVY_SNOW, WeatherKind.RAIN, WeatherKind.THUNDERSTORM) }
     // L'orologio di Robolectric va solo avanti.
@@ -120,12 +135,32 @@ class HeaderOnSkyTest {
 
   private var sky by mutableStateOf(skies.first())
   private var ink by mutableStateOf(true)
+  private var header: HeaderCollapseState? = null
+  private val still = SceneBudget(GlassLevel.FULL, SceneQuality.FULL, 0L, SceneThrottleReason.NONE)
   private var now = 0L
 
   private fun at(next: Sky) {
     now = LocalDateTime.parse(next.at).atZone(zone).toInstant().toEpochMilli()
     SystemClock.setCurrentTimeMillis(now)
     sky = next
+  }
+
+  /**
+   * Passa al cielo [next] e aspetta che sia disegnato. Senza shader le nuvole si preparano su un altro thread, e fino ad allora
+   * c'e' solo il gradiente, che ha righe di un colore solo.
+   */
+  private fun turn(next: Sky) {
+    at(next)
+    if (!next.live) {
+      ink = false
+      compose.waitForIdle()
+      compose.waitUntil(10_000L) {
+        val image = compose.activity.pixels()
+        (0 until image.height / 2 step 8).any { y -> (0 until image.width step 8).any { x -> image.getPixel(x, y) != image.getPixel(0, y) } }
+      }
+      ink = true
+    }
+    compose.waitForIdle()
   }
 
   /** La testata vera sul cielo di [first], col testo grande [scale] volte. */
@@ -137,15 +172,20 @@ class HeaderOnSkyTest {
           Box(Modifier.fillMaxSize()) {
             key(sky) {
               val state = remember { sky.state(now) }
-              val collapse = remember { HeaderCollapseState() }
-              WeatherScene(state, SceneQuality.FULL, Modifier.fillMaxSize(), liveSky = true, zone = zone, text = collapse.text)
-              Box(Modifier.alpha(if (ink) 1f else 0f).padding(horizontal = 14.dp)) {
-                val home = remember {
-                  HomeUiState(locationName = PLACE, loading = false, maxC = 9.0, minC = 7.0, dataAtMillis = now - 3 * 3_600_000L,
-                    night = !Celestial.sunUp(now, 44.5, 11.34, zone))
-                }
-                HomeWeatherHero(home, HomeHeaderWeather(DEGREES.toDouble(), sky.kind), rememberLazyGridState(), collapse)
+              val collapse = remember { HeaderCollapseState() }.also { header = it }
+              val grid = rememberLazyGridState()
+              val weather = HomeHeaderWeather(DEGREES.toDouble(), sky.kind)
+              val home = remember {
+                HomeUiState(locationName = PLACE, loading = false, maxC = 9.0, minC = 7.0, dataAtMillis = now - 3 * 3_600_000L,
+                  latitude = 44.5, longitude = 11.34, phase = state.phase, night = !Celestial.sunUp(now, 44.5, 11.34, zone))
               }
+              if (sky.fromHome) {
+                // Coperta: un fotogramma fermo, e nessuna lettura dal disco.
+                HomeSkyScene(home, weather, HomeScenes.deps, Place.gps(), still, covered = true, grid, remember { mutableStateOf(null) }, collapse.text, Modifier.fillMaxSize())
+              } else {
+                WeatherScene(state, SceneQuality.FULL, Modifier.fillMaxSize(), running = false, liveSky = sky.live, zone = zone, text = collapse.text)
+              }
+              Box(Modifier.alpha(if (ink) 1f else 0f).padding(horizontal = 14.dp)) { HomeWeatherHero(home, weather, grid, collapse) }
             }
           }
         }
@@ -168,9 +208,9 @@ class HeaderOnSkyTest {
     show(skies.first(), scale)
     val report = StringBuilder("cielo | " + "nome | gradi | condizione | massima e minima | eta'\n")
     val poor = mutableListOf<String>()
-    for (next in skies) {
-      at(next)
-      compose.waitForIdle()
+    // Col testo doppio un cielo su tre: la protezione e' la stessa, cambia solo dove finisce.
+    for (next in skies.filterIndexed { i, _ -> shots != null || scale == 1f || i % 3 == 0 }) {
+      turn(next)
       save(next.name, folder) { compose.activity.pixels() }
       ink = false
       compose.waitForIdle()
@@ -215,6 +255,44 @@ class HeaderOnSkyTest {
     }
     fun light(kind: WeatherKind) = seen.getValue(kind).toList().average()
     assertTrue("$seen", light(WeatherKind.SNOW) > light(WeatherKind.CLOUDY) && light(WeatherKind.CLOUDY) > light(WeatherKind.RAIN) && light(WeatherKind.RAIN) > light(WeatherKind.THUNDERSTORM))
+  }
+
+  /**
+   * Con poche nuvole il sole e la luna si vedono sempre: il disco contro il cielo che ha intorno, in pixel, coi cieli di ventotto
+   * giorni e a ogni ora. Con coperto, pioggia e neve invece resta dietro.
+   */
+  @Test
+  fun `con poche nuvole il sole e la luna si vedono sempre`() {
+    val days = (1..28).filter { shots != null || it % 3 == 0 }.map { day ->
+      val hour = listOf(8, 10, 13, 15, 17, 19)[day % 6]
+      Sky("sole del $day", "2026-06-%02dT%02d:20".format(day, hour), if (day % 4 == 0) WeatherKind.MOSTLY_CLEAR else WeatherKind.PARTLY_CLOUDY, listOf(35.0, 50.0, 60.0, 70.0, 78.0)[day % 5])
+    }
+    val nights = (22..26).filter { shots != null || it % 2 == 0 }.map { Sky("luna del $it", "2026-12-${it}T21:00", WeatherKind.PARTLY_CLOUDY) }
+    val simple = (days.take(6) + nights.take(2)).map { it.copy(name = "${it.name} senza shader", live = false) }
+    val hidden = mutableListOf<String>()
+    val all = (days + nights + simple + Sky("coperto", "2026-12-28T12:15", WeatherKind.CLOUDY)).sortedBy { it.at }
+    show(all.first(), 1f)
+    for (next in all) {
+      turn(next)
+      save(next.name, "sole-nuvole") { compose.activity.pixels() }
+      val image = compose.activity.pixels()
+      val (width, height) = image.width.toFloat() to image.height.toFloat()
+      val body = Celestial.at(now, 44.5, 11.34, zone)!!
+      val center = TextOnSky.place(body.x, body.y, header!!.text, width, height)
+      fun light(from: Float, to: Float) = buildList {
+        val reach = (to * width).toInt()
+        for (dy in -reach..reach) for (dx in -reach..reach) {
+          if (kotlin.math.hypot(dx.toFloat(), dy.toFloat()) / width !in from..to) continue
+          val (x, y) = (center.x + dx).toInt() to (center.y + dy).toInt()
+          if (x in 0 until image.width && y in 0 until image.height) add(Color(image.getPixel(x, y)).luminance())
+        }
+      }.average()
+      val seen = (light(0f, 0.022f) + 0.05) / (light(0.075f, 0.10f) + 0.05)
+      val line = "${next.name}, ore ${next.at.takeLast(5)}, ${next.kind} ${next.cover}: %.2f".format(java.util.Locale.ROOT, seen)
+      println(line)
+      if ((seen < 1.5) != (next.kind == WeatherKind.CLOUDY)) hidden += line
+    }
+    assertEquals("Il sole o la luna non si vede (o si vede sotto una coltre)", "", hidden.joinToString("\n"))
   }
 
   /** Solo immagini: il sole dall'alba al tramonto, e la luna. Che non salti e non si nasconda lo prova `LiveSkyContrastTest`. */

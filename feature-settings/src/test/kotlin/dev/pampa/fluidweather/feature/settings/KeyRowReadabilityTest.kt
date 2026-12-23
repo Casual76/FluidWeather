@@ -47,6 +47,7 @@ class KeyRowReadabilityTest {
   }
 
   @Test fun `una chiave salvata si legge intera`() = reads()
+  @Test @Config(fontScale = 1.15f) fun `anche col testo appena piu' grande`() = reads()
   @Test @Config(fontScale = 1.3f) fun `anche col testo grande`() = reads()
   @Test @Config(fontScale = 2f) fun `anche col testo doppio`() = reads()
 }

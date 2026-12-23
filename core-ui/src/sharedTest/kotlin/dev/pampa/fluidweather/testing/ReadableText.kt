@@ -1,13 +1,16 @@
 package dev.pampa.fluidweather.testing
 
 import android.app.Activity
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
+import android.view.View
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -21,19 +24,27 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.toSize
 import java.io.File
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.ceil
 import org.robolectric.Shadows.shadowOf
 
 /*
- * Un telefono stretto o il testo grande rovinano una scritta in quattro modi: la tagliano, la spezzano a meta' parola, la
- * fanno uscire dal suo riquadro o la appiccicano a quella accanto. Qui si guardano tutte le scritte di una schermata, cosi'
- * come sono uscite dalla misura, e si dice quali sono rovinate e come.
+ * Un telefono stretto o il testo grande rovinano una scritta in molti modi: la tagliano, la spezzano a meta' parola, la fanno
+ * uscire dal suo riquadro, la mettono sopra o sotto un'altra cosa. Qui si guardano tutte le scritte di una schermata due volte:
+ * come sono uscite dalla misura (i `Text`), e come sono arrivate sullo schermo ([DrawnText]: anche i numeri animati e gli assi
+ * dei grafici, coi ritagli, gli ingrandimenti e quello che le copre), e si dice quali sono rovinate e come.
  *
- * Questo file sta fuori dai moduli: lo compilano i test di chi ne ha bisogno (`sourceSets.test` nei loro `build.gradle`).
+ * Questi file stanno fuori dai moduli: li compilano i test di chi ne ha bisogno (`sourceSets.test` nei loro `build.gradle`).
  */
 
 private class Written(val node: SemanticsNode, val layout: TextLayoutResult, at: Offset) {
   val text = layout.layoutInput.text.text
+
+  /** Tutto il posto che la scritta ha preso, in coordinate della schermata, anche dove e' ritagliato. */
+  val box = Rect(at, layout.size.toSize())
 
   /** Le righe scritte davvero, in coordinate della schermata; non quelle scorse fuori da una lista. */
   val lines = (0 until layout.lineCount).map { layout.lineBox(it).translate(at) }
@@ -70,19 +81,96 @@ fun TextLayoutResult.lineBox(line: Int): Rect {
 
 /** Le scritte rovinate della schermata, una riga ciascuna; vuoto se si legge tutto. [mayCut]: quelle che possono finire coi puntini. */
 fun SemanticsNodeInteractionsProvider.unreadableTexts(mayCut: (String) -> Boolean = { false }): List<String> {
-  val written = onAllNodes(SemanticsMatcher("ogni nodo") { true }, useUnmergedTree = true).fetchSemanticsNodes(atLeastOneRootRequired = false)
+  val nodes = onAllNodes(SemanticsMatcher("ogni nodo") { true }, useUnmergedTree = true).fetchSemanticsNodes(atLeastOneRootRequired = false)
     .filter { it.layoutInfo.isPlaced }
-    .mapNotNull { node ->
+  return nodes.groupBy { (it.root as ViewRootForTest).view }.flatMap { (view, all) ->
+    val written = all.mapNotNull { node ->
       val results = mutableListOf<TextLayoutResult>()
       node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
       results.singleOrNull()?.let { Written(node, it, node.positionInRoot) } ?: silenced(node)
-    }
-    .filter { it.text.isNotBlank() }
-  val problems = written.flatMap { w ->
-    listOfNotNull(cut(w)?.takeUnless { mayCut(w.text) }, broken(w), escaped(w), glued(w)).map { "«${w.text.oneLine()}»: $it" }
-  }
-  return (problems + touching(written)).distinct()
+    }.filter { it.text.isNotBlank() }
+    written.flatMap { w ->
+      listOfNotNull(cut(w)?.takeUnless { mayCut(w.text) }, broken(w), parted(w), escaped(w), glued(w)).map { "«${w.text.oneLine()}»: $it" }
+    } + touching(written) + onScreen(view, all, written, mayCut)
+  }.distinct()
 }
+
+/** Meno di cosi' fra l'inchiostro e quello che ha intorno, e la scritta di fatto non c'e'. */
+private const val SEEN = 1.6f
+
+/** La scritta piu' piccola che si legge, in sp del testo normale. */
+private const val LEAST_SP = 8f
+
+/** L'attivita' in cui sta [View]. */
+private val View.activity: Activity get() = generateSequence(context) { (it as? ContextWrapper)?.baseContext }.firstNotNullOf { it as? Activity }
+
+/**
+ * Il contrasto di ogni scritta coi pixel che ha intorno, nel punto dove si legge peggio, nell'ordine in cui sono disegnate. Con
+ * le tessere sul cielo ha senso solo insieme a [RealGlass].
+ */
+fun SemanticsNodeInteractionsProvider.textContrasts(): List<Pair<String, Float>> =
+  onAllNodes(SemanticsMatcher("ogni nodo") { true }).fetchSemanticsNodes().map { (it.root as ViewRootForTest).view }.distinct().flatMap { view ->
+    val picture = view.activity.pixels()
+    view.drawnTexts().mapNotNull { text -> text.contrast(picture)?.let { text.text to it } }.also { picture.recycle() }
+  }
+
+/** Quello che si vede solo dopo il disegno: ritagli, scritte coperte, invisibili o minuscole, e una sull'altra. */
+private fun onScreen(view: View, nodes: List<SemanticsNode>, written: List<Written>, mayCut: (String) -> Boolean): List<String> {
+  if (view.width == 0 || view.height == 0) return emptyList()
+  val drawn = view.drawnTexts()
+  if (drawn.isEmpty()) return emptyList()
+  val picture = view.activity.pixels(height = ceil(drawn.maxOf { it.ink.bottom }).toInt() + 2)
+  val density = view.resources.displayMetrics.density
+  val scrollers = nodes.filter { SemanticsProperties.VerticalScrollAxisRange in it.config || SemanticsProperties.HorizontalScrollAxisRange in it.config }
+  // Di chi e' ogni pezzo: del `Text` che lo contiene, se no del nodo piu' piccolo che ha intorno (un numero animato, un grafico).
+  fun owner(text: DrawnText): Any? = written.filter { text.text.trim() in it.text && it.box.inflate(2f).contains(text.ink.center) }
+    .minByOrNull { (it.box.center - text.ink.center).getDistance() }
+    ?: nodes.filter { Rect(it.positionInRoot, it.size.toSize()).contains(text.ink.center) }.minByOrNull { it.size.width.toLong() * it.size.height }?.id
+  val owners = drawn.map(::owner)
+  fun name(i: Int) = ((owners[i] as? Written)?.text ?: drawn[i].text).oneLine()
+
+  val alone = drawn.flatMapIndexed { i, text ->
+    val slack = maxOf(1.5f, text.ink.height * 0.06f)
+    // Quello che una lista ha fatto scorrere fuori non e' rovinato: il ritaglio e' il suo bordo.
+    fun scrolled(edge: (Rect) -> Float, vertical: Boolean) = scrollers.any { node ->
+      (if (vertical) SemanticsProperties.VerticalScrollAxisRange else SemanticsProperties.HorizontalScrollAxisRange) in node.config &&
+        abs(edge(node.boundsInRoot) - edge(text.clip)) < 2f
+    }
+    // Le schede dell'engine ridisegnano le scritte sotto la lente, ritagliate da lei: conta la copia nel riquadro piu' grande.
+    val lens = drawn.any { it.text == text.text && (it.ink.center - text.ink.center).getDistance() < 0.7f * text.ink.height && it.clip.area > text.clip.area }
+    if (lens) return@flatMapIndexed emptyList()
+    val sides = listOfNotNull(
+      "sopra".takeIf { text.clip.top - text.ink.top > slack && !scrolled(Rect::top, true) },
+      "sotto".takeIf { text.ink.bottom - text.clip.bottom > slack && !scrolled(Rect::bottom, true) },
+      "a sinistra".takeIf { text.clip.left - text.ink.left > slack && !scrolled(Rect::left, false) },
+      "a destra".takeIf { text.ink.right - text.clip.right > slack && !scrolled(Rect::right, false) },
+    )
+    val whole = text.clip.inflate(slack).let { text.ink.left >= it.left && text.ink.right <= it.right && text.ink.top >= it.top && text.ink.bottom <= it.bottom }
+    listOfNotNull(
+      sides.takeIf { it.isNotEmpty() && !mayCut(name(i)) }?.let { "tagliata ${it.joinToString(" e ")}" },
+      "troppo piccola".takeIf { text.size < LEAST_SP * density },
+      text.takeIf { whole }?.contrast(picture)?.takeIf { it < SEEN }?.let { "non si vede (%.2f:1)".format(Locale.ROOT, it) },
+    ).map { "«${name(i)}»: $it" }
+  }
+  val pairs = drawn.indices.flatMap { i ->
+    (i + 1 until drawn.size).mapNotNull { j ->
+      val (a, b) = drawn[i] to drawn[j]
+      val over = a.ink.intersect(b.ink)
+      when {
+        over.width < 1.5f || over.height < 0.15f * minOf(a.ink.height, b.ink.height) -> null
+        owners[i] is Written && owners[i] == owners[j] -> null
+        // La stessa scritta disegnata due volte nello stesso posto e' una sola: le schede dell'engine la ripetono sotto la lente.
+        a.text == b.text && (a.ink.topLeft - b.ink.topLeft).getDistance() < 1.5f -> null
+        a.ink.intersect(a.clip).intersect(b.ink.intersect(b.clip)).let { it.width < 1.5f || it.height < 1.5f } -> null
+        else -> "«${name(i)}» e «${name(j)}»: una sull'altra"
+      }
+    }
+  }
+  picture.recycle()
+  return alone + pairs
+}
+
+private val Rect.area get() = width * height
 
 private fun String.oneLine() = replace('\n', '⏎')
 
@@ -102,6 +190,15 @@ private fun broken(w: Written): String? {
     !text[it - 1].isWhitespace() && !text[it].isWhitespace() && !(text[it - 1] in "-–—" && text[it].isLetter())
   } ?: return null
   return "spezzata in «${text.substring(0, bad).takeLastWhile { !it.isWhitespace() }}» e «${text.substring(bad).takeWhile { !it.isWhitespace() }}»"
+}
+
+/** Un numero su una riga e la sua unita' su quella dopo. */
+private val Parted = Regex("""\d\s+(°[CF]?|%|km/h|mph|m/s|kn|mm|cm|in|hPa|mbar|mmHg|inHg|kPa|km|mi|m|ft|h|min|µg/m³|AM|PM)\b?$""")
+
+private fun parted(w: Written): String? = (1 until w.layout.lineCount).firstNotNullOfOrNull { line ->
+  val at = w.layout.getLineStart(line)
+  val unit = w.text.substring(at).takeWhile { !it.isWhitespace() }.trimEnd(',', '.', ';', ')')
+  if (Parted.containsMatchIn(w.text.substring(0, at) + unit)) "ha «$unit» a capo, lontano dal suo numero" else null
 }
 
 /** «35%· vento»: Android toglie gli spazi in testa alle risorse, e il separatore resta attaccato. */
@@ -158,13 +255,13 @@ fun SemanticsNodeInteractionsProvider.badlySpoken(): List<String> =
         listOfNotNull("un tasto senza nome in ${node.boundsInRoot}".takeIf { SemanticsActions.OnClick in config && !named && node.size.width > 0 })
     }.distinct()
 
-/** La finestra com'e' disegnata, vetro e cielo compresi. */
-fun Activity.pixels(): Bitmap {
+/** La finestra com'e' disegnata, vetro e cielo compresi, fino a [height] px dalla cima. */
+fun Activity.pixels(height: Int = Int.MAX_VALUE): Bitmap {
   System.setProperty("robolectric.pixelCopyRenderMode", "hardware")
   val view = window.decorView
-  val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+  val image = Bitmap.createBitmap(view.width, minOf(view.height, height), Bitmap.Config.ARGB_8888)
   var status = -1
-  PixelCopy.request(window, android.graphics.Rect(0, 0, view.width, view.height), image, { status = it }, Handler(Looper.getMainLooper()))
+  PixelCopy.request(window, android.graphics.Rect(0, 0, image.width, image.height), image, { status = it }, Handler(Looper.getMainLooper()))
   shadowOf(Looper.getMainLooper()).idle()
   check(status == PixelCopy.SUCCESS) { "PixelCopy: $status" }
   return image
