@@ -326,7 +326,7 @@ class BackgroundPlaceTest {
   }
 
   private val dry = Triple(5.0, 0.0, WeatherKind.CLOUDY)
-  private fun clearRadar(dbz: Int = 0) = RadarReading(frameTimeMillis = now - 5 * 60_000L, frameAgeMin = 5, boxKm = 30, atPointDbz = dbz, nearest = null, searchedKm = 30.0,
+  private fun clearRadar(dbz: Int = 0, age: Int = 5) = RadarReading(frameTimeMillis = now - age * 60_000L, frameAgeMin = age, boxKm = 30, atPointDbz = dbz, nearest = null, searchedKm = 30.0,
     areaRainingPct = if (dbz > 0) 60 else 0, maxDbz = dbz, trend = RadarTrend.STEADY, trendDbzPer10Min = 0.0, motion = null, eta = null, nowcastAtPoint = emptyList(), coverage = 1.0,
     confidence = 0.9, notes = emptyList(), geographicCoverage = GeographicCoverage.SUPPORTED, complete = true)
 
@@ -405,7 +405,13 @@ class BackgroundPlaceTest {
    * Un rovescio che i modelli non davano, visto dalla Home aperta alle 14:05 e finito alle 14:15: il ciclo rilegge il radar, e
    * widget, orologio e Aria smettono di dirlo al primo giro. Nessuno annuncia in arrivo una pioggia che sta finendo.
    */
-  @Test fun finitoIlRovescioIlRadarSiRileggeENessunoDicePiuChePiove() = runBlocking {
+  @Test fun finitoIlRovescioIlRadarSiRileggeENessunoDicePiuChePiove() = showerSeenByHome(alerts = true)
+
+  /** Widget, orologio e Aria lo dicono anche a chi ha spento gli avvisi di pioggia. */
+  @Test fun conGliAvvisiDiPioggiaSpentiIlRadarSiRileggeLoStesso() = showerSeenByHome(alerts = false)
+
+  private fun showerSeenByHome(alerts: Boolean) = runBlocking {
+    settings.replace(NotificationSettings(precipitation = alerts, dailyOrdinaryBudget = 0))
     allow(true)
     lastFix.record(LastFix(43.80, 11.20, now))
     forecast = { dry }
@@ -433,13 +439,27 @@ class BackgroundPlaceTest {
     assertEquals(2, reads)
   }
 
+  /** Un rovescio che nessuno aveva ancora visto: al giro che lo trova si annuncia, e una volta sola. */
+  @Test fun unRovescioCheIlRadarVedeAdessoPerLaPrimaVoltaSiAnnuncia() = runBlocking {
+    allow(true)
+    lastFix.record(LastFix(43.80, 11.20, now))
+    // Le ore possibili bastano a far guardare il radar, non ad avvisare.
+    forecast = { Triple(45.0, 0.0, WeatherKind.CLOUDY) }
+    val watching = cycleOver(radar = { _, _ -> clearRadar(40) })
+    assertTrue(watching.run(CycleTrigger.SAMPLING_PASS).delivered.single().text.startsWith("Probabile adesso"))
+    now += 15 * 60_000L
+    lastFix.record(LastFix(43.80, 11.20, now))
+    assertTrue(watching.run(CycleTrigger.SAMPLING_PASS).delivered.isEmpty())
+  }
+
   /** La schiarita fra due ore e mezza e la pioggia che sfuma: «Segui la pioggia» le sa, e dice «piove» solo se qualcuno la vede. */
   @Test fun seguiLaPioggiaSaDellaSchiaritaLontanaEDellaPioggiaCheSfuma() = runBlocking {
     allow(true)
     val sink = FakeLiveSink()
     val follow = RainFollowController({ sink }, ResourceNotificationTexts(app) { UnitFormatter(app.resources, UnitPreferences.forCountry("IT")) }, { 10_000L }, { now })
     var dbz: Int? = null
-    val followed = cycleOver(radar = { _, _ -> dbz?.let { clearRadar(it) } }, follow = follow)
+    var age = 5
+    val followed = cycleOver(radar = { _, _ -> dbz?.let { clearRadar(it, age) } }, follow = follow)
     val noon = now
     // Certa fino alle 15; dopo, asciutto o un'ora al 45%.
     var tail = dry
@@ -454,10 +474,18 @@ class BackgroundPlaceTest {
     assertEquals("Pioggia prevista adesso · schiarita tra circa 150 min", told(30))
     dbz = 35
     assertEquals("Piove · schiarita tra circa 145 min", told(35))
+    // Un fotogramma di quaranta minuti fa non la vede adesso: e' di nuovo prevista, come nel titolo della Home.
+    age = 40
+    assertEquals("Pioggia prevista adesso · schiarita tra circa 100 min", told(80))
     dbz = null
     tail = Triple(45.0, 0.1, WeatherKind.CLOUDY)
     told(170)
-    assertEquals("Pioggia in esaurimento", told(185))
+    assertEquals("nessuno l'ha vista in quest'ora: non puo' finire", "Pioggia possibile adesso", told(185))
+    dbz = 35
+    age = 5
+    assertTrue(told(190).let { "Piove" in it || "Sta piovendo" in it })
+    dbz = 0
+    assertEquals("Pioggia in esaurimento", told(195))
     assertTrue(follow.isFollowing())
   }
 

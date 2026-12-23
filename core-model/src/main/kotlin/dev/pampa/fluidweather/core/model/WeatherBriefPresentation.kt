@@ -7,6 +7,9 @@ enum class BriefRainHeadline {
 
   val isWet: Boolean get() = this == MODEL_WET || this == RADAR_WET || this == WET
   val isDry: Boolean get() = this == MODEL_DRY || this == RADAR_NO_ECHO || this == DRY
+
+  /** Qualcuno la vede cadere, non e' solo prevista: «piove» si dice con questa, nella Home come in «Segui la pioggia». */
+  val seen: Boolean get() = this == RADAR_WET || this == WET
 }
 data class BriefRainTransition(val arrival: Boolean, val startMillis: Long, val endMillis: Long)
 
