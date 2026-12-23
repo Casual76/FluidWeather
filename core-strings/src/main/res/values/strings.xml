@@ -1138,8 +1138,8 @@
   <string name="tut_opt_out">Stop showing tips</string>
   <string name="tut_pill_text">Tap for the list, swipe sideways to change place.</string>
   <string name="tut_pill_title">The place</string>
-  <string name="tut_pressure_text">The sensor measures the air where you are; the sea-level value compares with weather stations.</string>
-  <string name="tut_pressure_title">From the sensor and at sea level</string>
+  <string name="tut_pressure_text">The sensor measures the air where you are; sea level compares with weather stations.</string>
+  <string name="tut_pressure_title">Sensor and sea level</string>
   <string name="tut_providers_text">The keys are yours: without them the free ones remain.</string>
   <string name="tut_providers_title">The weather services</string>
   <string name="tut_radar_button_text">The rain in motion, frame by frame.</string>

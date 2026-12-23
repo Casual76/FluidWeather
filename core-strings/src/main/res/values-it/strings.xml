@@ -1139,7 +1139,7 @@
   <string name="tut_pill_text">Tocca per l\'elenco, scorri di lato per cambiare posto.</string>
   <string name="tut_pill_title">Il posto</string>
   <string name="tut_pressure_text">Il sensore misura l\'aria dove sei; il valore al mare si confronta con le stazioni.</string>
-  <string name="tut_pressure_title">Dal sensore e al mare</string>
+  <string name="tut_pressure_title">Sensore e mare</string>
   <string name="tut_providers_text">Le chiavi sono tue: senza, restano quelli gratuiti.</string>
   <string name="tut_providers_title">I servizi meteo</string>
   <string name="tut_radar_button_text">La pioggia in movimento, fotogramma per fotogramma.</string>
