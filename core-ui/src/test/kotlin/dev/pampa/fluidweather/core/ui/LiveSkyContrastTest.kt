@@ -174,6 +174,17 @@ class LiveSkyContrastTest {
     assertEquals(0f, TextOnSky.clear(CelestialBody(CelestialBody.Kind.SUN, 0.5f, 0.2f, 1f, true, 40.0), SkyText(), phone, sky).strength, 0f)
   }
 
+  /** Se il posto manca davvero, si spegne quanto manca: mai di colpo. */
+  @Test
+  fun `il sole vicino alle scritte si spegne piano`() {
+    val sky = SkyPalette.sky(state(WeatherKind.CLEAR, 5.0, altitude = 40.0))
+    val strengths = (200..358).map { right ->
+      TextOnSky.clear(CelestialBody(CelestialBody.Kind.SUN, 0.5f, 0.3f, 1f, true, 40.0), text(20f, 359f, 300f, 92f, 205f, right.toFloat()), phone, sky).strength
+    }
+    assertTrue("$strengths", strengths.first() == 1f && strengths.last() < 0.1f)
+    strengths.zipWithNext { a, b -> assertTrue("$a, $b", b <= a && a - b < 0.1f) }
+  }
+
   @Test
   fun `le nuvole tornano luminose appena fuori dal testo, e ogni tempo ha le sue`() {
     val text = texts.first()

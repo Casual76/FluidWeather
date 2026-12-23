@@ -34,9 +34,13 @@ STATIC clamps time to zero inside the shared painter, including stars/clouds/fog
 
 ## Il sole e la luna con poche nuvole (22 dicembre 2026)
 
-Con *poco nuvoloso* e *parzialmente nuvoloso* (`LiveSkyUniforms.gapOf`) le nuvole si assottigliano verso l'astro, che si vede sempre. Nello shader è `uBody` (dove sta, in px, e quanto varco): la densità sfuma da 1 a 7 raggi del disco, e di più dove la nuvola è già sottile, così il chiarore non è un cerchio. Nel Canvas si diradano i batuffoli che lo toccano. La copertura disegnata con questi due tempi si ferma a 0,62 (`OPEN_COVER_CEILING`): sopra, lo shader farebbe una coltre. Costa una distanza per ogni punto dove c'è una nuvola e un `TextOnSky.place` in più a fotogramma; nessun campione di rumore.
+Con *poco nuvoloso* e *parzialmente nuvoloso* le nuvole si assottigliano verso l'astro, che si vede sempre (`LiveSkyUniforms.gapOf`; il varco c'è già col sereno, così le prime nuvole non intaccano il disco mentre arrivano). Nello shader è `uBody` (dove sta, in px, e quanto varco): la densità sfuma da 1 a 7 raggi del disco, e di più dove la nuvola è già sottile, così il chiarore non è un cerchio. Nel Canvas si diradano i batuffoli che lo toccano. La copertura disegnata con questi due tempi si ferma a 0,62 (`OPEN_COVER_CEILING`): sopra, lo shader farebbe una coltre. Costa una distanza per ogni punto dove c'è una nuvola e un `TextOnSky.place` in più a fotogramma; nessun campione di rumore.
 
 A metà fra due tempi l'ombra delle nuvole dietro il testo è quella che porta a metà strada le nuvole già in ombra (`shadeBetween`): interpolando faccia e ombra ognuna per conto suo il contrasto scendeva a 3,8. Senza shader coltre e foschia tornano chiare nello stesso tratto del gradiente (`TextOnSky.RELEASE`), senza una riga sotto la testata.
+
+## Il cielo disegna il simbolo (23 dicembre 2026)
+
+`SkyState.forRendering`, da cui passa ogni cielo (shader, Canvas, widget, orologio, l'ora sotto il dito), ferma la copertura a quella che il simbolo ammette (`SkyPalette.mostCover`): 20% col sereno, 50% con poco nuvoloso, 80% con parzialmente nuvoloso, le soglie con cui Open-Meteo sceglie il simbolo. Oltre, anche spessore, buio e luce diffusa dell'atmosfera calano quanto calerebbero con quella copertura (`SkyAtmospherePolicy.thinned`). Sotto le soglie non cambia niente. Nel verso opposto non c'è un limite: con «Nuvoloso» e poca copertura il banco di nuvole c'è, ma il cielo dietro resta azzurro.
 
 ## Reproducible review inputs
 

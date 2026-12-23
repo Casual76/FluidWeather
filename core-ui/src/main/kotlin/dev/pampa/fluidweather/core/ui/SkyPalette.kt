@@ -388,6 +388,17 @@ object SkyPalette {
     else -> 85.0
   }
 
+  /**
+   * La copertura piu' alta che il simbolo ammette, in percento: le soglie con cui Open-Meteo, la fonte principale, lo sceglie. Null:
+   * nessun limite.
+   */
+  fun mostCover(kind: WeatherKind?): Double? = when (kind) {
+    WeatherKind.CLEAR -> 20.0
+    WeatherKind.MOSTLY_CLEAR -> 50.0
+    WeatherKind.PARTLY_CLOUDY -> 80.0
+    else -> null
+  }
+
   private fun litCloud(phase: DayPhase): Color = when (phase) {
     DayPhase.DAY -> Color(0xFFFFFFFF)
     DayPhase.DAWN -> Color(0xFFFFDCC4)

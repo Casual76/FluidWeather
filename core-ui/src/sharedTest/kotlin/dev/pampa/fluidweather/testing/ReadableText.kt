@@ -267,6 +267,13 @@ fun Activity.pixels(height: Int = Int.MAX_VALUE): Bitmap {
   return image
 }
 
+/** Quanti punti hanno il giallo pieno del sole delle icone, che la luna non ha: dice se un'icona e' di giorno o di notte. */
+fun Bitmap.sunPoints(): Int {
+  val points = IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }
+  val hsv = FloatArray(3)
+  return points.count { argb -> android.graphics.Color.colorToHSV(argb, hsv); hsv[0] in 25f..52f && hsv[1] > 0.55f && hsv[2] > 0.8f }
+}
+
 /** Dove finiscono le immagini da guardare; senza, le prove girano e basta. */
 private val shots: File? = System.getenv("FLUIDWEATHER_SHOTS")?.let(::File)
 
