@@ -275,24 +275,48 @@ class HeaderOnSkyTest {
     for (next in all) {
       turn(next)
       save(next.name, "sole-nuvole") { compose.activity.pixels() }
-      val image = compose.activity.pixels()
-      val (width, height) = image.width.toFloat() to image.height.toFloat()
-      val body = Celestial.at(now, 44.5, 11.34, zone)!!
-      val center = TextOnSky.place(body.x, body.y, header!!.text, width, height)
-      fun light(from: Float, to: Float) = buildList {
-        val reach = (to * width).toInt()
-        for (dy in -reach..reach) for (dx in -reach..reach) {
-          if (kotlin.math.hypot(dx.toFloat(), dy.toFloat()) / width !in from..to) continue
-          val (x, y) = (center.x + dx).toInt() to (center.y + dy).toInt()
-          if (x in 0 until image.width && y in 0 until image.height) add(Color(image.getPixel(x, y)).luminance())
-        }
-      }.average()
-      val seen = (light(0f, 0.022f) + 0.05) / (light(0.075f, 0.10f) + 0.05)
+      val seen = disc()
       val line = "${next.name}, ore ${next.at.takeLast(5)}, ${next.kind} ${next.cover}: %.2f".format(java.util.Locale.ROOT, seen)
       println(line)
       if ((seen < 1.5) != (next.kind == WeatherKind.CLOUDY)) hidden += line
     }
     assertEquals("Il sole o la luna non si vede (o si vede sotto una coltre)", "", hidden.joinToString("\n"))
+  }
+
+  /** Il contrasto del sole o della luna, li' dove lo mette la testata, col cielo che ha intorno. */
+  private fun disc(): Double {
+    val image = compose.activity.pixels()
+    val width = image.width.toFloat()
+    val body = Celestial.at(now, 44.5, 11.34, zone)!!
+    val center = TextOnSky.place(body.x, body.y, header!!.text, width, image.height.toFloat())
+    fun light(from: Float, to: Float) = buildList {
+      val reach = (to * width).toInt()
+      for (dy in -reach..reach) for (dx in -reach..reach) {
+        if (kotlin.math.hypot(dx.toFloat(), dy.toFloat()) / width !in from..to) continue
+        val (x, y) = (center.x + dx).toInt() to (center.y + dy).toInt()
+        if (x in 0 until image.width && y in 0 until image.height) add(Color(image.getPixel(x, y)).luminance())
+      }
+    }.average()
+    return (light(0f, 0.022f) + 0.05) / (light(0.075f, 0.10f) + 0.05)
+  }
+
+  /** Simbolo e copertura possono venire da due fonti: sotto «Sereno» un 100% faceva un cielo grigio, senza sole. */
+  @Test
+  fun `il cielo e' quello che dice la testata, qualunque copertura dica il dato`() {
+    val covers = if (shots == null) listOf(10.0, 100.0) else listOf(10.0, 40.0, 60.0, 70.0, 80.0, 90.0, 100.0)
+    val open = listOf(WeatherKind.CLEAR, WeatherKind.MOSTLY_CLEAR, WeatherKind.PARTLY_CLOUDY)
+    val all = listOf("giorno" to "2026-06-21T13:15", "notte" to "2026-12-23T21:00").flatMap { (name, at) ->
+      (if (shots == null) open else open + WeatherKind.CLOUDY).flatMap { kind -> covers.map { Sky("$name ${kind.name.lowercase()} al ${it.toInt()}", at, kind, it) } }
+    }
+    show(all.first(), 1f)
+    val hidden = all.mapNotNull { next ->
+      turn(next)
+      save(next.name, "simbolo") { compose.activity.pixels() }
+      val line = "${next.name}: %.2f".format(java.util.Locale.ROOT, disc())
+      println("disco, $line")
+      line.takeIf { next.kind in open && disc() < 2.0 }
+    }
+    assertEquals("Il sole o la luna non si vede", "", hidden.joinToString("\n"))
   }
 
   /** Solo immagini: il sole dall'alba al tramonto, e la luna. Che non salti e non si nasconda lo prova `LiveSkyContrastTest`. */

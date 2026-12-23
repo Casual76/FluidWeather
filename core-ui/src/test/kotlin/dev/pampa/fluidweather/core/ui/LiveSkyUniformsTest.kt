@@ -249,6 +249,37 @@ class LiveSkyUniformsTest {
     assertTrue(partly.hasMotion)
   }
 
+  /** Simbolo e copertura vengono anche da due fonti: il cielo disegna il simbolo, e dove vanno d'accordo non cambia niente. */
+  @Test
+  fun `la copertura disegnata non passa quella che il simbolo ammette`() {
+    fun measured(kind: WeatherKind, cover: Double) = sky(kind, cover = cover).copy(
+      atmosphere = SkyAtmospherePolicy.derive(SkyAtmosphereInput(1L, SkyAtmosphereSample(1L, 1L, cloudCoverPercent = cover, relativeHumidityPercent = 85.0))),
+    )
+    for ((kind, most) in listOf(WeatherKind.CLEAR to 20.0, WeatherKind.MOSTLY_CLEAR to 50.0, WeatherKind.PARTLY_CLOUDY to 80.0)) for (known in listOf(true, false)) {
+      for (cover in listOf(0.0, most / 2, most)) measured(kind, cover).copy(assessmentKnown = known).let { assertEquals("$kind al $cover%", it, it.forRendering()) }
+      val full = measured(kind, most).copy(assessmentKnown = known)
+      for (cover in listOf(most + 5, 100.0)) {
+        val drawn = measured(kind, cover).copy(assessmentKnown = known)
+        // Lo stesso cielo per tutti e due i disegni, della Home, dei widget e dell'orologio.
+        assertEquals("$kind al $cover%", SkyPalette.sky(full).stops, SkyPalette.sky(drawn).stops)
+        assertEquals("$kind al $cover%", SkyPalette.sky(full).atmosphere!!.cloudDepth, SkyPalette.sky(drawn).atmosphere!!.cloudDepth, 1e-4f)
+        assertEquals("$kind al $cover%", uniforms(full).cover, uniforms(drawn).cover, 1e-4f)
+        assertEquals("$kind al $cover%, senza atmosfera", SkyPalette.sky(full.copy(atmosphere = null)), SkyPalette.sky(drawn.copy(atmosphere = null)))
+      }
+    }
+    for (kind in listOf(WeatherKind.CLOUDY, WeatherKind.RAIN, WeatherKind.SNOW, WeatherKind.FOG)) assertEquals(100.0, measured(kind, 100.0).forRendering().cloudCoverPercent!!, 0.0)
+  }
+
+  /** Il parzialmente nuvoloso arriva all'80%, ma le sue nuvole restano nuvole: da li' in su lo shader farebbe una coltre. */
+  @Test
+  fun `un cielo aperto non si chiude`() {
+    for (kind in listOf(WeatherKind.MOSTLY_CLEAR, WeatherKind.PARTLY_CLOUDY)) for (cover in 0..100 step 10) {
+      val drawn = uniforms(sky(kind, cover = cover.toDouble())).cover
+      assertEquals("$kind al $cover%", 0f, LiveSkyUniforms.closed(drawn), 0f)
+    }
+    assertTrue(LiveSkyUniforms.closed(uniforms(sky(WeatherKind.CLOUDY, cover = 80.0)).cover) > 0.2f)
+  }
+
   @Test
   fun `la qualita' del budget decide ottave e piani`() {
     val full = uniforms(sky(WeatherKind.RAIN), SceneQuality.FULL)
