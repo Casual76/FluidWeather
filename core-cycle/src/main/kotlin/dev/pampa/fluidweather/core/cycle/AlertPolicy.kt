@@ -459,8 +459,11 @@ object AlertPolicy {
         expiresAtMillis = atMillis + 3_600_000L,
       )
 
-      /** Lo stesso livello e la stessa ora che si leggono sullo schermo; [at] e' quando comincia, o quando e' cominciata. */
-      fun onsetNotification(onset: RainStretch, at: Long): AppNotification {
+      /**
+       * Lo stesso livello e la stessa ora che si leggono sullo schermo; [at] e' quando comincia, o quando e' cominciata. [heavier]:
+       * si era gia' detta in arrivo, ma debole: il titolo dice perche' risuona.
+       */
+      fun onsetNotification(onset: RainStretch, at: Long, heavier: Boolean): AppNotification {
         val likely = onset.level == RainLevel.LIKELY
         val here = inputs.placeName == null
         val time = texts.time(at, inputs.placeZone)
@@ -472,7 +475,7 @@ object AlertPolicy {
         return AppNotification(
           channel = NotificationChannelKind.PRECIPITATION,
           id = PRECIPITATION_ID,
-          title = titled(if (likely) texts.onsetTitle(onset.kind) else texts.onsetPossibleTitle(onset.kind)),
+          title = titled(if (!likely) texts.onsetPossibleTitle(onset.kind) else if (heavier) texts.onsetHeavierTitle(onset.kind) else texts.onsetTitle(onset.kind)),
           text = when {
             !likely -> texts.onsetPossibleText(time.takeIf { at > now }, here)
             at <= now -> texts.episodeNowText(percent)
@@ -510,9 +513,9 @@ object AlertPolicy {
       // E' quella che ha suonato, o la sua continuazione: anche la pioggia che riprende dopo una pausa non e' un altro arrivo.
       val same = near(rungAt) || near(open)
       // Di una forte che deve arrivare conta solo se un avviso l'ha gia' detta forte (D-27), e se dopo non si e' letto che smetteva.
-      val heardWeak = notice != null && notice.word != OnsetWord.STRONG && arrivingAt > now
+      val heardWeak = notice != null && notice.word < OnsetWord.STRONG && arrivingAt > now
       val endRead = inputs.ledger.precipitationEndMillis?.let { it > (rungAt ?: 0L) && it <= arrivingAt } == true
-      val heardStrong = !heardWeak && !endRead && (near(rungAt) || notice != null && (wetNow || near(open)))
+      val told = !endRead && (near(rungAt) || notice != null && (wetNow || near(open)))
       // Per modelli e radar e' la pioggia gia' annunciata, che il barometro sullo schermo ha solo abbassato: non e' un altro arrivo.
       val lowered = notice != null && inputs.ledger.rainEpisodeActive && arriving != outlook.onset
       // La fine della pioggia e' una buona notizia: non consuma il budget, ma rispetta fascia e posticipo, e viene prima dell'arrivo
@@ -525,7 +528,7 @@ object AlertPolicy {
       val due = transition?.kind == TransitionKind.ONSET || transition == null && episodeEval?.shouldNotifyEpisodeOnset == true || heavy && arrivingAt > now
       val onsetToSay = arriving?.takeIf {
         due && endToSay == null && canEmit(if (heavy) Ordinary.STRONG_RAIN else Ordinary.RAIN) && !(inputs.rainSeenBefore && arrivingAt <= now) &&
-          if (heavy) !heardStrong else !same && !lowered
+          if (heavy) !told || heardWeak else !same && !lowered
       }
 
       // In tendina c'e' una notifica sola: l'inizio se [OnsetNotice.shown] c'e', altrimenti la fine. Cio' che dice si segue in silenzio.
@@ -583,7 +586,9 @@ object AlertPolicy {
         baseLedger = baseLedger.copy(rainOnset = baseLedger.rainOnset?.copy(shown = null))
       } else if (onsetToSay != null) {
         val slotDay = reserveOrdinarySlot()
-        val notification = onsetNotification(onsetToSay, arrivingAt)
+        // Dopo «Pioggia in arrivo» un altro «Pioggia in arrivo» non direbbe che cosa c'e' di nuovo; dopo «possibile» si'.
+        val heavier = heavy && told && notice?.word == OnsetWord.LIKELY
+        val notification = onsetNotification(onsetToSay, arrivingAt, heavier)
         scheduledOnsetIndex = planned.size
         scheduledOnsetAtMillis = arrivingAt
         planned += PlannedNotification(
@@ -593,7 +598,7 @@ object AlertPolicy {
             markEpisodeActive = transition == null || inputs.shortRangeSteps.isNotEmpty(),
             ordinaryDay = slotDay,
             notice = OnsetNotice(
-              word = if (onsetToSay.level != RainLevel.LIKELY) OnsetWord.POSSIBLE else if (onsetToSay.strong) OnsetWord.STRONG else OnsetWord.LIKELY,
+              word = if (onsetToSay.level != RainLevel.LIKELY) OnsetWord.POSSIBLE else if (heavier) OnsetWord.HEAVIER else if (onsetToSay.strong) OnsetWord.STRONG else OnsetWord.LIKELY,
               atMillis = arrivingAt,
               shown = notification.print(),
             ),
@@ -608,7 +613,7 @@ object AlertPolicy {
         val next = arriving ?: outlook.stretches.firstOrNull { it.level == RainLevel.POSSIBLE }
         if (notice.shown != null && next != null) {
           val at = if (next.startMillis > now) next.startMillis else minOf(notice.atMillis, now)
-          val update = onsetNotification(next, at)
+          val update = onsetNotification(next, at, heavier = told && notice.word == OnsetWord.HEAVIER)
           val expired = update.expiresAtMillis?.let { it <= now } == true
           if (!expired && update.print() != notice.shown) refreshed += update.copy(onlyAlertOnce = true)
           baseLedger = baseLedger.copy(rainOnset = OnsetNotice(notice.word, at, update.print().takeUnless { expired }))

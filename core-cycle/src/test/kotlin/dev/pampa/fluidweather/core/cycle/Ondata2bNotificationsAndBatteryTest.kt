@@ -66,6 +66,7 @@ class Ondata2bNotificationsAndBatteryTest {
       "Big $probabilityPercent%"
     override fun factorLabel(name: String) = name
     override fun onsetTitle(kind: WeatherKind?) = "Pioggia in arrivo"
+    override fun onsetHeavierTitle(kind: WeatherKind?) = "Pioggia più forte in arrivo"
     override fun onsetText(time: String, here: Boolean) = "Inizia verso le $time"
     override fun endTitle(kind: WeatherKind?) = "Pioggia in esaurimento"
     override fun endText(time: String) = "Dovrebbe smettere verso le $time"

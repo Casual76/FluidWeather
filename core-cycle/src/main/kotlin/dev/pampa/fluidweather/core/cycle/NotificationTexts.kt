@@ -25,6 +25,8 @@ interface NotificationTexts {
   fun nowcastBigText(window: String, probabilityPercent: Int, lowPercent: Int, highPercent: Int, factors: String?): String
   fun factorLabel(name: String): String
   fun onsetTitle(kind: WeatherKind?): String
+  /** Quando risuona perche' quella in arrivo e' aumentata (D-27); un temporale lo dice gia' col suo nome. */
+  fun onsetHeavierTitle(kind: WeatherKind?): String
   /** [here] falso = il giro e' su una localita' salvata: il posto lo dice il titolo, mai «dove sei». */
   fun onsetText(time: String, here: Boolean): String
   /** Quando sullo schermo la pioggia e' solo «possibile». [time] null = gia' da adesso. */
@@ -117,6 +119,13 @@ class ResourceNotificationTexts(
   override fun factorLabel(name: String) = s(featureLabelRes(name))
 
   override fun onsetTitle(kind: WeatherKind?) = s(R.string.notif_onset_title, s(kind.precipitationNounRes()))
+
+  override fun onsetHeavierTitle(kind: WeatherKind?) = when (kind) {
+    WeatherKind.THUNDERSTORM -> onsetTitle(kind)
+    WeatherKind.SNOW, WeatherKind.HEAVY_SNOW -> s(R.string.notif_onset_heavier_snow_title)
+    WeatherKind.SLEET -> s(R.string.notif_onset_heavier_sleet_title)
+    else -> s(R.string.notif_onset_heavier_rain_title)
+  }
 
   override fun onsetText(time: String, here: Boolean) =
     s(if (here) R.string.notif_onset_text else R.string.notif_onset_text_elsewhere, time)

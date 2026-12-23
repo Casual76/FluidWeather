@@ -33,6 +33,11 @@ object ItalianTexts : NotificationTexts {
       (factors?.let { "\nFattori: $it." } ?: "")
   override fun factorLabel(name: String) = name
   override fun onsetTitle(kind: WeatherKind?) = "${noun(kind)} in arrivo"
+  override fun onsetHeavierTitle(kind: WeatherKind?) = when (kind) {
+    WeatherKind.THUNDERSTORM -> onsetTitle(kind)
+    WeatherKind.SNOW, WeatherKind.HEAVY_SNOW, WeatherKind.SLEET -> "${noun(kind)} più forte in arrivo"
+    else -> "Pioggia più forte in arrivo"
+  }
   override fun onsetText(time: String, here: Boolean) = "Inizia verso le $time${if (here) " dove sei" else ""}."
   override fun endTitle(kind: WeatherKind?) = "${noun(kind)} in esaurimento"
   override fun endText(time: String) = "Dovrebbe smettere verso le $time."
