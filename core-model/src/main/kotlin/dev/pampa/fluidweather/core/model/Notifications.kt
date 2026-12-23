@@ -243,7 +243,7 @@ enum class OnsetWord { POSSIBLE, LIKELY, STRONG }
 
 /** Un avviso d'inizio gia' dato. */
 data class OnsetNotice(
-  /** Com'e' stata detta. Se da probabile lo schermo e' sceso a possibile, possibile: una forte che arriva dopo e' una notizia. */
+  /** Com'e' suonata, non com'e' in tendina adesso: una forte e' una notizia per chi ha sentito solo «possibile». */
   val word: OnsetWord,
   /** L'ora d'inizio scritta in tendina. */
   val atMillis: Long,

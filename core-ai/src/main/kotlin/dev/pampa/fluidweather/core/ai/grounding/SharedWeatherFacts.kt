@@ -54,7 +54,7 @@ suspend fun sharedWeatherFactsOutcome(
   }
   val now = ctx.clock()
   val displayPlace = domain.copy(zoneId = WeatherZones.validId(domain.zoneId) ?: consultedSnapshotZone(place, snapshot))
-  val enriched = NextHoursRainPolicy.agreed(brief, now, snapshot?.nextHoursAt(now))!!.copy(
+  val enriched = NextHoursRainPolicy.agreed(brief, now, snapshot?.nextHoursAt(now), snapshot?.hoursAt(now).orEmpty())!!.copy(
     precipitation = brief.precipitation.copy(place = displayPlace),
     routines = RoutineWindowEvaluator().evaluate(windows, domain, point, snapshot, now, ZoneId.systemDefault(), Int.MAX_VALUE),
   )

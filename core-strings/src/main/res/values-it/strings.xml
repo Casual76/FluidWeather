@@ -734,6 +734,7 @@
   <string name="notif_routine_title">%1$s · pioggia in vista</string>
   <string name="notif_routine_rain_text">Pioggia prevista durante %1$s (%2$s)</string>
   <string name="notif_episode_now_text">Probabile adesso (%1$d%%)</string>
+  <string name="notif_episode_now_plain">Probabile adesso.</string>
   <string name="notif_episode_eta_text">Verso le %1$s (%2$d%%)</string>
   <string name="notif_episode_eta_end_text">Tra le %1$s e le %2$s (%3$d%%)</string>
   <string name="notif_quiet_hours">Fascia silenziosa</string>
@@ -741,7 +742,7 @@
   <string name="notif_quiet_start">Dalle</string>
   <string name="notif_quiet_end">Alle</string>
   <string name="notif_daily_budget">Limite di avvisi al giorno</string>
-  <string name="notif_daily_budget_desc">Conta gli avvisi di pioggia, barometro e momenti. Le allerte ufficiali gravi passano sempre.</string>
+  <string name="notif_daily_budget_desc">Conta gli avvisi di pioggia, barometro e momenti. La pioggia forte e le allerte ufficiali gravi suonano anche oltre il limite.</string>
   <string name="notif_daily_budget_unlimited">Nessun limite</string>
   <plurals name="notif_daily_budget_count">
     <item quantity="one">%1$d al giorno</item>
@@ -755,6 +756,7 @@
   <string name="live_rain_ongoing">Piove · schiarita tra circa %1$d min</string>
   <string name="live_rain_approaching_soon">Pioggia in arrivo</string>
   <string name="live_rain_ongoing_no_eta">Sta piovendo</string>
+  <string name="live_rain_expected">Pioggia prevista adesso · schiarita tra circa %1$d min</string>
   <string name="live_rain_clearing">Pioggia in esaurimento</string>
   <string name="live_rain_finished">La pioggia è passata</string>
   <string name="nowcast_alert_desc">Il barometro vede arrivare la pioggia: probabilità forte nelle prossime ore.</string>

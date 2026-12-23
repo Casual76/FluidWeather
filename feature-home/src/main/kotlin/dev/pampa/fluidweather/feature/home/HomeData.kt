@@ -250,18 +250,19 @@ fun HomeUiState.atTime(nowMillis: Long): HomeUiState {
   val (min, max) = fusedHours.todayRange(nowMillis, placeZone, providerCurrent)
   val timeline = NextHoursTimelineModel.build(nowMillis, fusedHours, dataAtMillis, rain)
   val hours = rain?.applyTo(fusedHours, nowMillis) ?: fusedHours
+  val brief = NextHoursRainPolicy.agreed(weatherBrief, nowMillis, timeline, hours)
   return copy(
     phase = if (latitude != null && longitude != null) SolarEphemeris.phaseAt(nowMillis, latitude, longitude) else phase,
     night = !Celestial.sunUp(nowMillis, latitude, longitude, placeZone),
     minC = min,
     maxC = max,
-    kind = hours.kindAt(nowMillis) ?: kind,
+    kind = NextHoursRainPolicy.conditionNow(brief, hours.kindAt(nowMillis) ?: kind),
     fusedHours = hours,
     rain = null,
     nextHours = NextHoursRainPolicy.shown(weatherBrief, nowMillis, timeline),
     rainOutlook = RainOutlook.of(timeline?.let { NextHoursRainPolicy.near(weatherBrief, nowMillis, it) },
       if (dataAtMillis == null) hours else DataAge.hoursForDecisions(hours, dataAtMillis, nowMillis), nowMillis),
-    weatherBrief = NextHoursRainPolicy.agreed(weatherBrief, nowMillis, timeline),
+    weatherBrief = brief,
   )
 }
 
@@ -305,7 +306,7 @@ internal fun HomeUiState.headerWeather(nowMillis: Long): HomeHeaderWeather {
   val hour = fusedHours.nearestHourToday(nowMillis, placeZone)
   return HomeHeaderWeather(
     current?.temperatureC ?: if (hour == null) temperatureC else hour.values[FusionVariables.TEMPERATURE]?.value,
-    NextHoursRainPolicy.conditionNow(weatherBrief, current?.kind, if (hour == null) kind else fusedHours.kindAt(nowMillis)),
+    current?.kind ?: NextHoursRainPolicy.conditionNow(weatherBrief, if (hour == null) kind else fusedHours.kindAt(nowMillis)),
   )
 }
 

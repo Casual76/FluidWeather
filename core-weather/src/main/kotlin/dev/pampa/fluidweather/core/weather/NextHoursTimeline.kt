@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.core.weather
 
 import dev.pampa.fluidweather.core.model.BriefRainHeadline
 import dev.pampa.fluidweather.core.model.DataAge
+import dev.pampa.fluidweather.core.model.DataFreshness
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.PrecipitationPeriod
 import dev.pampa.fluidweather.core.model.PrecipitationPeriodRole
@@ -14,6 +15,7 @@ import dev.pampa.fluidweather.core.model.WeatherEvidenceLimit
 import dev.pampa.fluidweather.core.model.WeatherEvidenceType
 import dev.pampa.fluidweather.core.model.WeatherInterval
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.model.hourContaining
 
 // Ondata 2c-3 · Il modello della timeline «prossime 2 ore» vive qui, accanto a ShortRangeRainFusion, e non piu' in
 // feature-home: la Home, il widget «Pioggia prossima ora», il widget «Pioggia sì/no» e il riquadro delle Impostazioni
@@ -140,7 +142,8 @@ object NextHoursTimelineModel {
    * valgono, e altrimenti le ore dei modelli ([fusedHours], non corrette). Le percentuali sono quelle delle ore di tutta l'app.
    *
    * Un giro dei modelli troppo vecchio ([DataAge.hoursForDecisions]) da solo non decide la pioggia dei prossimi minuti; dove
-   * ci sono letture di adesso pesa come nelle ore, o il titolo direbbe un numero e la striscia un altro.
+   * ci sono letture di adesso pesa come nelle ore, o il titolo direbbe un numero e la striscia un altro. Dopo sei ore
+   * ([DataFreshness.VERY_STALE]) nemmeno: era la previsione di un'altra parte della giornata, e parlano le letture da sole.
    */
   fun fuse(
     nowMillis: Long,
@@ -152,7 +155,8 @@ object NextHoursTimelineModel {
   ): List<ShortRangeRainStep> {
     val first = stepStart(nowMillis)
     val models = ShortRangeRainFusion.fuse(nowMillis, DataAge.hoursForDecisions(fusedHours, dataAtMillis, nowMillis), stepMinutes = STEP_MINUTES, horizonMinutes = horizonMinutes, firstStepMillis = first)
-    val sensed = correction?.aliveAt(nowMillis)?.steps(fusedHours).orEmpty().associateBy { it.timestampMillis }
+    val weighed = if (DataAge.of(dataAtMillis, nowMillis) == DataFreshness.VERY_STALE) emptyList() else fusedHours
+    val sensed = correction?.aliveAt(nowMillis)?.steps(weighed).orEmpty().associateBy { it.timestampMillis }
     if (sensed.isEmpty()) return models
     val from = sensed.keys.min()
     val steps = models.associateBy { it.timestampMillis }
@@ -296,8 +300,16 @@ object NextHoursRainPolicy {
    * Il brief col titolo del primo tratto di [near]: resta il suo finche' dicono lo stesso. Titolo, riepilogo, widget e Aria lo
    * leggono tutti da [WeatherBriefPresentation.headline]. Se il brief non sa niente bastano le ore per dire «prevista» o
    * «possibile», ma non «asciutto»: un dato che manca non lo diventa mai.
+   *
+   * Anche la condizione di adesso esce di qui, d'accordo col titolo ([conditionNow]) e una per tutti: [hours] sono le ore di
+   * tutta l'app ([WeatherSnapshot.hoursAt]).
    */
-  fun agreed(brief: WeatherBrief?, now: Long, timeline: NextHoursTimeline?): WeatherBrief? {
+  fun agreed(brief: WeatherBrief?, now: Long, timeline: NextHoursTimeline?, hours: List<FusedHour>): WeatherBrief? =
+    titled(brief, now, timeline)?.let { agreed ->
+      agreed.copy(current = agreed.current?.let { it.copy(kind = conditionNow(agreed, hours.hourContaining(now)?.kind, it.kind)) })
+    }
+
+  private fun titled(brief: WeatherBrief?, now: Long, timeline: NextHoursTimeline?): WeatherBrief? {
     if (brief == null || timeline == null) return brief
     val shown = near(brief, now, timeline).now
     val unknown = brief.precipitation.state == PrecipitationState.UNAVAILABLE && forecast(brief, now).kind == RainForecastKind.NONE
@@ -312,10 +324,11 @@ object NextHoursRainPolicy {
   }
 
   /**
-   * La condizione di adesso per testata, widget e orologio: [current], il «tempo attuale» del fornitore, che pero' non sente
-   * ne' le ore ne' il radar. Dove non va d'accordo col titolo ([agreed]) vale quella dell'ora, [hour].
+   * La condizione di adesso, d'accordo col titolo di [agreed]: [current], il «tempo attuale» del fornitore, non sente ne' le ore
+   * ne' il radar, e dove lo smentisce vale quella dell'ora, [hour]. [WeatherBrief.current] l'ha gia' giusta: la chiede chi un
+   * tempo attuale non ce l'ha.
    */
-  fun conditionNow(agreed: WeatherBrief?, current: WeatherKind?, hour: WeatherKind?): WeatherKind? {
+  fun conditionNow(agreed: WeatherBrief?, hour: WeatherKind?, current: WeatherKind? = null): WeatherKind? {
     val title = WeatherBriefPresentation.headline(agreed)
     val kind = current ?: hour
     val rainy = kind?.isPrecipitation == true

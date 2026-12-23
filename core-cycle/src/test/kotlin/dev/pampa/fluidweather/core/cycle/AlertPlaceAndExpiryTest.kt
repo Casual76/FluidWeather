@@ -8,6 +8,8 @@ import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.NotificationSettings
 import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.OfficialAlertSource
+import dev.pampa.fluidweather.core.model.OnsetNotice
+import dev.pampa.fluidweather.core.model.OnsetWord
 import dev.pampa.fluidweather.core.model.PrecipitationState
 import dev.pampa.fluidweather.core.model.RainLevel
 import dev.pampa.fluidweather.core.model.ResolvedWeatherZone
@@ -98,7 +100,8 @@ class AlertPlaceAndExpiryTest {
     }
 
   private fun everyKind(place: String?): List<AppNotification> = listOf(
-    decide(hours = starting, place = place), decide(hours = ending, place = place), decide(steps = episode, place = place),
+    decide(hours = starting, place = place),
+    decide(hours = ending, place = place, ledger = NotificationLedger(rainOnset = OnsetNotice(OnsetWord.LIKELY, now - hour, shown = null))), decide(steps = episode, place = place),
     decide(routines = listOf(gym), place = place), decide(alerts = listOf(alert), place = place),
   ).map { it.notifications.single() }
 

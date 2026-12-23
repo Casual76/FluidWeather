@@ -102,8 +102,9 @@ object WatchWeatherComposer {
     val matched = brief?.takeIf {
       it.precipitation.place?.isGps == true && it.precipitation.coordinates == GeoPoint(latitude, longitude)
     }
-    val current = WeatherGlanceSummary.current(matched, nowMillis)
     val hours = hoursAt(nowMillis)
+    val agreed = NextHoursRainPolicy.agreed(matched, nowMillis, nextHoursAt(nowMillis), hours)
+    val current = WeatherGlanceSummary.current(agreed, nowMillis)
     if (current == null && hours.isEmpty()) return null
     val forecast = WeatherGlanceSummary.forecastHour(hours, nowMillis, zone)
     val hour = fused.nearestHour(nowMillis)?.first
@@ -116,8 +117,7 @@ object WatchWeatherComposer {
     val (min, max) = hours.todayRange(nowMillis, zone, context?.current)
     return WatchCurrent(
       current?.temperatureC ?: forecast?.value(FusionVariables.TEMPERATURE), apparent,
-      NextHoursRainPolicy.conditionNow(NextHoursRainPolicy.agreed(matched, nowMillis, nextHoursAt(nowMillis)), current?.kind,
-        WeatherGlanceSummary.forecastKind(hours, nowMillis, zone)),
+      current?.kind ?: NextHoursRainPolicy.conditionNow(agreed, WeatherGlanceSummary.forecastKind(hours, nowMillis, zone)),
       night(nowMillis), min.finite(), max.finite(), wind, humidity,
       staleAfterMillis = if (current != null && matched != null) WeatherGlanceSummary.currentExpiryMillis(matched) else null,
     )

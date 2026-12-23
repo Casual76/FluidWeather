@@ -31,6 +31,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -105,8 +106,9 @@ class RainAlertAndScreenTest {
 
         // L'avviso, come lo decide il ciclo.
         val seen = bundle?.let { RainObservations.fromMinutely(it, now) }?.rainingNow == true
-        val decision = AlertPolicy.decide(AlertInputs(now, rome, settings, NotificationLedger(), null, snapshot.hoursAt(now), emptyList(), rainingNow = seen,
+        fun decide(ledger: NotificationLedger) = AlertPolicy.decide(AlertInputs(now, rome, settings, ledger, null, snapshot.hoursAt(now), emptyList(), rainingNow = seen,
           shortRangeSteps = NextHoursTimelineModel.fuse(now, hours, rain, horizonMinutes = 180)), texts)
+        val decision = decide(NotificationLedger())
         val plan = decision.planned.singleOrNull()
         val said = plan?.notification?.let { "${it.title} · ${it.text}" }
         val all = "$where: «$said», $chips, $headline"
@@ -133,17 +135,22 @@ class RainAlertAndScreenTest {
               }
             }
           }
-          is LedgerMutation.PrecipitationEnd -> {
-            ends++
-            assertTrue(all, rainsNow && TimeFormats.time(change.atMillis, rome) in plan.notification.text)
-            chips.filterIsInstance<DecisionChipSpec.DryWindow>().singleOrNull()?.let { assertEquals(all, it.startMillis, change.atMillis) }
-            home.nextHours?.takeIf { it.outlook == NextHoursOutlook.RAIN_UNTIL }?.let { assertEquals(all, it.dryWindow!!.startMillis, change.atMillis) }
-          }
           else -> {
             silent++
+            // La fine di una pioggia di cui nessuno ha letto l'inizio non si dice.
+            assertNull(all, change)
             // Se lo schermo promette una pioggia probabile fra poco l'avviso c'e'.
             assertTrue(all, from == null || from - now > PrecipitationTransitions.LEAD_MILLIS)
           }
+        }
+        // La fine, per chi ne ha letto l'inizio un'ora fa.
+        decide(NotificationLedger(rainOnset = OnsetNotice(OnsetWord.LIKELY, now - hour, shown = null))).planned.forEach { told ->
+          val end = (told.mutation as? LedgerMutation.PrecipitationEnd)?.atMillis ?: return@forEach
+          val why = "$where: «${told.notification.text}», $chips, $headline"
+          ends++
+          assertTrue(why, rainsNow && TimeFormats.time(end, rome) in told.notification.text)
+          chips.filterIsInstance<DecisionChipSpec.DryWindow>().singleOrNull()?.let { assertEquals(why, it.startMillis, end) }
+          home.nextHours?.takeIf { it.outlook == NextHoursOutlook.RAIN_UNTIL }?.let { assertEquals(why, it.dryWindow!!.startMillis, end) }
         }
         checked++
       }

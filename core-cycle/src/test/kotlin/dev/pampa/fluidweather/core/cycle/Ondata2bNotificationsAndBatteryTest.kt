@@ -16,6 +16,8 @@ import dev.pampa.fluidweather.core.model.NotificationSettings
 import dev.pampa.fluidweather.core.model.NotificationUrgency
 import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.OfficialAlertSource
+import dev.pampa.fluidweather.core.model.OnsetNotice
+import dev.pampa.fluidweather.core.model.OnsetWord
 import dev.pampa.fluidweather.core.model.OfficialLineageMark
 import dev.pampa.fluidweather.core.model.PrecipitationState
 import dev.pampa.fluidweather.core.model.RainLevel
@@ -485,6 +487,7 @@ class Ondata2bNotificationsAndBatteryTest {
       rainEpisodeActive = true,
       rainEpisodeEtaMillis = noon - 3_600_000L,
       rainEpisodeClearSinceMillis = noon - 25 * 60_000L,
+      rainOnset = OnsetNotice(OnsetWord.LIKELY, noon - 3_600_000L, shown = null),
     )
     // L'ora corrente del modello e' ancora umida e la prossima asciutta: c'e' una transizione END.
     val hours = listOf(fusedHour(0, 80.0, 1.0, WeatherKind.RAIN), fusedHour(1, 5.0, 0.0, WeatherKind.CLEAR))
@@ -519,7 +522,7 @@ class Ondata2bNotificationsAndBatteryTest {
     val settings = NotificationSettings(precipitation = true, nowcastAlert = false, officialAlerts = false, dailyOrdinaryBudget = 2)
     val ending = AlertPolicy.decide(
       AlertInputs(
-        noon, zone, settings, NotificationLedger(ordinarySentEpochDay = today, ordinarySentCount = 1), null,
+        noon, zone, settings, NotificationLedger(ordinarySentEpochDay = today, ordinarySentCount = 1, rainOnset = OnsetNotice(OnsetWord.LIKELY, noon - 3_600_000L, shown = null)), null,
         listOf(fusedHour(0, 80.0, 1.0, WeatherKind.RAIN), fusedHour(1, 5.0)), emptyList(),
       ),
       texts,
@@ -573,17 +576,19 @@ class Ondata2bNotificationsAndBatteryTest {
 
   @Test
   fun `Segui la pioggia dice cio' che dice lo schermo e si chiude solo all'asciutto`() {
-    // Probabile da ore ma mai vista dal quarto d'ora: piove, non «in arrivo tra 3 minuti».
-    assertEquals(RainFollowStage.RAINING to null, stage(follow(outlook(0 to 80.0), rainOpen = true, active = true)))
-    assertEquals(RainFollowStage.RAINING to 40, stage(follow(outlook(0 to 80.0, 40 to 10.0), rainOpen = true, active = true)))
+    // «Piove» lo dice chi la vede; senza e' «prevista», come nel titolo della Home, e la schiarita e' la stessa.
+    for ((seen, stage) in listOf(true to RainFollowStage.RAINING, false to RainFollowStage.EXPECTED)) {
+      assertEquals(stage to null, stage(follow(outlook(0 to 80.0), rainingNow = seen, rainOpen = true, active = true)))
+      assertEquals(stage to 40, stage(follow(outlook(0 to 80.0, 40 to 10.0), rainingNow = seen, rainOpen = true, active = true)))
+    }
     assertEquals(RainFollowStage.CLEARING to 10, stage(follow(outlook(0 to 80.0, 10 to 10.0), rainOpen = true, active = true)))
     // Sfuma: per lo schermo e' ancora «possibile» e l'avviso dice «dovrebbe smettere». Non e' passata.
     assertEquals(RainFollowStage.CLEARING to null, stage(follow(outlook(0 to 30.0, 53 to 5.0), rainOpen = true)))
     assertEquals("un'altra piu' tardi non cambia quella di adesso", RainFollowStage.CLEARING to null, stage(follow(outlook(0 to 30.0, 53 to 5.0, 110 to 80.0), rainOpen = true)))
-    assertEquals("possibile adesso: non e' finita", RainFollowStage.CLEARING to null, stage(follow(outlook(0 to 45.0))))
+    assertEquals("possibile adesso: ne' in arrivo ne' in esaurimento", RainFollowStage.POSSIBLE to null, stage(follow(outlook(0 to 45.0))))
     assertEquals(RainFollowStage.APPROACHING to 60, stage(follow(outlook(0 to 5.0, 60 to 80.0))))
-    // Il barometro contrario la fa «possibile» sullo schermo: in arrivo si', con un conto alla rovescia inventato no.
-    assertEquals(RainFollowStage.APPROACHING to null, stage(follow(RainOutlook(noon, listOf(RainStretch(noon, noon + 3_600_000L, RainLevel.POSSIBLE, RainLevel.LIKELY, 40.0))))))
+    // Il barometro contrario la fa «possibile» sullo schermo, e cosi' si dice: niente conto alla rovescia inventato.
+    assertEquals(RainFollowStage.POSSIBLE to null, stage(follow(RainOutlook(noon, listOf(RainStretch(noon, noon + 3_600_000L, RainLevel.POSSIBLE, RainLevel.LIKELY, 40.0))))))
   }
 
   @Test

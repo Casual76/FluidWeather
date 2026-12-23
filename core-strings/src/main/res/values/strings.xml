@@ -702,7 +702,7 @@
   <string name="notif_official_area">Area:\u0020</string>
   <string name="notif_official_source">Source:\u0020</string>
   <string name="notif_official_verbatim">\nText reported as issued, without reinterpretation.</string>
-  <string name="notif_onset_possible_now">Even right now.</string>
+  <string name="notif_onset_possible_now">Possibly right now.</string>
   <string name="notif_onset_possible_text">Around %1$s where you are.</string>
   <string name="notif_onset_possible_text_elsewhere">Around %1$s.</string>
   <string name="notif_onset_possible_title">%1$s possible</string>
@@ -734,6 +734,7 @@
   <string name="notif_routine_title">%1$s · rain on the way</string>
   <string name="notif_routine_rain_text">Rain expected during %1$s (%2$s)</string>
   <string name="notif_episode_now_text">Likely now (%1$d%%)</string>
+  <string name="notif_episode_now_plain">Likely now.</string>
   <string name="notif_episode_eta_text">Expected around %1$s (%2$d%%)</string>
   <string name="notif_episode_eta_end_text">Expected %1$s–%2$s (%3$d%%)</string>
   <string name="notif_quiet_hours">Quiet hours</string>
@@ -741,7 +742,7 @@
   <string name="notif_quiet_start">From</string>
   <string name="notif_quiet_end">Until</string>
   <string name="notif_daily_budget">Daily alert limit</string>
-  <string name="notif_daily_budget_desc">Counts rain, barometer and routine alerts. Severe official warnings always come through.</string>
+  <string name="notif_daily_budget_desc">Counts rain, barometer and routine alerts. Heavy rain and severe official warnings ring even past the limit.</string>
   <string name="notif_daily_budget_unlimited">No limit</string>
   <plurals name="notif_daily_budget_count">
     <item quantity="one">%1$d a day</item>
@@ -755,6 +756,7 @@
   <string name="live_rain_ongoing">Raining · easing in about %1$d min</string>
   <string name="live_rain_approaching_soon">Rain on the way</string>
   <string name="live_rain_ongoing_no_eta">Raining now</string>
+  <string name="live_rain_expected">Rain expected now · easing in about %1$d min</string>
   <string name="live_rain_clearing">Rain clearing soon</string>
   <string name="live_rain_finished">Rain has passed</string>
   <string name="nowcast_alert_desc">The barometer sees rain coming: strong probability in the next hours.</string>

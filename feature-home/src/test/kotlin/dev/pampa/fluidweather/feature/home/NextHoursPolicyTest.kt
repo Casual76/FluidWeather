@@ -66,7 +66,7 @@ class NextHoursPolicyTest {
     var checked = 0
     for (b in briefs) for (first in listOf(10.0, 45.0, 80.0)) for (then in listOf(10.0, 45.0, 80.0)) {
       val shown = NextHoursRainPolicy.shown(b, now, timeline { if (it < 40) first else then })!!
-      val headline = WeatherBriefPresentation.headline(NextHoursRainPolicy.agreed(b, now, shown))
+      val headline = WeatherBriefPresentation.headline(NextHoursRainPolicy.agreed(b, now, shown, emptyList()))
       val where = "${b.precipitation.state} ${b.precipitation.evidence.map { it.type }} $first $then: $headline, ${shown.now}, ${shown.outlook}"
       assertEquals(where, when {
         headline.isWet -> WET
@@ -97,7 +97,7 @@ class NextHoursPolicyTest {
 
   @Test
   fun `il titolo dice chi vede la pioggia, e che i segnali discordano solo dove restano incerti`() {
-    fun title(b: WeatherBrief, percent: Double) = WeatherBriefPresentation.headline(NextHoursRainPolicy.agreed(b, now, timeline { percent }))
+    fun title(b: WeatherBrief, percent: Double) = WeatherBriefPresentation.headline(NextHoursRainPolicy.agreed(b, now, timeline { percent }, emptyList()))
     val conflict = brief(PrecipitationState.UNCERTAIN, model, radar, conflict = true)
     val radarSees = conflict.copy(precipitation = conflict.precipitation.copy(evidence = listOf(
       WeatherEvidence("open-meteo", model, precipitationState = PrecipitationState.DRY), WeatherEvidence("radar", radar, precipitationState = PrecipitationState.WET))))

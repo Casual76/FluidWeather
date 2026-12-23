@@ -57,7 +57,7 @@ internal object WidgetFamily {
     // La stessa porta della Home: titolo, frase e barre escono da qui gia' d'accordo.
     val timeline = snapshot?.nextHoursAt(now)
     val shown = NextHoursRainPolicy.shown(inputs.brief, now, timeline)
-    val headline = WidgetSharedRainFormatter.headline(NextHoursRainPolicy.agreed(inputs.brief, now, timeline), now)
+    val headline = WidgetSharedRainFormatter.headline(NextHoursRainPolicy.agreed(inputs.brief, now, timeline, hours), now)
     val hint = RainForecastHint.of(inputs.brief, now)
     // L'eta' della pioggia e' quella dell'ingresso piu' recente che la timeline ha davvero potuto usare.
     val rainAt = listOfNotNull(

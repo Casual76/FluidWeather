@@ -52,6 +52,7 @@ import dev.pampa.fluidweather.core.weather.WeatherWipeEpoch
 import dev.pampa.fluidweather.core.weather.WeatherWipeInvalidatedException
 import dev.pampa.fluidweather.core.weather.haversineKm
 import dev.pampa.fluidweather.core.weather.radar.RadarReading
+import dev.pampa.fluidweather.core.weather.radar.RadarSafety
 import dev.pampa.fluidweather.core.weather.withWeatherWipeEpoch
 import dev.pampa.fluidweather.nowcast.cleaning.CalibrationMath
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline
@@ -421,8 +422,10 @@ class BackgroundCycle(
     val rainingNow = nowcast?.observation?.rainingNow == true
     // Il radar costa tile e batteria a ogni giro (in sorveglianza, ogni minuto): si legge solo se
     // puo' cambiare qualcosa — un episodio aperto, «Segui la pioggia» avviato, pioggia in atto o
-    // possibile nelle prossime ore secondo le ore fuse.
-    val radarWorthReading = rainFollowController?.isFollowing() == true ||
+    // possibile nelle prossime ore secondo le ore fuse — o se l'ultima lettura vede piovere: finche' non se ne fa un'altra
+    // widget, orologio e Aria continuerebbero a dirlo anche a rovescio finito.
+    val rainSeenBefore = snapshot?.rain?.radarSeesRain(now) == true
+    val radarWorthReading = rainFollowController?.isFollowing() == true || rainSeenBefore ||
       (settings.precipitation && (ledger.rainEpisodeActive || rainingNow || rainPossibleSoon(modelHours, now)))
     val radarReading = if (radarWorthReading && radarReadingProvider != null) {
       try {
@@ -506,6 +509,7 @@ class BackgroundCycle(
         officialAlerts = alerts,
         rainingNow = rainingNow,
         shortRangeSteps = shortRangeSteps,
+        rainSeenBefore = rainSeenBefore,
         routineAssessments = routineAssessments,
         cancelledOfficialLineages = capResolution.cancelledLineages,
         officialArea = capResolution.area,
@@ -539,7 +543,7 @@ class BackgroundCycle(
     // Aggiorna il Live Update «Segui la pioggia» SOLO se gia' avviato esplicitamente dall'utente.
     updateRainFollowIfActive(
       outlook = RainOutlook.of(NextHoursTimelineModel.of(shortRangeSteps), decisionHours, now),
-      rainingNow = rainingNow,
+      rainingNow = rainingNow || rain?.radarSeesRain(now, RadarSafety.MAX_FRAME_AGE_MILLIS) == true,
       rainOpen = nextLedger.rainOpenAtMillis != null,
       episodeStillActive = nextLedger.rainEpisodeActive,
       episodeEtaMillis = nextLedger.rainEpisodeEtaMillis,
@@ -941,8 +945,9 @@ class BackgroundCycle(
     /**
      * Pura: la tappa di «Segui la pioggia», dalla stessa risposta di schermo e avvisi ([RainOutlook]). Si chiude solo quando
      * e' asciutto, non ne arriva altra e l'episodio e' finito ([RainEpisodeTracker]): non quando l'avviso si ritira perche' la
-     * fine non si vede piu'. Con i dati mancanti (radar in errore, istantanea vecchia) si aspetta. [rainOpen]: la pioggia vista
-     * non e' ancora finita, anche se adesso e' solo «possibile».
+     * fine non si vede piu'. Con i dati mancanti (radar in errore, istantanea vecchia) si aspetta. [rainingNow]: una fonte la
+     * vede; altrimenti e' «prevista», come nel titolo della Home. [rainOpen]: non e' ancora finita, anche se adesso e' solo
+     * «possibile».
      */
     internal fun rainFollowSnapshotFor(
       outlook: RainOutlook,
@@ -958,21 +963,24 @@ class BackgroundCycle(
         RainFollowDecision.Show(RainFollowSnapshot(stage = stage, etaMinutes = etaMinutes, progress = progress, locationName = locationName))
       fun approaching(etaMinutes: Int) = show(RainFollowStage.APPROACHING, etaMinutes, (1f - (etaMinutes / 120f).coerceIn(0f, 1f)) * 0.35f)
       val clearing = show(RainFollowStage.CLEARING, null, 0.85f)
+      val possible = show(RainFollowStage.POSSIBLE, null, 0.35f)
       // Oltre tre ore un conto alla rovescia non dice piu' niente.
       val toRain = outlook.arriving?.let { minutesTo(it.startMillis) }?.takeIf { it <= FOLLOW_MINUTES }
       return when {
         rainingNow || outlook.now == RainLevel.LIKELY -> {
           val remaining = outlook.nextDry?.let { minutesTo(it.startMillis) }?.takeIf { it <= FOLLOW_MINUTES }?.coerceAtLeast(5)
           val progress = if (remaining != null) 0.35f + (1f - (remaining / 120f).coerceIn(0f, 1f)) * 0.45f else 0.55f
-          show(if (remaining != null && remaining <= 15) RainFollowStage.CLEARING else RainFollowStage.RAINING, remaining, progress)
+          val stage = if (remaining != null && remaining <= 15) RainFollowStage.CLEARING else if (rainingNow) RainFollowStage.RAINING else RainFollowStage.EXPECTED
+          show(stage, remaining, progress)
         }
         outlook.now == RainLevel.UNKNOWN -> RainFollowDecision.Keep
         outlook.now == RainLevel.POSSIBLE && rainOpen -> clearing
-        toRain != null -> if (toRain > 0) approaching(toRain) else show(RainFollowStage.APPROACHING, null, 0.35f)
+        toRain != null -> if (toRain > 0) approaching(toRain) else possible
         // Asciutto prima dell'inizio annunciato: la pioggia non e' ancora venuta, quindi non «finisce».
         episodeStillActive && episodeEtaMillis != null && episodeEtaMillis > now -> approaching(minutesTo(episodeEtaMillis).coerceIn(1, FOLLOW_MINUTES))
+        outlook.now == RainLevel.POSSIBLE -> possible
         // Asciutto dopo l'inizio, ma l'episodio e' ancora nell'isteresi: si mostra la schiarita, non la fine.
-        episodeStillActive || outlook.now == RainLevel.POSSIBLE -> clearing
+        episodeStillActive -> clearing
         else -> RainFollowDecision.Finish
       }
     }
