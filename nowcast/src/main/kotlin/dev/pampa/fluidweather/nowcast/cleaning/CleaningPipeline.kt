@@ -41,10 +41,10 @@ data class CleanPoint(
   val ruler: Int = SEA_RULER,
   internal val stay: Int = 0,
   /** [altitudeMeters] e' del GPS, e non copiata da un campione di prima. */
-  internal val fromGps: Boolean = false,
+  val fromGps: Boolean = false,
   internal val taught: Boolean = false,
   /** Si sa dov'e', e non a chilometri. */
-  internal val located: Boolean = false,
+  val located: Boolean = false,
   /** La pressione e' saltata qui, e non si sa perche': un piano diverso, o un groppo. */
   internal val unexplained: Boolean = false,
   /** Orologio monotono del sensore quando disponibile (usato da Kalman e pendenze contro salti NTP). */
@@ -88,8 +88,8 @@ data class CleaningResult(
 
   val altitudeKnown: Boolean get() = altitudeSource != AltitudeSource.UNKNOWN
 
-  /** I punti a quota misurata dell'ultimo posto dove la si e' misurata. */
-  val measuredHere: List<CleanPoint>
+  /** I punti con una quota loro, misurata o copiata, dell'ultimo posto dove ce l'hanno. */
+  val altitudesHere: List<CleanPoint>
     get() = cleaned.filter { it.altitudeMeters != null }.let { points -> points.filter { it.stay == points.last().stay } }
 
   /**
@@ -245,7 +245,15 @@ class CleaningPipeline(
 
     val reduced = reduce(screening.accepted, calibration, temperatureCelsius, referenceAltitudeMeters, referencePlace, grounds)
     val rejected = screening.rejected.toMutableList()
-    val cleaned = markLeaps(screenJumps(reduced, rejected), aggregation.points, forecast)
+    // Chi arriva si riconosce prima di cercare i salti: l'ultima lettura per strada farebbe scartare le prime di casa.
+    val moving = movingIn(aggregation.points)
+    val passing = passing(reduced.map { it.second }, moving)
+    val (arriving, still) = reduced.partition { it.second.timestampMillis in passing }
+    // Il gradino di chi arriva passa al primo punto da fermi.
+    val settled = if (arriving.isEmpty()) still else still.mapIndexed { i, (raw, point) ->
+      raw to point.copy(levelStep = i > 0 && still[i - 1].second.let { it.reductionAltitudeMeters != point.reductionAltitudeMeters || it.ruler != point.ruler })
+    }
+    val cleaned = markLeaps((screenJumps(settled, rejected) + arriving.map { it.second }).sortedBy { it.timestampMillis }, moving, passing, forecast)
 
     val located = if (latitude == null || longitude == null) {
       cleaned
@@ -481,10 +489,7 @@ class CleaningPipeline(
    * mezz'ora, e chi non si muove deve vederlo. Chi si muove invece non sa se sale o se peggiora: basta che la pressione
    * cambi molto piu' in fretta di quanto dice la previsione.
    */
-  private fun markLeaps(cleaned: List<CleanPoint>, all: List<AggregatedPoint>, forecast: (Long) -> Double?): List<CleanPoint> {
-    // Anche le letture prese in viaggio, che la pulizia ha scartato. Se tacciono sia i sensori sia la posizione, fermo non si sa.
-    val moving = all.filter { it.activity != ActivityKind.STILL && (it.activityConfidence != null || it.latitude == null) }.mapTo(TreeSet()) { it.timestampMillis }
-    val passing = passing(cleaned, moving)
+  private fun markLeaps(cleaned: List<CleanPoint>, moving: TreeSet<Long>, passing: Set<Long>, forecast: (Long) -> Double?): List<CleanPoint> {
     val marked = ArrayList<CleanPoint>(cleaned.size)
     var leap: Int? = null
     var leaps = 0
@@ -539,6 +544,10 @@ class CleaningPipeline(
     }
     return marked
   }
+
+  /** Anche le letture prese in viaggio, che la pulizia ha scartato. Se tacciono sia i sensori sia la posizione, fermo non si sa. */
+  private fun movingIn(all: List<AggregatedPoint>): TreeSet<Long> =
+    all.filter { it.activity != ActivityKind.STILL && (it.activityConfidence != null || it.latitude == null) }.mapTo(TreeSet()) { it.timestampMillis }
 
   /**
    * Chi arriva in un posto e non s'e' ancora fermato sta ancora salendo o scendendo: quelle letture non dicono niente, ne' del

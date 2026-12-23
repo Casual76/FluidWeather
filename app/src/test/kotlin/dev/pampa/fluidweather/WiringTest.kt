@@ -36,6 +36,7 @@ import dev.pampa.fluidweather.account.ForecastSharePostcard
 import dev.pampa.fluidweather.account.SharedForecastBody
 import dev.pampa.fluidweather.account.SharedWeatherPayload
 import dev.pampa.fluidweather.account.SharedWeatherType
+import dev.pampa.fluidweather.core.data.BarometerBaseline
 import dev.pampa.fluidweather.core.data.LatestActivity
 import dev.pampa.fluidweather.core.model.AccumulationAnchor
 import dev.pampa.fluidweather.core.model.ActivityKind
@@ -45,6 +46,7 @@ import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.GroundPoint
+import dev.pampa.fluidweather.core.model.HourlyPoint
 import dev.pampa.fluidweather.core.model.LastFix
 import dev.pampa.fluidweather.core.model.MinutePoint
 import dev.pampa.fluidweather.core.model.NotificationSettings
@@ -380,7 +382,8 @@ class WiringTest {
       graph.pressureRepository.record(listOf(PressureSample(
         now - hour, 1_005.8, SampleSource.PERIODIC, altitudeMeters = 60.0, latitude = 43.8, longitude = 11.2, verticalAccuracyMeters = 8.0,
       )))
-      for (ground in listOf(GroundPoint(43.8, 11.2, 15.0, 30.0, 60.0, now), GroundPoint(43.9, 11.2, 800.0, 30.0, null, now), GroundPoint(44.0, 11.2, 800.0, 1_000.0, null, now), GroundPoint(43.7, 11.2, 95.0, 30.0, 140.0, now))) {
+      for (ground in listOf(GroundPoint(43.8, 11.2, 15.0, 30.0, 60.0, now), GroundPoint(43.9, 11.2, 95.0, 30.0, null, now), GroundPoint(44.0, 11.2, 95.0, 1_000.0, null, now),
+        GroundPoint(43.7, 11.2, 95.0, 30.0, 140.0, now), GroundPoint(44.2, 11.2, 1_355.0, 30.0, null, now))) {
         graph.barometerBaselineStore.observeGround(ground, now)
       }
     }
@@ -391,9 +394,37 @@ class WiringTest {
       assertEquals(altitude, runBlocking { fix.await() }!!.altitudeMeters)
       assertEquals(emptyList<Long>(), gps())
     }
-    val rough = ask(44.0)
-    await("con sole celle il terreno non basta: il GPS") { gps().isNotEmpty() }
-    rough.cancel()
+    for ((latitude, why) in listOf(44.0 to "con sole celle", 44.2 to "in montagna")) {
+      val asking = ask(latitude)
+      await("$why il terreno non basta: il GPS") { gps().isNotEmpty() }
+      asking.cancel()
+    }
+  }
+
+  /** «Cancella tutti i dati»: di dove si e' stati non deve restare niente, nemmeno in cio' che il barometro tiene per se'. */
+  @Test fun cancellaTuttiIDatiToglieIPostiLeQuoteELaPrevisione() = runBlocking {
+    val now = System.currentTimeMillis()
+    val latitude = 43.8123
+    val forecast = ForecastBundle(ProviderRegistry.OPEN_METEO, now, latitude, 11.2345, (-3..3).map { HourlyPoint(now + it * hour, pressureMslHpa = 1_013.0) }, elevationMeters = 59.0)
+    // Le altre prove lasciano i loro posti nelle stesse preferenze.
+    graph.barometerBaselineStore.clear()
+    graph.pressureRepository.clear()
+    graph.lastFixStore.record(LastFix(latitude, 11.2345, now, accuracyMeters = 25.0))
+    graph.latestActivityStore.storeMoved(now)
+    graph.pressureRepository.record((1..12).map {
+      PressureSample(now - it * 900_000L, 1_005.8, SampleSource.PERIODIC, altitudeMeters = 60.0, latitude = latitude, longitude = 11.2345, verticalAccuracyMeters = 8.0, horizontalAccuracyMeters = 25.0)
+    })
+    graph.nowcastUseCase.evaluate(WeatherSnapshot(WeatherSnapshot.GPS_KEY, latitude, 11.2345, now, emptyList(), FusedForecast(emptyList(), emptyMap()), forecast), now)
+    val before = graph.barometerBaselineStore.current()
+    assertEquals("il posto e la sua quota", listOf(GroundPoint(latitude, 11.2345, 59.0, 25.0, 60.0, now)), before.grounds)
+    assertEquals("la quota di casa", 60.0 to (latitude to 11.2345), before.referenceAltitudeMeters to before.referencePlace)
+    assertEquals("la previsione", 1_013.0, before.forecast.at(now)!!, 0.0)
+
+    graph.wipeAllData()
+    assertEquals(BarometerBaseline(), graph.barometerBaselineStore.current())
+    assertEquals(emptyList<PressureSample>(), graph.pressureRepository.samplesSince(0L))
+    assertEquals(null, graph.lastFixStore.current())
+    assertEquals(null, graph.latestActivityStore.lastMovedMillis())
   }
 
   /** Il terreno della previsione vale quanto la posizione da cui e' stata chiesta. */

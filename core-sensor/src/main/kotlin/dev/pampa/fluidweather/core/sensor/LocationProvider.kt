@@ -172,8 +172,11 @@ class LocationProvider(
     if (fresh != null) {
       val fix = withTravelSpeed(fresh)
       if (altitudeNear == null || fix.altitudeMeters != null || (fix.speedMetersPerSecond ?: 0.0) >= MotionClassifier.TRANSIT_SPEED) return@read fix
-      // Fermo da prima, la quota e' ancora quella anche se la posizione adesso e' di sole celle.
-      val unmoved = known?.takeIf { it.fixedAtMillis != null && movement.stillSinceMillis != null && movement.stillSinceMillis <= it.fixedAtMillis }
+      // Fermo da prima, la quota e' ancora quella anche se la posizione adesso e' di sole celle. Un viaggio tutto fra due
+      // passate pero' i sensori non lo vedono: se le due posizioni dicono due posti, la quota e' di quello di prima.
+      val unmoved = known?.takeIf {
+        it.fixedAtMillis != null && movement.stillSinceMillis != null && movement.stillSinceMillis <= it.fixedAtMillis && mayBeSameSpot(it, fix)
+      }
       (unmoved?.altitudeMeters ?: knownAltitude(fix))?.let { return@read fix.copy(altitudeMeters = it) }
       val asks = past()
       val waited = asks.sameSpotSinceMillis?.let { now - it >= GROUND_WAIT_MILLIS } == true && stored != null &&
@@ -214,6 +217,11 @@ class LocationProvider(
     /** Il tempo di un giro del meteo in un posto nuovo. */
     const val GROUND_WAIT_MILLIS = 20 * 60_000L
   }
+
+  /** Come nella pulizia del segnale: Android dichiara l'errore di due volte su tre, al doppio ci si puo' credere. */
+  private fun mayBeSameSpot(before: LocationSnapshot, now: LocationSnapshot): Boolean =
+    TravelSpeed.distanceMeters(before.latitude, before.longitude, now.latitude, now.longitude) <=
+      maxOf(ALTITUDE_RADIUS_METERS, 2 * ((before.accuracyMeters ?: 0.0) + (now.accuracyMeters ?: 0.0)))
 
   private suspend fun past(): LocationBudget.Past = stored { asks() }
     ?.let { LocationBudget.Past(it.atMillis, it.gpsAtMillis, it.sameSpotSinceMillis) } ?: LocationBudget.Past()
@@ -385,7 +393,8 @@ class LocationProvider(
     altitudeMeters = if (hasAltitude()) altitude else null,
     fixedAtMillis = time.takeIf { it > 0L },
     speedMetersPerSecond = if (hasSpeed()) speed.toDouble() else null,
-    verticalAccuracyMeters = if (hasVerticalAccuracy()) {
+    // Solo con la sua quota: una copiata si riconosce perche' non ha un errore, e nessuno la prende per misurata.
+    verticalAccuracyMeters = if (hasAltitude() && hasVerticalAccuracy()) {
       verticalAccuracyMeters.toDouble().takeIf { it.isFinite() && it > 0.0 }
     } else {
       null

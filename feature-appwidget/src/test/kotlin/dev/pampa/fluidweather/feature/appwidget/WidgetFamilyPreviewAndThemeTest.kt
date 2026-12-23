@@ -458,16 +458,18 @@ class WidgetFamilyGlanceContentTest {
     val app = RuntimeEnvironment.getApplication()
     val sample = WidgetFamilyShowcaseSample.models("Milano", now)
     val sensor = sample.barometer.copy(source = PressureSource.SENSOR, stale = false)
-    for (locale in listOf(Locale.ITALIAN, Locale.ENGLISH)) for (unknown in listOf(true, false)) {
-      val context = configured(app, locale, 1f, Configuration.UI_MODE_NIGHT_NO)
+    for (locale in listOf(Locale.ITALIAN, Locale.ENGLISH)) for (scale in listOf(1f, 2f)) for (unknown in listOf(true, false)) {
+      val context = configured(app, locale, scale, Configuration.UI_MODE_NIGHT_NO)
       val note = context.getString(dev.pampa.fluidweather.strings.R.string.widget_baro_source_no_altitude)
       val short = context.getString(dev.pampa.fluidweather.strings.R.string.widget_baro_no_altitude)
       val bundle = bundle(app, sample.copy(barometer = sensor.copy(altitudeUnknown = unknown)), surfaces(app, WidgetStyle.SKY))
       for (size in WidgetFamilySizes.Barometer) {
-        val rendered = check(context, widgets[1], bundle, size, "barometro $locale ${size.width.value}")
+        val label = "$locale $scale ${size.width.value}"
+        val rendered = check(context, widgets[1], bundle, size, "barometro $label")
         assertTrue(rendered.violations.joinToString("\n"), rendered.violations.isEmpty())
-        assertEquals("$locale ${size.width.value}: TalkBack", unknown, rendered.descriptions.any { note in it })
-        if (size.width.value >= 220f) assertEquals("$locale ${size.width.value}: in vista", unknown, rendered.texts.any { it.text.toString() in listOf(note, short) })
+        assertEquals("$label: TalkBack", unknown, rendered.descriptions.any { note in it })
+        // Col carattere grande le parole non ci stanno: il numero e' un «circa».
+        assertEquals("$label: in vista", unknown, rendered.texts.any { it.text.toString().let { text -> text in listOf(note, short) || text.startsWith("≈") } })
       }
     }
   }

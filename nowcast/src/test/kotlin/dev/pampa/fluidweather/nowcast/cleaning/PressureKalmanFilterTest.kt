@@ -134,6 +134,7 @@ class PressureKalmanFilterTest {
     assertEquals("fermo per tutti", 1013.0, after({ 1010.0 }), 0.1)
     assertEquals("la previsione ha un altro zero, ma vede scendere", 1013.0 - 4.5, after({ h -> 1010.0 - 1.5 * (h - 3).coerceIn(0.0, 3.0) }), 0.5)
     assertEquals("senza previsione la tendenza dura un'ora, non tre", 1010.0 - 1.0, after({ null }, trend = -1.0), 0.35)
+    assertEquals("un crollo che la previsione non vede dura ancora un'ora", 1004.0 - 3.0, after({ 1010.0 }, trend = -3.0), 0.5)
     assertEquals("chi la previsione l'ha giusta la segue", 1010.0 - 3.0, after({ h -> 1000.0 - h.coerceAtMost(6.0) }, trend = -1.0), 0.35)
   }
 

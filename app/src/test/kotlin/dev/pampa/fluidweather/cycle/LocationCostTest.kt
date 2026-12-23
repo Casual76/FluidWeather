@@ -329,6 +329,11 @@ class LocationCostTest {
     }
     assertEquals(1, asked.count { it == LocationManager.GPS_PROVIDER })
     assertEquals("dalla misura in poi", listOf(null, 60.0), altitudes.distinct())
+    // Due passi e di nuovo fermo: con le sole celle puo' essere un altro posto, la quota di prima non basta.
+    asked.clear()
+    now += 90 * minute
+    cells.routineFix(Movement(stillSinceMillis = now - 10 * minute))
+    assertEquals(listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER), asked)
   }
 
   /** Un GPS spento da ore ci mette venti secondi. */
@@ -367,8 +372,10 @@ class LocationCostTest {
       verticalAccuracyMeters = error,
     )
     assertNull(repository.altitudeNear(43.8, 11.2, 300.0))
+    assertEquals("quella tenuta da parte", 45.0, repository.altitudeNear(43.8, 11.2, 300.0, remembered = 45.0)!!, 0.0)
     repository.record(listOf(sample(58.0), sample(60.0), sample(63.0), sample(null), sample(250.0, error = 40.0), sample(400.0, kind = ActivityKind.IN_VEHICLE)))
     assertEquals(60.0, repository.altitudeNear(43.801, 11.2, 300.0)!!, 3.0)
+    assertEquals("si e' cambiato piano: valgono le misure di adesso", 60.0, repository.altitudeNear(43.8, 11.2, 300.0, remembered = 45.0)!!, 3.0)
     assertNull("a un chilometro e' un altro posto", repository.altitudeNear(43.809, 11.2, 300.0))
     // In un paese in salita le quote non vanno d'accordo: meglio non sapere.
     repository.record(List(4) { sample(180.0, latitude = 43.801) })
@@ -490,6 +497,19 @@ class LocationCostTest {
     assertEquals(home, normal(climb = true), 0.1)
   }
 
+  /** Ad app aperta, coi provider muti, il telefono ripiega sull'ultima posizione che ha: da allora ci si puo' essere mossi. */
+  @Test fun unaPosizioneVecchiaNonFirmaLaLetturaAdAppAperta() {
+    val manager = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    for ((minutes, latitude) in listOf(40 to null, 5 to 43.8)) {
+      shadowOf(manager).setLastKnownLocation(LocationManager.NETWORK_PROVIDER, android.location.Location(LocationManager.NETWORK_PROVIDER).apply {
+        this.latitude = 43.8; longitude = 11.2; accuracy = 30f; time = System.currentTimeMillis() - minutes * minute
+        elapsedRealtimeNanos = android.os.SystemClock.elapsedRealtimeNanos()
+      })
+      pass(shaking = false, source = SampleSource.MANUAL_BURST, provider = LocationProvider(app, lastFix, request = { null }))
+      assertEquals("di $minutes minuti fa", latitude, runBlocking { PressureRepository(db.pressureDao()).latest(1).first() }.single().latitude)
+    }
+  }
+
   /** Taratura e raffica manuale: la quota la si misura davvero, anche se la rete risponde per prima. */
   @Test fun chiTaraIlBarometroAspettaLaQuota() = runBlocking {
     altitudes += 43.8 to 60.0
@@ -580,9 +600,9 @@ class LocationCostTest {
   private val accelerometer: Sensor by lazy { ShadowSensor.newInstance(Sensor.TYPE_ACCELEROMETER).also { shadowOf(sensors).addSensor(it) } }
   private val barometerSensor: Sensor by lazy { ShadowSensor.newInstance(Sensor.TYPE_PRESSURE).also { shadowOf(sensors).addSensor(it) } }
 
-  /** [source]: chi la chiede; [pressure] falso = telefono senza barometro, col giro programmato intero. */
+  /** [shaking] null: l'accelerometro tace; [source]: chi la chiede; [pressure] falso = telefono senza barometro, col giro programmato intero. */
   private fun pass(
-    shaking: Boolean, source: SampleSource = SampleSource.SURVEILLANCE, pressure: Boolean = true, provider: LocationProvider = this.provider, seconds: Int = 0, hPa: Float = 1_013f,
+    shaking: Boolean?, source: SampleSource = SampleSource.SURVEILLANCE, pressure: Boolean = true, provider: LocationProvider = this.provider, seconds: Int = 0, hPa: Float = 1_013f,
   ): Unit = runBlocking {
     now = System.currentTimeMillis()
     val barometer = if (pressure) barometerSensor else null
@@ -592,16 +612,17 @@ class LocationCostTest {
       activityRecognizer = ActivityRecognizer(app, activity), repository = PressureRepository(db.pressureDao()),
       settingsStore = SamplingSettingsStore(app), surveillance = SurveillanceController(app), cleaningPipeline = CleaningPipeline(),
     )
+    // Robolectric manda ogni evento a chiunque ascolti: il barometro leggerebbe l'accelerometro.
+    fun emit(sensor: Sensor, vararg values: Float) = shadowOf(sensors).let { shadow ->
+      val event = SensorEventBuilder.newBuilder().setSensor(sensor).setValues(values).build()
+      shadow.listeners.filter { shadow.hasListener(it, sensor) }.forEach { it.onSensorChanged(event) }
+    }
     val events = launch {
       var tick = 0
       while (true) {
-        val z = 9.81f + if (shaking) (tick++ % 2) * 2f else 0f
-        shadowOf(sensors).sendSensorEventToListeners(
-          SensorEventBuilder.newBuilder().setSensor(accelerometer).setValues(floatArrayOf(0f, 0f, z)).build(),
-        )
-        if (barometer != null) shadowOf(sensors).sendSensorEventToListeners(
-          SensorEventBuilder.newBuilder().setSensor(barometer).setValues(floatArrayOf(hPa)).build(),
-        )
+        val z = 9.81f + if (shaking == true) (tick++ % 2) * 2f else 0f
+        if (shaking != null) emit(accelerometer, 0f, 0f, z)
+        if (barometer != null) emit(barometer, hPa)
         shadowOf(android.os.Looper.getMainLooper()).idle()
         delay(50)
       }
@@ -629,33 +650,54 @@ class LocationCostTest {
       asked += name
       if (answers && name == LocationManager.NETWORK_PROVIDER) LocationSnapshot(43.818, 11.2, null, System.currentTimeMillis(), accuracyMeters = 25.0) else null
     })
-    for (answers in listOf(true, false)) {
-      runBlocking {
-        forget()
-        repository.clear()
-        lastFix.record(LastFix(43.8, 11.2, System.currentTimeMillis() - 30 * minute, accuracyMeters = 25.0))
-        repository.record(listOf(PressureSample(System.currentTimeMillis() - 15 * minute, 1_013.0, SampleSource.PERIODIC, latitude = 43.8, longitude = 11.2)))
-      }
-      pass(shaking = false, provider = office(answers), hPa = 1_003f)
-      assertTrue("$asked", asked.isNotEmpty())
-      val sample = runBlocking { repository.latest(1).first() }.single()
-      if (answers) {
-        assertEquals(43.818, sample.latitude!!, 1e-6)
-        assertEquals("quanto puo' sbagliare", 25.0, sample.horizontalAccuracyMeters!!, 0.0)
-      } else {
-        assertNull("casa sua no di certo", sample.latitude)
-        assertNull(sample.horizontalAccuracyMeters)
-      }
-    }
-    // Lo stesso salto su un'ora e un quarto e' tempo.
-    runBlocking {
+    /** A casa da un'ora e mezza, l'ultima posizione di venti minuti fa e l'ultima lettura di [minutes]. */
+    fun home(minutes: Int) = runBlocking {
       forget()
       repository.clear()
-      lastFix.record(LastFix(43.8, 11.2, System.currentTimeMillis() - 30 * minute, accuracyMeters = 25.0))
-      repository.record(listOf(PressureSample(System.currentTimeMillis() - 75 * minute, 1_013.0, SampleSource.PERIODIC, latitude = 43.8, longitude = 11.2)))
+      for (ago in listOf(90, 20)) lastFix.record(LastFix(43.8, 11.2, System.currentTimeMillis() - ago * minute, accuracyMeters = 25.0))
+      repository.record(listOf(PressureSample(System.currentTimeMillis() - minutes * minute, 1_013.0, SampleSource.PERIODIC, latitude = 43.8, longitude = 11.2)))
     }
-    pass(shaking = false, provider = office(true), hPa = 1_003f)
-    assertTrue("$asked", asked.isEmpty())
+    fun last() = runBlocking { repository.latest(1).first() }.single()
+    // Il telefono puo' mettere a riposo l'app: fra una passata e l'altra anche piu' di un'ora. E i sensori possono tacere.
+    for (minutes in listOf(15, 75)) for (shaking in listOf(false, null)) for (answers in listOf(true, false)) {
+      val label = "$minutes min, sensori muti: ${shaking == null}, la rete risponde: $answers"
+      home(minutes)
+      pass(shaking, provider = office(answers), hPa = 1_003f)
+      assertTrue(label, asked.isNotEmpty())
+      assertEquals(label, if (answers) 43.818 else null, last().latitude)
+      assertEquals("quanto puo' sbagliare: $label", if (answers) 25.0 else null, last().horizontalAccuracyMeters)
+      // La passata dopo la pressione e' ferma, ma dove si e' ancora non si sa: la posizione di prima non torna buona.
+      pass(shaking, provider = office(answers), hPa = 1_003f)
+      assertEquals("la passata dopo: $label", if (answers) 43.818 else null, last().latitude)
+    }
+    home(15)
+    pass(shaking = false, provider = office(true), hPa = 1_012f)
+    assertTrue("un hPa e' tempo: $asked", asked.isEmpty())
+    assertEquals(43.8, last().latitude!!, 0.0)
+  }
+
+  /** Ottanta minuti senza passate, e adesso il telefono e' sulla scrivania: la quota di casa non e' quella di li'. */
+  @Test fun laQuotaDiCasaNonSiScriveInUfficio() {
+    val repository = PressureRepository(db.pressureDao())
+    var latitude = 43.8
+    val office = LocationProvider(app, lastFix, clock = { now }, altitudeNear = repository::altitudeNear, request = { name ->
+      if (name == LocationManager.NETWORK_PROVIDER) LocationSnapshot(latitude, 11.2, null, now, accuracyMeters = 25.0) else null
+    })
+    // Ottanta metri piu' su; e una mattina in cui il tempo ha fatto il contrario della salita, e il barometro non vede niente.
+    for (hPa in listOf(991.6f, 1_001f)) runBlocking {
+      forget()
+      repository.clear()
+      latitude = 43.8
+      now = System.currentTimeMillis() - 80 * minute
+      repository.record(listOf(PressureSample(now, 1_001.1, SampleSource.PERIODIC, altitudeMeters = 100.0, latitude = 43.8, longitude = 11.2, activity = ActivityKind.STILL,
+        activityConfidence = 85, verticalAccuracyMeters = 8.0, horizontalAccuracyMeters = 25.0)))
+      assertEquals("a casa si sa", 100.0, office.routineFix(Movement(stillSinceMillis = Long.MIN_VALUE))!!.altitudeMeters!!, 0.0)
+      latitude = 43.818
+      pass(shaking = false, provider = office, hPa = hPa)
+      val sample = repository.latest(1).first().single()
+      assertEquals("$hPa: la rete dice bene dov'e'", 43.818, sample.latitude!!, 1e-6)
+      assertNull("$hPa", sample.altitudeMeters)
+    }
   }
 
   /** Mossi dopo l'ultima posizione: per il meteo va ancora bene, per dire dove si e' letta la pressione no. */

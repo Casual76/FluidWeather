@@ -19,6 +19,7 @@ import dev.pampa.fluidweather.core.model.ForecastBundle
 import dev.pampa.fluidweather.core.model.FusedForecast
 import dev.pampa.fluidweather.core.model.GroundPoint
 import dev.pampa.fluidweather.core.model.HourlyPoint
+import dev.pampa.fluidweather.core.model.LastFix
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.SampleSource
 import dev.pampa.fluidweather.core.sensor.LocationProvider
@@ -63,18 +64,35 @@ class AltitudeDaysTest {
     NowcastHistoryStore(db.nowcastHistoryDao()) { now }, baseline, lastFix = lastFix::current,
   )
   private var gps = 0
+  private var asks = 0
 
-  /** [ground]: la quota del terreno secondo la previsione; [indoor]: li' il GPS non risponde. */
-  private data class Spot(val latitude: Double, val altitude: Double, val ground: Double = altitude, val indoor: Boolean = false, val driving: Boolean = false)
+  /**
+   * [ground]: la quota del terreno secondo la previsione; [indoor]: li' il GPS non risponde; [error]: quanto sbaglia la rete, se no
+   * cambia da una domanda all'altra.
+   */
+  private data class Spot(
+    val latitude: Double, val altitude: Double, val ground: Double = altitude, val indoor: Boolean = false, val driving: Boolean = false, val walking: Boolean = false, val error: Double? = null,
+  )
 
   private lateinit var here: Spot
+  /** Alle ore dall'inizio del giro: la rete non risponde; il telefono ha messo a riposo l'app. */
+  private var silent: (Double) -> Boolean = { false }
+  private var asleep: (Double) -> Boolean = { false }
+  private var hourOfLife = 0.0
+  private var networkAltitude = false
   private val provider = LocationProvider(
     app, lastFix, clock = { now },
     altitudeNear = { latitude, longitude, radius -> repository.altitudeNear(latitude, longitude, radius, remembered = baseline.current().altitudeAt(latitude, longitude)) },
     groundNear = { latitude, longitude -> baseline.current().knowsGroundAt(latitude, longitude) },
     request = { name ->
       if (name == LocationManager.NETWORK_PROVIDER) {
-        LocationSnapshot(here.latitude, 11.2, null, now, speedMetersPerSecond = 15.0.takeIf { here.driving }, accuracyMeters = 30.0)
+        // Wi-Fi, qualche volta una rete lontana, qualche volta le sole celle; e mai due volte lo stesso punto.
+        val error = here.error ?: listOf(30.0, 45.0, 25.0, 220.0, 30.0, 700.0, 35.0)[asks % 7]
+        val off = error / 2 * (if (asks++ % 2 == 0) 1 else -1) / 111_195
+        LocationSnapshot(
+          here.latitude + off, 11.2, here.altitude.takeIf { networkAltitude }, now, speedMetersPerSecond = 15.0.takeIf { here.driving }, verticalAccuracyMeters = 10.0.takeIf { networkAltitude },
+          accuracyMeters = error,
+        ).takeUnless { silent(hourOfLife) }
       } else {
         gps++
         LocationSnapshot(here.latitude, 11.2, here.altitude, now, verticalAccuracyMeters = 8.0, accuracyMeters = 10.0).takeUnless { here.indoor }
@@ -84,13 +102,21 @@ class AltitudeDaysTest {
   private var forecast: WeatherSnapshot? = null
   private var online = true
 
+  private suspend fun forget() {
+    lastFix.clear()
+    baseline.clear()
+    repository.clear()
+    CalibrationStore(app).clear()
+    forecast = null
+    movedAt = Long.MIN_VALUE
+    lastPressure = null
+  }
+
   @Before fun setUp() = runBlocking {
     shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
     val manager = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
     for (name in listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)) shadowOf(manager).setProviderEnabled(name, true)
-    lastFix.clear()
-    baseline.clear()
-    CalibrationStore(app).clear()
+    forget()
   }
 
   @After fun close() = db.close()
@@ -100,31 +126,45 @@ class AltitudeDaysTest {
     activity = ActivityKind.STILL, activityConfidence = 85, verticalAccuracyMeters = written?.let { 8.0 },
   )
 
-  /** Una passata ogni quarto d'ora per [hours] ore, col giro del meteo ogni ora o tre chilometri. */
+  private var movedAt = Long.MIN_VALUE
+  private var lastPressure: Double? = null
+
+  /**
+   * Una passata ogni quarto d'ora per [hours] ore, mai allo stesso minuto, col giro del meteo ogni ora o tre chilometri. Come
+   * `SamplingEngine`: il movimento lo si vede solo se c'e' una passata in quel momento, o se la pressione e' saltata dall'ultima.
+   */
   private suspend fun live(hours: Int, where: (Double) -> Spot): List<Pair<Double, NowcastSnapshot>> {
     val start = now
-    var stillSince = now
-    var before = where(0.0)
-    return (0..hours * 4).map { pass ->
-      now = start + pass * hour / 4
-      here = where(pass / 4.0)
-      if (here.latitude != before.latitude) stillSince = now
-      before = here
-      val fix = provider.routineFix(Movement(stillSinceMillis = stillSince.takeUnless { here.driving }, inTransitMillis = now.takeIf { here.driving }))!!
-      repository.record(listOf(sample(here.altitude, fix.latitude, fix.altitudeMeters).copy(
-        pressureHpa = 1_013.0 / SeaLevel.reduce(1.0, here.altitude) + if (pass % 2 == 0) 0.02 else -0.02,
-        activity = if (here.driving) ActivityKind.IN_VEHICLE else ActivityKind.STILL,
-        verticalAccuracyMeters = fix.verticalAccuracyMeters, horizontalAccuracyMeters = fix.errorAt(now),
+    return (0..hours * 4).filterNot { asleep(it / 4.0) }.map { pass ->
+      now = start + pass * hour / 4 + listOf(0, 3, 1, 4, 2)[pass % 5] * 60_000L
+      hourOfLife = (now - start) / hour.toDouble()
+      here = where(hourOfLife)
+      val moving = here.driving || here.walking
+      val pressure = 1_013.0 / SeaLevel.reduce(1.0, here.altitude) + if (pass % 2 == 0) 0.02 else -0.02
+      val jumped = lastPressure?.let { abs(it - pressure) >= 2.0 } == true
+      lastPressure = pressure
+      if (jumped) movedAt = now
+      val fix = provider.routineFix(Movement(stillSinceMillis = movedAt.takeUnless { moving || jumped }, inTransitMillis = now.takeIf { here.driving }, movedMillis = movedAt))
+      if (moving) movedAt = now + 5_000
+      val signed = fix?.takeIf { it.isHereAt(now) }
+      repository.record(listOf(PressureSample(
+        now, pressure, SampleSource.PERIODIC, altitudeMeters = fix?.altitudeMeters, latitude = signed?.latitude, longitude = signed?.longitude,
+        activity = if (here.driving) ActivityKind.IN_VEHICLE else if (here.walking) ActivityKind.WALKING else ActivityKind.STILL, activityConfidence = 85,
+        verticalAccuracyMeters = fix?.verticalAccuracyMeters, horizontalAccuracyMeters = signed?.errorAt(now),
       )))
       val last = forecast
-      if (online && (last == null || now - last.fetchedAtMillis >= hour || abs(last.latitude - here.latitude) * 111.195 > 3)) {
-        val bundle = ForecastBundle(
-          "open-meteo", now, here.latitude, 11.2, (-24..48).map { HourlyPoint((now / hour + it) * hour, pressureMslHpa = 1_015.0) }, elevationMeters = here.ground,
-        )
-        forecast = WeatherSnapshot(WeatherSnapshot.GPS_KEY, here.latitude, 11.2, now, emptyList(), FusedForecast(emptyList(), emptyMap()), bundle)
+      if (online && signed != null && (last == null || now - last.fetchedAtMillis >= hour || abs(last.latitude - signed.latitude) * 111.195 > 3)) {
+        forecast = forecastOf(signed.latitude, here.ground)
       }
       pass / 4.0 to nowcast.evaluate(forecast, now)
     }
+  }
+
+  private fun forecastOf(latitude: Double, elevation: Double, placeKey: String = WeatherSnapshot.GPS_KEY): WeatherSnapshot {
+    val bundle = ForecastBundle(
+      "open-meteo", now, latitude, 11.2, (-24..48).map { HourlyPoint((now / hour + it) * hour, pressureMslHpa = 1_015.0) }, elevationMeters = elevation,
+    )
+    return WeatherSnapshot(placeKey, latitude, 11.2, now, emptyList(), FusedForecast(emptyList(), emptyMap()), bundle)
   }
 
   private fun List<Pair<Double, NowcastSnapshot>>.at(hour: Double) = first { it.first == hour }.second
@@ -223,6 +263,160 @@ class AltitudeDaysTest {
     online = true
     now += 2 * hour
     live(4) { Spot(44.0, 160.0) }.forEach { (hour, snapshot) -> assertCalm(snapshot, "al lago, ore $hour") }
+  }
+
+  /** Una mattina sola va storta, e il viaggio non lo vede nessuno. Poi tutto funziona: la quota di casa non resta scritta sull'ufficio. */
+  @Test fun unaMattinaStortaNonAvvelenaLUfficio() = runBlocking {
+    for (label in listOf("la rete tace proprio all'arrivo", "l'app a riposo per un'ora e mezza")) for (office in listOf(hillside, Spot(43.818, 20.0))) {
+      forget()
+      measuredAt(home)
+      if (label.startsWith("la rete")) silent = { it in 9.2..9.4 } else asleep = { it in 8.75..10.25 }
+      for ((hour, snapshot) in live(24) { if (it in 9.2..18.2) office else home }) assertNotEquals("$label, ore $hour", AlertLevel.ALLERTA, snapshot.verdict?.level)
+      silent = { false }
+      asleep = { false }
+      val start = now
+      for ((hour, snapshot) in live(48, commuter(home, office))) {
+        val cleaning = snapshot.cleaning!!
+        val altitude = if ((cleaning.cleaned.last().timestampMillis - start) / 3_600_000.0 % 24 in 9.0..18.0) office.altitude else home.altitude
+        if (cleaning.altitudeSource == AltitudeSource.MEASURED) assertEquals("$label: detta misurata, ore $hour", altitude, cleaning.reductionAltitudeMeters, 15.0)
+        cleaning.calibrationPoint?.let { assertEquals("$label: si tara, ore $hour", 1_013.0, it.seaLevelPressureHpa, 0.5) }
+      }
+      assertEquals("$label: la memoria", setOf(100.0, null), baseline.current().grounds.map { it.altitudeMeters }.toSet())
+      assertEquals(100.0, baseline.current().referenceAltitudeMeters!!, 1.0)
+      assertEquals("$label: casa e' ancora casa", 43.8, baseline.current().referencePlace!!.first, 0.002)
+    }
+  }
+
+  /** La quota di casa copiata su dieci letture dell'ufficio, comunque ci sia arrivata: non e' una misura, e non insegna niente. */
+  @Test fun unaQuotaCopiataNonEntraNellaMemoria() = runBlocking {
+    baseline.observeAltitude(100.0, 43.8 to 11.2)
+    lastFix.record(LastFix(43.818, 11.2, now, accuracyMeters = 30.0))
+    repository.record((0..40).map { sample(180.0, 43.818, written = 100.0, atMillis = now - it * hour / 4).copy(verticalAccuracyMeters = null, horizontalAccuracyMeters = 30.0) })
+    nowcast.evaluate(forecastOf(43.818, 135.0), now)
+    assertEquals(listOf(null), baseline.current().grounds.map { it.altitudeMeters })
+    assertEquals(43.8 to 11.2, baseline.current().referencePlace)
+    // Una sola misura del GPS, li', basta: anche se in memoria ce n'era una sbagliata.
+    baseline.observeGround(GroundPoint(43.818, 11.2, 135.0, 30.0, 100.0, now), now)
+    now += hour / 4
+    repository.record(listOf(sample(180.0, 43.818)))
+    nowcast.evaluate(forecastOf(43.818, 135.0), now)
+    assertEquals(listOf(180.0), baseline.current().grounds.map { it.altitudeMeters })
+    assertEquals(180.0 to (43.818 to 11.2), baseline.current().referenceAltitudeMeters to baseline.current().referencePlace)
+  }
+
+  /** L'ultima lettura per strada, sessanta metri sopra casa, con una posizione cosi' cosi': da li' in poi si e' a casa. */
+  @Test fun tornandoInSalitaCasaRestaCasa() = runBlocking {
+    measuredAt(home)
+    val road = Spot(43.8063, 160.0, walking = true, error = 350.0)
+    for ((hour, snapshot) in live(28) { if (it in 9.0..9.2) road.copy(altitude = 110.0) else if (it in 9.2..18.0) Spot(43.818, 100.0) else if (it in 18.0..18.2) road else home }) {
+      assertNotEquals("ore $hour", AlertLevel.ALLERTA, snapshot.verdict?.level)
+      if (hour < 18.5) continue
+      assertEquals("a casa, ore $hour", AltitudeSource.MEASURED, snapshot.cleaning!!.altitudeSource)
+      assertEquals("a casa, ore $hour", 1_013.0, snapshot.cleaning!!.latest!!.levelHpa, 1.6)
+    }
+  }
+
+  /** In ufficio la prima ora ha una posizione di sole celle, che potrebbe essere casa: poi il Wi-Fi dice dov'e'. */
+  @Test fun unaPosizioneDiSoleCelleNonFaDellUfficioCasa() = runBlocking {
+    measuredAt(home)
+    val office = Spot(43.8135, 40.0, error = 30.0)
+    val day: (Double) -> Spot = {
+      when (it % 24) {
+        in 9.0..9.2 -> Spot(43.806, 70.0, walking = true)
+        in 9.2..10.2 -> office.copy(walking = true, error = 1_600.0)
+        in 10.2..18.0 -> office
+        else -> home
+      }
+    }
+    for ((hour, snapshot) in live(47, day)) {
+      val cleaning = snapshot.cleaning!!
+      assertNotEquals("ore $hour", AlertLevel.ALLERTA, snapshot.verdict?.level)
+      if (hour < 24 || hour % 24 in 9.0..10.25 || hour % 24 in 18.0..18.5) continue
+      if (cleaning.altitudeSource == AltitudeSource.MEASURED) assertEquals("detta misurata, ore $hour", day(hour).altitude, cleaning.reductionAltitudeMeters, 15.0)
+      assertEquals("ore $hour", 1_013.0, cleaning.latest!!.levelHpa, 2.0)
+    }
+  }
+
+  /** Trenta metri fra casa e ufficio, e una rete che la quota la da' da sola: la quota di casa non diventa la media dei due. */
+  @Test fun casaEUfficioATrentaMetriRestanoDuePosti() = runBlocking {
+    measuredAt(home)
+    val days = commuter(home, Spot(43.818, 130.0))
+    networkAltitude = true
+    live(24 * 5, days)
+    networkAltitude = false
+    for ((hour, snapshot) in live(48, days)) snapshot.cleaning!!.calibrationPoint?.let { assertEquals("si tara, ore $hour", 1_013.0, it.seaLevelPressureHpa, 0.8) }
+    assertEquals(100.0, baseline.current().altitudeAt(43.8, 11.2)!!, 1.0)
+    assertEquals(130.0, baseline.current().altitudeAt(43.818, 11.2)!!, 1.0)
+  }
+
+  /** L'ufficio a mezzo chilometro, a piedi, e il giro del meteo che ogni mattina cade a meta' strada: fra i due la quota non passa. */
+  @Test fun aMezzoChilometroLaQuotaDiCasaNonArrivaInUfficio() = runBlocking {
+    measuredAt(home)
+    val start = now
+    val day: (Double) -> Spot = {
+      when (it % 24) {
+        in 9.0..9.2, in 18.0..18.2 -> Spot(43.80225, 125.0, walking = true, error = 12.0)
+        in 9.2..18.0 -> Spot(43.8045, 150.0, error = 40.0, indoor = true)
+        else -> home.copy(error = 45.0)
+      }
+    }
+    for ((hour, snapshot) in live(24 * 4, day)) {
+      val cleaning = snapshot.cleaning!!
+      val spot = day((cleaning.cleaned.last().timestampMillis - start) / 3_600_000.0)
+      if (cleaning.altitudeSource == AltitudeSource.MEASURED && !spot.walking) assertEquals("detta misurata, ore $hour", spot.altitude, cleaning.reductionAltitudeMeters, 15.0)
+      cleaning.calibrationPoint?.let { assertEquals("si tara, ore $hour", 1_013.0, it.seaLevelPressureHpa, 0.8) }
+      assertNotEquals("ore $hour", AlertLevel.ALLERTA, snapshot.verdict?.level)
+    }
+    assertNull(baseline.current().altitudeAt(43.8045, 11.2))
+    assertEquals(100.0, baseline.current().altitudeAt(43.8, 11.2)!!, 1.0)
+  }
+
+  /** A millequattrocento metri il motore al terreno non crede: la quota si misura, e una volta sola. */
+  @Test fun inMontagnaLaQuotaSiMisura() = runBlocking {
+    measuredAt(home)
+    live(6) { home }
+    assertEquals(0, gps)
+    now += 2 * hour
+    val days = live(48) { Spot(44.2, 1_400.0) }
+    assertEquals(AltitudeSource.MEASURED, days.at(2.0).cleaning!!.altitudeSource)
+    assertEquals(1_400.0, days.last().second.cleaning!!.calibrationPoint!!.reductionAltitudeMeters, 1.0)
+    assertEquals(1, gps)
+  }
+
+  /** Dalla 2.1.3: la quota della taratura non dice dov'e' stata presa. E' di dove il telefono sta di solito, non di dov'e' adesso. */
+  @Test fun laQuotaDellaTaraturaTrovaIlSuoPosto() = runBlocking {
+    fun before(vararg latitudes: Double?) = latitudes.flatMapIndexed { part, latitude ->
+      (0 until 96 / latitudes.size).map { sample(100.0, 43.8, written = null, atMillis = now - (part * 96 / latitudes.size + it + 1) * hour / 4).copy(latitude = latitude, longitude = latitude?.let { 11.2 }) }
+    }
+    baseline.observeAltitude(100.0, null)
+    // Aggiornata in ufficio, dopo una notte a casa.
+    repository.record(before(43.818, 43.8, 43.8))
+    here = Spot(43.818, 180.0, indoor = true)
+    nowcast.evaluate(null, now)
+    assertEquals(100.0 to (43.8 to 11.2), baseline.current().referenceAltitudeMeters to baseline.current().referencePlace)
+    for ((hour, snapshot) in live(8) { home.copy(indoor = true) }) if (hour >= 1) {
+      assertEquals("a casa, ore $hour", AltitudeSource.MEASURED, snapshot.cleaning!!.altitudeSource)
+      assertNull("il posto e' un'ipotesi: non insegna", snapshot.cleaning!!.calibrationPoint)
+    }
+    // Se per mezza giornata non si sa dov'era, il posto resta da trovare.
+    for (day in listOf(before(43.8, null, null), before(43.8, 43.818))) {
+      forget()
+      baseline.observeAltitude(100.0, null)
+      repository.record(day)
+      nowcast.evaluate(null, now)
+      assertNull(baseline.current().referencePlace)
+    }
+  }
+
+  /** La previsione di una localita' salvata non e' quella di qui: ne' il terreno, ne' la pressione. */
+  @Test fun laPrevisioneDiUnaLocalitaSalvataNonEQuellaDiQui() = runBlocking {
+    measuredAt(home)
+    nowcast.evaluate(forecastOf(45.46, 122.0, WeatherSnapshot.keyFor(7)), now)
+    assertEquals(emptyList<GroundPoint>(), baseline.current().grounds)
+    assertNull(baseline.current().forecast.at(now))
+    nowcast.evaluate(forecastOf(43.8, 55.0), now)
+    assertEquals(listOf(55.0), baseline.current().grounds.map { it.elevationMeters })
+    assertNotNull(baseline.current().forecast.at(now))
   }
 
   /** Il verdetto deve sapere dov'e' casa: a dieci chilometri la quota di casa non vale. */
