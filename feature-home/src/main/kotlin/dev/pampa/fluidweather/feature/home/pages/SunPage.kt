@@ -30,6 +30,7 @@ import dev.pampa.fluidweather.core.model.SunTimes
 import dev.pampa.fluidweather.core.model.Twilight
 import dev.pampa.fluidweather.feature.home.HomeUiState
 import kotlin.math.abs
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import dev.pampa.fluidweather.strings.R
@@ -45,9 +46,11 @@ import dev.pampa.fluidweather.strings.formatNumber
  * La pagina del sole: alba, tramonto, mezzogiorno solare e altezza massima; i tre crepuscoli
  * mattina e sera; la durata del giorno lungo tutto l'anno per questa latitudine, coi solstizi e
  * gli equinozi. Tutto calcolato sul posto, dalle stesse effemeridi che colorano il cielo.
+ *
+ * [work]: dove si calcola l'anno. Le prove lo fanno subito, per guardare sempre la pagina finita.
  */
 @Composable
-fun SunPage(state: HomeUiState) {
+fun SunPage(state: HomeUiState, work: CoroutineDispatcher = Dispatchers.Default) {
   val latitude = state.latitude
   val longitude = state.longitude
   if (latitude == null || longitude == null) {
@@ -95,7 +98,7 @@ fun SunPage(state: HomeUiState) {
 
   PageSection(stringResource(R.string.sun_year_title))
   val year by produceState<List<SunCalendar.DayLength>?>(initialValue = null, today.year, zone, latitude, longitude) {
-    value = withContext(Dispatchers.Default) { SunCalendar.year(today.year, zone, latitude, longitude) }
+    value = withContext(work) { SunCalendar.year(today.year, zone, latitude, longitude) }
   }
   val lengths = year
   if (lengths == null) {

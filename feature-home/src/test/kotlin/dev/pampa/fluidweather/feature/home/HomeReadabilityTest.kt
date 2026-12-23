@@ -57,6 +57,7 @@ import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.ui.BlackSheetColor
 import dev.pampa.fluidweather.core.ui.HomeWidget
 import dev.pampa.fluidweather.core.ui.LocalUnits
+import dev.pampa.fluidweather.feature.home.pages.SunPage
 import dev.pampa.fluidweather.feature.home.pages.hourlyPage
 import dev.pampa.fluidweather.feature.home.pages.rememberHourlyModel
 import dev.pampa.fluidweather.strings.R
@@ -70,6 +71,7 @@ import dev.pampa.fluidweather.testing.unreadableTexts
 import java.time.LocalDate
 import java.util.Locale
 import java.util.TimeZone
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -166,9 +168,13 @@ class HomeReadabilityTest {
           listOf(res.getString(R.string.accessibility_minimum, dayDegrees(units, it.minC)), res.getString(R.string.accessibility_maximum, dayDegrees(units, it.maxC)))
         }
         HomeWidget.AIR_QUALITY -> listOf(0 to AqiBand.GOOD, 41 to AqiBand.MODERATE, 101 to AqiBand.EXTREMELY_POOR).map { (from, band) -> "$from ${res.getString(band.labelRes())}" }
+        HomeWidget.SUN -> listOf(res.getString(R.string.sun_longest), res.getString(R.string.sun_shortest))
         else -> emptyList()
       }
-    }) { Page { WidgetPageBody(widget, state, deps) } }
+    }) {
+      // L'anno del sole si calcola subito: in sottofondo la pagina a volte era finita e a volte no.
+      Page { if (widget == HomeWidget.SUN) SunPage(state, work = Dispatchers.Unconfined) else WidgetPageBody(widget, state, deps) }
+    }
   } + Scene("pagina-pressure-altrove") { Page { WidgetPageBody(HomeWidget.PRESSURE, state.copy(barometerApplies = false), deps) } } +
     Scene("foglio-allerte") {
       OnSky {
