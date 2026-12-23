@@ -16,6 +16,7 @@ import dev.pampa.fluidweather.core.ai.tools.ToolGroup
 import dev.pampa.fluidweather.core.ai.tools.WeatherTool
 import dev.pampa.fluidweather.core.ai.tools.WeatherToolCards
 import dev.pampa.fluidweather.core.data.DataWipeGuard
+import java.io.File
 import java.time.ZoneId
 import java.util.Locale
 import kotlinx.coroutines.test.runTest
@@ -86,6 +87,17 @@ class WeatherToolHostBridgeTest {
     assertEquals(ToolOutcome.COMPLETED, out.result?.outcome)
     assertEquals("op-bridge-42", out.result?.operation?.id)
     assertSame(card, out.result?.card)
+  }
+
+  /** Aria ripete le parole degli strumenti: quelle che nessuno spiega non ci devono stare. Il nome di uno strumento non si dice. */
+  @Test
+  fun `gli strumenti non insegnano ad Aria parole che non si capiscono`() {
+    val unknown = Regex("""\b(raffica|climatolog\w+)\b""", RegexOption.IGNORE_CASE)
+    val written = listOf("../core-ai/src/main/kotlin", "src/main/kotlin/dev/pampa/fluidweather/pampai").flatMap { path ->
+      File(path).walk().filter { it.extension == "kt" }.flatMap { file -> Regex(""""([^"\n]*)"""").findAll(file.readText()).map { it.groupValues[1] } }
+    }
+    assertTrue("${written.size} testi", written.size > 500)
+    assertEquals(emptyList<String>(), written.filter(unknown::containsMatchIn))
   }
 
   @Test
