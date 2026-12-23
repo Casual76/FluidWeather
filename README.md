@@ -25,23 +25,24 @@ Serve `local.properties` con `sdk.dir`. Facoltative, sempre fuori da git:
 - `pampa.storeFile`, `pampa.storePassword`, `pampa.keyAlias`, `pampa.keyPassword` — la firma di
   release (senza, la release resta non firmata).
 
-Il radar non chiede chiavi: la mappa e' MapLibre con i tile di OpenFreeMap (prima era Google Maps,
-la cui chiave `maps.apiKey` non si legge piu'). Neanche la posizione passa piu' da Google: e' il
-`LocationManager` di Android, senza Play Services. Ad app chiusa si legge solo con «Consenti sempre», che l'app
-chiede a parte e che e' facoltativo: senza, dopo tre ore gli avvisi passano alla prima localita' salvata, col suo nome,
-o si fermano se non ce n'e' nessuna. Su Android 8 e 9 quell'opzione non esiste: chi consente la posizione la consente
-anche ad app chiusa. I giri che partono da soli la chiedono al massimo una volta l'ora a telefono fermo e una ogni
-cinque minuti in movimento, alle celle e al Wi-Fi. Il GPS si accende solo se quelli tacciono e la posizione e' persa (in
-viaggio lo e' dopo dieci minuti), o se dopo venti minuti in un posto nuovo il barometro non ne sa ancora ne' la quota ne'
-il terreno: al massimo ventiquattro volte al giorno (`LocationBudget`). Chi viaggia dove la rete non da' la posizione ne
-usa sedici, una ogni otto o dieci minuti; poi si passa a una l'ora, e fra l'una e l'altra gli avvisi tornano alla prima
-localita' salvata, col suo nome.
+Il radar non chiede chiavi: la mappa e' MapLibre con i tile di OpenFreeMap (prima era Google Maps, la cui chiave
+`maps.apiKey` non si legge piu'). Neanche la posizione passa piu' da Google: e' il `LocationManager` di Android, senza
+Play Services. Ad app chiusa si legge solo con «Consenti sempre», che l'app chiede a parte e che e' facoltativo: senza,
+dopo tre ore gli avvisi passano alla prima localita' salvata, col suo nome, o si fermano se non ce n'e' nessuna. Su
+Android 8 e 9 quell'opzione non esiste: chi consente la posizione la consente anche ad app chiusa. I giri che partono da
+soli la chiedono al massimo una volta l'ora a telefono fermo e una ogni cinque minuti in movimento, alle celle e al
+Wi-Fi. Il GPS si accende solo se quelli tacciono e la posizione e' persa (in viaggio lo e' dopo dieci minuti), o se dopo
+venti minuti in un posto nuovo il barometro non ne sa ancora ne' la quota ne' un terreno a cui credere (oltre
+duecentosettanta metri di dislivello, in montagna, non ci crede): al massimo ventiquattro volte al giorno
+(`LocationBudget`). Chi viaggia dove la rete non da' la posizione ne usa sedici, una ogni otto o dieci minuti; poi si
+passa a una l'ora, e fra l'una e l'altra gli avvisi tornano alla prima localita' salvata, col suo nome.
 
 La quota misurata viene dal GPS, e vale entro trecento metri da dove e' stata presa: due posti piu' lontani di cosi' sono
-due posti, se le posizioni sono abbastanza precise da dirlo. Di un posto dove si torna si ricorda; dopo trenta giorni senza
-tornarci la si dimentica, coordinate comprese. Altrove si usa il dislivello del terreno: `elevation` di Open-Meteo, un modello
-a novanta metri, arriva gia' con la previsione. Solo il dislivello, mai il valore: il GPS conta dall'ellissoide, che in Italia
-sta piu' di quaranta metri sotto il mare. E mai per il tempo: il terreno e' la strada, non il piano a cui si sta.
+due posti, se le posizioni sono abbastanza precise da dirlo. Di un posto dove si torna si ricorda, ma solo se l'ha
+misurata il GPS proprio li'; dopo trenta giorni senza tornarci la si dimentica, coordinate comprese. Altrove si usa il
+dislivello del terreno: `elevation` di Open-Meteo, un modello a novanta metri, arriva gia' con la previsione. Solo il
+dislivello, mai il valore: il GPS conta dall'ellissoide, che in Italia sta piu' di quaranta metri sotto il mare. E mai
+per il tempo: il terreno e' la strada, non il piano a cui si sta.
 
 Mentre ci si sposta il barometro non distingue una salita da un temporale. Da un posto all'altro, e finche' si cammina, il
 tempo e' quello che vede la previsione; appena ci si ferma torna a dirlo il barometro. Un crollo improvviso che nessuna

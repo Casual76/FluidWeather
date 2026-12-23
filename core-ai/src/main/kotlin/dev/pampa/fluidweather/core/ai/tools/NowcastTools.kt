@@ -8,6 +8,7 @@ import dev.antigravity.fluidengine.ai.tools.Args.str
 import dev.pampa.fluidweather.core.model.PressureTrend
 import dev.pampa.fluidweather.core.weather.NowcastSnapshot
 import dev.pampa.fluidweather.nowcast.cleaning.AltitudeSource
+import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
 import dev.pampa.fluidweather.strings.featureLabelRes
 import dev.pampa.fluidweather.strings.labelRes
 import dev.pampa.fluidweather.strings.windowLabelRes
@@ -89,6 +90,13 @@ class NowcastVerdictTool(private val resolver: PlaceResolver) : WeatherTool() {
   }
 }
 
+/** Quanto fidarsi del livello del mare di qui; null se la quota e' misurata. */
+private fun altitudeWarning(cleaning: CleaningResult): String? = when (cleaning.altitudeSource) {
+  AltitudeSource.MEASURED -> null
+  AltitudeSource.TERRAIN -> "stimata dal terreno: il livello del mare puo' sbagliare di qualche hPa, di piu' ai piani alti"
+  AltitudeSource.UNKNOWN -> "ignota: il livello del mare puo' sbagliare di molto, la tendenza e' buona"
+}
+
 /** Lo stato del sensore: grezzo, livello del mare, tendenze, marea, taratura, scarti. */
 class BarometerStateTool(private val resolver: PlaceResolver) : WeatherTool() {
   override val name = "barometro_stato"
@@ -112,11 +120,7 @@ class BarometerStateTool(private val resolver: PlaceResolver) : WeatherTool() {
       if (latest != null) {
         line("livello del mare (filtro di Kalman)", "${u.pressure(latest.levelHpa, 1)} (incertezza ${u.pressureSigma(latest.levelSigmaHpa)})")
         line("tendenza (Kalman)", "${u.pressureRate(latest.trendHpaPerHour)} ± ${u.pressureRate(latest.trendSigmaHpaPerHour)}")
-        when (cleaning.altitudeSource) {
-          AltitudeSource.MEASURED -> Unit
-          AltitudeSource.TERRAIN -> line("quota del posto", "stimata dal terreno: il livello del mare puo' sbagliare di qualche hPa, di piu' ai piani alti")
-          AltitudeSource.UNKNOWN -> line("quota del posto", "ignota: il livello del mare puo' sbagliare di molto, la tendenza e' buona")
-        }
+        altitudeWarning(cleaning)?.let { line("quota del posto", it) }
       }
       cleaning?.filtered?.let { filtered ->
         listOf(1, 3, 6, 12).forEach { hours ->
@@ -160,12 +164,14 @@ class PressureSeriesTool(private val resolver: PlaceResolver) : WeatherTool() {
     val nowcast = ctx.nowcastFor(ctx.selected, resolver) ?: return "barometro non disponibile"
     val hours = (args.int("ore") ?: 12).coerceIn(1, 24)
     val since = ctx.nowMillis - hours * 3_600_000L
-    val points = nowcast.cleaning?.filtered?.filter { it.timestampMillis >= since } ?: emptyList()
+    val cleaning = nowcast.cleaning
+    val points = cleaning?.filtered?.filter { it.timestampMillis >= since } ?: emptyList()
     if (points.isEmpty()) return "nessun punto pulito nelle ultime $hours ore"
     val u = ctx.units
     val byHour = points.groupBy { (it.timestampMillis - since) / 3_600_000L }.toSortedMap()
     return ToolText.build {
       line("livello del mare, media oraria (${u.pressureSymbol()})")
+      cleaning?.let(::altitudeWarning)?.let { line("quota del posto", it) }
       byHour.forEach { (index, group) ->
         val at = since + index * 3_600_000L
         line("${ctx.timeLabel(at)}: ${u.pressureValue(group.map { it.levelHpa }.average(), 1)}")

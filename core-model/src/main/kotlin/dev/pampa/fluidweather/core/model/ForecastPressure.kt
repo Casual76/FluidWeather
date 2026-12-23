@@ -24,14 +24,15 @@ data class ForecastPressure(
     return from.value + (to.value - from.value) * (timestampMillis - from.key * HOUR_MILLIS) / ((to.key - from.key) * HOUR_MILLIS)
   }
 
-  /** Con una previsione piu' nuova: le ore gia' passate restano quelle del posto dove si era. */
-  fun updated(bundle: ForecastBundle): ForecastPressure {
-    if (bundle.fetchedAtMillis == takenAtMillis) return this
+  /** Con una previsione piu' nuova: le ore gia' passate restano quelle del posto dove si era. Una piu' vecchia non dice niente. */
+  fun updated(bundle: ForecastBundle, nowMillis: Long): ForecastPressure {
+    // Una «presa domani» e' di quando l'orologio era avanti: non vale piu'.
+    val ahead = takenAtMillis > nowMillis + DataAge.CLOCK_SKEW_MILLIS
+    if (bundle.fetchedAtMillis <= takenAtMillis && !ahead) return this
     val fresh = bundle.hourly.mapNotNull { point -> point.pressureMslHpa?.takeIf { it.isFinite() }?.let { point.timestampMillis / HOUR_MILLIS to it } }
     if (fresh.isEmpty()) return this
     val now = bundle.fetchedAtMillis / HOUR_MILLIS
-    // Una «presa domani» e' di quando l'orologio era avanti: non vale piu'.
-    val before = if (takenAtMillis < bundle.fetchedAtMillis) hours.headMap(takenAtMillis / HOUR_MILLIS + 1) else emptyMap()
+    val before = if (ahead) emptyMap() else hours.headMap(takenAtMillis / HOUR_MILLIS + 1)
     val merged = (fresh.toMap() + before).filterKeys { it in now - PAST_HOURS..now + AHEAD_HOURS }
     return ForecastPressure(TreeMap(merged), bundle.fetchedAtMillis)
   }

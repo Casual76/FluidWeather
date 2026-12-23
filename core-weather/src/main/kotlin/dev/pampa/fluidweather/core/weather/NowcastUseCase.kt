@@ -170,24 +170,28 @@ class NowcastUseCase(
     /** UI acquisition must distinguish storage failure from confirmed empty data. */
     failOnLocalReadError: Boolean = false,
   ): NowcastSnapshot = withWeatherWipeEpoch(wipeGuard) { epoch ->
-    val baseline = localRead(failOnLocalReadError) { baselineStore.current() }
+    val stored = localRead(failOnLocalReadError) { baselineStore.current() }
+    val samples = localRead(failOnLocalReadError) { pressureRepository.samplesSince(nowMillis - HISTORY_WINDOW_MILLIS) }.orEmpty()
+    val calibration = localRead(failOnLocalReadError) { calibrationStore.current() }
+    val deviceCalibration = calibration?.toDeviceCalibration() ?: DeviceCalibration()
+    val refAltitude = stored?.referenceAltitudeMeters ?: calibration?.altitudeMeters
+    // La quota della taratura non dice dov'e' stata presa, e senza un posto non vale da nessuna parte.
+    val usual = if (refAltitude != null && stored?.referencePlace == null) usualPlace(samples) else null
+    val baseline = if (usual == null) stored else stored?.copy(referencePlace = usual)
     // L'ultima temperatura nota, non i quindici gradi standard: offline e online devono ridurre
     // con lo stesso righello, altrimenti la stessa serie mostra due pressioni diverse.
     val temperature = snapshot?.fused?.hours
       ?.nearestHour(nowMillis)?.first
       ?.values?.get(FusionVariables.TEMPERATURE)?.value
       ?: baseline?.lastTemperatureC
-    val samples = localRead(failOnLocalReadError) { pressureRepository.samplesSince(nowMillis - HISTORY_WINDOW_MILLIS) }.orEmpty()
-    val calibration = localRead(failOnLocalReadError) { calibrationStore.current() }
-    val deviceCalibration = calibration?.toDeviceCalibration() ?: DeviceCalibration()
-    val refAltitude = baseline?.referenceAltitudeMeters ?: calibration?.altitudeMeters
     val here = snapshot?.takeIf { it.placeKey == WeatherSnapshot.GPS_KEY }?.context
-    val ground = here?.let { groundOf(it, samples, baseline) }
+    val ground = here?.let { groundOf(it, samples) }
     val grounds = baseline?.grounds.orEmpty().seen(ground, nowMillis)
-    val forecast = (baseline?.forecast ?: ForecastPressure()).let { if (here == null) it else it.updated(here) }
+    val forecast = (baseline?.forecast ?: ForecastPressure()).let { if (here == null) it else it.updated(here, nowMillis) }
     writeGuarded(epoch) {
+      if (refAltitude != null && usual != null) baselineStore.observeAltitude(refAltitude, usual)
       baselineStore.observeGround(ground, nowMillis)
-      here?.let { baselineStore.observeForecast(it) }
+      here?.let { baselineStore.observeForecast(it, nowMillis) }
     }
     val cleanLat = snapshot?.latitude ?: baseline?.latitude
     val cleanLon = snapshot?.longitude ?: baseline?.longitude
@@ -635,23 +639,32 @@ class NowcastUseCase(
   }
 
   /**
-   * La quota osservata torna nella memoria lenta: la mediana delle quote tenute in questa
-   * finestra. Senza, la quota di riferimento resterebbe per sempre quella della taratura, e chi
-   * trasloca ridurrebbe per sempre alla quota della casa vecchia.
+   * La quota osservata torna nella memoria lenta: la mediana di quelle misurate in questa
+   * finestra dove si e' adesso. Senza, la quota di riferimento resterebbe per sempre quella della
+   * taratura, e chi trasloca ridurrebbe per sempre alla quota della casa vecchia. Quelle copiate da
+   * una lettura all'altra dicono solo che ci si e' rimasti: non insegnano ne' la quota ne' il posto.
    */
   private suspend fun rememberAltitude(cleaning: CleaningResult?) {
-    val measured = cleaning?.measuredHere.orEmpty()
-    val altitudes = measured.mapNotNull { it.altitudeMeters }.sorted()
-    if (altitudes.size < MIN_ALTITUDES_TO_LEARN) return
+    val here = cleaning?.altitudesHere.orEmpty()
+    if (here.size < MIN_ALTITUDES_TO_LEARN) return
+    val measured = here.filter { it.fromGps && it.located }
+    val altitude = CalibrationMath.median(measured.mapNotNull { it.altitudeMeters }) ?: return
     val place = measured.last().let { point -> point.latitude?.let { latitude -> point.longitude?.let { latitude to it } } }
-    baselineStore.observeAltitude(altitudes[altitudes.size / 2], place)
+    baselineStore.observeAltitude(altitude, place)
+  }
+
+  /** Dove il telefono ha passato piu' di mezza finestra; null se non si sa. Una raffica e' un momento solo. */
+  private fun usualPlace(samples: List<PressureSample>): Pair<Double, Double>? {
+    val moments = samples.distinctBy { it.burstId ?: it.timestampMillis }.map { it.place }
+    fun near(place: Pair<Double, Double>) = moments.count { it != null && GroundPoint.distanceMeters(place.first, place.second, it.first, it.second) <= GroundPoint.SPOT_METERS }
+    return moments.filterNotNull().distinct().maxByOrNull(::near)?.takeIf { near(it) * 2 > moments.size }
   }
 
   /**
    * Terreno e quota del punto della previsione, che e' quella di qui. La posizione da cui e' nata dice quanto puo' sbagliare;
    * se non si sa, si presume quella delle celle.
    */
-  private suspend fun groundOf(forecast: ForecastBundle, samples: List<PressureSample>, baseline: BarometerBaseline?): GroundPoint? {
+  private suspend fun groundOf(forecast: ForecastBundle, samples: List<PressureSample>): GroundPoint? {
     val point = GroundPoint(
       forecast.latitude, forecast.longitude, forecast.elevationMeters ?: return null, CELL_ERROR_METERS, seenAtMillis = forecast.fetchedAtMillis,
     )
@@ -662,15 +675,14 @@ class NowcastUseCase(
     } catch (_: Exception) {
       null
     }
-    // Solo le quote del GPS prese li': quelle copiate dai campioni di prima farebbero durare per sempre un errore vecchio.
+    // Solo le quote del GPS prese li': una copiata, dai campioni di prima o da casa, farebbe durare per sempre un errore.
     val measured = samples.filter {
       (it.verticalAccuracyMeters ?: return@filter false) <= CleaningPipeline.MAX_USABLE_VERTICAL_ACCURACY_METERS &&
-        (it.horizontalAccuracyMeters ?: 0.0) <= GroundPoint.SPOT_METERS && it.place?.let { (latitude, longitude) -> point.isNear(latitude, longitude) } == true
+        (it.horizontalAccuracyMeters ?: 0.0) <= GroundPoint.SPOT_METERS && it.place?.let { (latitude, longitude) -> point.metersFrom(latitude, longitude) <= GroundPoint.OWN_METERS } == true
     }.mapNotNull { it.altitudeMeters }
-    val atHome = baseline?.referencePlace?.let { (latitude, longitude) -> point.isNear(latitude, longitude) } == true
     return point.copy(
       errorMeters = fix?.takeIf { point.isNear(it.latitude, it.longitude) }?.accuracyMeters ?: CELL_ERROR_METERS,
-      altitudeMeters = CalibrationMath.median(measured) ?: baseline?.referenceAltitudeMeters?.takeIf { atHome },
+      altitudeMeters = CalibrationMath.median(measured),
     )
   }
 

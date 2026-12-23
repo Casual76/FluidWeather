@@ -256,6 +256,11 @@ class LatestActivityStore(private val context: Context, private val clock: () ->
     }
   }
 
+  /** Ci si e' mossi anche se i sensori non l'hanno visto: lo dice il barometro. */
+  suspend fun storeMoved(atMillis: Long) {
+    context.fluidWeatherStore.edit { it[Keys.MovedAt] = atMillis }
+  }
+
   /** L'ultima volta che si e' stati in auto o in bici; null se non si e' mai saputo. */
   suspend fun lastInTransitMillis(): Long? =
     context.fluidWeatherStore.data.map { it[Keys.InTransitAt] }.first()?.takeIf { it.isPast() }

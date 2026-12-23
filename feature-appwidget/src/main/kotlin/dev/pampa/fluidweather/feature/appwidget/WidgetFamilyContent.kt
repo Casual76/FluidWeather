@@ -508,18 +508,20 @@ internal fun BarometerContent(bundle: WidgetFamilyBundle, layoutSize: DpSize = L
     val ruler = WidgetRuler(resources)
     // Col testo grande il numero dentro l'arco lo coprirebbe: si scrive fuori.
     val numberInside = fontScale <= NUMBER_INSIDE_MAX_FONT_SCALE
+    // E le parole «quota ignota» non ci stanno: al numero resta un «circa».
+    val value = if (model.altitudeUnknown && !numberInside) "≈$valueText" else valueText
     if (!wide && !numberInside) {
       // La cella stretta col carattere grande: il numero e una riga (l'eta' se i dati sono vecchi, se no la tendenza).
       val room = layoutSize.width.value - padding * 2
       val sizes = generateSequence(18f) { (it - 1f).takeIf { next -> next >= WIDGET_LEAST_SP } }
-      val (number, numberSize) = listOf("$valueText $symbol", valueText).firstNotNullOfOrNull { text ->
+      val (number, numberSize) = listOf("$value $symbol", value).firstNotNullOfOrNull { text ->
         sizes.firstOrNull { ruler.width(text, it, FontWeight.Bold) <= room }?.let { text to it }
-      } ?: (valueText to WIDGET_LEAST_SP)
+      } ?: (value to WIDGET_LEAST_SP)
       val arrow = directionArrow(model.direction)
       // L'unita' sta col numero o, se non ci sta, sotto.
       val trend = listOfNotNull(
         shortDelta,
-        model.delta3hHpa?.let { if (number == valueText) "$symbol $arrow" else "$arrow ${units.pressureDeltaValue(it)}" },
+        model.delta3hHpa?.let { if (number == value) "$symbol $arrow" else "$arrow ${units.pressureDeltaValue(it)}" },
         directionText,
       )
       Column(
@@ -531,8 +533,9 @@ internal fun BarometerContent(bundle: WidgetFamilyBundle, layoutSize: DpSize = L
         FamilyText(if (model.stale) age else ruler.firstThatFits(trend, WIDGET_LEAST_SP, FontWeight.Medium, room), ink.ink, WIDGET_LEAST_SP, FontWeight.Medium)
       }
     } else if (!wide) {
-      // La cella stretta: il quadrante pieno e, sotto, la tendenza (e l'eta' solo quando i dati sono vecchi).
-      val textLines = 1 + if (model.stale) 1 else 0
+      // La cella stretta: il quadrante pieno e, sotto, la tendenza (l'eta' solo quando i dati sono vecchi, la quota solo se e' ignota).
+      val notes = listOfNotNull(age.takeIf { model.stale }, resources.getString(R.string.widget_baro_no_altitude).takeIf { model.altitudeUnknown })
+      val textLines = 1 + notes.size
       val gaugeSize = (layoutSize.height.value - 16f - RainWidgetLayout.lineDp(11f, fontScale) * textLines - 2f)
         .coerceIn(48f, minOf(layoutSize.width.value - 16f, 120f))
       Column(GlanceModifier.fillMaxSize(), horizontalAlignment = Alignment.Horizontal.CenterHorizontally) {
@@ -549,7 +552,7 @@ internal fun BarometerContent(bundle: WidgetFamilyBundle, layoutSize: DpSize = L
         )
         // Nella cella stretta la tendenza in breve («↓ −1,8 hPa»): la frase intera la dice TalkBack.
         FamilyText(shortDelta, ink.ink, 11f, FontWeight.Medium)
-        if (model.stale) FamilyText(age, ink.ink, WIDGET_LEAST_SP)
+        notes.forEach { FamilyText(it, ink.ink, WIDGET_LEAST_SP) }
       }
     } else {
       val height = layoutSize.height.value - 16f
@@ -571,7 +574,7 @@ internal fun BarometerContent(bundle: WidgetFamilyBundle, layoutSize: DpSize = L
         val room = layoutSize.width.value - 24f - gaugeSize - 10f
         class Line(val text: String, val size: Float, val weight: FontWeight, val color: ColorProvider)
         val wanted = listOfNotNull(
-          Line(ruler.firstThatFits(listOf("$valueText $symbol", valueText), 15f, FontWeight.Bold, room), 15f, FontWeight.Bold, ink.ink).takeIf { !numberInside },
+          Line(ruler.firstThatFits(listOf("$value $symbol", value), 15f, FontWeight.Bold, room), 15f, FontWeight.Bold, ink.ink).takeIf { !numberInside },
           Line(directionText ?: title, 15f, FontWeight.Bold, ink.ink).takeIf { numberInside },
           Line(age, WIDGET_LEAST_SP, FontWeight.Medium, ink.ink).takeIf { model.stale },
           Line(ruler.firstThatFits(listOf(deltaText, shortDelta), 12f, FontWeight.Normal, room), 12f, FontWeight.Normal, ink.ink),

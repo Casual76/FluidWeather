@@ -9,8 +9,12 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -24,7 +28,9 @@ import dev.pampa.fluidweather.core.ai.data.ResolvedPlace
 import dev.pampa.fluidweather.core.ai.tools.ActionSink
 import dev.pampa.fluidweather.core.ai.tools.BarometerStateTool
 import dev.pampa.fluidweather.core.ai.tools.CalibrationStateTool
+import dev.pampa.fluidweather.core.ai.tools.PressureSeriesTool
 import dev.pampa.fluidweather.core.ai.tools.ToolContext
+import dev.pampa.fluidweather.core.ai.tools.WeatherTool
 import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.core.model.CalibrationOutcome
 import dev.pampa.fluidweather.core.model.CalibrationRecord
@@ -41,6 +47,8 @@ import dev.pampa.fluidweather.core.sensor.CalibrationController
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.feature.settings.DataPrivacyDependencies
 import dev.pampa.fluidweather.feature.settings.DataPrivacyScreen
+import dev.pampa.fluidweather.feature.settings.DiagnosticsDependencies
+import dev.pampa.fluidweather.feature.settings.DiagnosticsScreen
 import dev.pampa.fluidweather.feature.settings.EngineAccuracyDependencies
 import dev.pampa.fluidweather.feature.settings.EngineAccuracyScreen
 import dev.pampa.fluidweather.strings.R
@@ -145,26 +153,54 @@ class CalibrationShownTest {
 
   /** Misurata non c'e' niente da dire; presa dal terreno o ignota, chi chiede ad Aria quanto segna il barometro deve saperlo. */
   @Test fun ariaDiceDaDoveVieneLaQuota() {
-    fun state(latitude: Double): String = runBlocking {
-      graph.pressureRepository.clear()
-      graph.pressureRepository.record((0..80).map {
-        val away = it < 20
-        PressureSample(now - it * 900_000L, if (away) 1_000.0 else 1_007.0, SampleSource.PERIODIC, altitudeMeters = 60.0.takeUnless { away }, latitude = if (away) latitude else 43.8,
-          longitude = 11.2, activity = ActivityKind.STILL, activityConfidence = 85, horizontalAccuracyMeters = 30.0)
-      })
+    fun state(latitude: Double, tool: WeatherTool = BarometerStateTool(graph.aiAssistant.resolver)): String = runBlocking {
+      at(latitude)
       val here = ResolvedPlace("Qui", null, 43.8, 11.2, WeatherSnapshot.GPS_KEY, Place.GPS_ID, isSelected = true, isSaved = false, isGps = true)
       val context = ToolContext({ graph.aiAssistant.dataSources }, { UnitFormatter(app.resources, UnitPreferences.METRIC, Locale.ITALIAN) }, { app.resources },
         Locale.ITALIAN, ZoneId.systemDefault(), now, here, false, ActionSink.Disabled)
-      BarometerStateTool(graph.aiAssistant.resolver).run(JsonObject(emptyMap()), context).text.lines().firstOrNull { it.startsWith("quota del posto") }.orEmpty()
+      tool.run(JsonObject(emptyMap()), context).text.lines().firstOrNull { it.startsWith("quota del posto") }.orEmpty()
     }
+    for (tool in listOf(BarometerStateTool(graph.aiAssistant.resolver), PressureSeriesTool(graph.aiAssistant.resolver))) {
+      assertEquals(tool.name, "", state(43.8, tool))
+      assertTrue(tool.name, "dal terreno" in state(43.9, tool))
+      assertTrue(tool.name, "ignota" in state(44.1, tool))
+    }
+  }
+
+  /** Casa a sessanta metri, e da cinque ore a [latitude]: di 43,9 si sa il terreno, piu' in la' niente. */
+  private suspend fun at(latitude: Double) {
+    graph.barometerBaselineStore.clear()
+    graph.barometerBaselineStore.observeAltitude(60.0, 43.8 to 11.2)
+    for ((known, elevation) in listOf(43.8 to 15.0, 43.9 to 75.0)) graph.barometerBaselineStore.observeGround(GroundPoint(known, 11.2, elevation, 30.0, null, now), now)
+    graph.pressureRepository.clear()
+    graph.pressureRepository.record((0..80).map {
+      val away = it < 20
+      PressureSample(now - it * 900_000L, if (away) 1_000.0 else 1_007.0, SampleSource.PERIODIC, altitudeMeters = 60.0.takeUnless { away }, latitude = if (away) latitude else 43.8,
+        longitude = 11.2, activity = ActivityKind.STILL, activityConfidence = 85, horizontalAccuracyMeters = 30.0)
+    })
+  }
+
+  @Test fun laDiagnosticaDiceSeLaQuotaEIgnota() {
+    runBlocking { at(44.1) }
+    scene {
+      DiagnosticsScreen(
+        DiagnosticsDependencies(graph.barometer, graph.samplingSettingsStore, graph.pressureRepository, graph.manualBurstController, graph.samplingScheduler, graph.samplingHealth,
+          graph.activityRecognizer, graph.nowcastUseCase, graph.fusionCoordinator, graph.locationProvider, graph.aiAssistant, graph.crashLog, graph.lastFixStore,
+          graph.notificationLedgerStore, graph.savedLocationsRepository),
+        onBack = {}, onOpenHaptics = {},
+      )
+    }
+    val row = hasText(app.getString(R.string.diag_level_msl), substring = true)
+    await("il livello del mare") {
+      runCatching { compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(row) }
+      compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty()
+    }
+    assertTrue(shown(app.getString(R.string.tile_pressure_sea_unsure)))
     runBlocking {
-      graph.barometerBaselineStore.clear()
-      graph.barometerBaselineStore.observeAltitude(60.0, 43.8 to 11.2)
-      for ((latitude, elevation) in listOf(43.8 to 15.0, 43.9 to 75.0)) graph.barometerBaselineStore.observeGround(GroundPoint(latitude, 11.2, elevation, 30.0, null, now), now)
+      at(43.8)
+      graph.pressureRepository.record(listOf(PressureSample(now + 1, 1_000.0, SampleSource.PERIODIC, latitude = 43.8, longitude = 11.2, activity = ActivityKind.STILL, activityConfidence = 85)))
     }
-    assertEquals("", state(43.8))
-    assertTrue(state(43.9), "dal terreno" in state(43.9))
-    assertTrue(state(44.1), "ignota" in state(44.1))
+    await("misurata") { !shown(app.getString(R.string.tile_pressure_sea_unsure)) }
   }
 
   private class Felt : FluidHaptics {
