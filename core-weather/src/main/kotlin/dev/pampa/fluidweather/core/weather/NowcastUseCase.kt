@@ -170,22 +170,26 @@ class NowcastUseCase(
     /** UI acquisition must distinguish storage failure from confirmed empty data. */
     failOnLocalReadError: Boolean = false,
   ): NowcastSnapshot = withWeatherWipeEpoch(wipeGuard) { epoch ->
-    val baseline = localRead(failOnLocalReadError) { baselineStore.current() }
+    val stored = localRead(failOnLocalReadError) { baselineStore.current() }
+    val samples = localRead(failOnLocalReadError) { pressureRepository.samplesSince(nowMillis - HISTORY_WINDOW_MILLIS) }.orEmpty()
+    val calibration = localRead(failOnLocalReadError) { calibrationStore.current() }
+    val deviceCalibration = calibration?.toDeviceCalibration() ?: DeviceCalibration()
+    val refAltitude = stored?.referenceAltitudeMeters ?: calibration?.altitudeMeters
+    // La quota della taratura non dice dov'e' stata presa, e senza un posto non vale da nessuna parte.
+    val usual = if (refAltitude != null && stored?.referencePlace == null) usualPlace(samples) else null
+    val baseline = if (usual == null) stored else stored?.copy(referencePlace = usual)
     // L'ultima temperatura nota, non i quindici gradi standard: offline e online devono ridurre
     // con lo stesso righello, altrimenti la stessa serie mostra due pressioni diverse.
     val temperature = snapshot?.fused?.hours
       ?.nearestHour(nowMillis)?.first
       ?.values?.get(FusionVariables.TEMPERATURE)?.value
       ?: baseline?.lastTemperatureC
-    val samples = localRead(failOnLocalReadError) { pressureRepository.samplesSince(nowMillis - HISTORY_WINDOW_MILLIS) }.orEmpty()
-    val calibration = localRead(failOnLocalReadError) { calibrationStore.current() }
-    val deviceCalibration = calibration?.toDeviceCalibration() ?: DeviceCalibration()
-    val refAltitude = baseline?.referenceAltitudeMeters ?: calibration?.altitudeMeters
     val here = snapshot?.takeIf { it.placeKey == WeatherSnapshot.GPS_KEY }?.context
     val ground = here?.let { groundOf(it, samples) }
     val grounds = baseline?.grounds.orEmpty().seen(ground, nowMillis)
     val forecast = (baseline?.forecast ?: ForecastPressure()).let { if (here == null) it else it.updated(here) }
     writeGuarded(epoch) {
+      if (refAltitude != null && usual != null) baselineStore.observeAltitude(refAltitude, usual)
       baselineStore.observeGround(ground, nowMillis)
       here?.let { baselineStore.observeForecast(it) }
     }
@@ -647,6 +651,13 @@ class NowcastUseCase(
     val altitude = CalibrationMath.median(measured.mapNotNull { it.altitudeMeters }) ?: return
     val place = measured.last().let { point -> point.latitude?.let { latitude -> point.longitude?.let { latitude to it } } }
     baselineStore.observeAltitude(altitude, place)
+  }
+
+  /** Dove il telefono ha passato piu' di mezza finestra; null se non si sa. Una raffica e' un momento solo. */
+  private fun usualPlace(samples: List<PressureSample>): Pair<Double, Double>? {
+    val moments = samples.distinctBy { it.burstId ?: it.timestampMillis }.map { it.place }
+    fun near(place: Pair<Double, Double>) = moments.count { it != null && GroundPoint.distanceMeters(place.first, place.second, it.first, it.second) <= GroundPoint.SPOT_METERS }
+    return moments.filterNotNull().distinct().maxByOrNull(::near)?.takeIf { near(it) * 2 > moments.size }
   }
 
   /**
