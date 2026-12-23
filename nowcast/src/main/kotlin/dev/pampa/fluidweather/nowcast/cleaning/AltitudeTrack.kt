@@ -175,7 +175,7 @@ internal class AltitudeTracker(private val stepMeters: Double, private val media
         bestWeight = Double.POSITIVE_INFINITY
       }
       places += place
-      val weight = place.errorMeters?.let { if (point.activity == ActivityKind.STILL && it <= GroundPoint.SPOT_METERS) it else it + GroundPoint.SPOT_METERS }
+      val weight = place.errorMeters?.let { if (point.activity == ActivityKind.STILL && it <= GroundPoint.OWN_METERS) it else it + GroundPoint.SPOT_METERS }
       if (weight != null && weight < bestWeight) {
         best = place
         bestWeight = weight

@@ -287,6 +287,28 @@ class CleaningPipelineTest {
     assertNull("con le sole celle non ci si tara", office(first = 30.0, last = 1_500.0, altitude = 140.0).calibrationPoint)
   }
 
+  /** In ufficio col telefono in mano, e una sola posizione da fermo, vaga, duecento metri piu' in la': le altre sanno meglio dov'e'. */
+  @Test
+  fun `una posizione vaga da fermi non batte quelle buone`() {
+    val office = cleanAt((0..40).map { i ->
+      val inHand = i >= 20 && i != 30
+      sample(
+        i * 900L, 1013.0 / factor(if (i < 20) 60.0 else 140.0) + zigzag(i), altitude = if (i < 20) 60.0 else 140.0.takeIf { inHand }, latitude = if (i < 20) 43.8 else if (inHand) 43.818 else 43.8198,
+        activity = if (inHand) ActivityKind.UNKNOWN else ActivityKind.STILL, confidence = if (inHand) 0 else 85,
+      ).copy(horizontalAccuracyMeters = if (i < 20) 30.0 else if (inHand) 20.0 else 280.0)
+    })
+    assertEquals(AltitudeSource.MEASURED, office.altitudeSource)
+    assertEquals(140.0, office.reductionAltitudeMeters, 0.0)
+  }
+
+  /** Sempre e solo celle: vicino a casa puo' essere casa, a cinque chilometri no. */
+  @Test
+  fun `con le sole celle si e' a casa solo se si puo' esserci`() {
+    fun cells(latitude: Double) = cleanAt((0..40).map { sample(it * 900L, 1005.8 + zigzag(it), latitude = latitude).copy(horizontalAccuracyMeters = 1_500.0) }).altitudeSource
+    assertEquals(AltitudeSource.MEASURED, cells(43.808))
+    assertEquals(AltitudeSource.UNKNOWN, cells(43.845))
+  }
+
   /** L'ufficio a mezzo chilometro; a meta' strada una lettura piu' precisa di tutte, che non e' ne' di qua ne' di la'. */
   @Test
   fun `una posizione presa per strada non fa di due posti uno`() {
