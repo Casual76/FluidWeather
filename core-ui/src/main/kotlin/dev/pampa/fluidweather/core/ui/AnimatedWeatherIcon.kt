@@ -1,18 +1,20 @@
 package dev.pampa.fluidweather.core.ui
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.State
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -26,86 +28,113 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassAmbient
 import dev.pampa.fluidweather.core.model.ObservedCondition
 import dev.pampa.fluidweather.core.model.WeatherKind
+import kotlinx.coroutines.android.awaitFrame
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Orologio condiviso per tutte le icone meteo animate della schermata (`0f..1f`, ciclo continuo).
- *
- * Un'unica `InfiniteTransition` guida fino a 35 icone simultanee (testata, striscia oraria,
- * giornaliero, riepilogo) leggendo la fase soltanto nella fase di disegno: zero ricomposizioni
- * per fotogramma e zero moltiplicazione di coroutine. Tutti i `Brush` e i `Path` vengono allocati
- * una volta sola per taglia dentro `drawWithCache` (zero allocazioni e zero shader per fotogramma).
+ * L'orologio di tutte le icone meteo animate della schermata: una fase sola (`0f..1f`, ciclo continuo), letta soltanto nel
+ * disegno. Tutti i `Brush` e i `Path` si costruiscono una volta per taglia dentro `drawWithCache`.
  */
-val LocalWeatherIconPhase = compositionLocalOf<State<Float>?> { null }
+@Stable
+class WeatherIconClock internal constructor() {
+  internal var phase by mutableFloatStateOf(WEATHER_ICON_STATIC_PHASE)
 
-private val LocalWeatherIconClockRunning = compositionLocalOf { false }
+  /** Quante icone si vedono adesso: senza nessuna l'orologio si ferma. */
+  internal var onScreen by mutableIntStateOf(0)
+}
+
+/** Null: le icone stanno ferme. */
+val LocalWeatherIconClock = compositionLocalOf<WeatherIconClock?> { null }
 
 /** Fase statica equilibrata usata con movimento ridotto o icone congelate (es. card condivisa). */
 internal const val WEATHER_ICON_STATIC_PHASE: Float = 0.25f
 
-private const val WEATHER_ICON_CYCLE_MILLIS: Int = 8_000
+private const val WEATHER_ICON_CYCLE_NANOS: Long = 8_000_000_000L
 private const val TWO_PI: Float = (2.0 * PI).toFloat()
 
 /**
- * Fornisce un unico orologio condiviso per tutte le [AnimatedWeatherIcon] discendenti.
- * Quando esiste gia' un orologio genitore attivo lo riusa direttamente (zero salti di fase,
- * zero derive tra Home e fogli, e una sola `InfiniteTransition` per schermata); quando [active]
- * e' falso o il movimento decorativo e' disattivato resta fermo sul fotogramma statico.
+ * Fa muovere le [AnimatedWeatherIcon] che stanno dentro, tutte con lo stesso orologio; dentro un altro
+ * [ProvideWeatherIconClock] riusa il suo. Il passo e il segno sono quelli del cielo ([LiveSkyMotion.nextFrame]): cielo e
+ * icone si ridisegnano nello stesso fotogramma, [frameIntervalMillis] ms dopo quello prima, e l'engine sa che non e' la
+ * pagina a muoversi. Ferme se [active] e' falso, col movimento ridotto, con l'app dietro e quando non se ne vede nessuna.
  */
 @Composable
 fun ProvideWeatherIconClock(
   active: Boolean = true,
+  /** Il passo del [SceneBudget]; 0 = ferme. */
+  frameIntervalMillis: Long = SceneBudgetPolicy.FPS_30_MILLIS,
   content: @Composable () -> Unit,
 ) {
-  val allowMotion = active && LocalFluidMotionPolicy.current.allowDecorativeMotion
-  val parentPhase = LocalWeatherIconPhase.current
-  val reuseParent = allowMotion && LocalWeatherIconClockRunning.current && parentPhase != null
-  val phaseState: State<Float> = when {
-    reuseParent -> parentPhase!!
-    allowMotion -> {
-      val transition = rememberInfiniteTransition(label = "weatherIconClock")
-      transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-          animation = tween(durationMillis = WEATHER_ICON_CYCLE_MILLIS, easing = LinearEasing),
-          repeatMode = RepeatMode.Restart,
-        ),
-        label = "weatherIconPhase",
-      )
-    }
-    else -> rememberUpdatedState(WEATHER_ICON_STATIC_PHASE)
-  }
-  CompositionLocalProvider(
-    LocalWeatherIconPhase provides phaseState,
-    LocalWeatherIconClockRunning provides allowMotion,
-    content = content,
-  )
+  val moving = active && frameIntervalMillis > 0L && LocalFluidMotionPolicy.current.allowDecorativeMotion
+  val parent = LocalWeatherIconClock.current
+  val own = remember { WeatherIconClock() }
+  if (moving && parent == null) own.Run(frameIntervalMillis)
+  CompositionLocalProvider(LocalWeatherIconClock provides if (moving) parent ?: own else null, content = content)
 }
 
 @Composable
-private fun rememberIconPhase(animated: Boolean): State<Float> {
-  if (!animated) return rememberUpdatedState(WEATHER_ICON_STATIC_PHASE)
-  val shared = LocalWeatherIconPhase.current
-  if (shared != null) return shared
-  val transition = rememberInfiniteTransition(label = "weatherIconStandalone")
-  return transition.animateFloat(
-    initialValue = 0f,
-    targetValue = 1f,
-    animationSpec = infiniteRepeatable(
-      animation = tween(durationMillis = WEATHER_ICON_CYCLE_MILLIS, easing = LinearEasing),
-      repeatMode = RepeatMode.Restart,
-    ),
-    label = "weatherIconStandalonePhase",
+private fun WeatherIconClock.Run(frameIntervalMillis: Long) {
+  val ambient = rememberFluidGlassAmbient()
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  val seen by remember { derivedStateOf { onScreen > 0 } }
+  LaunchedEffect(seen, frameIntervalMillis, ambient, lifecycle) {
+    if (!seen) return@LaunchedEffect
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      // Riparte da dove si era fermato: le icone non saltano.
+      val start = awaitFrame() - (phase * WEATHER_ICON_CYCLE_NANOS).toLong()
+      var last = 0L
+      while (true) {
+        last = LiveSkyMotion.nextFrame(last, frameIntervalMillis * 1_000_000L, ::delay, ::awaitFrame)
+        ambient.markFrame(last)
+        phase = (last - start).mod(WEATHER_ICON_CYCLE_NANOS).toFloat() / WEATHER_ICON_CYCLE_NANOS
+      }
+    }
+  }
+}
+
+/** Il disegno di un'icona: [scene] si costruisce una volta per taglia, la fase si legge a ogni fotogramma. */
+@Composable
+private fun WeatherIconCanvas(
+  key: Any?,
+  size: Dp,
+  modifier: Modifier,
+  animated: Boolean,
+  contentDescription: String?,
+  scene: (Size) -> CachedIconScene,
+) {
+  val clock = LocalWeatherIconClock.current.takeIf { animated }
+  var visible by remember { mutableStateOf(false) }
+  if (clock != null && visible) DisposableEffect(clock) {
+    clock.onScreen++
+    onDispose { clock.onScreen-- }
+  }
+  Spacer(
+    modifier = modifier
+      .size(size)
+      .onVisibilityChanged(minFractionVisible = .01f) { visible = it }
+      .then(if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription } else Modifier.clearAndSetSemantics { })
+      // La chiave fa rifare il disegno quando cambia l'icona, non la fase.
+      .then(remember(key, clock) {
+        Modifier.drawWithCache {
+          val drawn = scene(this.size)
+          onDrawBehind { drawn.draw(this, clock?.phase ?: WEATHER_ICON_STATIC_PHASE) }
+        }
+      }),
   )
 }
 
@@ -122,56 +151,14 @@ fun AnimatedWeatherIcon(
   size: Dp,
   modifier: Modifier = Modifier,
   night: Boolean = false,
-  animated: Boolean = LocalFluidMotionPolicy.current.allowDecorativeMotion,
+  animated: Boolean = true,
   contentDescription: String? = null,
-) {
-  val effectiveAnimated = animated && LocalFluidMotionPolicy.current.allowDecorativeMotion
-  val phaseState = rememberIconPhase(effectiveAnimated)
-  val semanticsModifier = if (contentDescription != null) {
-    Modifier.semantics { this.contentDescription = contentDescription }
-  } else {
-    Modifier.clearAndSetSemantics { }
-  }
-  Spacer(
-    modifier = modifier
-      .size(size)
-      .then(semanticsModifier)
-      .drawWithCache {
-        val scene = buildWeatherSceneCache(kind, night, this.size)
-        onDrawBehind {
-          scene.draw(this, phaseState.value)
-        }
-      },
-  )
-}
+) = WeatherIconCanvas(kind to night, size, modifier, animated, contentDescription) { buildWeatherSceneCache(kind, night, it) }
 
 /** Icona animata dedicata ad alba e tramonto: disco solare con alone che sorge sopra l'orizzonte. */
 @Composable
-fun AnimatedTwilightIcon(
-  size: Dp,
-  modifier: Modifier = Modifier,
-  animated: Boolean = LocalFluidMotionPolicy.current.allowDecorativeMotion,
-  contentDescription: String? = null,
-) {
-  val effectiveAnimated = animated && LocalFluidMotionPolicy.current.allowDecorativeMotion
-  val phaseState = rememberIconPhase(effectiveAnimated)
-  val semanticsModifier = if (contentDescription != null) {
-    Modifier.semantics { this.contentDescription = contentDescription }
-  } else {
-    Modifier.clearAndSetSemantics { }
-  }
-  Spacer(
-    modifier = modifier
-      .size(size)
-      .then(semanticsModifier)
-      .drawWithCache {
-        val scene = buildTwilightSceneCache(this.size)
-        onDrawBehind {
-          scene.draw(this, phaseState.value)
-        }
-      },
-  )
-}
+fun AnimatedTwilightIcon(size: Dp, modifier: Modifier = Modifier, contentDescription: String? = null) =
+  WeatherIconCanvas(Unit, size, modifier, animated = true, contentDescription) { buildTwilightSceneCache(it) }
 
 /** Icona meteo animata per le condizioni osservate in Segnalazione (inclusa la grandine). */
 @Composable
@@ -180,50 +167,10 @@ fun AnimatedObservedConditionIcon(
   size: Dp,
   modifier: Modifier = Modifier,
   night: Boolean = false,
-  animated: Boolean = LocalFluidMotionPolicy.current.allowDecorativeMotion,
+  animated: Boolean = true,
   contentDescription: String? = null,
-) {
-  if (condition == ObservedCondition.HAIL) {
-    val effectiveAnimated = animated && LocalFluidMotionPolicy.current.allowDecorativeMotion
-    val phaseState = rememberIconPhase(effectiveAnimated)
-    val semanticsModifier = if (contentDescription != null) {
-      Modifier.semantics { this.contentDescription = contentDescription }
-    } else {
-      Modifier.clearAndSetSemantics { }
-    }
-    Spacer(
-      modifier = modifier
-        .size(size)
-        .then(semanticsModifier)
-        .drawWithCache {
-          val scene = buildHailSceneCache(this.size)
-          onDrawBehind {
-            scene.draw(this, phaseState.value)
-          }
-        },
-    )
-    return
-  }
-  val mappedKind = when (condition) {
-    ObservedCondition.CLEAR -> WeatherKind.CLEAR
-    ObservedCondition.PARTLY_CLOUDY -> WeatherKind.PARTLY_CLOUDY
-    ObservedCondition.CLOUDY -> WeatherKind.CLOUDY
-    ObservedCondition.FOG -> WeatherKind.FOG
-    ObservedCondition.DRIZZLE -> WeatherKind.DRIZZLE
-    ObservedCondition.RAIN -> WeatherKind.RAIN
-    ObservedCondition.HEAVY_RAIN -> WeatherKind.HEAVY_RAIN
-    ObservedCondition.THUNDERSTORM -> WeatherKind.THUNDERSTORM
-    ObservedCondition.SNOW -> WeatherKind.SNOW
-    ObservedCondition.HAIL -> WeatherKind.SLEET
-  }
-  AnimatedWeatherIcon(
-    kind = mappedKind,
-    size = size,
-    modifier = modifier,
-    night = night,
-    animated = animated,
-    contentDescription = contentDescription,
-  )
+) = WeatherIconCanvas(condition to night, size, modifier, animated, contentDescription) {
+  if (condition == ObservedCondition.HAIL) buildHailSceneCache(it) else buildWeatherSceneCache(condition.kind, night, it)
 }
 
 // --------------------------------------------------------------------------------------- palette

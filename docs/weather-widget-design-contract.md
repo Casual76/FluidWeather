@@ -24,6 +24,8 @@ Since 22/12/2026 what a size shows is decided by measuring the real texts (`Widg
 - Day names have the width of the longest one, so «mar» and «mer» stay different.
 - `WidgetReadabilityTest` renders every size at 100%, 130% and 200%, fresh and old, in Italian and English, and fails naming the text that does not fit.
 
+Since 22/12/2026 the bar of a day has the colours of the app's temperature scale (`TemperatureColors` in `core-ui`): 22° is the same colour in July and in January, in the Home and here. Glance has no gradients, so the bar is up to eight tinted pieces that touch (`widgetRangeColors`), still without a bitmap. With the app theme it has a 1 dp rim in the dark badge colour of the icons, so the colours stay the same on a light background.
+
 Glance Responsive deliberately selects supported compositions instead of adding content during resize. The model remains three-tiered; the expanded layout reuses the large model and the very same sky bitmap. Intermediate cells use the largest responsive layout that fits. Narrow tall cells remain compact. No unbounded text or list can push forecasts off the widget. All locale/font-scale fit remains subject to launcher QA.
 
 ## Data and interaction

@@ -26,7 +26,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
 import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
@@ -50,6 +58,7 @@ import androidx.compose.ui.res.stringResource
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import java.time.DayOfWeek
 import java.time.format.TextStyle
+import kotlin.math.roundToInt
 
 /**
  * La pagina della luna: lo scrubber dei giorni (trascina per andare avanti e indietro), il
@@ -69,7 +78,7 @@ internal fun MoonPage(state: HomeUiState) {
   val selected = if (offsetDays == 0) now else date.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
 
   PageSection(if (offsetDays == 0) stringResource(R.string.common_now) else fmtDate(date))
-  DayScrubber(offsetDays = offsetDays, onOffsetChange = { offsetDays = it })
+  DayScrubber(offsetDays = offsetDays, day = if (offsetDays == 0) stringResource(R.string.common_today) else fmtDate(date), onOffsetChange = { offsetDays = it })
   val quick = listOf(-1, 0, 1, 7)
   ChipRow(listOf(stringResource(R.string.common_yesterday), stringResource(R.string.common_today), stringResource(R.string.common_tomorrow), stringResource(R.string.moon_plus_7)), quick.indexOf(offsetDays)) { offsetDays = quick[it] }
   Spacer(Modifier.height(12.dp))
@@ -151,21 +160,35 @@ private fun nextPhases(nowMillis: Long): List<Pair<String, Long>> {
   }.sortedBy { it.second }
 }
 
-/** Lo scrubber: trascina a destra per andare indietro nei giorni, a sinistra per andare avanti. */
+/**
+ * Lo scrubber: il nastro dei giorni segue il dito, e il tempo corre nel verso della scrittura. Per TalkBack e' un cursore
+ * che va avanti e indietro di un giorno e dice [day].
+ */
 @Composable
-private fun DayScrubber(offsetDays: Int, onOffsetChange: (Int) -> Unit) {
+private fun DayScrubber(offsetDays: Int, day: String, onOffsetChange: (Int) -> Unit) {
   val current = rememberUpdatedState(offsetDays)
-  val stepPx = with(LocalDensity.current) { 22.dp.toPx() }
+  // Quanto dista il giorno dopo, col segno: a destra, o a sinistra dove si scrive da destra.
+  val stepPx = with(LocalDensity.current) { 22.dp.toPx() } * if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
   var accumulated by remember { mutableFloatStateOf(0f) }
   // Un giorno per tacca, e una tacca si sente: e' il modo di sapere dove si e' senza guardare.
   val haptics = rememberFluidHaptics()
   val tick = White.copy(alpha = 0.35f)
   val strong = White
+  val name = stringResource(R.string.moon_day)
   Canvas(
     Modifier
       .fillMaxWidth()
-      .height(44.dp)
-      .pointerInput(Unit) {
+      .height(48.dp)
+      .semantics {
+        contentDescription = name
+        stateDescription = day
+        progressBarRangeInfo = ProgressBarRangeInfo(offsetDays.toFloat(), -ScrubberDays.toFloat()..ScrubberDays.toFloat(), steps = ScrubberDays * 2 - 1)
+        setProgress { target ->
+          val chosen = target.roundToInt().coerceIn(-ScrubberDays, ScrubberDays)
+          (chosen != offsetDays).also { if (it) onOffsetChange(chosen) }
+        }
+      }
+      .pointerInput(stepPx) {
         detectHorizontalDragGestures(
           onDragStart = { accumulated = 0f },
           onHorizontalDrag = { change, delta ->
@@ -173,7 +196,7 @@ private fun DayScrubber(offsetDays: Int, onOffsetChange: (Int) -> Unit) {
             accumulated += delta
             val steps = (accumulated / stepPx).toInt()
             if (steps != 0) {
-              onOffsetChange((current.value - steps).coerceIn(-30, 30))
+              onOffsetChange((current.value - steps).coerceIn(-ScrubberDays, ScrubberDays))
               accumulated -= steps * stepPx
               haptics.play(FluidHapticEvent.Tick)
             }
@@ -182,22 +205,24 @@ private fun DayScrubber(offsetDays: Int, onOffsetChange: (Int) -> Unit) {
       },
   ) {
     val centerX = size.width / 2f
-    val baseline = size.height - 8f
-    for (day in -30..30) {
-      val x = centerX + (day - current.value) * stepPx
+    val baseline = size.height - 4.dp.toPx()
+    for (tickDay in -ScrubberDays..ScrubberDays) {
+      val x = centerX + (tickDay - current.value) * stepPx
       if (x < 0f || x > size.width) continue
-      val weekly = day % 7 == 0
-      val height = if (day == current.value) 26f else if (weekly) 18f else 10f
+      val chosen = tickDay == current.value
       drawLine(
-        color = if (day == current.value) strong else tick,
+        color = if (chosen) strong else tick,
         start = Offset(x, baseline),
-        end = Offset(x, baseline - height),
-        strokeWidth = if (day == current.value) 4f else 2f,
+        end = Offset(x, baseline - (if (chosen) 24.dp else if (tickDay % 7 == 0) 16.dp else 9.dp).toPx()),
+        strokeWidth = (if (chosen) 3.dp else 1.5.dp).toPx(),
         cap = StrokeCap.Round,
       )
     }
   }
 }
+
+/** Quanti giorni si va avanti e indietro da oggi. */
+private const val ScrubberDays = 30
 
 @Composable
 private fun MonthCalendar(month: YearMonth, selected: LocalDate, today: LocalDate, zone: ZoneId) {

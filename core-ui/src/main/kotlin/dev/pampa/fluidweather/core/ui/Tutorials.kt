@@ -37,7 +37,6 @@ enum class TutorialScreen(val key: String) {
   BENCHMARK("benchmark"),
   REPORT("report"),
   PROVIDERS("settings/providers"),
-  AI("settings/ai"),
   DIAGNOSTICS("settings/diagnostics"),
 }
 
@@ -227,15 +226,6 @@ object TutorialCatalog {
       introducedIn = INITIAL,
       titleRes = R.string.tut_providers_title,
       textRes = R.string.tut_providers_text,
-    ),
-    TutorialEntry(
-      id = "settings_ai",
-      screen = TutorialScreen.AI,
-      anchorId = "ai_state_group",
-      priority = 5,
-      introducedIn = WITH_ASSISTANT,
-      titleRes = R.string.tut_settings_ai_title,
-      textRes = R.string.tut_settings_ai_text,
     ),
     TutorialEntry(
       id = "settings_burst",

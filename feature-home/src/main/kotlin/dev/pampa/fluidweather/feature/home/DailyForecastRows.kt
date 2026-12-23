@@ -16,7 +16,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.ui.Charts
-import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.UnitFormatter
@@ -29,8 +28,7 @@ data class DailyForecastRow(val id: String, val day: String, val minC: Double?, 
 fun DailyForecastRows(rows: List<DailyForecastRow>, periodMin: Double?, periodMax: Double?, compact: Boolean = false) {
   val units = rememberUnitFormatter()
   @Composable fun Range(row: DailyForecastRow, modifier: Modifier) =
-    DayRangeBar(periodMin, periodMax, row.minC, row.maxC, row.nowC, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f),
-      listOf(WeatherColors.Rain, WeatherColors.Warning), modifier)
+    DayRangeBar(periodMin, periodMax, row.minC, row.maxC, row.nowC, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f), modifier)
   Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
     rows.forEach { row ->
       if (compact) Row(Modifier.fillMaxWidth().testTag("daily_row_${row.id}").semantics(mergeDescendants = true) {},
@@ -49,7 +47,7 @@ fun DailyForecastRows(rows: List<DailyForecastRow>, periodMin: Double?, periodMa
         Text(
           text = dayDegrees(units, row.minC),
           style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
           textAlign = TextAlign.End,
           maxLines = 1,
           modifier = Modifier.widthIn(min = 28.dp),
@@ -74,14 +72,14 @@ fun DailyForecastRows(rows: List<DailyForecastRow>, periodMin: Double?, periodMa
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
           WeatherKindIcon(row.kind, size = 22.dp)
-          // Corte, cosi' minima e massima stanno su una riga; TalkBack le dice per esteso.
+          // Corte, cosi' massima e minima stanno su una riga; TalkBack le dice per esteso.
           val low = stringResource(R.string.accessibility_minimum, dayDegrees(units, row.minC))
           val high = stringResource(R.string.accessibility_maximum, dayDegrees(units, row.maxC))
-          Text(stringResource(R.string.daily_min, dayDegrees(units, row.minC)),
-            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.testTag("daily_min_${row.id}").semantics { contentDescription = low })
           Text(stringResource(R.string.daily_max, dayDegrees(units, row.maxC)),
             style = MaterialTheme.typography.labelMedium, modifier = Modifier.testTag("daily_max_${row.id}").semantics { contentDescription = high })
+          Text(stringResource(R.string.daily_min, dayDegrees(units, row.minC)),
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+            modifier = Modifier.testTag("daily_min_${row.id}").semantics { contentDescription = low })
         }
         Range(row, Modifier.fillMaxWidth().height(6.dp))
       }
@@ -95,8 +93,8 @@ internal fun dayDegrees(units: UnitFormatter, celsius: Double?): String = celsiu
 /** La barra dell'escursione, o il suo posto vuoto quando il giorno non e' coperto. */
 @Composable
 internal fun DayRangeBar(periodMin: Double?, periodMax: Double?, dayMin: Double?, dayMax: Double?, nowValue: Double?,
-  trackColor: Color, colors: List<Color>, modifier: Modifier) {
+  trackColor: Color, modifier: Modifier) {
   if (periodMin == null || periodMax == null || dayMin == null || dayMax == null) Spacer(modifier)
   else Charts.RangeBar(periodMin = periodMin, periodMax = periodMax, dayMin = dayMin, dayMax = dayMax, nowValue = nowValue,
-    trackColor = trackColor, barBrushColors = colors, modifier = modifier)
+    trackColor = trackColor, modifier = modifier)
 }

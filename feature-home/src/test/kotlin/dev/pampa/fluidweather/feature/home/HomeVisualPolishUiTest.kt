@@ -62,7 +62,6 @@ import dev.pampa.fluidweather.core.ui.AnimatedObservedConditionIcon
 import dev.pampa.fluidweather.core.ui.AnimatedTwilightIcon
 import dev.pampa.fluidweather.core.ui.AnimatedWeatherIcon
 import dev.pampa.fluidweather.core.ui.BlackSheet
-import dev.pampa.fluidweather.core.ui.Charts
 import dev.pampa.fluidweather.core.ui.GlassTile
 import dev.pampa.fluidweather.core.ui.HomeWidget
 import dev.pampa.fluidweather.core.ui.ProvideWeatherIconClock
@@ -203,22 +202,6 @@ class HomeVisualPolishUiTest {
     pill.performClick()
     compose.waitForIdle()
     assertEquals("Tapping the pill must invoke onLocationTap", 1, tapped)
-  }
-
-  @Test
-  fun pressureGaugeHandlesNonFiniteReadingsSafely() {
-    compose.setContent {
-      FluidTheme(settings = EngineSettings(themeMode = ThemeMode.DARK), systemBars = false) {
-        Column(Modifier.width(200.dp)) {
-          Charts.PressureGauge(pressureHpa = Double.NaN, modifier = Modifier.size(160.dp, 56.dp).testTag("gauge_nan"))
-          Charts.PressureGauge(pressureHpa = Double.POSITIVE_INFINITY, modifier = Modifier.size(160.dp, 56.dp).testTag("gauge_inf"))
-          Charts.PressureGauge(pressureHpa = 1013.2, modifier = Modifier.size(160.dp, 56.dp).testTag("gauge_ok"))
-        }
-      }
-    }
-    compose.onNodeWithTag("gauge_nan").assertIsDisplayed()
-    compose.onNodeWithTag("gauge_inf").assertIsDisplayed()
-    compose.onNodeWithTag("gauge_ok").assertIsDisplayed()
   }
 
   @Test
@@ -416,7 +399,6 @@ class HomeVisualPolishUiTest {
           Column(Modifier.width(360.dp)) {
             HomeWeatherHero(state, header, rememberLazyGridState(), collapse)
             CompactHeader(
-              locationName = state.locationName,
               temperatureC = header.temperatureC,
               gridState = rememberLazyGridState(1),
               collapse = collapse,
@@ -432,7 +414,7 @@ class HomeVisualPolishUiTest {
     }
 
     compose.onNodeWithText("Bologna").assertIsDisplayed()
-    compose.onNodeWithText("Bologna  ·  18°", useUnmergedTree = true).assertIsDisplayed()
+    compose.onNodeWithText("18°  ·  " + RuntimeEnvironment.getApplication().getString(R.string.kind_thunderstorm), useUnmergedTree = true).assertIsDisplayed()
     assertNotNull(compose.onNodeWithContentDescription("18°").assertIsDisplayed())
   }
 }

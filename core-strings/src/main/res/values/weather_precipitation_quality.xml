@@ -16,11 +16,11 @@
   <string name="precip_quality_hide_hours">Hide hourly details</string>
   <string name="precip_quality_hour_values">%1$s · %2$s</string>
   <string name="precip_quality_hour_columns">Probability · amount</string>
-  <string name="precip_quality_sources">Sources and method</string>
+  <string name="precip_quality_sources">Method and sources</string>
   <string name="precip_quality_expanded">Expanded</string>
   <string name="precip_quality_collapsed">Collapsed</string>
-  <string name="precip_quality_method">These are model forecast samples, separate from the shared assessment of rain now. Probability combines the providers that supply that variable; it does not establish when rain starts or ends.</string>
-  <string name="precip_quality_provider_list">Contributing model providers: %1$s</string>
-  <string name="precip_quality_download">Forecast cache: %1$s</string>
+  <string name="precip_quality_method">These are model forecast samples, separate from the shared assessment of rain now. Probability combines the weather services that supply it; it does not establish when rain starts or ends.</string>
+  <string name="precip_quality_provider_list">Weather services used: %1$s</string>
+  <string name="precip_quality_download">Forecast downloaded: %1$s</string>
   <string name="precip_quality_interval_limit">Source issue time and accumulation interval are not established here. Amounts are sums of available samples, not verified six-hour or daily totals. Gaps, duplicate timestamps and off-grid positions stay unknown. Select a day and use earlier/later hours to consult the remaining horizon.</string>
 </resources>

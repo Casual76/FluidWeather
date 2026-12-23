@@ -23,7 +23,7 @@
   <string name="data_backup_locked">Unlock your Pampa Account in Pampa Store to back up or restore</string>
   <string name="data_backup_offline">Offline — try again when a connection is available</string>
   <string name="data_backup_unavailable">Backup status is temporarily unavailable</string>
-  <string name="data_backup_none">No backup yet — saves places, routines, observations, and preferences; barometer history and provider keys stay on this phone</string>
+  <string name="data_backup_none">No backup yet — saves places, routines, observations, and preferences; barometer history and service keys stay on this phone</string>
   <string name="data_backup_available_one">1 protected backup on your Pampa Account (latest: %1$s)</string>
   <string name="data_backup_available_many">%1$d protected backups on your Pampa Account (latest: %2$s)</string>
   <string name="data_backup_now">Back up now</string>
@@ -31,7 +31,7 @@
   <string name="data_backup_restore">Restore backup</string>
   <string name="data_backup_restore_desc">Latest backup: %1$s</string>
   <string name="data_backup_restore_confirm_title">Restore backup?</string>
-  <string name="data_backup_restore_confirm_desc">Your current saved places, routines, and preferences will be replaced with the backup from %1$s. Barometer history and provider keys stay untouched.</string>
+  <string name="data_backup_restore_confirm_desc">Your current saved places, routines, and preferences will be replaced with the backup from %1$s. Barometer history and service keys stay untouched.</string>
   <string name="data_backup_restore_action">Restore</string>
   <string name="data_backup_manage">Pampa Account</string>
   <string name="data_backup_manage_desc">Manage your account, protection, and devices in Pampa Store</string>
@@ -53,7 +53,7 @@
   <string name="share_forecast_not_allowed">Could not send via Pampa</string>
   <string name="share_forecast_signed_out">Sign in via Pampa Store to send to people</string>
   <string name="share_forecast_failed">Could not prepare the forecast card</string>
-  <string name="share_card_range">Low %1$s · High %2$s</string>
+  <string name="share_card_range">High %2$s · Low %1$s</string>
   <string name="share_card_rain_chance">Rain %1$d%%</string>
   <string name="share_card_footer_time">Updated %1$s</string>
   <string name="shared_forecast_sheet_title">Shared forecast</string>

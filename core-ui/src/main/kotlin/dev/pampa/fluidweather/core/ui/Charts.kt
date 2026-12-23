@@ -12,9 +12,12 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.abs
@@ -24,41 +27,10 @@ import kotlin.math.sin
 
 /**
  * I grafici della griglia: Canvas puro, niente librerie. Curve morbide alla Catmull-Rom (una
- * temperatura non e' una spezzata), barre per le probabilita', range per il giornaliero, arco
- * per il sole, disco col terminatore per la luna.
+ * temperatura non e' una spezzata), range per il giornaliero, arco per il sole, disco col
+ * terminatore per la luna.
  */
 object Charts {
-
-  /** Timestamp axis with explicit breaks. No interpolation across missing acquisition periods. */
-  @Composable
-  fun TimeLine(values: List<Double>, timestamps: List<Long>, maxGapMillis: Long,
-    modifier: Modifier = Modifier, color: Color) {
-    val segments = timedLineGeometry(timestamps, maxGapMillis)
-    Canvas(modifier) {
-      if (timestamps.size != values.size || segments.isEmpty() || values.any { !it.isFinite() }) return@Canvas
-      val min = values.min()
-      val span = (values.max() - min).takeIf { it > 1e-9 } ?: 1.0
-      fun point(sample: Pair<Int, Float>) = Offset(sample.second * size.width,
-        size.height * (0.08f + (1f - ((values[sample.first] - min) / span).toFloat()) * 0.84f))
-      segments.forEach { segment ->
-        val first = point(segment.first())
-        if (segment.size == 1) {
-          drawCircle(color, 2.dp.toPx(), first)
-        } else {
-          val path = Path().apply {
-            moveTo(first.x, first.y)
-            segment.drop(1).forEach { val p = point(it); lineTo(p.x, p.y) }
-          }
-          val last = point(segment.last())
-          val area = Path().apply {
-            addPath(path); lineTo(last.x, size.height); lineTo(first.x, size.height); close()
-          }
-          drawPath(area, Brush.verticalGradient(listOf(color.copy(alpha = .25f), color.copy(alpha = 0f))))
-          drawPath(path, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
-        }
-      }
-    }
-  }
 
   /**
    * Tangenti cubiche monotone di Fritsch-Carlson (1980): la curva passa esattamente per ogni punto
@@ -108,6 +80,8 @@ object Charts {
     values: List<Double>,
     modifier: Modifier = Modifier,
     color: Color,
+    /** Il pennello della linea, quando non e' tutta di [color] (la temperatura cambia colore a ogni ora). */
+    line: Brush = SolidColor(color),
     fill: Boolean = true,
     strokeWidth: Dp = 2.dp,
     /**
@@ -176,8 +150,8 @@ object Charts {
           if (fillPath != null && fillBrush != null) {
             drawPath(fillPath, brush = fillBrush)
           }
-          drawPath(path, color = color.copy(alpha = 0.24f), style = glowStroke)
-          drawPath(path, color = color, style = stroke)
+          drawPath(path, brush = line, alpha = 0.24f, style = glowStroke)
+          drawPath(path, brush = line, style = stroke)
           if (markerCenter != null) {
             drawCircle(color = color.copy(alpha = 0.28f), radius = haloRadius, center = markerCenter)
             drawCircle(color = color, radius = outerRadius, center = markerCenter)
@@ -188,34 +162,10 @@ object Charts {
     )
   }
 
-  /** Barre di probabilita' [0..100]: piene quanto serve, mai invisibili quando non e' zero. */
-  @Composable
-  fun ProbabilityBars(
-    percentages: List<Double>,
-    modifier: Modifier = Modifier,
-    color: Color,
-  ) {
-    Canvas(modifier) {
-      if (percentages.isEmpty()) return@Canvas
-      val gap = 6f
-      val barWidth = (size.width - gap * (percentages.size - 1)) / percentages.size
-      percentages.forEachIndexed { index, percent ->
-        val fraction = (percent / 100.0).toFloat().coerceIn(0f, 1f)
-        val height = if (percent > 0) (size.height * fraction).coerceAtLeast(4f) else 3f
-        val alpha = if (percent > 0) 1f else 0.25f
-        drawRoundRect(
-          color = color.copy(alpha = alpha),
-          topLeft = Offset(index * (barWidth + gap), size.height - height),
-          size = androidx.compose.ui.geometry.Size(barWidth, height),
-          cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 3f),
-        )
-      }
-    }
-  }
-
   /**
-   * La barra dei range del giornaliero: il segmento del giorno dentro l'intervallo del periodo,
-   * col pallino di "adesso" quando e' il giorno di oggi.
+   * La barra dei range del giornaliero: il segmento del giorno dentro l'intervallo del periodo, coi colori di
+   * [TemperatureColors], e il pallino di "adesso" quando e' il giorno di oggi. Da destra a sinistra si specchia, come i
+   * numeri ai suoi lati.
    */
   @Composable
   fun RangeBar(
@@ -226,7 +176,6 @@ object Charts {
     nowValue: Double?,
     modifier: Modifier = Modifier,
     trackColor: Color,
-    barBrushColors: List<Color>,
   ) {
     Canvas(modifier) {
       val span = (periodMax - periodMin).takeIf { it > 1e-9 } ?: 1.0
@@ -234,32 +183,27 @@ object Charts {
       fun xOf(value: Double): Float =
         (((value - periodMin) / span).toFloat().coerceIn(0f, 1f)) * (size.width - size.height) + radius
 
-      drawLine(
-        color = trackColor,
-        start = Offset(radius, size.height / 2),
-        end = Offset(size.width - radius, size.height / 2),
-        strokeWidth = size.height,
-        cap = StrokeCap.Round,
-      )
-      drawLine(
-        brush = Brush.horizontalGradient(barBrushColors, startX = xOf(dayMin), endX = xOf(dayMax)),
-        start = Offset(xOf(dayMin), size.height / 2),
-        end = Offset(xOf(dayMax), size.height / 2),
-        strokeWidth = size.height,
-        cap = StrokeCap.Round,
-      )
-      if (nowValue != null) {
-        val center = Offset(xOf(nowValue), size.height / 2)
-        drawCircle(
-          color = Color.Black.copy(alpha = 0.35f),
-          radius = radius * 1.15f,
-          center = center,
+      val mirrored = layoutDirection == LayoutDirection.Rtl
+      withTransform({ if (mirrored) scale(-1f, 1f) }) {
+        drawLine(
+          color = trackColor,
+          start = Offset(radius, size.height / 2),
+          end = Offset(size.width - radius, size.height / 2),
+          strokeWidth = size.height,
+          cap = StrokeCap.Round,
         )
-        drawCircle(
-          color = Color.White,
-          radius = radius * 0.80f,
-          center = center,
+        drawLine(
+          brush = Brush.horizontalGradient(*TemperatureColors.between(dayMin, dayMax), startX = xOf(dayMin), endX = xOf(dayMax)),
+          start = Offset(xOf(dayMin), size.height / 2),
+          end = Offset(xOf(dayMax), size.height / 2),
+          strokeWidth = size.height,
+          cap = StrokeCap.Round,
         )
+        if (nowValue != null) {
+          val center = Offset(xOf(nowValue), size.height / 2)
+          drawCircle(color = Color.Black.copy(alpha = 0.35f), radius = radius * 1.15f, center = center)
+          drawCircle(color = Color.White, radius = radius * 0.80f, center = center)
+        }
       }
     }
   }
@@ -377,83 +321,6 @@ object Charts {
         drawCircle(color = sunColor, radius = 5.5.dp.toPx(), center = sun)
         drawCircle(color = Color(0xFFFFF8D6), radius = 3.dp.toPx(), center = sun)
       }
-    }
-  }
-
-  /**
-   * Quadrante barometrico compatto (970..1040 hPa): arco a gradiente atmosferico con tacche
-   * essenziali e cursore luminoso della pressione corrente.
-   */
-  @Composable
-  fun PressureGauge(
-    pressureHpa: Double,
-    modifier: Modifier = Modifier,
-    minHpa: Double = 975.0,
-    maxHpa: Double = 1045.0,
-    accentColor: Color = WeatherColors.RainLight,
-  ) {
-    Canvas(modifier) {
-      val span = maxHpa - minHpa
-      val strokePx = 4.dp.toPx()
-      val pad = 8.dp.toPx()
-      val radius = minOf(size.width / 2f - pad, size.height - pad * 1.3f)
-      if (radius <= 0f) return@Canvas
-      val center = Offset(size.width / 2f, size.height - pad * 0.65f)
-
-      // Arco di fondo con tacche sottili
-      val trackPath = Path()
-      var deg = 180f
-      while (deg <= 360f) {
-        val rad = deg * PI.toFloat() / 180f
-        val p = Offset(center.x + radius * cos(rad), center.y + radius * sin(rad))
-        if (deg == 180f) trackPath.moveTo(p.x, p.y) else trackPath.lineTo(p.x, p.y)
-        deg += 4f
-      }
-      drawPath(
-        path = trackPath,
-        brush = Brush.horizontalGradient(
-          colors = listOf(
-            WeatherColors.Rain.copy(alpha = 0.42f),
-            WeatherColors.Positive.copy(alpha = 0.42f),
-            WeatherColors.Twilight.copy(alpha = 0.48f),
-          ),
-          startX = center.x - radius,
-          endX = center.x + radius,
-        ),
-        style = Stroke(width = strokePx, cap = StrokeCap.Round),
-      )
-
-      // 7 tacche di riferimento lungo il quadrante (incluso il centro 1010/1013 hPa)
-      for (i in 0..6) {
-        val tickDeg = 180f + i * 30f
-        val rad = tickDeg * PI.toFloat() / 180f
-        val innerR = radius - strokePx * 1.45f
-        val outerR = radius - strokePx * 0.65f
-        drawLine(
-          color = Color.White.copy(alpha = if (i == 3) 0.55f else 0.25f),
-          start = Offset(center.x + innerR * cos(rad), center.y + innerR * sin(rad)),
-          end = Offset(center.x + outerR * cos(rad), center.y + outerR * sin(rad)),
-          strokeWidth = (if (i == 3) 1.6.dp else 1.dp).toPx(),
-          cap = StrokeCap.Round,
-        )
-      }
-
-      // Cursore luminoso sulla pressione attuale (solo se finita e intervallo valido)
-      if (!pressureHpa.isFinite() || !span.isFinite() || span <= 0.0) return@Canvas
-      val fraction = ((pressureHpa - minHpa) / span).toFloat().coerceIn(0f, 1f)
-      val markerRad = (180f + 180f * fraction) * PI.toFloat() / 180f
-      val marker = Offset(center.x + radius * cos(markerRad), center.y + radius * sin(markerRad))
-      drawCircle(
-        brush = Brush.radialGradient(
-          colors = listOf(accentColor.copy(alpha = 0.55f), Color.Transparent),
-          center = marker,
-          radius = 10.dp.toPx(),
-        ),
-        radius = 10.dp.toPx(),
-        center = marker,
-      )
-      drawCircle(color = accentColor, radius = 4.2.dp.toPx(), center = marker)
-      drawCircle(color = Color.White, radius = 2.1.dp.toPx(), center = marker)
     }
   }
 

@@ -16,7 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
+import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.fluid.FluidProgressBar
 import dev.antigravity.fluidengine.ui.tutorial.fluidTutorialAnchor
 import dev.pampa.fluidweather.core.ui.PageCharts
@@ -32,6 +32,7 @@ import kotlin.math.abs
 import dev.pampa.fluidweather.strings.R
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.core.ui.stageText
 import dev.pampa.fluidweather.core.ui.BackgroundAccessRows
@@ -60,7 +61,7 @@ fun NowcastPage(state: HomeUiState) {
       Spacer(Modifier.height(10.dp))
       Text(readiness.stageText(), style = MaterialTheme.typography.titleSmall, color = White)
       Spacer(Modifier.height(6.dp))
-      FluidProgressBar(progress = { readiness.overallFraction }, color = PageBlue)
+      FluidProgressBar(progress = { readiness.overallFraction }, color = WeatherColors.Pressure)
       Spacer(Modifier.height(6.dp))
       // La storia non cresce perche' il telefono ferma l'app: si dice perche', e si porta nel
       // posto dove si rimedia. E' la risposta al "0 di 13 ore per sempre" dei due Samsung.
@@ -157,15 +158,7 @@ fun NowcastPage(state: HomeUiState) {
     val cleaning = state.cleaning
     if (cleaning != null && cleaning.filtered.size >= 2) {
       PageSection(stringResource(R.string.nowcast_clean_signal))
-      CurveWithLabels(
-        values = units.pressureSeries(cleaning.filtered.map { it.levelHpa }),
-        labels = timeLabels(cleaning.filtered.map { it.timestampMillis }, state.placeZone),
-        zone = state.placeZone,
-        timestamps = cleaning.filtered.map { it.timestampMillis },
-        color = PageBlue,
-        unit = " " + units.pressureSymbol(),
-        decimals = units.pressureChartDecimals() + 1,
-      )
+      PressureCurve(cleaning.filtered.map { it.timestampMillis to it.levelHpa }, state.placeZone, maxGapMillis = 30 * 60_000L)
       val latest = cleaning.latest
       if (latest != null) {
         StatRow(stringResource(R.string.pressure_level), units.pressure(latest.levelHpa, 1), units.pressureSigma(latest.levelSigmaHpa))
@@ -189,13 +182,14 @@ fun NowcastPage(state: HomeUiState) {
     PageSection(stringResource(R.string.nowcast_history_title))
     val history = state.verdictHistory
     if (history.size >= 2) {
-      CurveWithLabels(
-        values = history.map { it.probability13 * 100 },
-        labels = timeLabels(history.map { it.timestampMillis }, state.placeZone),
+      TimeCurve(
+        samples = history.map { it.timestampMillis to it.probability13 * 100 },
+        title = stringResource(R.string.nowcast_history_title),
+        color = PageBlue,
         zone = state.placeZone,
-        timestamps = history.map { it.timestampMillis }, maxGapMillis = 3 * 3_600_000L,
-        color = PageAmber,
-        unit = "%",
+        axis = 0f..100f,
+        sign = "%",
+        maxGapMillis = 3 * 3_600_000L,
       )
       Text(
         stringResource(R.string.nowcast_history_note),
@@ -291,9 +285,9 @@ private fun FactorRow(factor: Factor, strongest: Double) {
     Spacer(Modifier.width(8.dp))
     Box(
       Modifier
-        .width((110 * (abs(factor.contribution) / strongest)).coerceAtLeast(6.0).dp)
+        .width((110 * (abs(factor.contribution) / strongest)).coerceAtLeast(2.0).dp)
         .height(6.dp)
-        .background(color, ContinuousCornerShape(3.dp)),
+        .background(color, FluidCapsuleShape),
     )
   }
 }

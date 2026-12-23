@@ -13,6 +13,7 @@ import dev.antigravity.fluidengine.ui.fluid.FluidGaugeStyle
 import dev.antigravity.fluidengine.ui.fluid.FluidGaugeThreshold
 import dev.pampa.fluidweather.core.model.ApparentTemperature
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.UnitMath
 import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.nearestHour
 import dev.pampa.fluidweather.core.ui.BesideOrUnder
@@ -53,11 +54,9 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
   PageNote(stringResource(R.string.quality_forecast_valid,
     TimeFormats.dayTime(current.timestampMillis, zone)))
   val next24 = detailForecastWindow(state.fusedHours, now)
-  // Curva ed etichette si costruiscono INSIEME (vedi `curvePoints`): con le etichette prese da
-  // tutte le ore e i valori filtrati, un'ora mancante ai provider spostava le etichette su ore
-  // che la curva non contiene.
-  fun curve(variable: String) = curvePoints(next24, variable, zone)
-  fun timestamps(variable: String) = curveSamples(next24, variable).map { it.first }
+  /** Le prossime 24 ore di una misura, nell'unita' di chi guarda; vuote se non bastano per una curva. */
+  fun curve(variable: String, convert: (Double) -> Double = { it }) =
+    curveSamples(next24, variable).map { (at, value) -> at to convert(value) }.takeIf { it.size >= 2 }.orEmpty()
   fun value(variable: String): Double? = current.values[variable]?.value?.takeIf { it.isFinite() }
   // Raffica massima e UV medio sono dell'ora intera: vale quella in corso, non l'istante piu' vicino.
   val ongoing = state.fusedHours.hourContaining(now)
@@ -73,7 +72,7 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
       PageCharts.Compass(
         directionFromDeg = direction,
         ringColor = White,
-        arrowColor = PageBlue,
+        arrowColor = WeatherColors.Wind,
         modifier = Modifier.size(84.dp),
       )
     } else {
@@ -89,11 +88,13 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
       if (gust != null) StatRow(stringResource(R.string.details_gusts), units.wind(gust))
     }
   }
-  val (windCurve, windLabels) = curve(FusionVariables.WIND_SPEED)
-  if (windCurve.size >= 2) {
+  val windUnit = units.units.wind
+  val winds = curve(FusionVariables.WIND_SPEED) { UnitMath.wind(it, windUnit) }
+  if (winds.isNotEmpty()) {
     Spacer(Modifier.height(6.dp))
-    CurveWithLabels(units.windSeries(windCurve), windLabels, PageBlue, zone, " " + units.windSymbol(), height = 70.dp,
-      timestamps = timestamps(FusionVariables.WIND_SPEED), maxGapMillis = 90 * 60_000L)
+    // Fino a 20 km/h almeno: una brezza non deve sembrare una burrasca.
+    TimeCurve(winds, stringResource(R.string.common_wind), WeatherColors.Wind, zone, axis = 0f..UnitMath.wind(20.0, windUnit).toFloat(),
+      unit = units.windSymbol(), decimals = UnitMath.windDecimals(windUnit, 0))
   }
 
   // ------------------------------------------------------------------- umidita' e rugiada
@@ -125,11 +126,8 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
       },
     )
   }
-  val (humidityCurve, humidityLabels) = curve(FusionVariables.HUMIDITY)
-  if (humidityCurve.size >= 2) {
-    CurveWithLabels(humidityCurve, humidityLabels, PageBlue, zone, "%", height = 70.dp,
-      timestamps = timestamps(FusionVariables.HUMIDITY), maxGapMillis = 90 * 60_000L)
-  }
+  val humidities = curve(FusionVariables.HUMIDITY)
+  if (humidities.isNotEmpty()) TimeCurve(humidities, stringResource(R.string.common_humidity), WeatherColors.Humidity, zone, axis = 0f..100f, sign = "%")
 
   // ------------------------------------------------------------------------------- UV
   PageSection(stringResource(R.string.details_uv))
@@ -165,12 +163,7 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
     StatRow(stringResource(R.string.quality_uv_available_peak), fmt0(uvPeak.second), stringResource(R.string.quality_uv_from_now, TimeFormats.time(uvPeak.first, zone), uvLabel(uvPeak.second)))
   }
   val uvSamples = supportedUvSamples(next24)
-  val uvCurve = uvSamples.map { it.second }
-  val uvLabels = timeLabels(uvSamples.map { it.first }, zone)
-  if (uvCurve.size >= 2) {
-    CurveWithLabels(uvCurve, uvLabels, PageAmber, zone, "", height = 60.dp,
-      timestamps = uvSamples.map { it.first }, maxGapMillis = 90 * 60_000L)
-  }
+  if (uvSamples.size >= 2) TimeCurve(uvSamples, stringResource(R.string.details_uv), WeatherColors.Sun, zone, axis = 0f..10f)
 
   // ------------------------------------------------------------------------ visibilita'
   PageSection(stringResource(R.string.common_visibility))
@@ -180,10 +173,10 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
     visibility?.let { units.visibilityMeters(it, 1) } ?: "—",
     visibility?.let { visibilityLabel(it) },
   )
-  val (visibilityCurve, visibilityLabels) = curve(FusionVariables.VISIBILITY)
-  if (visibilityCurve.size >= 2) {
-    CurveWithLabels(units.distanceSeries(visibilityCurve.map { it / 1000 }), visibilityLabels, PageBlue, zone, " " + units.distanceSymbol(), height = 60.dp,
-      timestamps = timestamps(FusionVariables.VISIBILITY), maxGapMillis = 90 * 60_000L)
+  val visibilities = curve(FusionVariables.VISIBILITY) { UnitMath.distance(it / 1000, units.units.distance) }
+  if (visibilities.isNotEmpty()) {
+    TimeCurve(visibilities, stringResource(R.string.common_visibility), WeatherColors.Fog, zone, axis = 0f..UnitMath.distance(10.0, units.units.distance).toFloat(),
+      unit = units.distanceSymbol())
   }
 
   // ---------------------------------------------------------- pressione: provider vs barometro
@@ -196,11 +189,8 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
     StatRow(stringResource(R.string.details_pressure_gap), units.pressureDelta(local - fusedMsl), stringResource(R.string.details_gap_hint))
   }
   if (local != null) state.cleaning?.let { AltitudeNote(it) }
-  val (pressureCurve, pressureLabels) = curve(FusionVariables.PRESSURE_MSL)
-  if (pressureCurve.size >= 2) {
-    CurveWithLabels(units.pressureSeries(pressureCurve), pressureLabels, PageAmber, zone, " " + units.pressureSymbol(), height = 70.dp, decimals = units.pressureChartDecimals() + 1,
-      timestamps = timestamps(FusionVariables.PRESSURE_MSL), maxGapMillis = 90 * 60_000L)
-  }
+  val pressures = curveSamples(next24, FusionVariables.PRESSURE_MSL)
+  if (pressures.size >= 2) PressureCurve(pressures, zone)
   PageDisclosure {
     PageNote(sampleLabel)
     PageNote(stringResource(R.string.quality_forecast_sources, state.providersResponding))
