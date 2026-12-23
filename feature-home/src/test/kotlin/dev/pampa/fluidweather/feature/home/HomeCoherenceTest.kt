@@ -139,9 +139,13 @@ class HomeCoherenceTest {
     }
     val scrubber = SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress)
     fun day() = compose.onNode(scrubber).fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+    // Il giorno si dice per nome, non «zero» e «uno».
+    fun said() = compose.onNode(scrubber).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+    val today = said()
     compose.onNode(scrubber).performSemanticsAction(SemanticsActions.SetProgress) { it(1f) }
     compose.waitForIdle()
     assertEquals(1f, day())
+    assertTrue("$today, poi ${said()}", today.any(Char::isLetter) && said().any(Char::isLetter) && said() != today)
     compose.onNode(scrubber).performTouchInput { swipeLeft() }
     val later = day()
     assertTrue("a sinistra si va avanti: $later", later > 1f)
