@@ -241,6 +241,124 @@ class CleaningPipelineTest {
     assertEquals(1013.0, terrain.latest!!.levelHpa, 0.1)
     // Senza niente il numero lo da' la previsione, e non cambia quando casa esce dalla finestra.
     assertEquals(1015.0, cleanAt(there) { 1015.0 }.latest!!.levelHpa, 0.1)
+    assertEquals("ne' balla con le sue ore", 1015.0, cleanAt(there) { if (it.toInt() % 2 == 0) 1016.0 else 1014.0 }.latest!!.levelHpa, 0.3)
+  }
+
+  /** Il dislivello si conta dall'ultimo posto misurato; se nella finestra non c'e', da casa. */
+  @Test
+  fun `dal rifugio misurato al paese accanto il terreno basta, da casa no`() {
+    fun at(hours: IntRange, altitude: Double, latitude: Double, written: Double? = null) = hours.map { i ->
+      sample(i * 900L, 1013.0 / factor(altitude) + zigzag(i), altitude = written, latitude = latitude).copy(horizontalAccuracyMeters = 30.0)
+    }
+    val village = GroundPoint(44.25, 11.2, 1_255.0, 30.0)
+    val grounds = listOf(GroundPoint(43.8, 11.2, 15.0, 30.0), GroundPoint(44.2, 11.2, 1_355.0, 30.0), village)
+    val refuge = at(8..20, 1_400.0, 44.2, 1_400.0)
+    val down = cleanAt(at(0..5, 60.0, 43.8, 60.0) + refuge + at(24..40, 1_300.0, 44.25), grounds)
+    assertEquals(AltitudeSource.TERRAIN, down.altitudeSource)
+    assertEquals(1_300.0, down.reductionAltitudeMeters, 1.0)
+    assertEquals("salendo da casa e' troppo", AltitudeSource.UNKNOWN, cleanAt(at(0..5, 60.0, 43.8, 60.0) + at(24..40, 1_300.0, 44.25), grounds).altitudeSource)
+    val vague = listOf(grounds[1], GroundPoint(44.25, 11.2, 1_155.0, 250.0))
+    assertEquals("duecento metri, ma la posizione puo' sbagliarne altrettanti", AltitudeSource.UNKNOWN, cleanAt(refuge + at(24..40, 1_200.0, 44.25), vague).altitudeSource)
+    // Un giorno intero in ufficio: casa non c'e' piu' nella finestra, ma se ne sa la quota e il terreno.
+    assertEquals(140.0, cleanAt(at(0..90, 140.0, 43.9), listOf(grounds.first(), GroundPoint(43.9, 11.2, 95.0, 30.0))).reductionAltitudeMeters, 1.0)
+  }
+
+  /** Dodici metri: nello stesso posto e' il GPS che balla, a due chilometri e' la quota di li'. */
+  @Test
+  fun `due posti misurati hanno ognuno la sua quota, anche per pochi metri`() {
+    fun there(latitude: Double) = cleanAt((0..40).map { i ->
+      sample(i * 900L, 1013.0 / factor(if (i < 20) 60.0 else 72.0) + zigzag(i), altitude = if (i < 20) 60.0 else 72.0, latitude = if (i < 20) 43.8 else latitude)
+        .copy(horizontalAccuracyMeters = 30.0, verticalAccuracyMeters = 8.0)
+    })
+    assertEquals(72.0, there(43.818).reductionAltitudeMeters, 0.0)
+    assertEquals(1013.0, there(43.818).calibrationPoint!!.seaLevelPressureHpa, 0.1)
+    assertEquals(60.0, there(43.801).reductionAltitudeMeters, 0.0)
+  }
+
+  /** La prima posizione in ufficio e' cosi' cosi', le altre buone; e una di sole celle non dice piu' dove si e'. */
+  @Test
+  fun `dove si e' lo dice la posizione piu' precisa`() {
+    fun office(first: Double, last: Double, altitude: Double?) = cleanAt((0..40).map { i ->
+      sample(i * 900L, 1013.0 / factor(if (i < 20) 60.0 else 140.0) + zigzag(i), altitude = 60.0.takeIf { i < 20 }, latitude = if (i < 20) 43.8 else 43.827)
+        .copy(horizontalAccuracyMeters = if (i == 20) first else if (i == 40) last else 30.0)
+    }, listOf(GroundPoint(43.8, 11.2, 15.0, 30.0), GroundPoint(43.827, 11.2, 95.0, 30.0, altitudeMeters = altitude)))
+    assertEquals(AltitudeSource.TERRAIN, office(first = 600.0, last = 30.0, altitude = null).altitudeSource)
+    assertEquals(1013.0, office(first = 600.0, last = 30.0, altitude = 140.0).calibrationPoint!!.seaLevelPressureHpa, 0.1)
+    assertNull("con le sole celle non ci si tara", office(first = 30.0, last = 1_500.0, altitude = 140.0).calibrationPoint)
+  }
+
+  /** All'andata la prima lettura e' sotto l'ufficio; al ritorno a settecento metri da casa, e sessanta metri piu' su. */
+  @Test
+  fun `l'ultima lettura per strada non sposta casa`() {
+    for ((activity, error) in listOf(ActivityKind.WALKING to 30.0, ActivityKind.UNKNOWN to 350.0)) for (pass in 73..88) {
+      val home = cleanAt((0..pass).map { i ->
+        val (altitude, latitude) = if (i < 36) 60.0 to 43.8 else if (i < 72) (if (i == 36) 120.0 else 140.0) to 43.818 else if (i == 72) 120.0 to 43.8063 else 60.0 to 43.8
+        val road = i == 36 || i == 72
+        sample(
+          i * 900L, 1013.0 / factor(altitude) + zigzag(i), altitude = 60.0.takeIf { latitude == 43.8 }, latitude = latitude,
+          activity = if (road) activity else ActivityKind.STILL, confidence = if (road) 0 else 85,
+        ).copy(horizontalAccuracyMeters = if (i == 72) error else 30.0)
+      }) { 1013.0 }
+      assertEquals("$activity, lettura $pass", AltitudeSource.MEASURED, home.altitudeSource)
+      assertEquals("$activity, lettura $pass", 1013.0, home.latest!!.levelHpa, 0.5)
+      assertEquals("nessuna lettura scartata, ne' qui ne' in ufficio", 0, home.rejected.size)
+    }
+  }
+
+  /** La finestra comincia in ufficio con una posizione che potrebbe essere casa; tutte le altre dicono dov'e'. */
+  @Test
+  fun `una posizione di sole celle non fa dell'ufficio casa`() {
+    val evening = cleanAt((0..60).map { i ->
+      val office = i < 30
+      sample(i * 900L, 1013.0 / factor(if (office) 0.0 else 60.0) + zigzag(i), altitude = 60.0.takeUnless { office }, latitude = if (office) 43.8135 else 43.8)
+        .copy(horizontalAccuracyMeters = if (i < 3) 1_600.0 else 30.0)
+    }) { 1013.0 }
+    assertEquals(AltitudeSource.MEASURED, evening.altitudeSource)
+    assertEquals(1013.0, evening.latest!!.levelHpa, 0.5)
+    assertTrue(evening.cleaned.first().altitudeSource != AltitudeSource.MEASURED)
+  }
+
+  /** Trenta metri di ascensore senza cambiare posto; il GPS dice a che piano si e', o che non ci si e' mossi e scende la pressione. */
+  @Test
+  fun `il GPS dice se e' un ascensore o un temporale`() {
+    fun after(fall: Double, minutes: Int = 15, gps: (Int) -> Double?) = cleanAt((0..40).map { i ->
+      val done = ((i - 19) * 15.0 / minutes).coerceIn(0.0, 1.0)
+      sample(i * 900L, 1013.0 / factor(60.0) - fall * done + zigzag(i), altitude = gps(i) ?: 60.0.takeIf { i < 20 }, latitude = 43.8, activity = if (i in 20..22) ActivityKind.WALKING else ActivityKind.STILL)
+        .copy(horizontalAccuracyMeters = 30.0, verticalAccuracyMeters = gps(i)?.let { 8.0 })
+    }) { 1013.0 }
+    val lift = after(3.55) { null }
+    assertEquals("trenta metri non sono tempo", 0.0, lift.at(9.0) - lift.at(4.0), 0.5)
+    assertEquals(AltitudeSource.UNKNOWN, lift.altitudeSource)
+    val seen = after(3.55) { 90.0.takeIf { _ -> it == 38 } }
+    assertEquals("da quando il GPS la misura la quota si sa", AltitudeSource.MEASURED, seen.altitudeSource)
+    val storm = after(6.0, minutes = 60) { 60.0 }
+    assertEquals("il GPS dice che si e' sempre li'", -6.0, storm.at(9.0) - storm.at(4.0), 0.5)
+  }
+
+  /** Chi arriva a piedi non sa ancora dove si ferma; se pero' il GPS dice la quota a ogni lettura, il tempo si vede subito. */
+  @Test
+  fun `chi arriva col GPS acceso vede il tempo da subito`() {
+    val home = (0..20).map { i -> sample(i * 900L, 1013.0 / factor(60.0) + zigzag(i), altitude = 60.0, latitude = 43.8) }
+    // Una lettura ogni otto minuti, e la pressione che scende di cinque hPa l'ora.
+    fun arrival(error: Double?) = cleanAt(home + (0..3).map { i ->
+      sample(24 * 900L + i * 480L, (1013.0 - 0.65 * i) / factor(140.0), altitude = 140.0.takeIf { error != null }, latitude = 43.9, activity = ActivityKind.WALKING).copy(verticalAccuracyMeters = error)
+    }) { 1013.0 }.latest!!.levelHpa
+    assertEquals(1011.05, arrival(8.0), 0.5)
+    assertEquals("senza, e' ancora la strada", 1013.0, arrival(null), 0.3)
+  }
+
+  /** Giu' in cantina, con una previsione che sbaglia di tre hPa: casa resta casa. */
+  @Test
+  fun `un altro piano per un'ora, o appena piu' vicino alla previsione, non diventa casa`() {
+    fun home(readings: Int, expected: Double, gps: Boolean = false) = cleanAt((0..40).map { i ->
+      val below = i in 20 until 20 + readings
+      sample(i * 900L, 1013.0 / factor(if (below) 30.0 else 60.0) + zigzag(i), altitude = 60.0, latitude = 43.8, activity = if (below) ActivityKind.WALKING else ActivityKind.STILL)
+        .copy(horizontalAccuracyMeters = 30.0, verticalAccuracyMeters = 8.0.takeIf { gps && i == 2 })
+    }) { expected }
+    for ((label, seen) in mapOf("un'ora" to home(4, 1016.5), "due ore, e la previsione sta in mezzo" to home(8, 1015.3), "due ore, ma il GPS ha misurato casa" to home(8, 1016.5, gps = true))) {
+      assertEquals(label, AltitudeSource.MEASURED, seen.altitudeSource)
+      assertEquals(label, 1013.0, seen.latest!!.levelHpa, 0.5)
+    }
   }
 
   /** Posizione spenta o di sole celle: ottanta metri a piedi non sono un crollo; un temporale previsto si', e da fermi sempre. */
@@ -256,6 +374,9 @@ class CleaningPipelineTest {
       assertTrue("$minutes min: ${top.at(4.0)} -> ${top.at(7.0)}", abs(top.at(7.0) - top.at(4.0)) < 2.1)
       assertEquals(AltitudeSource.UNKNOWN, top.altitudeSource)
     }
+    // Sensori e posizione muti, come ad app in sfondo: che si sia fermi non lo dice nessuno.
+    val mute = cleanAt(walk(45, ActivityKind.UNKNOWN).map { if (it.activity == ActivityKind.UNKNOWN) it.copy(activityConfidence = null) else it })
+    assertTrue("${mute.at(4.0)} -> ${mute.at(7.0)}", abs(mute.at(7.0) - mute.at(4.0)) < 2.1)
     fun storm(hour: Double) = 1013.0 - 6.0 * ((hour - 4.0) / 1.5).coerceIn(0.0, 1.0)
     val forecast = cleanAt(walk(90, sea = ::storm, climb = 0.0)) { storm(it) }
     assertEquals(-6.0, forecast.at(7.0) - forecast.at(3.5), 0.4)
@@ -326,14 +447,16 @@ class CleaningPipelineTest {
 
   @Test
   fun `nell'occhio dell'uragano col GPS acceso il salto e' tempo, con una quota copiata e' un ascensore`() {
-    fun jump(error: Double?) = cleanAt((0..24).map { i ->
-      sample(i * 900L, (if (i < 12) 985.0 else 1003.0) + zigzag(i), altitude = 60.0, latitude = 43.8).copy(verticalAccuracyMeters = error)
+    fun jump(error: Double?, from: Int = 0) = cleanAt((0..24).map { i ->
+      sample(i * 900L, (if (i < 12) 985.0 else 1003.0) + zigzag(i), altitude = 60.0, latitude = 43.8).copy(verticalAccuracyMeters = error.takeIf { i >= from })
     })
     val eye = jump(8.0)
     assertTrue(eye.cleaned.none { it.leapt })
     assertEquals(18.0, eye.latest!!.levelHpa - eye.filtered.first().levelHpa, 0.5)
     val lift = jump(null)
     assertEquals(0.0, lift.latest!!.levelHpa - lift.filtered.first().levelHpa, 0.5)
+    assertEquals(AltitudeSource.UNKNOWN, lift.altitudeSource)
+    assertEquals("un'ora dopo il GPS dice che si e' li'", AltitudeSource.MEASURED, jump(8.0, from = 16).altitudeSource)
   }
 
   @Test

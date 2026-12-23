@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.nowcast.cleaning
 
+import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.core.model.GroundPoint
 import dev.pampa.fluidweather.nowcast.acquisition.AggregatedPoint
 import kotlin.math.abs
@@ -65,8 +66,16 @@ internal class AltitudeTracker(private val stepMeters: Double, private val media
 
     fun isSpot(other: Stay): Boolean = spot != null && other.spot != null && spot.metersTo(other.spot) <= GroundPoint.SPOT_METERS
 
+    /** Se niente dice che sono due posti. */
+    fun mayBe(other: Stay): Boolean = spot == null || other.spot == null || isSpot(other)
+
+    /** La quota di una lettura presa per strada, verso il posto accanto, non e' quella di qui. */
+    fun holds(point: AggregatedPoint): Boolean = spot == null || point.latitude == null || point.longitude == null ||
+      GroundPoint.distanceMeters(spot.latitude, spot.longitude, point.latitude, point.longitude) <= GroundPoint.OWN_METERS
+
     /** Se puo' essere [home]: chi non sa dov'e', o lo sa male, resta a casa finche' niente dice il contrario. */
-    fun mayBe(home: Place): Boolean = places.isEmpty() || places.any { it.metersTo(home) <= max(GroundPoint.SPOT_METERS, it.errorMeters ?: 0.0) }
+    fun mayBe(home: Place): Boolean = spot?.let { it.metersTo(home) <= GroundPoint.SPOT_METERS }
+      ?: (places.isEmpty() || places.any { it.metersTo(home) <= max(GroundPoint.SPOT_METERS, it.errorMeters ?: 0.0) })
   }
 
   /** [reference]: la quota che il barometro ricorda, misurata in [referencePlace] (null se non si sa dove). */
@@ -85,7 +94,7 @@ internal class AltitudeTracker(private val stepMeters: Double, private val media
     val meters = DoubleArray(points.size)
     val stands = ArrayList<Stand>(points.size)
     stays.forEachIndexed { index, stay ->
-      val near = (stay.from..stay.until).map { around(points, it, stay).filter { i -> altitudes[i] != null } }
+      val near = (stay.from..stay.until).map { around(points, it, stay).filter { i -> altitudes[i] != null && stay.holds(points[i]) } }
       val local = near.map { seen -> CalibrationMath.median(seen.map { altitudes[it]!! }) }
       val measured = local.firstNotNullOfOrNull { it }
       val known = stay.ground?.altitudeMeters
@@ -101,7 +110,8 @@ internal class AltitudeTracker(private val stepMeters: Double, private val media
         remembered != null && (measured != null || home != null || stay.places.isEmpty()) -> stay.settle(remembered, AltitudeSource.MEASURED)
         index == 0 && reference == null && measured != null ->
           stay.settle(local.first() ?: CalibrationMath.median(altitudes.subList(stay.from, stay.until + 1).filterNotNull())!!, AltitudeSource.MEASURED)
-        measured != null -> stay.settle(noted.lastOrNull()?.last?.takeIf { abs(it - measured) <= stepMeters } ?: measured, AltitudeSource.MEASURED)
+        // Pochi metri nello stesso posto sono il GPS che balla; in un altro sono un'altra quota.
+        measured != null -> stay.settle(noted.lastOrNull()?.takeIf { it.mayBe(stay) && abs(it.last - measured) <= stepMeters }?.last ?: measured, AltitudeSource.MEASURED)
         known != null -> stay.settle(known, AltitudeSource.MEASURED)
         here != null -> stay.settle(here.last, AltitudeSource.MEASURED)
         atHome -> stay.settle(reference!!, AltitudeSource.MEASURED)
@@ -115,7 +125,7 @@ internal class AltitudeTracker(private val stepMeters: Double, private val media
         val now = local[i - stay.from]
         val own = altitudes[i]
         // In salita la mediana resta indietro di cento metri: se il barometro la conferma vale la quota di adesso.
-        if (own != null && isClimb(points, altitudes, near[i - stay.from])) stay.last = own
+        if (own != null && stay.holds(points[i]) && isClimb(points, altitudes, near[i - stay.from])) stay.last = own
         else if (now != null && abs(now - stay.last) > stepMeters) stay.last = now
         meters[i] = stay.last
         val here = points[i].latitude != null && (points[i].horizontalAccuracyMeters ?: 0.0) <= GroundPoint.SPOT_METERS
@@ -142,8 +152,9 @@ internal class AltitudeTracker(private val stepMeters: Double, private val media
     val stays = ArrayList<Stay>()
     var from = 0
     var places = ArrayList<Place>()
-    // La posizione piu' precisa del soggiorno.
+    // La posizione piu' precisa del soggiorno, prima fra quelle da fermi: una presa per strada fra due posti li farebbe sembrare uno.
     var best: Place? = null
+    var bestWeight = Double.POSITIVE_INFINITY
 
     fun close(until: Int) {
       val spot = best?.takeIf { it.errorMeters!! <= GroundPoint.SPOT_METERS }
@@ -164,9 +175,14 @@ internal class AltitudeTracker(private val stepMeters: Double, private val media
         from = i
         places = ArrayList()
         best = null
+        bestWeight = Double.POSITIVE_INFINITY
       }
       places += place
-      if (place.errorMeters != null && place.errorMeters < (best?.errorMeters ?: Double.POSITIVE_INFINITY)) best = place
+      val weight = place.errorMeters?.let { if (point.activity == ActivityKind.STILL && it <= GroundPoint.SPOT_METERS) it else it + GroundPoint.SPOT_METERS }
+      if (weight != null && weight < bestWeight) {
+        best = place
+        bestWeight = weight
+      }
     }
     if (points.isNotEmpty()) close(points.lastIndex)
     return stays
