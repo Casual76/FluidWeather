@@ -22,7 +22,7 @@ object WeatherColors {
   /** Le altre misure, ognuna col suo colore: sobrio, e lontano dall'azzurro della pioggia. La visibilita' ha [Fog]. */
   val Pressure: Color = Color(0xFFD3A9C6)
   val Wind: Color = Color(0xFFB4C7A6)
-  val Humidity: Color = Color(0xFF86C9BC)
+  val Humidity: Color = Color(0xFFE6B5A1)
 
   /** Neve / ghiaccio. */
   val Snow: Color = Color(0xFFDCE8F4)
