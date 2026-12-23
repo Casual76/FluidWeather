@@ -510,11 +510,13 @@ class LocationCostTest {
     val manager = app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
     for ((minutes, latitude) in listOf(40 to null, 5 to 43.8)) {
       shadowOf(manager).setLastKnownLocation(LocationManager.NETWORK_PROVIDER, android.location.Location(LocationManager.NETWORK_PROVIDER).apply {
-        this.latitude = 43.8; longitude = 11.2; accuracy = 30f; time = System.currentTimeMillis() - minutes * minute
+        this.latitude = 43.8; longitude = 11.2; accuracy = 30f; verticalAccuracyMeters = 8f; time = System.currentTimeMillis() - minutes * minute
         elapsedRealtimeNanos = android.os.SystemClock.elapsedRealtimeNanos()
       })
       pass(shaking = false, source = SampleSource.MANUAL_BURST, provider = LocationProvider(app, lastFix, request = { null }))
-      assertEquals("di $minutes minuti fa", latitude, runBlocking { PressureRepository(db.pressureDao()).latest(1).first() }.single().latitude)
+      val sample = runBlocking { PressureRepository(db.pressureDao()).latest(1).first() }.single()
+      assertEquals("di $minutes minuti fa", latitude, sample.latitude)
+      assertNull("l'errore di una quota che non c'e'", sample.verticalAccuracyMeters)
     }
   }
 
@@ -667,15 +669,16 @@ class LocationCostTest {
     }
     fun last() = runBlocking { repository.latest(1).first() }.single()
     // Il telefono puo' mettere a riposo l'app: fra una passata e l'altra anche piu' di un'ora. E i sensori possono tacere.
-    for (minutes in listOf(15, 75)) for (shaking in listOf(false, null)) for (answers in listOf(true, false)) {
+    // Trenta metri piu' giu' contano quanto ottanta piu' su.
+    for ((minutes, hPa) in listOf(15 to 1_003f, 75 to 1_016f)) for (shaking in listOf(false, null)) for (answers in listOf(true, false)) {
       val label = "$minutes min, sensori muti: ${shaking == null}, la rete risponde: $answers"
       home(minutes)
-      pass(shaking, provider = office(answers), hPa = 1_003f)
+      pass(shaking, provider = office(answers), hPa = hPa)
       assertTrue(label, asked.isNotEmpty())
       assertEquals(label, if (answers) 43.818 else null, last().latitude)
       assertEquals("quanto puo' sbagliare: $label", if (answers) 25.0 else null, last().horizontalAccuracyMeters)
       // La passata dopo la pressione e' ferma, ma dove si e' ancora non si sa: la posizione di prima non torna buona.
-      pass(shaking, provider = office(answers), hPa = 1_003f)
+      pass(shaking, provider = office(answers), hPa = hPa)
       assertEquals("la passata dopo: $label", if (answers) 43.818 else null, last().latitude)
     }
     home(15)
@@ -751,6 +754,8 @@ class LocationCostTest {
     assertNotNull("il ciclo che segue sa che e' fermo", movement.stillSinceMillis)
     pass(shaking = true, pressure = false)
     assertEquals(listOf(LocationManager.NETWORK_PROVIDER), asked)
+    val later = runBlocking { activity.movement(System.currentTimeMillis() + 60 * minute) }
+    assertTrue("i sensori tacciono, ma che si e' mosso resta scritto", later.unknown && later.movedMillis != null)
   }
 
   /** In auto: la passata prende la posizione e un istante dopo scrive «in viaggio». Il widget resta qui. */
