@@ -41,10 +41,10 @@ data class CleanPoint(
   val ruler: Int = SEA_RULER,
   internal val stay: Int = 0,
   /** [altitudeMeters] e' del GPS, e non copiata da un campione di prima. */
-  internal val fromGps: Boolean = false,
+  val fromGps: Boolean = false,
   internal val taught: Boolean = false,
   /** Si sa dov'e', e non a chilometri. */
-  internal val located: Boolean = false,
+  val located: Boolean = false,
   /** La pressione e' saltata qui, e non si sa perche': un piano diverso, o un groppo. */
   internal val unexplained: Boolean = false,
   /** Orologio monotono del sensore quando disponibile (usato da Kalman e pendenze contro salti NTP). */
@@ -88,8 +88,8 @@ data class CleaningResult(
 
   val altitudeKnown: Boolean get() = altitudeSource != AltitudeSource.UNKNOWN
 
-  /** I punti a quota misurata dell'ultimo posto dove la si e' misurata. */
-  val measuredHere: List<CleanPoint>
+  /** I punti con una quota loro, misurata o copiata, dell'ultimo posto dove ce l'hanno. */
+  val altitudesHere: List<CleanPoint>
     get() = cleaned.filter { it.altitudeMeters != null }.let { points -> points.filter { it.stay == points.last().stay } }
 
   /**

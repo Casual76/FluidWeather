@@ -119,13 +119,16 @@ class BarometerBaselineStore(private val store: DataStore<Preferences>) {
   /**
    * La quota osservata di recente entra piano se e' vicina a quella che conosciamo, di colpo se
    * e' lontana: un traslocco o una gita non devono essere inseguiti per giorni, e il
-   * ballonzolamento del GPS non deve essere inseguito per niente. [place] e' dove la si e' misurata.
+   * ballonzolamento del GPS non deve essere inseguito per niente. [place] e' dove la si e' misurata:
+   * in un altro posto anche pochi metri sono un'altra quota, non una misura migliore di quella di prima.
    */
   suspend fun observeAltitude(medianMeters: Double, place: Pair<Double, Double>?) {
     store.edit { preferences ->
       val known = preferences[Keys.Altitude]
+      val before = preferences[Keys.AltitudeLatitude]?.let { latitude -> preferences[Keys.AltitudeLongitude]?.let { latitude to it } }
       preferences[Keys.Altitude] = when {
         known == null -> medianMeters
+        place != null && before != null && GroundPoint.distanceMeters(place.first, place.second, before.first, before.second) > GroundPoint.SPOT_METERS -> medianMeters
         abs(medianMeters - known) > SNAP_METERS -> medianMeters
         else -> known + FOLLOW_RATE * (medianMeters - known)
       }
@@ -246,7 +249,8 @@ class BarometerBaselineStore(private val store: DataStore<Preferences>) {
       val now = when {
         point == null -> null
         same == null -> point
-        else -> (if (same.errorMeters <= point.errorMeters) same else point)
+        // La quota resta dov'e' stata misurata: spostata sulle posizioni prese per strada, passo passo arriverebbe in ufficio.
+        else -> (if (same.errorMeters <= point.errorMeters || same.altitudeMeters != null && point.altitudeMeters == null) same else point)
           .copy(altitudeMeters = point.altitudeMeters ?: same.altitudeMeters, seenAtMillis = maxOf(point.seenAtMillis, same.seenAtMillis))
       }
       return (known - listOfNotNull(same).toSet() + listOfNotNull(now))

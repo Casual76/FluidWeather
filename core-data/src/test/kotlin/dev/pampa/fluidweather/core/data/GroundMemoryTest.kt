@@ -64,6 +64,19 @@ class GroundMemoryTest {
     assertEquals(emptyList<GroundPoint>(), store.current().grounds)
   }
 
+  /** Casa misurata, l'ufficio a mezzo chilometro, e il giro del meteo che cade per strada con una posizione migliore. */
+  @Test fun `la quota di casa non arriva in ufficio passo passo`() = runBlocking {
+    store.clear()
+    see(GroundPoint(43.8, 11.2, 55.0, 40.0, altitudeMeters = 100.0))
+    see(GroundPoint(43.80225, 11.2, 75.0, 12.0))
+    see(GroundPoint(43.8045, 11.2, 105.0, 30.0))
+    assertEquals(listOf(100.0, null), store.current().grounds.map { it.altitudeMeters })
+    assertEquals("casa non si e' mossa", 43.8, store.current().grounds.first().latitude, 0.0)
+    assertNull(store.current().altitudeAt(43.8045, 11.2))
+    see(GroundPoint(43.8005, 11.2, 56.0, 12.0, altitudeMeters = 101.0))
+    assertEquals("misurata meglio, li' accanto", 101.0, store.current().altitudeAt(43.8, 11.2)!!, 0.0)
+  }
+
   @Test fun `il terreno tiene spento il GPS solo se c'e' una quota da cui contare`() = runBlocking {
     store.clear()
     see(GroundPoint(43.9, 11.2, 95.0, 30.0))
@@ -104,6 +117,11 @@ class GroundMemoryTest {
     store.observeAltitude(60.0, 43.8 to 11.2)
     assertEquals(60.0, store.current().referenceAltitudeMeters!!, 0.0)
     assertEquals(43.8 to 11.2, store.current().referencePlace)
+    // Li' il GPS che balla si insegue piano; trenta metri piu' su, in un altro posto, e' un'altra quota e non la media fra le due.
+    store.observeAltitude(70.0, 43.8 to 11.2)
+    assertEquals(61.0, store.current().referenceAltitudeMeters!!, 1e-9)
+    store.observeAltitude(90.0, 43.818 to 11.2)
+    assertEquals(90.0, store.current().referenceAltitudeMeters!!, 0.0)
   }
 
   @Test fun `la precisione e' di quella posizione e non della prossima`() = runBlocking {

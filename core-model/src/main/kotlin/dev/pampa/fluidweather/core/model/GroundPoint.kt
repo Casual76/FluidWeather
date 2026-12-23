@@ -32,6 +32,9 @@ data class GroundPoint(
   companion object {
     /** Entro qui e' lo stesso punto, e una posizione che sbaglia di piu' non dice in quale si e'. */
     const val SPOT_METERS = 300.0
+
+    /** Una quota presa piu' in la' vale per chi passa di li', ma puo' essere del posto accanto: non dice quella di qui. */
+    const val OWN_METERS = 150.0
     private const val METERS_PER_DEGREE = 111_195.0
 
     /** Su distanze da citta' la Terra e' piatta. */
