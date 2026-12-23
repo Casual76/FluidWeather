@@ -249,7 +249,7 @@ class AppGraph internal constructor(
   val locationProvider = LocationProvider(
     context, lastFixStore, wipeGuard = wipeGuard, clock = clock,
     altitudeNear = if (!barometer.isAvailable) null else { latitude, longitude, radius ->
-      pressureRepository.altitudeNear(latitude, longitude, radius, remembered = barometerBaselineStore.current().altitudeAt(latitude, longitude))
+      pressureRepository.altitudeNear(latitude, longitude, radius, known = barometerBaselineStore.current())
     },
     groundNear = { latitude, longitude -> barometerBaselineStore.current().knowsGroundAt(latitude, longitude) },
   )

@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.nowcast.cleaning
 
 import dev.pampa.fluidweather.core.model.ActivityKind
+import dev.pampa.fluidweather.core.model.GroundPoint
 import dev.pampa.fluidweather.nowcast.acquisition.AggregatedPoint
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -50,7 +51,7 @@ class SampleScreener(
    * Accuratezza verticale massima (1 sigma) oltre la quale la quota del fix e' troppo rumorosa
    * (tipicamente indoor) per giustificare uno scarto [RejectionReason.ALTITUDE_CHANGE].
    */
-  private val maxUsableVerticalAccuracyMeters: Double = 25.0,
+  private val maxUsableVerticalAccuracyMeters: Double = GroundPoint.MAX_VERTICAL_ERROR_METERS,
   /** Velocita' verticale rapida (ascensore/funivia) su dislivelli >= [minRapidAltitudeDeltaMeters]. */
   private val maxVerticalSpeedMetersPerSecond: Double = 0.8,
   private val minRapidAltitudeDeltaMeters: Double = 8.0,

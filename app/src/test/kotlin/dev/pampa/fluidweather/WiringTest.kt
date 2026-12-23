@@ -70,6 +70,7 @@ import dev.pampa.fluidweather.navigation.FluidWeatherNavHost
 import dev.pampa.fluidweather.navigation.reportDependencies
 import dev.pampa.fluidweather.navigation.widgetShowcaseDependencies
 import dev.pampa.fluidweather.strings.R
+import java.io.File
 import java.io.IOException
 import java.time.Duration
 import java.time.ZoneId
@@ -414,7 +415,10 @@ class WiringTest {
     graph.pressureRepository.record((1..12).map {
       PressureSample(now - it * 900_000L, 1_005.8, SampleSource.PERIODIC, altitudeMeters = 60.0, latitude = latitude, longitude = 11.2345, verticalAccuracyMeters = 8.0, horizontalAccuracyMeters = 25.0)
     })
-    graph.nowcastUseCase.evaluate(WeatherSnapshot(WeatherSnapshot.GPS_KEY, latitude, 11.2345, now, emptyList(), FusedForecast(emptyList(), emptyMap()), forecast), now)
+    val snapshot = WeatherSnapshot(WeatherSnapshot.GPS_KEY, latitude, 11.2345, now, emptyList(), FusedForecast(emptyList(), emptyMap()), forecast)
+    graph.weatherSnapshotStore.write(snapshot)
+    graph.nowcastUseCase.evaluate(snapshot, now)
+    assertEquals("la previsione salvata, con le coordinate", latitude, graph.weatherSnapshotStore.read(WeatherSnapshot.GPS_KEY)!!.latitude, 0.0)
     val before = graph.barometerBaselineStore.current()
     assertEquals("il posto e la sua quota", listOf(GroundPoint(latitude, 11.2345, 59.0, 25.0, 60.0, now)), before.grounds)
     assertEquals("la quota di casa", 60.0 to (latitude to 11.2345), before.referenceAltitudeMeters to before.referencePlace)
@@ -422,6 +426,7 @@ class WiringTest {
 
     graph.wipeAllData()
     assertEquals(BarometerBaseline(), graph.barometerBaselineStore.current())
+    assertEquals("nemmeno sul disco", null to false, graph.weatherSnapshotStore.read(WeatherSnapshot.GPS_KEY) to File(app.filesDir, "snapshots").exists())
     assertEquals(emptyList<PressureSample>(), graph.pressureRepository.samplesSince(0L))
     assertEquals(null, graph.lastFixStore.current())
     assertEquals(null, graph.latestActivityStore.lastMovedMillis())

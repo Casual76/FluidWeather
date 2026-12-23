@@ -11,6 +11,7 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
+import dev.pampa.fluidweather.core.model.GroundPoint
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 
@@ -141,15 +142,17 @@ interface PressureDao {
   suspend fun deleteNewerThan(afterMillis: Long)
 
   /**
-   * I campioni piu' recenti a quota misurata dentro un riquadro, senza quelli presi in viaggio. La misura del GPS porta il
-   * suo errore (oltre 25 metri nemmeno la pulizia del segnale se ne fida); una quota copiata da un altro campione no, e
-   * copiarla ancora la porterebbe di paese in paese.
+   * Le ultime quote misurate dentro un riquadro, senza quelle prese in viaggio o con una posizione di sole celle. La misura del
+   * GPS porta il suo errore; una quota copiata da un altro campione no, e copiarla ancora la porterebbe di paese in paese. Un
+   * campione per misura: chi sta fermo ripete la stessa per un'ora, trenta letture a passata, e le ultime trecento letture sono
+   * tre misure.
    */
   @Query(
-    "SELECT * FROM pressure_samples WHERE altitudeMeters IS NOT NULL AND verticalAccuracyMeters <= 25 " +
+    "SELECT * FROM pressure_samples WHERE altitudeMeters IS NOT NULL AND verticalAccuracyMeters <= ${GroundPoint.MAX_VERTICAL_ERROR_METERS} " +
       "AND latitude BETWEEN :south AND :north AND longitude BETWEEN :west AND :east " +
+      "AND COALESCE(horizontalAccuracyMeters, 0) <= ${GroundPoint.SPOT_METERS} " +
       "AND NOT (activity IN ('IN_VEHICLE', 'ON_BICYCLE') AND COALESCE(activityConfidence, 0) >= 50) " +
-      "ORDER BY timestampMillis DESC LIMIT :limit",
+      "GROUP BY altitudeMeters, timestampMillis / 3600000 ORDER BY timestampMillis DESC LIMIT :limit",
   )
   suspend fun samplesWithAltitude(south: Double, north: Double, west: Double, east: Double, limit: Int): List<PressureSampleEntity>
 

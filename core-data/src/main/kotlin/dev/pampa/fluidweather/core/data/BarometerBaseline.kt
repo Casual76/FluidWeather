@@ -59,6 +59,13 @@ data class BarometerBaseline(
   /** La quota misurata li' le altre volte, anche quando i campioni di allora non ci sono piu'. */
   fun altitudeAt(latitude: Double, longitude: Double): Double? = placeAt(latitude, longitude)?.altitudeMeters
 
+  /** La quota che si sa gia' entro [meters]: quella di casa, o quella misurata le altre volte nel posto piu' vicino. */
+  fun altitudeWithin(meters: Double, latitude: Double, longitude: Double): Double? {
+    val atHome = referencePlace?.let { GroundPoint.distanceMeters(latitude, longitude, it.first, it.second) <= meters } == true
+    return referenceAltitudeMeters.takeIf { atHome }
+      ?: grounds.filter { it.isPrecise && it.altitudeMeters != null && it.metersFrom(latitude, longitude) <= meters }.minByOrNull { it.metersFrom(latitude, longitude) }?.altitudeMeters
+  }
+
   /**
    * Se il terreno di quel posto basta a non cercarne la quota col GPS: serve un posto misurato da cui contare il dislivello, o
    * chi ha tarato al chiuso resterebbe senza quota per sempre, e il motore ci deve credere. Lui lo conta dall'ultimo posto

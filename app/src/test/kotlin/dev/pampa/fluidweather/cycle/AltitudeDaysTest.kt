@@ -15,6 +15,7 @@ import dev.pampa.fluidweather.core.data.LearningStore
 import dev.pampa.fluidweather.core.data.NowcastHistoryStore
 import dev.pampa.fluidweather.core.data.PressureRepository
 import dev.pampa.fluidweather.core.model.ActivityKind
+import dev.pampa.fluidweather.core.model.CalibrationRecord
 import dev.pampa.fluidweather.core.model.ForecastBundle
 import dev.pampa.fluidweather.core.model.FusedForecast
 import dev.pampa.fluidweather.core.model.GroundPoint
@@ -82,7 +83,7 @@ class AltitudeDaysTest {
   private var networkAltitude = false
   private val provider = LocationProvider(
     app, lastFix, clock = { now },
-    altitudeNear = { latitude, longitude, radius -> repository.altitudeNear(latitude, longitude, radius, remembered = baseline.current().altitudeAt(latitude, longitude)) },
+    altitudeNear = { latitude, longitude, radius -> repository.altitudeNear(latitude, longitude, radius, known = baseline.current()) },
     groundNear = { latitude, longitude -> baseline.current().knowsGroundAt(latitude, longitude) },
     request = { name ->
       if (name == LocationManager.NETWORK_PROVIDER) {
@@ -160,9 +161,9 @@ class AltitudeDaysTest {
     }
   }
 
-  private fun forecastOf(latitude: Double, elevation: Double, placeKey: String = WeatherSnapshot.GPS_KEY): WeatherSnapshot {
+  private fun forecastOf(latitude: Double, elevation: Double, placeKey: String = WeatherSnapshot.GPS_KEY, hPa: Double = 1_015.0): WeatherSnapshot {
     val bundle = ForecastBundle(
-      "open-meteo", now, latitude, 11.2, (-24..48).map { HourlyPoint((now / hour + it) * hour, pressureMslHpa = 1_015.0) }, elevationMeters = elevation,
+      "open-meteo", now, latitude, 11.2, (-24..48).map { HourlyPoint((now / hour + it) * hour, pressureMslHpa = hPa) }, elevationMeters = elevation,
     )
     return WeatherSnapshot(placeKey, latitude, 11.2, now, emptyList(), FusedForecast(emptyList(), emptyMap()), bundle)
   }
@@ -295,13 +296,40 @@ class AltitudeDaysTest {
     nowcast.evaluate(forecastOf(43.818, 135.0), now)
     assertEquals(listOf(null), baseline.current().grounds.map { it.altitudeMeters })
     assertEquals(43.8 to 11.2, baseline.current().referencePlace)
-    // Una sola misura del GPS, li', basta: anche se in memoria ce n'era una sbagliata.
+    // Due misure del GPS, li', bastano: anche se in memoria ce n'era una sbagliata.
     baseline.observeGround(GroundPoint(43.818, 11.2, 135.0, 30.0, 100.0, now), now)
     now += hour / 4
-    repository.record(listOf(sample(180.0, 43.818)))
+    repository.record(listOf(sample(179.0, 43.818, atMillis = now - 60_000L), sample(181.0, 43.818)))
     nowcast.evaluate(forecastOf(43.818, 135.0), now)
     assertEquals(listOf(180.0), baseline.current().grounds.map { it.altitudeMeters })
     assertEquals(180.0 to (43.818 to 11.2), baseline.current().referenceAltitudeMeters to baseline.current().referencePlace)
+  }
+
+  /** Una sera il GPS, in casa, sbaglia di quarantacinque metri, e le letture lo ripetono per un'ora: casa resta la mediana delle volte. */
+  @Test fun unaMisuraStortaNonSpostaCasa() = runBlocking {
+    for (wrong in listOf(145.0, 130.0, 55.0)) {
+      forget()
+      now += 40 * day
+      baseline.observeAltitude(100.0, 43.8 to 11.2)
+      baseline.observeGround(GroundPoint(43.8, 11.2, 55.0, 30.0, 100.0, now), now)
+      lastFix.record(LastFix(43.8, 11.2, now, accuracyMeters = 30.0))
+      fun measure(altitude: Double, latitude: Double, atMillis: Long, error: Double = 20.0) = sample(altitude, latitude, atMillis = atMillis).copy(horizontalAccuracyMeters = error)
+      repository.record(listOf(98.0, 101.0, 100.0, 99.0, 102.0).mapIndexed { i, altitude -> measure(altitude, 43.8, now - (i + 2) * day) })
+      // Il vicino, duecentocinquanta metri piu' in la' e trenta piu' su; e una posizione di sole celle, chissa' dove.
+      repository.record((1..20).flatMap { listOf(measure(130.0, 43.80225, now - 2 * day - it * hour), measure(130.0, 43.8, now - 2 * day - it * hour, error = 900.0)) })
+      repository.record((5..40).map { sample(100.0, 43.8, atMillis = now - it * hour / 4).copy(verticalAccuracyMeters = null, horizontalAccuracyMeters = 20.0) })
+      repository.record((0 until 150).map { measure(100.0, 43.8, now - it / 30 * hour / 4 - it % 30 * 1_000L).copy(altitudeMeters = wrong) })
+      nowcast.evaluate(forecastOf(43.8, 55.0), now)
+      assertEquals("storta di ${wrong - 100}", 100.0, baseline.current().referenceAltitudeMeters!!, 1.0)
+      assertEquals("storta di ${wrong - 100}", 100.0, baseline.current().altitudeAt(43.8, 11.2)!!, 1.5)
+      // Un mese dopo quelle buone sono scadute, e in archivio resta solo lei: casa non cambia lo stesso.
+      repository.clear()
+      now += 6 * hour
+      repository.record((0..40).map { measure(100.0, 43.8, now - it * hour / 4).copy(altitudeMeters = wrong) })
+      nowcast.evaluate(forecastOf(43.8, 55.0), now)
+      assertEquals("rimasta sola, ${wrong - 100}", 100.0, baseline.current().referenceAltitudeMeters!!, 1.0)
+      assertEquals("rimasta sola, ${wrong - 100}", 100.0, baseline.current().altitudeAt(43.8, 11.2)!!, 1.5)
+    }
   }
 
   /** L'ultima lettura per strada, sessanta metri sopra casa, con una posizione cosi' cosi': da li' in poi si e' a casa. */
@@ -383,29 +411,86 @@ class AltitudeDaysTest {
     assertEquals(1, gps)
   }
 
+  /** Un giorno senza quote, come lo lascia la 2.1.3: un pezzo uguale per posto, dal piu' recente. Null: non si sa dov'era. */
+  private fun yesterday(vararg spots: Spot?) = spots.flatMapIndexed { part, spot ->
+    (0 until 96 / spots.size).map {
+      sample((spot ?: home).altitude, (spot ?: home).latitude, written = null, atMillis = now - (part * 96 / spots.size + it + 1) * hour / 4)
+        .let { sample -> if (spot == null) sample.copy(latitude = null, longitude = null) else sample }
+    }
+  }
+
   /** Dalla 2.1.3: la quota della taratura non dice dov'e' stata presa. E' di dove il telefono sta di solito, non di dov'e' adesso. */
   @Test fun laQuotaDellaTaraturaTrovaIlSuoPosto() = runBlocking {
-    fun before(vararg latitudes: Double?) = latitudes.flatMapIndexed { part, latitude ->
-      (0 until 96 / latitudes.size).map { sample(100.0, 43.8, written = null, atMillis = now - (part * 96 / latitudes.size + it + 1) * hour / 4).copy(latitude = latitude, longitude = latitude?.let { 11.2 }) }
-    }
     baseline.observeAltitude(100.0, null)
-    // Aggiornata in ufficio, dopo una notte a casa.
-    repository.record(before(43.818, 43.8, 43.8))
-    here = Spot(43.818, 180.0, indoor = true)
+    // Aggiornata in ufficio, dopo una notte a casa. La previsione arriva dopo qualche ora, e fino ad allora non si sa.
+    repository.record(yesterday(hillside, home, home))
     nowcast.evaluate(null, now)
+    assertNull("senza previsione", baseline.current().referencePlace)
+    now += 2 * hour
+    nowcast.evaluate(forecastOf(43.818, 135.0), now)
     assertEquals(100.0 to (43.8 to 11.2), baseline.current().referenceAltitudeMeters to baseline.current().referencePlace)
     for ((hour, snapshot) in live(8) { home.copy(indoor = true) }) if (hour >= 1) {
       assertEquals("a casa, ore $hour", AltitudeSource.MEASURED, snapshot.cleaning!!.altitudeSource)
       assertNull("il posto e' un'ipotesi: non insegna", snapshot.cleaning!!.calibrationPoint)
     }
-    // Se per mezza giornata non si sa dov'era, il posto resta da trovare.
-    for (day in listOf(before(43.8, null, null), before(43.8, 43.818))) {
+    // La prima misura del GPS, in casa, sbaglia di quarantacinque metri: da sola non scavalca la quota di casa, nemmeno in memoria.
+    repository.record(listOf(sample(100.0, 43.8).copy(altitudeMeters = 145.0)))
+    repository.record((1..12).map { sample(100.0, 43.8, written = 145.0, atMillis = now - it * 60_000L).copy(verticalAccuracyMeters = null) })
+    nowcast.evaluate(forecastOf(43.8, 55.0), now)
+    assertEquals(100.0 to 100.0, baseline.current().referenceAltitudeMeters to baseline.current().altitudeAt(43.8, 11.2))
+  }
+
+  /** E' di quel posto solo se li' torna con la previsione; se no resta da trovare, e si riprova. */
+  @Test fun laQuotaDellaTaraturaNonVaAUnAltroPosto() = runBlocking {
+    val mountain = Spot(44.2, 1_400.0)
+    val upstairs = Spot(43.818, 120.0)
+    suspend fun placeAfter(samples: List<PressureSample>, here: WeatherSnapshot): Pair<Double, Double>? {
       forget()
       baseline.observeAltitude(100.0, null)
-      repository.record(day)
-      nowcast.evaluate(null, now)
-      assertNull(baseline.current().referencePlace)
+      repository.record(samples)
+      nowcast.evaluate(here, now)
+      return baseline.current().referencePlace
     }
+    assertNull("in vacanza", placeAfter(yesterday(mountain), forecastOf(44.2, 1_355.0)))
+    assertNull("un turno di sedici ore", placeAfter(yesterday(hillside, hillside, home), forecastOf(43.818, 135.0)))
+    assertNull("per mezza giornata non si sa dov'era", placeAfter(yesterday(home, null, null), forecastOf(43.8, 55.0)))
+    assertNull("meta' e meta'", placeAfter(yesterday(home, upstairs), forecastOf(43.8, 55.0)))
+    // Le letture non sono tempo: due ore di sorveglianza, una al minuto, non battono venti ore a casa.
+    val watching = (1..120).map { sample(120.0, 43.818, written = null, atMillis = now - it * 60_000L) }
+    assertEquals(43.8 to 11.2, placeAfter(watching + yesterday(home).drop(8), forecastOf(43.818, 75.0)))
+    // A casa, ma quel giorno la previsione sbaglia di sei hPa: si aspetta. Il giorno dopo sbaglia di uno.
+    assertNull(placeAfter(yesterday(home), forecastOf(43.8, 55.0, hPa = 1_019.0)))
+    now += day
+    repository.record(yesterday(home))
+    nowcast.evaluate(forecastOf(43.8, 55.0, hPa = 1_014.0), now)
+    assertEquals(43.8 to 11.2, baseline.current().referencePlace)
+    // Una previsione di ieri non dice che tempo fa oggi.
+    assertNull(placeAfter(emptyList(), forecastOf(43.8, 55.0)))
+    now += day
+    repository.record(yesterday(home))
+    nowcast.evaluate(null, now + 2 * hour)
+    assertNull("offline da ieri", baseline.current().referencePlace)
+    // Tarata in ufficio, ottanta metri sopra casa, col GPS che a casa tace: quella quota non e' di casa.
+    forget()
+    CalibrationStore(app).save(CalibrationRecord(0.0, 0.9, now, 600, 1_013.0, 1_013.0, altitudeMeters = 180.0))
+    repository.record(yesterday(home))
+    nowcast.evaluate(forecastOf(43.8, 55.0), now)
+    assertNull("tarata altrove", baseline.current().referencePlace)
+  }
+
+  /** Aggiorna in vacanza, dove il GPS tace, e il giorno dopo torna a casa: in montagna nessun allarme, e casa si ritrova. */
+  @Test fun chiAggiornaInVacanzaRitrovaCasa() = runBlocking {
+    val mountain = Spot(44.2, 1_400.0, indoor = true)
+    baseline.observeAltitude(100.0, null)
+    repository.record(yesterday(mountain))
+    val days = live(54) { if (it < 24) mountain else home.copy(indoor = true) }
+    for ((hour, snapshot) in days) {
+      assertNotEquals("ore $hour", AlertLevel.ALLERTA, snapshot.verdict?.level)
+      val cleaning = snapshot.cleaning!!
+      if (cleaning.altitudeSource == AltitudeSource.MEASURED) assertEquals("detta misurata, ore $hour", 1_013.0, cleaning.latest!!.levelHpa, 3.0)
+    }
+    assertEquals(43.8, baseline.current().referencePlace!!.first, 0.005)
+    assertEquals(AltitudeSource.MEASURED, days.last().second.cleaning!!.altitudeSource)
   }
 
   /** La previsione di una localita' salvata non e' quella di qui: ne' il terreno, ne' la pressione. */
@@ -433,7 +518,7 @@ class AltitudeDaysTest {
   @Test fun laQuotaDiCasaSiImparaSoloDoveSiE() = runBlocking {
     baseline.observeAltitude(60.0, 43.8 to 11.2)
     repository.record((0..90).map { pass ->
-      if (pass < 12) sample(64.0, 43.8, atMillis = now - pass * hour / 4) else sample(900.0, 44.2, atMillis = now - pass * hour / 4 - hour)
+      if (pass < 12) sample(listOf(64.0, 63.0, 65.0)[pass % 3], 43.8, atMillis = now - pass * hour / 4) else sample(900.0, 44.2, atMillis = now - pass * hour / 4 - hour)
     })
     nowcast.evaluate(null, now)
     assertEquals(60.4, baseline.current().referenceAltitudeMeters!!, 0.01)
