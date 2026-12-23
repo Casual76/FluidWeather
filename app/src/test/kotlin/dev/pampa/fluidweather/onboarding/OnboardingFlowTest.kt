@@ -129,11 +129,13 @@ class OnboardingFlowTest {
 
   private fun begin() {
     primary.performClick()
-    repeat(200) {
-      if (finished > 0) return
-      advance(32)
-      Thread.sleep(5)
-    }
+    eventually { advance(32); finished > 0 }
+  }
+
+  /** Gli archivi scrivono col tempo della macchina, non con quello finto: a macchina carica un secondo non basta. */
+  private fun eventually(done: () -> Boolean) {
+    val until = System.nanoTime() + 30_000_000_000L
+    while (!done() && System.nanoTime() < until) Thread.sleep(5)
   }
 
   @Test fun everyPageAsksForItsOwnThingAndTheLastOneStartsTheCalibration() {
@@ -177,7 +179,7 @@ class OnboardingFlowTest {
     assertEquals(1, finished)
     assertTrue(runBlocking { graph.onboardingStore.done.first() })
     // Qui il barometro non c'e': la taratura parte e lo scrive. Se nessuno la chiamasse non ci sarebbe nessun esito.
-    repeat(100) { if (runBlocking { graph.calibrationStore.lastOutcome.first() } == null) Thread.sleep(20) }
+    eventually { runBlocking { graph.calibrationStore.lastOutcome.first() } != null }
     assertNotNull(runBlocking { graph.calibrationStore.lastOutcome.first() })
   }
 

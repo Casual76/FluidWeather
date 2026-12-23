@@ -105,6 +105,10 @@ class OneRainAnswerEverywhereTest {
     }
   }
 
+  /** L'app vera legge l'orologio vero: se sta per scattare un'ora o un quarto d'ora nuovo si aspetta che cominci. */
+  private fun awayFromTheTurn(turn: Long, needed: Long) =
+    (turn - Math.floorMod(System.currentTimeMillis(), turn)).let { if (it < needed) Thread.sleep(it) }
+
   private fun snapshot(now: Long, rain: RainCorrection? = null, hours: List<FusedHour> = models(now)): WeatherSnapshot {
     val quarter = now - Math.floorMod(now, 900_000L)
     val context = ForecastBundle(ProviderRegistry.OPEN_METEO, now, point.latitude, point.longitude,
@@ -172,8 +176,7 @@ class OneRainAnswerEverywhereTest {
 
   @Test
   fun `la stessa ora ha la stessa percentuale su Home, grafico, widget, orologio, Aria, notifiche e cartolina`() {
-    // L'app vera legge l'orologio vero: se sta per scattare un'ora nuova si aspetta che cominci.
-    (hour - Math.floorMod(System.currentTimeMillis(), hour)).let { if (it < 45_000L) Thread.sleep(it) }
+    awayFromTheTurn(hour, 45_000L)
     val started = System.currentTimeMillis()
     runBlocking {
       graph.lastFixStore.record(LastFix(point.latitude, point.longitude, started))
@@ -347,6 +350,7 @@ class OneRainAnswerEverywhereTest {
   /** I modelli sono certi, il quarto d'ora di Open-Meteo dice zero: il titolo di Aria e' quello delle ore, come in Home. */
   @Test
   fun `il titolo di Aria segue le ore`() {
+    awayFromTheTurn(hour, 20_000L)
     val now = System.currentTimeMillis()
     val sure = models(now).map { hour ->
       if (now !in hour.timestampMillis until hour.timestampMillis + this.hour) hour
@@ -365,6 +369,8 @@ class OneRainAnswerEverywhereTest {
   fun `la condizione di adesso e' una per cartolina, riepilogo, Aria, widget e orologio`() {
     compose.setContent { }
     for (radar in listOf(true, false)) for (provider in listOf(WeatherKind.CLOUDY, null)) {
+      // «Adesso» e' poco piu' avanti: a cavallo del quarto d'ora il dato sembrerebbe scaricato prima dell'ora che porta.
+      awayFromTheTurn(900_000L, 10_000L)
       val now = System.currentTimeMillis() + 5_000L
       val wet = models(now).map { hour ->
         val rainy = !radar && now in hour.timestampMillis until hour.timestampMillis + this.hour
