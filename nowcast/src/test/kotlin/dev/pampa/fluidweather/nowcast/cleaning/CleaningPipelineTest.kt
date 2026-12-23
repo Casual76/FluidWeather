@@ -287,6 +287,17 @@ class CleaningPipelineTest {
     assertNull("con le sole celle non ci si tara", office(first = 30.0, last = 1_500.0, altitude = 140.0).calibrationPoint)
   }
 
+  /** L'ufficio a mezzo chilometro; a meta' strada una lettura piu' precisa di tutte, che non e' ne' di qua ne' di la'. */
+  @Test
+  fun `una posizione presa per strada non fa di due posti uno`() {
+    val office = cleanAt((0..40).map { i ->
+      val (altitude, latitude) = if (i < 20) 60.0 to 43.8 else if (i == 20) 100.0 to 43.8025 else 140.0 to 43.8045
+      sample(i * 900L, 1013.0 / factor(altitude) + zigzag(i), altitude = 60.0.takeIf { i < 20 }, latitude = latitude, activity = if (i == 20) ActivityKind.WALKING else ActivityKind.STILL)
+        .copy(horizontalAccuracyMeters = if (i == 20) 8.0 else 30.0)
+    }, listOf(GroundPoint(43.8, 11.2, 15.0, 30.0, altitudeMeters = 60.0), GroundPoint(43.8045, 11.2, 95.0, 30.0, altitudeMeters = 140.0)))
+    assertEquals(140.0, office.reductionAltitudeMeters, 0.0)
+  }
+
   /** All'andata la prima lettura e' sotto l'ufficio; al ritorno a settecento metri da casa, e sessanta metri piu' su. */
   @Test
   fun `l'ultima lettura per strada non sposta casa`() {
