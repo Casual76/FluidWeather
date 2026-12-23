@@ -51,7 +51,7 @@ enum class ToolGroup(
   APP(
     "app",
     "app",
-    "azioni nell'app: cambiare localita', aprire pagine, avviare una raffica o la taratura del barometro, registrare un'osservazione, salvare un posto",
+    "azioni nell'app: cambiare localita', aprire pagine, avviare le misure ravvicinate o la taratura del barometro, registrare un'osservazione, salvare un posto",
     awaitsConfirmation = true,
   );
 

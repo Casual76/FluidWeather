@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,11 +34,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
@@ -60,7 +63,10 @@ import dev.antigravity.fluidengine.ui.tutorial.fluidTutorialAnchor
 import dev.pampa.fluidweather.core.data.FusionSettingsStore
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.RainEventStore
+import dev.pampa.fluidweather.core.model.UnitMath
+import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.VerificationStore
+import dev.pampa.fluidweather.core.model.WindUnit
 import dev.pampa.fluidweather.core.ui.BlackSheet
 import dev.pampa.fluidweather.core.ui.BlackSheetNote
 import dev.pampa.fluidweather.core.ui.BlackSheetSectionTitle
@@ -89,6 +95,8 @@ import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.strings.TimeFormats
 import dev.pampa.fluidweather.strings.UnitFormatter
 import java.time.ZoneId
+import java.time.format.TextStyle
+import java.util.Locale
 
 /** Tutto quello che il Benchmark tocca; lo costruisce :app dal suo grafo. */
 class BenchmarkDependencies(
@@ -388,17 +396,30 @@ internal fun ErrorCurve(series: List<DailyError>, variable: String, title: Strin
   val units = rememberUnitFormatter()
   val resources = LocalContext.current.resources
   val days = (series.first().epochDay..series.last().epochDay).toList()
-  FluidLineChart(
-    series = listOf(FluidChartSeries(label = title, color = White)),
-    points = listOf(days.map { day -> series.firstOrNull { it.epochDay == day }?.mae?.toFloat() }),
-    // Solo il giorno del mese: col testo grande «13 dic» finirebbe sopra lo zero dell'asse.
-    xLabels = days.map { "${LocalDate.ofEpochDay(it).dayOfMonth}" },
-    startAtZero = true,
-    height = 104.dp,
-    valueText = { maeText(variable, it.toDouble(), units, resources) },
-    rangeHighlight = FluidChartRangeHighlight.Band,
-    contentDescription = title,
-  )
+  // I valori vanno al grafico gia' nell'unita' di chi legge: cosi' le tacche sono numeri tondi li', e non solo in quella metrica.
+  val scale = maeScale(variable, units.units)
+  val valueText: (Float) -> String = { maeText(variable, it / scale, units, resources) }
+  val points = days.map { day -> series.firstOrNull { it.epochDay == day }?.let { (it.mae * scale).toFloat() } }
+  val dates = days.map(LocalDate::ofEpochDay)
+  BoxWithConstraints {
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelSmall
+    fun widthOf(text: String) = measurer.measure(text, style, softWrap = false).size.width
+    // Una data su una riga dove ognuna sta nella sua casella; se no il giorno sopra e il mese sotto, che cosi' non finisce sopra
+    // lo zero dell'asse. A mandarle a capo tutte e' lo spazio largo, che su una riga non ci sta mai.
+    val slot = with(LocalDensity.current) { (constraints.maxWidth - widthOf(valueText(points.maxOf { it ?: 0f })) - 12.dp.toPx()) / days.size - 6.dp.toPx() }
+    val oneLine = dates.maxOf { widthOf(TimeFormats.shortDate(it)) } <= slot
+    FluidLineChart(
+      series = listOf(FluidChartSeries(label = title, color = White)),
+      points = listOf(points),
+      xLabels = dates.map { if (oneLine) TimeFormats.shortDate(it) else "${it.dayOfMonth} \u2003\u2003 ${it.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())}" },
+      startAtZero = true,
+      height = 104.dp,
+      valueText = valueText,
+      rangeHighlight = FluidChartRangeHighlight.Band,
+      contentDescription = title,
+    )
+  }
 }
 
 /**
@@ -535,6 +556,15 @@ internal fun variableLabel(variable: String): String = when (variable) {
 /** L'unita' del MAE per variabile, nelle unita' dell'utente: gradi, pressione, pioggia, punti, vento. */
 @Composable
 internal fun fmtMae(variable: String, mae: Double): String = maeText(variable, mae, rememberUnitFormatter(), LocalContext.current.resources)
+
+/** Quanto vale nell'unita' di chi legge un errore di uno in quella metrica. Il Beaufort non va in proporzione: resta sui km/h. */
+private fun maeScale(variable: String, units: UnitPreferences): Double = when (variable) {
+  FusionVariables.TEMPERATURE -> UnitMath.temperatureDelta(1.0, units.temperature)
+  FusionVariables.PRESSURE_MSL -> UnitMath.pressure(1.0, units.pressure)
+  FusionVariables.PRECIPITATION -> UnitMath.precipitation(1.0, units.precipitation)
+  FusionVariables.WIND_SPEED -> if (units.wind == WindUnit.BEAUFORT) 1.0 else UnitMath.wind(1.0, units.wind)
+  else -> 1.0
+}
 
 private fun maeText(variable: String, mae: Double, units: UnitFormatter, resources: Resources): String = when (variable) {
   FusionVariables.TEMPERATURE -> units.temperatureSpan(mae, 1)

@@ -369,7 +369,7 @@ private fun HourlyTile(state: HomeUiState) {
         Charts.SmoothLine(
           values = temps,
           color = TemperatureColors.at(temps.first()),
-          line = temperatureLine,
+          degrees = temperatureLine,
           fill = false,
           strokeWidth = 2.5.dp,
           insetPx = with(density) { HourCurveGap.toPx() },

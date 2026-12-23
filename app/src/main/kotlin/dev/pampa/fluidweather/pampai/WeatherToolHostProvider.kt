@@ -61,7 +61,7 @@ internal enum class BridgeGroup(
   SKY("cielo", "sky", "sole (alba, tramonto, durata del giorno) e luna (fase, sorgere)"),
   PROVIDERS("provider", "providers", "i servizi meteo usati, il confronto fra le loro previsioni, chi ci prende di piu' qui"),
   ALERTS("allerte", "alerts", "allerte ufficiali della protezione civile e stato delle notifiche"),
-  APP("app", "app", "azioni nell'app: cambiare localita', aprire pagine, unita' di misura, salvare o togliere un posto, osservazioni, raffica e taratura del barometro"),
+  APP("app", "app", "azioni nell'app: cambiare localita', aprire pagine, unita' di misura, salvare o togliere un posto, osservazioni, misure ravvicinate e taratura del barometro"),
   ;
 
   companion object {
