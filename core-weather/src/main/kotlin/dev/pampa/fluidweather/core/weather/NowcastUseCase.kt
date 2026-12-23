@@ -175,19 +175,27 @@ class NowcastUseCase(
     val calibration = localRead(failOnLocalReadError) { calibrationStore.current() }
     val deviceCalibration = calibration?.toDeviceCalibration() ?: DeviceCalibration()
     val refAltitude = stored?.referenceAltitudeMeters ?: calibration?.altitudeMeters
-    // La quota della taratura non dice dov'e' stata presa, e senza un posto non vale da nessuna parte.
-    val usual = if (refAltitude != null && stored?.referencePlace == null) usualPlace(samples) else null
-    val baseline = if (usual == null) stored else stored?.copy(referencePlace = usual)
     // L'ultima temperatura nota, non i quindici gradi standard: offline e online devono ridurre
     // con lo stesso righello, altrimenti la stessa serie mostra due pressioni diverse.
     val temperature = snapshot?.fused?.hours
       ?.nearestHour(nowMillis)?.first
       ?.values?.get(FusionVariables.TEMPERATURE)?.value
-      ?: baseline?.lastTemperatureC
+      ?: stored?.lastTemperatureC
     val here = snapshot?.takeIf { it.placeKey == WeatherSnapshot.GPS_KEY }?.context
     val ground = here?.let { groundOf(it, samples) }
-    val grounds = baseline?.grounds.orEmpty().seen(ground, nowMillis)
-    val forecast = (baseline?.forecast ?: ForecastPressure()).let { if (here == null) it else it.updated(here, nowMillis) }
+    val grounds = stored?.grounds.orEmpty().seen(ground, nowMillis)
+    val forecast = (stored?.forecast ?: ForecastPressure()).let { if (here == null) it else it.updated(here, nowMillis) }
+    // La quota della taratura non dice dov'e' stata presa, e senza un posto non vale da nessuna parte. Finche' non si trova, o
+    // finche' una previsione recente non c'e', si riprova a ogni giro.
+    val usual = if (refAltitude != null && stored?.referencePlace == null && nowMillis - forecast.takenAtMillis <= HISTORY_WINDOW_MILLIS) {
+      usualPlace(samples) { sample ->
+        val level = SeaLevel.reduce(sample.pressureHpa - deviceCalibration.biasHpa, refAltitude, temperature ?: SeaLevel.STANDARD_TEMPERATURE_CELSIUS)
+        forecast.at(sample.timestampMillis)?.let { level - it }
+      }
+    } else {
+      null
+    }
+    val baseline = if (usual == null) stored else stored?.copy(referencePlace = usual)
     writeGuarded(epoch) {
       if (refAltitude != null && usual != null) baselineStore.observeAltitude(refAltitude, usual)
       baselineStore.observeGround(ground, nowMillis)
@@ -653,11 +661,20 @@ class NowcastUseCase(
     baselineStore.observeAltitude(altitude, place)
   }
 
-  /** Dove il telefono ha passato piu' di mezza finestra; null se non si sa. Una raffica e' un momento solo. */
-  private fun usualPlace(samples: List<PressureSample>): Pair<Double, Double>? {
-    val moments = samples.distinctBy { it.burstId ?: it.timestampMillis }.map { it.place }
-    fun near(place: Pair<Double, Double>) = moments.count { it != null && GroundPoint.distanceMeters(place.first, place.second, it.first, it.second) <= GroundPoint.SPOT_METERS }
-    return moments.filterNotNull().distinct().maxByOrNull(::near)?.takeIf { near(it) * 2 > moments.size }
+  /**
+   * Il posto della quota della taratura: dove il telefono ha passato piu' di mezza finestra, contando il tempo e non le letture,
+   * se li' quella quota torna con la previsione. Chi aggiorna in vacanza, o dopo un turno di dodici ore, e' altrove. [error]: di
+   * quanto una lettura, ridotta con quella quota, sta sopra la previsione. Null se non si sa.
+   */
+  private fun usualPlace(samples: List<PressureSample>, error: (PressureSample) -> Double?): Pair<Double, Double>? {
+    val moments = samples.distinctBy { it.timestampMillis / QUARTER_HOUR_MILLIS }
+    fun near(place: Pair<Double, Double>) = moments.filter { moment ->
+      moment.place?.let { GroundPoint.distanceMeters(place.first, place.second, it.first, it.second) <= GroundPoint.SPOT_METERS } == true
+    }
+    val place = moments.mapNotNull { it.place }.distinct().maxByOrNull { near(it).size } ?: return null
+    val spent = near(place)
+    val off = CalibrationMath.median(spent.mapNotNull(error)) ?: return null
+    return place.takeIf { spent.size * 2 > moments.size && abs(off) <= USUAL_PLACE_HPA }
   }
 
   /**
@@ -741,7 +758,15 @@ class NowcastUseCase(
     /** La normale e' la media di un mese: ricalcolarla piu' spesso di cosi' e' lavoro sprecato. */
     const val NORMAL_REFRESH_MILLIS: Long = 6 * 3_600_000L
 
-    /** Sotto una decina di fix la mediana delle quote non e' una mediana, e' un caso. */
+    private const val QUARTER_HOUR_MILLIS: Long = 15 * 60_000L
+
+    /**
+     * Trentacinque metri. Alla quota giusta la mediana di una giornata non se ne allontana quasi mai: su otto stazioni e due anni di
+     * previsioni, qualche ora di fila a settecento metri e mai piu' in basso.
+     */
+    private const val USUAL_PLACE_HPA: Double = 4.0
+
+    /** Chi ha meno di dieci letture qui e' solo di passaggio. */
     const val MIN_ALTITUDES_TO_LEARN: Int = 10
 
     /** L'errore di una posizione di sole celle: e' quello che si presume quando non lo dichiara. */
