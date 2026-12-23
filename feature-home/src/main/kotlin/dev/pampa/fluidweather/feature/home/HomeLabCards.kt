@@ -91,7 +91,7 @@ private fun HomeLabRow(page: HomeLabPage, model: HomeLabModel, selected: Boolean
   val iconTint = when (page) {
     HomeLabPage.ACTIVITIES -> WeatherColors.Positive
     HomeLabPage.YESTERDAY -> WeatherColors.SunSoft
-    HomeLabPage.WELLBEING -> WeatherColors.RainLight
+    HomeLabPage.WELLBEING -> WeatherColors.Pressure
     HomeLabPage.DIARY -> WeatherColors.Storm
   }
   val mark = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)

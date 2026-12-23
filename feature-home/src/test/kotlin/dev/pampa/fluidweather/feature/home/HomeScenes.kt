@@ -1,6 +1,12 @@
 package dev.pampa.fluidweather.feature.home
 
 import dev.pampa.fluidweather.core.model.*
+import dev.pampa.fluidweather.nowcast.cleaning.AltitudeSource
+import dev.pampa.fluidweather.nowcast.cleaning.CleanPoint
+import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
+import dev.pampa.fluidweather.nowcast.cleaning.FilteredPoint
+import dev.pampa.fluidweather.nowcast.tide.TidalSummary
+import dev.pampa.fluidweather.nowcast.tide.TideSource
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.Factor
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
@@ -92,6 +98,18 @@ internal object HomeScenes {
   private fun window(label: String, p: Double) =
     WindowVerdict(label, p, p - 0.18, p + 0.17, listOf(Factor("caduta-con-aria-umida", 1.4), Factor("convezione-pomeridiana", -0.6)))
 
+  /** Dodici ore di barometro: 1002 hPa letti dal sensore, 1013,2 al livello del mare; senza quota l'avvertenza e' la piu' lunga. */
+  fun cleaning(altitudeKnown: Boolean): CleaningResult {
+    val filtered = (0..48).map { FilteredPoint(now - (48 - it) * HOUR / 4, 1014.6 - it * 1.4 / 48, -0.1, 0.15, 0.05) }
+    return CleaningResult(
+      cleaned = filtered.map {
+        CleanPoint(it.timestampMillis, it.levelHpa - 11.2, it.levelHpa, 0.05, altitudeMeters = 90.0.takeIf { altitudeKnown }, latitude = 40.7,
+          longitude = 14.48, altitudeSource = if (altitudeKnown) AltitudeSource.MEASURED else AltitudeSource.UNKNOWN)
+      },
+      filtered = filtered, rejected = emptyList(), discardedBursts = emptyList(), tide = TidalSummary(TideSource.NONE, 0.0, 0.0, 0.0),
+    )
+  }
+
   val state: HomeUiState = HomeUiState(
     loading = false,
     locationName = "Castellammare di Stabia",
@@ -103,7 +121,8 @@ internal object HomeScenes {
     verdict = NowcastVerdict(listOf(window("0-1h", 0.72), window("1-3h", 0.64), window("3-6h", 0.31)), AlertLevel.ALLERTA),
     providersResponding = 5,
     fusedHours = hours,
-    latestRawPressureHpa = 1013.2,
+    latestRawPressureHpa = 1002.0,
+    cleaning = cleaning(altitudeKnown = false),
     sunTimesToday = SunTimes.around(now, 40.7, 14.48),
     dayLengthTodayMillis = 9 * HOUR + 12 * 60_000L,
     dayLengthYesterdayMillis = 9 * HOUR + 14 * 60_000L,

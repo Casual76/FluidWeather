@@ -1,13 +1,17 @@
 package dev.pampa.fluidweather.feature.radar
 
 import android.content.Context
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ApplicationProvider
 import dev.pampa.fluidweather.core.model.TemperatureUnit
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WindUnit
+import dev.pampa.fluidweather.core.ui.TemperatureColors
 import dev.pampa.fluidweather.core.weather.RainViewerPalette
 import dev.pampa.fluidweather.strings.UnitFormatter
 import java.util.Locale
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -49,5 +53,15 @@ class RadarLegendTest {
       assertTrue(scale.marks.all { it.at in 0f..1f })
     }
     assertNull(scale(RadarLayer.AIR_QUALITY))
+  }
+
+  /** Le tessere arrivano gia' dipinte: e' la scala dell'app che segue le loro tinte, da zero in su. */
+  @Test fun laTemperaturaHaLeStesseTinteDellaScalaDellApp() {
+    fun hue(color: Color) = FloatArray(3).also { android.graphics.Color.colorToHSV(color.toArgb(), it) }[0]
+    val legend = scale(RadarLayer.TEMPERATURE)!!.colors
+    for (celsius in listOf(0, 10, 20, 25, 30)) {
+      val tile = legend.single { (at, _) -> abs(at - (celsius + 40) / 70f) < 1e-4f }.second
+      assertEquals("$celsius°", hue(tile), hue(TemperatureColors.at(celsius.toDouble())), 15f)
+    }
   }
 }

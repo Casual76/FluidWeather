@@ -51,6 +51,7 @@ import dev.antigravity.fluidengine.widget.engineWidgetTextStyle
 import dev.pampa.fluidweather.core.ui.AppDeepLink
 import dev.pampa.fluidweather.core.ui.AppDestination
 import dev.pampa.fluidweather.core.ui.HomeWidget
+import dev.pampa.fluidweather.core.ui.TemperatureColors
 import dev.pampa.fluidweather.core.ui.WeatherAccent
 import dev.pampa.fluidweather.feature.appwidget.R as WidgetR
 import dev.pampa.fluidweather.strings.R
@@ -549,6 +550,15 @@ private fun Separator(color: ColorProvider) = Box(
   GlanceModifier.fillMaxWidth().height(1.dp).background(color),
 ) {}
 
+/**
+ * I colori della barra di un giorno, dalla scala della temperatura dell'app: un tratto ogni 6 dp, al piu' otto (una riga di
+ * Glance porta dieci figli).
+ */
+internal fun widgetRangeColors(minC: Double, maxC: Double, widthDp: Float): List<ComposeColor> {
+  val count = (widthDp / 6f).toInt().coerceIn(1, 8)
+  return List(count) { TemperatureColors.at(minC + (maxC - minC) * (it + 0.5) / count) }
+}
+
 /** Vector-like Glance boxes: no per-size or per-day bitmap allocation. */
 @Composable
 private fun RangeBar(
@@ -559,46 +569,52 @@ private fun RangeBar(
   width: Float,
   modifier: GlanceModifier,
 ) {
-  val fractions = widgetRangeFractions(day, domain)
-  val start = fractions?.first ?: 0f
-  val end = fractions?.second ?: 0f
-  Box(modifier.height(5.dp)) {
+  Box(modifier.height(7.dp), contentAlignment = Alignment.CenterStart) {
+    val line = GlanceModifier.fillMaxWidth().height(5.dp)
     when (surface) {
       is WeatherWidgetSurface.PaintedSky -> Image(
         provider = ImageProvider(WidgetR.drawable.widget_temperature_track),
         contentDescription = null,
         contentScale = ContentScale.FillBounds,
-        modifier = GlanceModifier.fillMaxSize(),
+        modifier = line,
       )
-      is WeatherWidgetSurface.AppTheme -> Image(
-        provider = ImageProvider(WidgetR.drawable.widget_pill_mask),
-        contentDescription = null,
-        contentScale = ContentScale.FillBounds,
-        colorFilter = ColorFilter.tint(surface.rangeTrack),
-        modifier = GlanceModifier.fillMaxSize(),
-      )
+      is WeatherWidgetSurface.AppTheme -> Tinted(WidgetR.drawable.widget_pill_mask, surface.rangeTrack, line)
     }
-    if (fractions != null) {
+    val low = day.minC
+    val high = day.maxC
+    val fractions = widgetRangeFractions(day, domain)
+    if (fractions != null && low != null && high != null) {
       Row(GlanceModifier.fillMaxWidth()) {
-        val barWidth = (width * (end - start)).coerceAtLeast(2f).coerceAtMost(width)
-        val offset = (width * start).coerceAtMost(width - barWidth)
+        val barWidth = (width * (fractions.second - fractions.first)).coerceAtLeast(4f).coerceAtMost(width)
+        val offset = (width * fractions.first).coerceAtMost(width - barWidth)
         if (offset > 0f) Spacer(GlanceModifier.width(offset.dp))
-        when (surface) {
-          is WeatherWidgetSurface.PaintedSky -> Image(
-            provider = ImageProvider(WidgetR.drawable.widget_temperature_range),
-            contentDescription = null,
-            contentScale = ContentScale.FillBounds,
-            modifier = GlanceModifier.width(barWidth.dp).height(5.dp),
-          )
-          is WeatherWidgetSurface.AppTheme -> Image(
-            provider = ImageProvider(WidgetR.drawable.widget_pill_mask),
-            contentDescription = null,
-            contentScale = ContentScale.FillBounds,
-            colorFilter = ColorFilter.tint(surface.rangeFill),
-            modifier = GlanceModifier.width(barWidth.dp).height(5.dp),
-          )
+        Box(GlanceModifier.width(barWidth.dp).height(7.dp), contentAlignment = Alignment.Center) {
+          // Sul tema chiaro il giallo si perderebbe nel fondo: la barra ha il bordo scuro delle icone, e tiene i suoi colori.
+          val rim = if (surface is WeatherWidgetSurface.AppTheme) 1f else 0f
+          if (surface is WeatherWidgetSurface.AppTheme) Tinted(WidgetR.drawable.widget_pill_mask, surface.iconBadge, GlanceModifier.fillMaxSize())
+          Row {
+            val colors = widgetRangeColors(low, high, barWidth)
+            colors.forEachIndexed { index, color ->
+              val mask = when {
+                colors.size == 1 -> WidgetR.drawable.widget_pill_mask
+                index == 0 -> WidgetR.drawable.widget_bar_start_mask
+                index == colors.lastIndex -> WidgetR.drawable.widget_bar_end_mask
+                else -> WidgetR.drawable.widget_bar_middle_mask
+              }
+              Tinted(mask, ColorProvider(color), GlanceModifier.width(((barWidth - 2 * rim) / colors.size).dp).height(5.dp))
+            }
+          }
         }
       }
     }
   }
 }
+
+@Composable
+private fun Tinted(mask: Int, color: ColorProvider, modifier: GlanceModifier) = Image(
+  provider = ImageProvider(mask),
+  contentDescription = null,
+  contentScale = ContentScale.FillBounds,
+  colorFilter = ColorFilter.tint(color),
+  modifier = modifier,
+)

@@ -267,7 +267,7 @@ class HomeDecisionChipsTest {
         pollen = null,
       ),
     )
-    assertEquals(listOf(DecisionChipSpec.PoorAir(61)), HomeDecisionChips.evaluate(poorAirState, noon, zone))
+    assertEquals(listOf(DecisionChipSpec.PoorAir(61, AqiBand.POOR)), HomeDecisionChips.evaluate(poorAirState, noon, zone))
   }
 
   @Test

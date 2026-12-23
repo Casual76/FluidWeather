@@ -42,6 +42,7 @@ import dev.antigravity.fluidengine.widget.engineWidgetTextStyle
 import dev.antigravity.fluidengine.widget.resolveEngineWidgetLayout
 import dev.pampa.fluidweather.core.model.UnitMath
 import dev.pampa.fluidweather.core.ui.HomeWidget
+import dev.pampa.fluidweather.core.ui.SeaLevelPressureRange
 import dev.pampa.fluidweather.core.weather.NextHoursState
 import dev.pampa.fluidweather.feature.appwidget.R as WidgetR
 import dev.pampa.fluidweather.strings.R
@@ -537,7 +538,7 @@ internal fun BarometerContent(bundle: WidgetFamilyBundle, layoutSize: DpSize = L
       Column(GlanceModifier.fillMaxSize(), horizontalAlignment = Alignment.Horizontal.CenterHorizontally) {
         EngineWidgetGauge(
           value = model.pressureHpa!!.toFloat(),
-          range = BarometerWidgetModel.GaugeRange,
+          range = SeaLevelPressureRange,
           palette = ink.gauge,
           layout = gaugeLayout,
           valueText = valueText,
@@ -556,7 +557,7 @@ internal fun BarometerContent(bundle: WidgetFamilyBundle, layoutSize: DpSize = L
       Row(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.Vertical.CenterVertically) {
         EngineWidgetGauge(
           value = model.pressureHpa!!.toFloat(),
-          range = BarometerWidgetModel.GaugeRange,
+          range = SeaLevelPressureRange,
           palette = ink.gauge,
           layout = gaugeLayout,
           valueText = if (numberInside) valueText else "",

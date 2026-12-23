@@ -73,7 +73,8 @@ internal fun PrecipitationForecastSamples(state: HomeUiState, compact: Boolean =
   val locale = LocalConfiguration.current.locales[0]
   val next6 = ForecastRainSamples.slots(upcoming, start, start + 6 * ForecastRainSamples.HOUR)
   if (compact) {
-    PageSection(stringResource(R.string.precip_next_6h))
+    // Sul vetro, non sul foglio nero: il grigio dei titoli delle pagine li' non si legge.
+    Text(stringResource(R.string.precip_next_6h), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(bottom = 4.dp))
     Text(stringResource(R.string.home_forecast_rain_peak, probability(next6.mapNotNull { it.probability }.maxOrNull())),
       style = MaterialTheme.typography.titleMedium)
     ProbabilityChart(next6, zone, compact = true)
@@ -235,7 +236,7 @@ private fun ProbabilityChart(slots: List<ForecastRainSlot>, zone: ZoneId, compac
           }
           p == 0.0 -> drawCircle(WeatherColors.RainLight.copy(alpha = 0.65f), 2.2.dp.toPx(), Offset(x + width / 2, baseline))
           else -> {
-            val height = ((baseline - top) * p.toFloat() / 100f).coerceAtLeast(4.dp.toPx())
+            val height = ((baseline - top) * p.toFloat() / 100f).coerceAtLeast(2.dp.toPx())
             val barTop = baseline - height
             drawRoundRect(
               brush = Brush.verticalGradient(

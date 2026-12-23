@@ -1,5 +1,7 @@
 package dev.pampa.fluidweather.feature.home.pages
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -17,9 +19,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.pampa.fluidweather.core.model.SunCalendar
 import dev.pampa.fluidweather.core.ui.CelestialCurve
+import dev.pampa.fluidweather.core.ui.Charts
 import java.time.Instant
 import dev.pampa.fluidweather.core.model.SunTimes
 import dev.pampa.fluidweather.core.model.Twilight
@@ -33,6 +38,7 @@ import java.time.Month
 import java.time.format.TextStyle
 import java.util.Locale
 import dev.pampa.fluidweather.strings.TimeFormats
+import dev.pampa.fluidweather.strings.formatNumber
 
 
 /**
@@ -95,15 +101,7 @@ fun SunPage(state: HomeUiState) {
   if (lengths == null) {
     PageNote(stringResource(R.string.sun_year_computing))
   } else {
-    CurveWithLabels(
-      values = lengths.map { it.lengthMillis / 3_600_000.0 },
-      labels = Month.entries.map { it.getDisplayName(TextStyle.NARROW, locale) },
-      color = PageAmber,
-      zone = zone,
-      unit = " h",
-      decimals = 1,
-      markerIndex = today.dayOfYear - 1,
-    )
+    YearCurve(lengths.map { it.lengthMillis / 3_600_000.0 }, todayIndex = today.dayOfYear - 1, locale = locale)
     Spacer(Modifier.height(4.dp))
     val longest = lengths.maxByOrNull { it.lengthMillis }
     val shortest = lengths.minByOrNull { it.lengthMillis }
@@ -128,6 +126,26 @@ fun SunPage(state: HomeUiState) {
   PageDisclosure {
     PageNote(stringResource(R.string.sun_twilight_note))
     PageNote(stringResource(R.string.sun_year_note))
+  }
+}
+
+/** Le ore di luce lungo l'anno, coi due estremi scritti, i mesi sotto e il punto di oggi. */
+@Composable
+private fun YearCurve(hours: List<Double>, todayIndex: Int, locale: Locale) {
+  val most = formatNumber(hours.max(), 1, locale) + " h"
+  val least = formatNumber(hours.min(), 1, locale) + " h"
+  // Il grafico e' un disegno: a TalkBack si racconta con i suoi due estremi.
+  val description = stringResource(R.string.a11y_curve, least, most)
+  val style = MaterialTheme.typography.labelSmall
+  Column(Modifier.semantics(mergeDescendants = true) { contentDescription = description }) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+      Text(stringResource(R.string.common_max_prefix) + most, style = style, color = Faint, modifier = Modifier.padding(end = 12.dp))
+      Text(stringResource(R.string.common_min_prefix) + least, style = style, color = Faint)
+    }
+    Charts.SmoothLine(values = hours, color = PageAmber, markerIndex = todayIndex, modifier = Modifier.fillMaxWidth().height(96.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+      Month.entries.forEach { Text(it.getDisplayName(TextStyle.NARROW, locale), style = style, color = Faint) }
+    }
   }
 }
 

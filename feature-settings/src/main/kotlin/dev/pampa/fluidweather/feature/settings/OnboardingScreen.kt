@@ -738,30 +738,29 @@ private fun GlassChoice(
   store: AppearanceSettingsStore,
   scope: kotlinx.coroutines.CoroutineScope,
 ) {
+  ToggleRow(stringResource(R.string.appear_glass_auto), appearance.autoGlass) { scope.launch { store.setAutoGlass(it) } }
   Column(Modifier.selectableGroup()) {
     GlassLevel.entries.forEach { level ->
       ChoiceRow(
         title = level.label(),
         subtitle = level.description(),
         selected = !appearance.autoGlass && appearance.manualLevel == level,
-        enabled = !appearance.autoGlass,
-        onClick = { scope.launch { store.setManualLevel(level) } },
+        // Scegliere un livello e' anche dire che non lo si vuole automatico.
+        onClick = { scope.launch { store.setManualLevel(level); store.setAutoGlass(false) } },
       )
     }
   }
   Spacer(Modifier.height(8.dp))
-  ToggleRow(stringResource(R.string.appear_glass_auto), appearance.autoGlass) { scope.launch { store.setAutoGlass(it) } }
   ToggleRow(stringResource(R.string.appear_glass_power_save), appearance.reduceOnPowerSave) { scope.launch { store.setReduceOnPowerSave(it) } }
 }
 
 @Composable
-private fun ChoiceRow(title: String, subtitle: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+private fun ChoiceRow(title: String, subtitle: String, selected: Boolean, onClick: () -> Unit) {
   GlassTile(
     onClick = onClick,
     role = Role.RadioButton,
-    enabled = enabled,
-    accent = if (selected && enabled) MaterialTheme.colorScheme.primary else null,
-    highlighted = selected && enabled,
+    accent = if (selected) MaterialTheme.colorScheme.primary else null,
+    highlighted = selected,
     modifier = Modifier
       .padding(vertical = 4.dp)
       .semantics { this.selected = selected },
@@ -771,8 +770,8 @@ private fun ChoiceRow(title: String, subtitle: String, selected: Boolean, enable
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(Modifier.weight(1f)) {
-        Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White.copy(alpha = if (enabled) 1f else 0.72f))
-        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = if (enabled) 0.78f else 0.65f))
+        Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White)
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.78f))
       }
       if (selected) {
         Spacer(Modifier.width(8.dp))

@@ -4,6 +4,7 @@ import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.ui.TemperatureColors
 import java.time.LocalDate
 import java.time.ZoneId
 import org.junit.Assert.*
@@ -93,5 +94,13 @@ class WidgetPresentationTest {
     assertNull(widgetRangeFractions(day(1.0, 0.0), domain))
     assertNull(widgetRangeDomain(listOf(day(Double.NaN, 0.0))))
     assertEquals(0.5f to 0.5f, widgetRangeFractions(day(0.0, 0.0), widgetRangeDomain(listOf(day(0.0, 0.0)))))
+  }
+
+  @Test fun theRangeBarUsesTheTemperatureScaleOfTheApp() {
+    // Una riga di Glance porta dieci figli.
+    assertEquals(8, widgetRangeColors(-10.0, 30.0, 200f).size)
+    assertEquals(listOf(TemperatureColors.at(20.0)), widgetRangeColors(20.0, 20.0, 2f))
+    val bar = widgetRangeColors(0.0, 16.0, 48f)
+    assertEquals((0 until 8).map { TemperatureColors.at(1.0 + it * 2) }, bar)
   }
 }

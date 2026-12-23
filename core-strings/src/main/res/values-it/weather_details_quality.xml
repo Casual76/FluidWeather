@@ -9,13 +9,13 @@
   <string name="quality_collapsed">Compresso</string>
   <string name="quality_forecast_valid">Previsione · valida %1$s</string>
   <string name="quality_forecast_sources">Previsione combinata · %1$d servizi meteo disponibili</string>
-  <string name="quality_downloaded">Cache della previsione: %1$s</string>
+  <string name="quality_downloaded">Previsione scaricata: %1$s</string>
   <string name="quality_time_unknown">sconosciuto</string>
   <string name="quality_barometer_nowcast">Tendenza dal barometro</string>
   <string name="quality_barometer_separate">Stima dal barometro locale · separata dalla previsione di pioggia.</string>
   <string name="quality_nowcast_collecting">Raccolta della storia della pressione. Servono circa 13 ore di letture continue.</string>
   <string name="quality_signal_history">Segnale di pressione e storico</string>
-  <string name="quality_pressure_signal">Letture grezze ed elaborazione</string>
+  <string name="quality_pressure_signal">Letture del sensore e correzioni</string>
   <string name="quality_uv_available_peak">Picco disponibile oggi</string>
   <string name="quality_uv_from_now">Da ora · alle %1$s · %2$s</string>
 </resources>
