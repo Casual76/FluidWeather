@@ -78,6 +78,32 @@ class LiveSkyContrastTest {
     }
   }
 
+  /** Mentre un tempo diventa un altro, i colori del gradiente e le uniform vanno ognuno per la sua strada: nemmeno li' si perde il testo. */
+  @Test
+  fun `e nemmeno mentre un tempo diventa un altro`() {
+    val text = texts.first()
+    val end = text.end(phone.height)
+    for (altitude in listOf(-30.0, -4.0, 5.0, 40.0)) {
+      val skies = kinds.map { kind ->
+        val state = state(kind, 45.0, altitude).copy(cloudCoverPercent = null).forRendering()
+        val sky = SkyPalette.sky(state)
+        Triple(kind, sky, LiveSkyUniforms.of(sky, state, CelestialBody(CelestialBody.Kind.SUN, 0.5f, 0.3f, 1f, true, altitude), 180.0, LiveSkyWind.Calm, SceneQuality.FULL))
+      }
+      for ((from, a, before) in skies) for ((to, b, after) in skies) for (t in listOf(0.25f, 0.5f, 0.75f)) {
+        fun fade(x: Color, y: Color) = Color(x.red + (y.red - x.red) * t, x.green + (y.green - x.green) * t, x.blue + (y.blue - x.blue) * t)
+        val sky = b.copy(
+          stops = a.stops.zip(b.stops) { (_, x), (at, y) -> at to fade(x, y) }, cloudColor = fade(a.cloudColor, b.cloudColor), hazeColor = fade(a.hazeColor, b.hazeColor),
+        )
+        val deep = TextOnSky.deepen(sky, end)
+        val uniforms = LiveSkyUniforms.lerp(before, after, t)
+        for (y in listOf(0f, end / 2, end)) {
+          val live = liveWorst(uniforms, rgb(skyColorAt(deep, y)), y)
+          if (live < 4.5) fail("Da $from a $to, al ${(t * 100).toInt()}%, sole a $altitude°, testo a $y: $live")
+        }
+      }
+    }
+  }
+
   @Test
   fun `dove il testo si legge gia' il cielo non cambia`() {
     val night = SkyPalette.sky(state(WeatherKind.PARTLY_CLOUDY, 40.0, altitude = -30.0).forRendering())
@@ -101,6 +127,19 @@ class LiveSkyContrastTest {
         assertTrue("$name, a $i%: ${after[i]} contro ${before[i]}", after[i] <= before[i] + 6e-3)
         assertTrue("$name, gradino a $i%", kotlin.math.abs(after[i] - after[i - 1]) <= kotlin.math.abs(before[i] - before[i - 1]) + 0.05)
       }
+    }
+  }
+
+  /** Coltre e foschia dei telefoni senza shader: tornando chiare troppo in fretta facevano una riga sotto la testata. */
+  @Test
+  fun `senza shader la foschia si schiarisce piano sotto il testo`() {
+    for (kind in listOf(WeatherKind.CLOUDY, WeatherKind.SNOW, WeatherKind.FOG)) {
+      val sky = SkyPalette.sky(state(kind, 95.0, altitude = 40.0))
+      val tints = WeatherTints(sky, texts.first(), phone.height, storm = 0f)
+      val light = (0..20).map { tints.haze(phone.height * it / 20f).luminance() }
+      val step = light.zipWithNext { a, b -> kotlin.math.abs(b - a) }.max()
+      // Un quarto di tutto lo schiarimento: in cinque ventesimi, cioe' un quarto di schermo, non e' ancora finito.
+      assertTrue("$kind: in un ventesimo di tela fa ${step / (light.max() - light.min())} dello schiarimento", step < 0.25f * (light.max() - light.min()))
     }
   }
 

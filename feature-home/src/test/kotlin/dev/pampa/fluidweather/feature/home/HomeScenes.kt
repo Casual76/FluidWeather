@@ -154,4 +154,10 @@ internal object HomeScenes {
       )
     }
   }
+
+  /** Le pagine e il cielo toccano le dipendenze solo dopo un tocco o a Home viva: qui non serve costruirle. */
+  val deps = Class.forName("sun.misc.Unsafe").run {
+    val unsafe = getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+    getMethod("allocateInstance", Class::class.java).invoke(unsafe, HomeDependencies::class.java) as HomeDependencies
+  }
 }

@@ -1,16 +1,25 @@
 package dev.pampa.fluidweather.core.ui
 
+import androidx.compose.animation.core.animate
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.util.lerp
+import dev.antigravity.fluidengine.ui.fluid.FluidMotion
 import kotlin.math.hypot
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * Dove sta il testo bianco scritto direttamente sul cielo, in px della sua tela: da [leftPx] a [rightPx] e giu' fino a
@@ -18,21 +27,71 @@ import kotlin.math.hypot
  * grande.
  */
 @Stable
-class SkyText(leftPx: Float = 0f, rightPx: Float = Float.MAX_VALUE, bottomPx: Float = Float.MAX_VALUE) {
+class SkyText(
+  leftPx: Float = 0f, rightPx: Float = Float.MAX_VALUE, bottomPx: Float = Float.MAX_VALUE, openPx: Float = Float.MAX_VALUE,
+  numberTopPx: Float = 0f, numberBottomPx: Float = 0f, numberRightPx: Float = Float.MAX_VALUE,
+) {
   var leftPx by mutableFloatStateOf(leftPx)
   var rightPx by mutableFloatStateOf(rightPx)
   var bottomPx by mutableFloatStateOf(bottomPx)
 
   /** Fin dove e' libero il cielo a destra: il bordo dello schermo, o sul tablet quello del riquadro della testata. */
-  var openPx by mutableFloatStateOf(Float.MAX_VALUE)
+  var openPx by mutableFloatStateOf(openPx)
 
   /** La riga del numero grande, la piu' stretta: col testo doppio accanto alle altre non resta posto per il sole. */
-  var numberTopPx by mutableFloatStateOf(0f)
-  var numberBottomPx by mutableFloatStateOf(0f)
-  var numberRightPx by mutableFloatStateOf(Float.MAX_VALUE)
+  var numberTopPx by mutableFloatStateOf(numberTopPx)
+  var numberBottomPx by mutableFloatStateOf(numberBottomPx)
+  var numberRightPx by mutableFloatStateOf(numberRightPx)
+
+  private val measures get() = listOf(leftPx, rightPx, bottomPx, openPx, numberTopPx, numberBottomPx, numberRightPx)
+
+  /** Prima della prima misura i bordi sono all'infinito. */
+  internal val measured: Boolean get() = rightPx < Float.MAX_VALUE && numberRightPx < Float.MAX_VALUE
+
+  internal fun copy(): SkyText = SkyText(leftPx, rightPx, bottomPx, openPx, numberTopPx, numberBottomPx, numberRightPx)
+
+  internal fun sameAs(other: SkyText): Boolean = measures == other.measures
 
   /** Fin dove arriva, in altezze di una tela alta [height]. */
   internal fun end(height: Float): Float = (bottomPx / height).coerceIn(0f, 1f)
+}
+
+/**
+ * Il posto dell'astro accanto a un testo che cambia misura. Quando la testata si allarga («Aggiornato…» che compare, una condizione
+ * piu' lunga) il cielo libero cambia di colpo; il sole invece ci scivola, da dov'era a dove deve stare.
+ */
+@Stable
+class SkyFollow internal constructor(text: SkyText) {
+  private var from = text
+  private var to by mutableStateOf(text)
+  private var progress by mutableFloatStateOf(1f)
+
+  internal fun place(x: Float, y: Float, width: Float, height: Float): Offset {
+    val there = TextOnSky.place(x, y, to, width, height)
+    return if (progress >= 1f) there else lerp(TextOnSky.place(x, y, from, width, height), there, progress)
+  }
+
+  internal suspend fun follow(text: SkyText, animated: Boolean) = snapshotFlow { text.copy() }.distinctUntilChanged(SkyText::sameAs).collect { next ->
+    // La prima misura, e la finestra che cambia larghezza, si prendono subito.
+    val glide = animated && to.measured && next.measured && to.openPx == next.openPx
+    from = to
+    progress = if (glide) 0f else 1f
+    to = next
+    if (glide) animate(0f, 1f, animationSpec = FluidMotion.color(GLIDE_MILLIS)) { value, _ -> progress = value }
+  }
+
+  private companion object {
+    const val GLIDE_MILLIS = 700
+  }
+}
+
+@Composable
+internal fun rememberSkyFollow(text: SkyText?, animated: Boolean): SkyFollow? {
+  if (text == null) return null
+  // Una copia: il posto cambia quando lo dice [SkyFollow.follow], non col testo a meta' fotogramma.
+  val follow = remember(text) { SkyFollow(text.copy()) }
+  LaunchedEffect(follow, animated) { follow.follow(text, animated) }
+  return follow
 }
 
 /**
@@ -125,10 +184,11 @@ object TextOnSky {
 
   /**
    * [body] al suo posto accanto a [text] su una tela di [size], e quanto ne e' lontano, che dice fin dove puo' arrivare la sua
-   * luce ([SunLight]); [sky] e' il cielo che ci sta dietro. Dove il testo prende tutto lo schermo non si vede.
+   * luce ([SunLight]); [sky] e' il cielo che ci sta dietro. Dove il testo prende tutto lo schermo non si vede. Se mentre
+   * scivola al suo posto ([follow]) passa dietro una scritta, si spegne quel tanto.
    */
-  fun clear(body: CelestialBody, text: SkyText, size: Size, sky: SkyPalette.Sky): CelestialBody {
-    val at = place(body.x, body.y, text, size.width, size.height)
+  fun clear(body: CelestialBody, text: SkyText, size: Size, sky: SkyPalette.Sky, follow: SkyFollow? = null): CelestialBody {
+    val at = follow?.place(body.x, body.y, size.width, size.height) ?: place(body.x, body.y, text, size.width, size.height)
     val aside = at.x - text.rightPx
     val apart = if (aside >= 0f || at.y > text.bottomPx) {
       hypot(maxOf(aside, 0f), maxOf(0f, at.y - text.bottomPx))
@@ -138,12 +198,12 @@ object TextOnSky {
     val away = apart / size.minDimension
     return body.copy(
       x = at.x / size.width, y = CelestialPainter.arcY(at.y / size.height, size.width, size.height),
-      clear = away, paper = paper(sky, text.end(size.height)), strength = if (away < TOUCHING) 0f else 1f,
+      clear = away, paper = paper(sky, text.end(size.height)), strength = (away / TOUCHING).coerceIn(0f, 1f),
     )
   }
 
   /** [color] portato alla luminanza [target] tenendo la tinta: verso il bianco se schiarisce, piu' pieno se scurisce. */
-  private fun atLuminance(color: Color, target: Float, fullness: Float = FULLER): Color {
+  internal fun atLuminance(color: Color, target: Float, fullness: Float = FULLER): Color {
     val linear = color.convert(ColorSpaces.LinearSrgb)
     val now = color.luminance()
     fun build(channel: (Float) -> Float) =

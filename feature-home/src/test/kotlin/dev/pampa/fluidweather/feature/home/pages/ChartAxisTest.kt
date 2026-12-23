@@ -19,7 +19,11 @@ class ChartAxisTest {
 
   /** Le ore delle tacche, sull'orologio di [zone]. */
   private fun ticks(from: String, to: String, most: Int, zone: ZoneId = rome) =
-    wholeHourTicks(at(from, zone), at(to, zone), zone) { it.size <= most }.map { (at, _) -> Instant.ofEpochMilli(at).atZone(zone).toLocalTime().toString() }
+    wholeHourTicks(at(from, zone), at(to, zone), zone) { it.size <= most }.map { (at, text) ->
+      // E l'etichetta dice l'ora della sua tacca; a mezzanotte, in una storia di piu' giorni, la data.
+      if (!TimeFormats.isMidnight(at, zone)) assertEquals(TimeFormats.time(at, zone), text)
+      Instant.ofEpochMilli(at).atZone(zone).toLocalTime().toString()
+    }
 
   @Test
   fun `le tacche cadono sulle ore tonde, quante ne stanno`() {

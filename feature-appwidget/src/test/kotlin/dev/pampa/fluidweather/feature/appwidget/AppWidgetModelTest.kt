@@ -2,7 +2,6 @@ package dev.pampa.fluidweather.feature.appwidget
 
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.DataFreshness
 import dev.pampa.fluidweather.core.model.FusedForecast
@@ -272,14 +271,13 @@ class AppWidgetModelTest {
   fun `di notte il sereno prende la luna, non il sole`() {
     // Il baco piu' visibile del widget: alle due di notte, con il cielo sereno, disegnava un sole
     // coi raggi. La mappa conosceva solo la condizione e non l'ora.
-    val giorno = WeatherKind.CLEAR.appWidgetIconRes(DayPhase.DAY)
-    val notte = WeatherKind.CLEAR.appWidgetIconRes(DayPhase.NIGHT)
+    val giorno = WeatherKind.CLEAR.appWidgetIconRes()
+    val notte = WeatherKind.CLEAR.appWidgetIconRes(night = true)
 
     assertNotEquals("sereno di notte e sereno di giorno non sono lo stesso disegno", giorno, notte)
-    assertEquals(giorno, WeatherKind.CLEAR.appWidgetIconRes(DayPhase.DUSK))
     assertNotEquals(
-      WeatherKind.PARTLY_CLOUDY.appWidgetIconRes(DayPhase.DAY),
-      WeatherKind.PARTLY_CLOUDY.appWidgetIconRes(DayPhase.NIGHT),
+      WeatherKind.PARTLY_CLOUDY.appWidgetIconRes(),
+      WeatherKind.PARTLY_CLOUDY.appWidgetIconRes(night = true),
     )
   }
 
@@ -288,7 +286,7 @@ class AppWidgetModelTest {
     // Nel nuvoloso, nella nebbia, nella neve il cielo non si vede: due disegni sarebbero due modi
     // di dire la stessa cosa, e uno dei due sarebbe sbagliato per meta' delle ore.
     listOf(WeatherKind.CLOUDY, WeatherKind.FOG, WeatherKind.SNOW, WeatherKind.RAIN).forEach {
-      assertEquals("$it", it.appWidgetIconRes(DayPhase.DAY), it.appWidgetIconRes(DayPhase.NIGHT))
+      assertEquals("$it", it.appWidgetIconRes(), it.appWidgetIconRes(night = true))
     }
   }
 

@@ -8,7 +8,6 @@ import dev.antigravity.fluidengine.widget.FluidWidgetEntry
 import dev.antigravity.fluidengine.widget.FluidWidgetPreview
 import dev.antigravity.fluidengine.widget.FluidWidgetSize
 import dev.pampa.fluidweather.core.model.BriefRainHeadline
-import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.WeatherEvidenceType
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
@@ -125,7 +124,7 @@ internal object WidgetFamilyShowcaseSample {
       compactRain = RainWidgetModels.compact(timeline, RainForecastHint.None, BriefRainHeadline.MODEL_DRY, dataAt, nowMillis),
       compactNow = CompactNowModel(
         temperatureC = 21.0,
-        iconRes = WeatherKind.PARTLY_CLOUDY.appWidgetIconRes(DayPhase.DAY),
+        iconRes = WeatherKind.PARTLY_CLOUDY.appWidgetIconRes(),
         kind = WeatherKind.PARTLY_CLOUDY,
         forecastAtMillis = null,
         ageMinutes = 5,

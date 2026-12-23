@@ -62,6 +62,15 @@ class LiveSkyShaderContractTest {
   }
 
   @Test
+  fun `a meta' fra due tempi il disegno ha la stessa ombra dietro il testo di chi la prova`() {
+    val (a, b) = uniforms(WeatherKind.CLOUDY) to uniforms(WeatherKind.THUNDERSTORM)
+    val shader = RecordingShader()
+    LiveSkyShader.write(shader, a, b, t = 0.5f, sceneSeconds = 0f, cloudShift = 0f, seed = 1f, width = 1000f, height = 2000f)
+    val shade = LiveSkyUniforms.lerp(a, b, 0.5f).textShade
+    listOf(shade.red, shade.green, shade.blue).zip(shader.values.getValue(LiveSkyShader.TEXT_SHADE).toList()) { tried, drawn -> assertEquals(tried, drawn, 5e-3f) }
+  }
+
+  @Test
   fun `la fine delle nuvole e il tratto accanto al testo hanno gli stessi numeri in Kotlin`() {
     listOf(
       "float closed = smoothstep(0.62, 0.86, uCover);", "float far = smoothstep(0.28, 0.85, q.y);", "smoothstep(0.34, 0.86 + 0.34 * closed, q.y + ",

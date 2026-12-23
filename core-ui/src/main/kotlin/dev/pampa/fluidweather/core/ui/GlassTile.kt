@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
@@ -93,7 +94,8 @@ fun GlassTile(
     val baseTint = tint ?: remember(accent) {
       if (accent != null) {
         GlassTint(
-          overlay = accent.copy(alpha = 0.30f),
+          // Sotto una scritta bianca: un giallo pieno schiarirebbe il vetro.
+          overlay = TextOnSky.atLuminance(accent, minOf(accent.luminance(), ACCENT_LUMINANCE)).copy(alpha = 0.38f),
           fallback = WeatherTileFallbackColor,
           hairline = accent.copy(alpha = 0.45f),
           mode = GlassTintMode.Colored,
@@ -263,6 +265,9 @@ internal val WeatherTileOptics: GlassOptics = GlassDefaults.optics(GlassRole.Con
 internal val WeatherTileReducedOptics: GlassOptics = WeatherTileOptics.copy(
   backdropResolution = 0.5f,
 )
+
+/** Quanto puo' essere chiara la tinta di un'allerta: abbastanza da restare gialla, non da coprire il bianco. */
+private const val ACCENT_LUMINANCE = 0.22f
 
 private val WeatherTileFallbackColor: Color = Color(0xFF141822).copy(alpha = 0.90f)
 

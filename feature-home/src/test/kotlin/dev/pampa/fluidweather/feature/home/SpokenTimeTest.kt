@@ -53,8 +53,8 @@ class SpokenTimeTest {
 
   @Config(qualifiers = "en-rUS")
   @Test fun inInglese() {
-    assertEquals("Today at 5 PM", moment("2026-10-24T17:00", Locale.US))
-    assertEquals("Today at 2:20 PM, until 3 PM", accessibleIntervalLabel(resources, now, at("2026-10-24T15:00"), zone, Locale.US, now))
+    assertEquals("Today at 5\u00A0PM", moment("2026-10-24T17:00", Locale.US))
+    assertEquals("Today at 2:20\u00A0PM, until 3\u00A0PM", accessibleIntervalLabel(resources, now, at("2026-10-24T15:00"), zone, Locale.US, now))
   }
 
   @Test fun ilVento() {

@@ -26,6 +26,11 @@ internal fun pressureSigmaValue(sigmaHpa: Double, unit: PressureUnit, decimals: 
 /** Un valore che si arrotonda a zero e' zero, non «-0»: la formattazione terrebbe il segno di -0,3. */
 private fun unsignedZero(value: Double, decimals: Int): Double = if (abs(value) * 10.0.pow(decimals) < 0.5) 0.0 else value
 
+/** Un numero e la sua unita' non si dividono, e l'unita' non si spezza dopo la barra: «70 km/h» va a capo intero. */
+fun String.keepUnits(): String = replace(UnitSpace, "\u00A0").replace("/", "/\u2060")
+
+private val UnitSpace = Regex("(?<=\\d) (?=[°%µ\\p{L}])")
+
 fun formatNumber(value: Double, decimals: Int, locale: Locale): String =
   String.format(locale, "%.${decimals}f", unsignedZero(value, decimals))
 

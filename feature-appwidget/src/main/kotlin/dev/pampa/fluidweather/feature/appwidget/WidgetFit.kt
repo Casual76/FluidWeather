@@ -92,6 +92,8 @@ internal data class WeatherTexts(
   val age: String,
   val stale: Boolean,
   val hours: List<String>,
+  /** Le stesse ore come si scrivono sopra i gradi: «11 PM» e' piu' largo di «12°». */
+  val hourNames: List<String>,
   val days: Int,
 )
 
@@ -129,7 +131,8 @@ internal fun planWeather(
     .firstOrNull { ruler.height(it) <= tall && ruler.width(texts.temperature, it) + beside <= width } ?: heroLeast
 
   if (density.compact) {
-    var spare = height - ruler.height(heroLeast)
+    // Un dp per gli arrotondamenti: qui le righe riempiono tutto.
+    var spare = height - ruler.height(heroLeast) - 1f
     fun take(text: String): Boolean = (ruler.height(WIDGET_LEAST_SP) <= spare && ruler.width(text, WIDGET_LEAST_SP) <= width)
       .also { if (it) spare -= ruler.height(WIDGET_LEAST_SP) }
     // Quanto sono vecchi i dati, o di che ora e' la previsione; poi il nome del posto; poi il resto. Se per scrivere il nome
@@ -162,7 +165,8 @@ internal fun planWeather(
   val rangeFits = ruler.width(texts.range, WIDGET_LEAST_SP) <= side
   val ageFits = ruler.width(texts.age, WIDGET_LEAST_SP) <= side
 
-  val hourWidest = { sp: Float -> texts.hours.maxOfOrNull { ruler.width(it, sp, FontWeight.Medium) } ?: 0f }
+  val hourName = texts.hourNames.maxOfOrNull { ruler.width(it, WIDGET_LEAST_SP) } ?: 0f
+  val hourWidest = { sp: Float -> maxOf(hourName, texts.hours.maxOfOrNull { ruler.width(it, sp, FontWeight.Medium) } ?: 0f) }
   /** Quanto si stringe prima di togliere qualcosa: 0 niente, 1 l'aria fra le parti, 2 anche le ore e il nome del posto. */
   data class Choice(val hours: Boolean, val days: Int, val squeeze: Int, val footer: Boolean, val status: FittedText?, val range: Boolean)
   fun gapOf(choice: Choice) = if (choice.squeeze == 0) 4f else 2f
@@ -193,10 +197,10 @@ internal fun planWeather(
     }
   }
   // Meno ore, piuttosto che ore che si toccano.
-  val columns = (density.hourCount downTo minOf(3, density.hourCount)).firstOrNull { it > 0 && hourWidest(WIDGET_LEAST_SP) + 2f <= width / it } ?: density.hourCount
+  val columns = (density.hourCount downTo minOf(3, density.hourCount)).firstOrNull { it > 0 && hourWidest(WIDGET_LEAST_SP) + HOUR_GAP <= width / it } ?: density.hourCount
   val best = choices.firstOrNull { choice ->
     heightOf(choice) <= height &&
-      (!choice.hours || hourWidest(hourSpOf(choice)) + 2f <= width / columns) &&
+      (!choice.hours || hourWidest(hourSpOf(choice)) + HOUR_GAP <= width / columns) &&
       !(texts.stale && !choice.footer && !ageFits)
   } ?: Choice(hours = false, days = 0, squeeze = 2, footer = false, status = status.takeIf { texts.validTime != null }, range = false)
   val left = height - heightOf(best)
@@ -224,4 +228,6 @@ internal fun planWeather(
 private const val PLACE_GAP = 4f
 private const val HERO_GAP = 8f
 private const val HOUR_ICON = 20f
+/** L'aria fra un'ora e quella accanto. */
+private const val HOUR_GAP = 3f
 private const val DAY_ROW = 28f

@@ -57,10 +57,10 @@ class AlertWhenTest {
 
   @Config(qualifiers = "en-rUS")
   @Test fun inInglese() {
-    assertEquals("Until 6:30 PM", spoken(null, "2026-12-22T18:30"))
+    assertEquals("Until 6:30\u00A0PM", spoken(null, "2026-12-22T18:30"))
     assertEquals("Until midnight", spoken(null, "2026-12-22T23:59"))
-    assertEquals("Until tomorrow at 9 AM", spoken(null, "2026-12-23T09:00"))
+    assertEquals("Until tomorrow at 9\u00A0AM", spoken(null, "2026-12-23T09:00"))
     assertEquals("Through Thursday", spoken(null, "2026-12-24T23:59"))
-    assertEquals("From tomorrow at 1 PM", spoken("2026-12-23T13:00", null))
+    assertEquals("From tomorrow at 1\u00A0PM", spoken("2026-12-23T13:00", null))
   }
 }

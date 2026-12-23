@@ -100,8 +100,10 @@ class ReportReadabilityTest {
   }
 
   @Test fun `in italiano`() = everythingReads(Locale.ITALY)
+  @Test @Config(fontScale = 1.15f) fun `in italiano, testo appena piu' grande`() = everythingReads(Locale.ITALY)
   @Test @Config(fontScale = 1.3f) fun `in italiano, testo grande`() = everythingReads(Locale.ITALY)
   @Test @Config(fontScale = 2f) fun `in italiano, testo doppio`() = everythingReads(Locale.ITALY)
   @Test @Config(qualifiers = EN) fun `in inglese`() = everythingReads(Locale.US)
+  @Test @Config(qualifiers = EN, fontScale = 1.3f) fun `in inglese, testo grande`() = everythingReads(Locale.US)
   @Test @Config(qualifiers = EN, fontScale = 2f) fun `in inglese, testo doppio`() = everythingReads(Locale.US)
 }

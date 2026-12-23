@@ -130,7 +130,7 @@ class WidgetReadabilityTest {
   private fun bottomOf(root: View, view: View): Int = generateSequence(view) { (it.parent as? View)?.takeIf { up -> up !== root } }.sumOf { it.top } + view.height
 
   private val languages = listOf(Locale.ITALY, Locale.US)
-  private val scales = listOf(1f, 1.3f, 2f)
+  private val scales = listOf(1f, 1.15f, 1.3f, 2f)
 
   @Test
   fun `a ogni taglia si legge tutto`() {
@@ -142,6 +142,34 @@ class WidgetReadabilityTest {
       found += shown.flatMap(::problems).map { "$name · $it" }
     }
     assertEquals("Scritte che non si leggono intere", "", found.distinct().joinToString("\n"))
+  }
+
+  /** «10 PM», «11 PM», «12 AM»: le etichette piu' larghe, dove l'orologio e' a dodici ore. */
+  @Test
+  fun `le ore della sera si leggono intere e non si toccano`() {
+    val found = mutableListOf<String>()
+    val evening = java.time.LocalDate.of(2026, 9, 2).atTime(21, 10).atZone(zone).toInstant().toEpochMilli()
+    for (scale in listOf(1f, 1.15f, 1.3f, 1.5f, 1.8f, 2f)) {
+      val context = context(Locale.US, scale)
+      val weather = WidgetShowcaseSample.models("Pisa", evening, zone)
+      val surfaces = widgetFamilySurfaces(context, WidgetStyle.SKY, EngineSettings(), null, weather.getValue(AppWidgetTier.SMALL), AppWidgetTier.entries.toSet(), evening, zone)
+      val units = UnitFormatter(context.resources, UnitPreferences.forCountry("US"), Locale.US)
+      val shown = AppWidgetSizes.ResponsiveSet.map { size ->
+        show(context, "meteo", size) { WeatherWidgetContent(weather.getValue(tierFor(size)), units, evening, target, surfaces.getValue(tierFor(size)), size) }
+      }
+      shoot("sera-us-${(scale * 100).toInt()}", shown)
+      shown.forEach { widget ->
+        found += problems(widget).map { "$scale · $it" }
+        val hours = widget.texts.filter { Regex("\\d+\\s[AP]M").matches(it.text) }
+        hours.zipWithNext { a, b ->
+          fun edge(view: TextView, side: Int) = IntArray(2).also(view::getLocationInWindow)[0] + (view.width + side * view.layout.getLineWidth(0)) / 2f
+          if (edge(b, -1) - edge(a, 1) < 3f * context.resources.displayMetrics.density) found += "$scale · ${widget.size}: «${a.text}» e «${b.text}» si toccano"
+        }
+      }
+      // Dove c'e' posto le ore restano, anche col testo doppio.
+      assertTrue("$scale", shown.any { widget -> widget.texts.any { it.text.endsWith("AM") } })
+    }
+    assertEquals("", found.distinct().joinToString("\n"))
   }
 
   @Test
@@ -235,7 +263,9 @@ class WidgetReadabilityTest {
           val said = words(answer)
           // «Prevista adesso» e' la frase della Home per la pioggia dei soli modelli.
           val home = answer.rain.values.first().headline?.let { WidgetSharedRainFormatter.headline(context.resources, it) }
-          if (said.none { it.contains(likely, ignoreCase = true) || it == home }) found += "$name · $size · ${answer.name}: $said non dice «$likely»"
+          // «Pioggia 16:15»: un'ora che deve ancora venire dice da sola che e' una previsione.
+          val ahead = Regex("^${context.getString(R.string.kind_rain)}\\s\\d.*")
+          if (said.none { it.contains(likely, ignoreCase = true) || it == home || ahead.matches(it) }) found += "$name · $size · ${answer.name}: $said non dice «$likely»"
         }
         words(answers.first { it.name == "finestra asciutta" }).filter { it == dry }.forEach { found += "$name · $size: dice «$it», e adesso piove" }
         // Nella striscia di 40 dp col testo doppio di righe ce ne sta una sola.

@@ -60,6 +60,7 @@ internal object LiveSkyShader {
   const val TEXT_SHADE = "uTextShade"
   const val TEXT_HAZE = "uTextHaze"
   const val TEXT_DROP = "uTextDrop"
+  const val BODY = "uBody"
   const val LIGHT = "uLight"
   const val BACKLIGHT = "uBacklight"
   const val LIGHT_POWER = "uLightPower"
@@ -78,7 +79,8 @@ internal object LiveSkyShader {
    *
    * @param sceneSeconds il tempo di scena (si riporta al periodo qui); @param cloudShift la strada delle nuvole, da
    *   [LiveSkyClock.cloudShift]; @param seed il seme del giorno, gia' piccolo; [width] e [height] la tela in px;
-   *   @param text dove sta il testo bianco scritto sul cielo, null se non ce n'e'.
+   *   @param text dove sta il testo bianco scritto sul cielo, null se non ce n'e'; @param follow il posto dell'astro accanto a
+   *   quel testo, che cambia senza saltare.
    */
   fun write(
     shader: RuntimeShader,
@@ -91,6 +93,7 @@ internal object LiveSkyShader {
     width: Float,
     height: Float,
     text: SkyText? = null,
+    follow: SkyFollow? = null,
   ) {
     val a = from
     val b = to
@@ -109,14 +112,22 @@ internal object LiveSkyShader {
     shader.setColor(HAZE, a.haze.red, b.haze.red, a.haze.green, b.haze.green, a.haze.blue, b.haze.blue, k)
     shader.setFloatUniform(HAZE_AMOUNT, mix(a.hazeAmount, b.hazeAmount, k))
     shader.setFloatUniform(HEADER_VEIL, mix(a.headerVeil, b.headerVeil, k))
-    shader.setColor(TEXT_SHADE, a.textShade.red, b.textShade.red, a.textShade.green, b.textShade.green, a.textShade.blue, b.textShade.blue, k)
+    shader.setFloatUniform(
+      TEXT_SHADE,
+      LiveSkyUniforms.shadeBetween(a.cloudLit.red, a.textShade.red, b.cloudLit.red, b.textShade.red, k),
+      LiveSkyUniforms.shadeBetween(a.cloudLit.green, a.textShade.green, b.cloudLit.green, b.textShade.green, k),
+      LiveSkyUniforms.shadeBetween(a.cloudLit.blue, a.textShade.blue, b.cloudLit.blue, b.textShade.blue, k),
+    )
     shader.setColor(TEXT_HAZE, a.textHaze.red, b.textHaze.red, a.textHaze.green, b.textHaze.green, a.textHaze.blue, b.textHaze.blue, k)
     shader.setColor(TEXT_DROP, a.textDrop.red, b.textDrop.red, a.textDrop.green, b.textDrop.green, a.textDrop.blue, b.textDrop.blue, k)
     val relief = mix(a.textRelief, b.textRelief, k)
     if (text == null) shader.setFloatUniform(TEXT, 0f, 0f, 0f, relief)
     else shader.setFloatUniform(TEXT, text.leftPx / height, text.rightPx / height, text.end(height), relief)
     // La luce sta dove il Canvas disegna l'astro, anche in orizzontale e accanto al testo.
-    val light = TextOnSky.place(mix(a.lightX, b.lightX, k), mix(a.lightY, b.lightY, k), text, width, height)
+    fun place(x: Float, y: Float) = follow?.place(x, y, width, height) ?: TextOnSky.place(x, y, text, width, height)
+    val light = place(mix(a.lightX, b.lightX, k), mix(a.lightY, b.lightY, k))
+    val body = place(mix(a.bodyX, b.bodyX, k), mix(a.bodyY, b.bodyY, k))
+    shader.setFloatUniform(BODY, body.x, body.y, mix(a.gap, b.gap, k))
     shader.setFloatUniform(LIGHT, light.x, light.y)
     shader.setFloatUniform(BACKLIGHT, mix(a.backlight, b.backlight, k))
     shader.setFloatUniform(LIGHT_POWER, mix(a.lightPower, b.lightPower, k))
@@ -165,6 +176,7 @@ uniform float3 uTextShade;   // per cosa si moltiplicano li' le nuvole
 uniform float3 uTextHaze;    // la foschia li'
 uniform float3 uTextDrop;    // e le gocce
 
+uniform float3 uBody;        // dove si disegna l'astro, in px, e quanto le nuvole gli fanno posto (0..1)
 uniform float2 uLight;       // dov'e' la luce, in px (anche fuori dalla tela: il sole sotto l'orizzonte)
 uniform float  uBacklight;   // +1 la luce sta oltre le nuvole (controluce), -1 alle spalle di chi guarda
 uniform float  uLightPower;  // 0 notte senza luna ... 1 pieno giorno
@@ -323,6 +335,9 @@ half4 main(float2 fc) {
       d = max(smoothstep(threshold, threshold + edge, n), min(closed * (0.62 + 0.6 * body), 1.0));
       // La fine e' lunga e la decide la nuvola: le piu' spesse arrivano piu' in basso, e non c'e' una riga dove finiscono tutte.
       d *= 1.0 - smoothstep(0.34, 0.86 + 0.34 * closed, q.y + (0.5 - body) * 0.5 * (1.0 - far * (1.0 - closed)));
+      // Con poche nuvole l'astro si vede sempre: verso di lui si assottigliano, e di piu' dove sono gia' sottili, cosi' il chiarore
+      // non e' un cerchio. Le distanze sono in raggi del disco (0,046 del lato corto, 16,5 unita').
+      d *= 1.0 - uBody.z * (1.0 - smoothstep(1.0, 7.0, length(fc - uBody.xy) / (16.5 * uUnit) + (body - 0.45) * 7.0));
     }
     if (d > 0.002) {
       // La luce: la pendenza della forma verso l'astro. Dove da quella parte c'e' meno nuvola, la faccia e' illuminata.

@@ -101,6 +101,16 @@ object SolarEphemeris {
   }
 
   /**
+   * Vero finche' in cielo si vede il sole. E' la regola di ogni icona e di ogni cielo, in tutta l'app, nei widget e al polso: chi
+   * disegna la luna accanto a un sole sta usandone un'altra. Non zero: il disco resta visibile per rifrazione fin sotto
+   * l'orizzonte geometrico, e a -2 la scena continua a mostrarlo mentre il gradiente e' gia' quello del crepuscolo.
+   */
+  fun sunUp(timestampMillis: Long, latitude: Double, longitude: Double): Boolean =
+    elevationDegrees(timestampMillis, latitude, longitude) > SUN_VISIBLE_ABOVE_DEG
+
+  private const val SUN_VISIBLE_ABOVE_DEG = -2.0
+
+  /**
    * DAWN e DUSK sono il crepuscolo civile (-6..+6 gradi), separati dal lato del mezzogiorno
    * solare in cui ci si trova: la stessa elevazione all'alba e al tramonto colora due cieli
    * diversi, e distinguerli e' il minimo sindacale del realismo.

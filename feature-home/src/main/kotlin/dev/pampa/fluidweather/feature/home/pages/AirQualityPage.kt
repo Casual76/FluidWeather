@@ -1,10 +1,14 @@
 package dev.pampa.fluidweather.feature.home.pages
 
 import dev.pampa.fluidweather.strings.TimeFormats
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -75,19 +79,43 @@ internal fun AirQualityPage(state: HomeUiState) {
   if (air.pollutants.isEmpty()) {
     PageNote(stringResource(R.string.aq_no_concentrations))
   } else {
-    air.pollutants.sortedByDescending { it.subIndex }.forEach { pollutant ->
-      Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-        SideOrBelow(
-          start = { Text(pollutantName(pollutant.name), style = MaterialTheme.typography.bodyMedium, color = White) },
-          end = { Text(stringResource(pollutant.band.labelRes()), style = MaterialTheme.typography.titleSmall, color = aqiColor(pollutant.band)) },
-        )
-        // Ogni numero col suo nome: concentrazione, sotto-indice, e chi decide l'indice del punto.
-        Text(
-          "${fmt1(pollutant.valueUgm3)} µg/m³\u00A0· ${stringResource(R.string.aq_col_subindex)}\u00A0${fmt0(pollutant.subIndex)}" +
-            if (pollutant.name == air.dominantPollutant) stringResource(R.string.aq_dominant_suffix) else "",
-          style = MaterialTheme.typography.bodySmall,
-          color = Dim,
-        )
+    BoxWithConstraints {
+      // La tabella finche' le sue colonne ci stanno intere; col testo piu' grande una lista, con ogni numero accanto al suo nome.
+      val table = maxWidth >= PollutantTableWidth * LocalDensity.current.fontScale
+      Column(Modifier.fillMaxWidth()) {
+        if (table) {
+          PollutantRow { index ->
+            val name = if (index == 1) "µg/m³" else stringResource(listOf(R.string.aq_col_pollutant, 0, R.string.aq_col_subindex, R.string.aq_col_band)[index])
+            Text(name, style = MaterialTheme.typography.labelSmall, color = Faint)
+          }
+        }
+        air.pollutants.sortedByDescending { it.subIndex }.forEach { pollutant ->
+          val band = stringResource(pollutant.band.labelRes())
+          val dominant = if (pollutant.name == air.dominantPollutant) stringResource(R.string.aq_dominant_suffix) else ""
+          if (table) {
+            PollutantRow(Modifier.padding(vertical = 5.dp)) { index ->
+              when (index) {
+                0 -> Text(pollutantName(pollutant.name) + dominant, style = MaterialTheme.typography.bodyMedium, color = White)
+                1 -> Text(fmt1(pollutant.valueUgm3), style = MaterialTheme.typography.bodyMedium, color = Dim)
+                2 -> Text(fmt0(pollutant.subIndex), style = MaterialTheme.typography.bodyMedium, color = White)
+                else -> Text(band, style = MaterialTheme.typography.bodySmall, color = aqiColor(pollutant.band))
+              }
+            }
+          } else {
+            Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+              SideOrBelow(
+                start = { Text(pollutantName(pollutant.name), style = MaterialTheme.typography.bodyMedium, color = White) },
+                end = { Text(band, style = MaterialTheme.typography.titleSmall, color = aqiColor(pollutant.band)) },
+              )
+              // Ogni numero col suo nome: concentrazione, sotto-indice, e chi decide l'indice del punto.
+              Text(
+                "${fmt1(pollutant.valueUgm3)} µg/m³\u00A0· ${stringResource(R.string.aq_col_subindex)}\u00A0${fmt0(pollutant.subIndex)}$dominant",
+                style = MaterialTheme.typography.bodySmall,
+                color = Dim,
+              )
+            }
+          }
+        }
       }
     }
   }
@@ -165,3 +193,15 @@ private fun pollenLevel(value: Double): String = when {
   value < 100 -> stringResource(R.string.pollen_high)
   else -> stringResource(R.string.pollen_very_high)
 }
+
+/** Le quattro colonne: nome, concentrazione, sotto-indice, banda. Larghe quanto il testo che portano. */
+@Composable
+private fun PollutantRow(modifier: Modifier = Modifier, cell: @Composable (index: Int) -> Unit) {
+  Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.weight(1f)) { cell(0) }
+    listOf(64.dp, 84.dp, 88.dp).forEachIndexed { index, width -> Box(Modifier.width(width * LocalDensity.current.fontScale)) { cell(index + 1) } }
+  }
+}
+
+/** Col testo normale; cresce con lui. */
+private val PollutantTableWidth = 300.dp

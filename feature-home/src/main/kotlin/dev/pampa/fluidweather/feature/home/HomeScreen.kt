@@ -1488,7 +1488,7 @@ internal fun OfficialAlertBanner(alerts: List<OfficialAlert>, zone: ZoneId, modi
           Text(
             text = details.joinToString(" · "),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
+            color = MaterialTheme.colorScheme.onSurface,
           )
         }
       }
@@ -1676,13 +1676,16 @@ internal fun AlwaysLocationCard(onAllow: () -> Unit, onRefuse: () -> Unit) {
     Text(
       text = alwaysLocationOffer(),
       style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
+      color = MaterialTheme.colorScheme.onSurface,
     )
     Spacer(Modifier.height(10.dp))
     // Una cosa da fare e un modo per dire di no: la seconda e' solo una scritta, non un altro tasto uguale.
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
       FluidButton(alwaysLocationLabel(), onAllow, style = FluidButtonStyle.Tinted, grip = FluidPressGrip.YieldsToScroll)
-      FluidButton(stringResource(R.string.location_always_refuse), onRefuse, style = FluidButtonStyle.Plain, grip = FluidPressGrip.YieldsToScroll)
+      // Bianca: sul vetro il colore del tempo di adesso non si legge.
+      MaterialTheme(MaterialTheme.colorScheme.copy(primary = MaterialTheme.colorScheme.onSurface)) {
+        FluidButton(stringResource(R.string.location_always_refuse), onRefuse, style = FluidButtonStyle.Plain, grip = FluidPressGrip.YieldsToScroll)
+      }
     }
   }
 }

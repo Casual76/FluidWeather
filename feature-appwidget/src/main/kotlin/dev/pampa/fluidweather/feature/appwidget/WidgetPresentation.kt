@@ -1,7 +1,6 @@
 package dev.pampa.fluidweather.feature.appwidget
 
 import dev.pampa.fluidweather.core.model.DailyAggregate
-import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.FusedHour
 import java.time.Instant
 import java.time.LocalDate
@@ -47,7 +46,7 @@ data class AppWidgetDay(
 internal fun widgetDays(hours: List<FusedHour>, now: Long, zone: ZoneId): List<AppWidgetDay> {
   val tomorrow = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(1)
   return DailyAggregate.of(hours, zone, null, null, tomorrow, 5)
-    .map { AppWidgetDay(it.date, it.minC, it.maxC, it.kind.appWidgetIconRes(DayPhase.DAY)) }
+    .map { AppWidgetDay(it.date, it.minC, it.maxC, it.kind.appWidgetIconRes()) }
 }
 
 /** One shared Celsius domain; incomplete days never contribute invented endpoints. */

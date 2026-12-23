@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
@@ -61,7 +62,7 @@ class RadarReadabilityTest {
   private val language = Locale.getDefault()
   @After fun restore() = Locale.setDefault(language)
 
-  /** Una mappa finta, chiara o scura come quella vera, coi posti in fila nella meta' alta. */
+  /** Una mappa finta, chiara o scura come quella vera, coi posti in fila sotto i tasti. */
   private object PaperMap : RadarMapRenderer {
     private val controller = object : RadarMapSurfaceController {
       override val cameraTick: IntState = mutableIntStateOf(0)
@@ -78,7 +79,7 @@ class RadarReadabilityTest {
   private val base = 1_788_330_000_000L
   private val frames = RadarFrames("https://tilecache.rainviewer.com", base + 1_800_000L, (0 until 4).map { RadarFrame(base + it * 600_000L, "/v2/radar/$it") }, emptyList())
   private val places = listOf(
-    Place(1, "Castellammare di Stabia", "Campania", 30.0, 14.0), Place(2, "San Benedetto del Tronto e Porto d'Ascoli", "Marche", 45.0, 13.0),
+    Place(1, "Castellammare di Stabia", "Campania", 42.0, 14.0), Place(2, "San Benedetto del Tronto e Porto d'Ascoli", "Marche", 60.0, 13.0),
   )
 
   private fun source(now: Long = frames.generatedMillis, load: suspend () -> RadarFrames? = { frames }) = RadarDataSource(
@@ -126,15 +127,21 @@ class RadarReadabilityTest {
         settle()
       }
       compose.activity.shoot("radar-${scene.name}-${locale.language}-${(scale * 100).toInt()}")
+      // I nomi lasciano vedere la mappa: mai piu' larghi di due terzi dello schermo.
+      val wide = places.filter { place ->
+        compose.onAllNodesWithText(place.name, useUnmergedTree = true).fetchSemanticsNodes().any { it.size.width > compose.activity.window.decorView.width * 2 / 3 }
+      }
       // Un nome di posto lunghissimo sulla mappa puo' finire coi puntini: coprirebbe la mappa.
-      (compose.unreadableTexts(mayCut = { it == places[1].name }) + compose.badlySpoken()).map { "${scene.name}: $it" }
+      (compose.unreadableTexts(mayCut = { it == places[1].name }) + compose.badlySpoken() + wide.map { "«${it.name}» copre la mappa" }).map { "${scene.name}: $it" }
     }
     assertEquals("Scritte che non si leggono intere", "", problems.joinToString("\n"))
   }
 
   @Test fun `in italiano`() = everythingReads(Locale.ITALY)
+  @Test @Config(fontScale = 1.15f) fun `in italiano, testo appena piu' grande`() = everythingReads(Locale.ITALY)
   @Test @Config(fontScale = 1.3f) fun `in italiano, testo grande`() = everythingReads(Locale.ITALY)
   @Test @Config(fontScale = 2f) fun `in italiano, testo doppio`() = everythingReads(Locale.ITALY)
   @Test @Config(qualifiers = EN) fun `in inglese`() = everythingReads(Locale.US)
+  @Test @Config(qualifiers = EN, fontScale = 1.3f) fun `in inglese, testo grande`() = everythingReads(Locale.US)
   @Test @Config(qualifiers = EN, fontScale = 2f) fun `in inglese, testo doppio`() = everythingReads(Locale.US)
 }

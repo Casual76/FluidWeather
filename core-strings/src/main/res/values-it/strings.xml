@@ -876,7 +876,7 @@
   <string name="pressure_msl_caption">al livello del mare, con correzione di marea</string>
   <string name="pressure_no_tide_caption">al livello del mare, senza correzione di marea</string>
   <string name="pressure_no_series">Ancora nessuna curva: il barometro sta raccogliendo letture.</string>
-  <string name="pressure_normal">Dentro la normale variabilità: meno di 1,6 hPa in tre ore.</string>
+  <string name="pressure_normal">Dentro la normale variabilità: meno di 1,6\u00A0hPa in tre ore.</string>
   <string name="pressure_not_enough_12h">Non ci sono abbastanza punti nelle ultime 12 ore.</string>
   <string name="pressure_of_aggregates">su %1$s aggregati</string>
   <string name="pressure_period">Periodo</string>
@@ -922,8 +922,8 @@
   <string name="provider_why_ecmwf_aifs">il modello sinottico IA di ECMWF per la guida globale a medio termine</string>
   <string name="provider_why_gfs">il globale americano: un\'opinione indipendente ovunque</string>
   <string name="provider_why_icon">la fisica del servizio meteo tedesco, forte sull\'Europa</string>
-  <string name="provider_why_icon_2i">il modello nazionale ItaliaMeteo / ARPAE a 2,2 km sull\'Italia</string>
-  <string name="provider_why_icon_d2">il modello DWD a 2,2 km ad alta risoluzione su Europa centrale e Alpi</string>
+  <string name="provider_why_icon_2i">il modello nazionale ItaliaMeteo / ARPAE a 2,2\u00A0km sull\'Italia</string>
+  <string name="provider_why_icon_d2">il modello DWD a 2,2\u00A0km ad alta risoluzione su Europa centrale e Alpi</string>
   <string name="provider_why_jma">il giapponese sull\'Asia orientale, tifoni compresi</string>
   <string name="provider_why_met_norway">il servizio norvegese, eccellente su Nord Europa e Atlantico</string>
   <string name="provider_why_meteosource">previsione oraria indipendente, con la tua chiave</string>

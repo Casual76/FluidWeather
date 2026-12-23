@@ -56,6 +56,7 @@ import dev.pampa.fluidweather.core.ui.SceneQuality
 import dev.pampa.fluidweather.core.ui.SkyState
 import dev.pampa.fluidweather.core.ui.WeatherScene
 import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.testing.RealGlass
 import dev.pampa.fluidweather.testing.lineBox
 import dev.pampa.fluidweather.testing.pixels
 import java.io.File
@@ -104,11 +105,8 @@ class GlassOnSkyTest {
     }
   }
 
-  /** La sonda legge ogni tanto, e il vetro cambia lato in mezzo secondo: si aspetta che abbia finito. [fresh]: lo sfondo e' nuovo. */
   private fun settled(fresh: Boolean = true): Bitmap {
-    val before = glass.readings
-    for (count in listOf(6, 40, 14)) { glass.frames(count, compose); compose.activity.pixels().recycle() }
-    if (fresh) assertTrue("il vetro non ha letto il cielo", glass.readings > before)
+    glass.settle(compose, fresh)
     return compose.activity.pixels()
   }
 

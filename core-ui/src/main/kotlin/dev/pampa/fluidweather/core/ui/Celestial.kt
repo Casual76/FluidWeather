@@ -47,15 +47,6 @@ data class CelestialBody(
  */
 object Celestial {
 
-  /**
-   * Sotto questa altezza il sole e' tramontato per davvero, non "quasi".
-   *
-   * Non zero: il disco resta visibile per rifrazione fin sotto l'orizzonte geometrico, e a -2 la
-   * scena continua a mostrarlo mentre il gradiente e' gia' quello del crepuscolo — che e'
-   * esattamente cio' che si vede fuori dalla finestra.
-   */
-  private const val SUN_VISIBLE_ABOVE_DEG = -2.0
-
   /** La luna si disegna solo se e' davvero sopra l'orizzonte: "c'e' la luna" e' un fatto, non un'ora. */
   private const val MOON_VISIBLE_ABOVE_DEG = 0.0
 
@@ -110,10 +101,10 @@ object Celestial {
     )
   }
 
-  /** Vero finche' il cielo disegna il sole: un'icona messa su quel cielo deve dire la stessa cosa. */
+  /** [SolarEphemeris.sunUp]; senza un posto, l'orologio. */
   fun sunUp(nowMillis: Long, latitude: Double?, longitude: Double?, zone: ZoneId): Boolean =
     if (latitude == null || longitude == null) Instant.ofEpochMilli(nowMillis).atZone(zone).hour in 7..18
-    else SolarEphemeris.elevationDegrees(nowMillis, latitude, longitude) > SUN_VISIBLE_ABOVE_DEG
+    else SolarEphemeris.sunUp(nowMillis, latitude, longitude)
 
   /**
    * Senza coordinate: l'orologio.

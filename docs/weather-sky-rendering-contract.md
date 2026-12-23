@@ -32,6 +32,12 @@ FULL optical scenes cap cumuli at four plus 22 deck blobs, eight scud fragments 
 
 STATIC clamps time to zero inside the shared painter, including stars/clouds/fog; existing STATIC precipitation has no particles. FULL/REDUCED retain the caller's time, lifecycle and reduced-motion policy. No scheduler or redraw cadence changes are made. Changing atmospheric inputs may rebuild a painter (as existing state changes do); root must check transitions and glass capture rates.
 
+## Il sole e la luna con poche nuvole (22 dicembre 2026)
+
+Con *poco nuvoloso* e *parzialmente nuvoloso* (`LiveSkyUniforms.gapOf`) le nuvole si assottigliano verso l'astro, che si vede sempre. Nello shader è `uBody` (dove sta, in px, e quanto varco): la densità sfuma da 1 a 7 raggi del disco, e di più dove la nuvola è già sottile, così il chiarore non è un cerchio. Nel Canvas si diradano i batuffoli che lo toccano. La copertura disegnata con questi due tempi si ferma a 0,62 (`OPEN_COVER_CEILING`): sopra, lo shader farebbe una coltre. Costa una distanza per ogni punto dove c'è una nuvola e un `TextOnSky.place` in più a fotogramma; nessun campione di rumore.
+
+A metà fra due tempi l'ombra delle nuvole dietro il testo è quella che porta a metà strada le nuvole già in ombra (`shadeBetween`): interpolando faccia e ombra ognuna per conto suo il contrasto scendeva a 3,8. Senza shader coltre e foschia tornano chiare nello stesso tratto del gradiente (`TextOnSky.RELEASE`), senza una riga sotto la testata.
+
 ## Reproducible review inputs
 
 New `tools/skypreview/src/main/kotlin/AtmospherePreview.kt` supplies nine deterministic synthetic cases: clear, distant broken cloud, filtered sun, pale drizzle, dry dark front, dense rain, snow, fog and legacy null. Each phase sheet compares all three quality modes, using June 15 2026 Firenze fixture times and the actual production painter. A fixed seed allows repeat comparisons. Four drizzle frames cover 0/4/8/12 seconds. The fixture includes executable pixel-equality assertions for STATIC, no-flash assertions and a malformed-input finiteness assertion. These assertions have NOT been run.
