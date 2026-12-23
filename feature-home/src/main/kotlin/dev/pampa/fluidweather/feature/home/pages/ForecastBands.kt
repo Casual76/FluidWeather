@@ -52,16 +52,20 @@ internal object ForecastBands {
 }
 
 /**
- * Il nastro colorato attorno a una linea: un tratto per ogni ora, alto [height] nell'unita' di [points] e mai fuori da [scale],
- * il tratto coperto dall'asse. [color] e' il colore del tratto che finisce alla casella data; null lo salta. Pura.
+ * Il nastro colorato attorno a una linea: un tratto per ogni colore, alto [height] nell'unita' di [points] e mai fuori da [scale],
+ * il tratto coperto dall'asse. [color] e' il colore fra la casella prima e quella data; null la salta. Fra due tratti dello
+ * stesso colore si vedrebbe la giunta: le ore vicine che ce l'hanno uguale fanno un tratto solo. Pura.
  */
-internal fun ribbon(points: List<Float?>, height: Float, scale: ClosedFloatingPointRange<Float>, color: (Int) -> Color?): List<FluidChartBand> =
-  (1..points.lastIndex).mapNotNull { at ->
+internal fun ribbon(points: List<Float?>, height: Float, scale: ClosedFloatingPointRange<Float>, color: (Int) -> Color?): List<FluidChartBand> {
+  val colors = points.indices.map { if (it == 0) null else color(it) }
+  return colors.indices.filter { colors[it] != null && colors[it] != colors[it - 1] }.map { first ->
+    val last = (first..colors.lastIndex).takeWhile { colors[it] == colors[first] }.last()
     fun edge(offset: Float) = points.mapIndexed { index, value ->
-      value?.takeIf { index == at || index == at - 1 }?.let { (it + offset).coerceIn(scale) } ?: Float.NaN
+      value?.takeIf { index in first - 1..last }?.let { (it + offset).coerceIn(scale) } ?: Float.NaN
     }
-    color(at)?.let { FluidChartBand(edge(-height / 2), edge(height / 2), color = it, alpha = 0.75f) }
+    FluidChartBand(edge(-height / 2), edge(height / 2), color = colors[first]!!, alpha = 0.75f)
   }
+}
 
 /** I colori del nastro della temperatura, dalla scala dell'app: sempre dai gradi [celsius], qualunque unita' abbia il grafico. */
 internal fun temperatureSteps(celsius: List<Double?>): (Int) -> Color? = { at ->

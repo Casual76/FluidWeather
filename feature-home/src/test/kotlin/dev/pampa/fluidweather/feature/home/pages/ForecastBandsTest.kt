@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.feature.home.pages
 
+import androidx.compose.ui.graphics.Color
 import dev.pampa.fluidweather.core.model.Contribution
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
@@ -55,6 +56,13 @@ class ForecastBandsTest {
     assertEquals(listOf(50f, 66f), ribbon[0].lower.take(2))
     assertEquals(listOf(52f, 70f), ribbon[0].upper.take(2))
     assertEquals(90f, ribbon[1].upper[4])
+  }
+
+  @Test
+  fun `le ore vicine dello stesso colore fanno un tratto solo del nastro`() {
+    val ribbon = ribbon(listOf(1f, 2f, 3f, 4f, 5f), height = 0f, scale = 0f..9f) { if (it in 1..2) Color.Red else Color.Blue }
+    assertEquals(listOf(Color.Red, Color.Blue), ribbon.map { it.color })
+    assertEquals(listOf(listOf(1f, 2f, 3f), listOf(3f, 4f, 5f)), ribbon.map { band -> band.lower.filter { it.isFinite() } })
   }
 
   @Test
