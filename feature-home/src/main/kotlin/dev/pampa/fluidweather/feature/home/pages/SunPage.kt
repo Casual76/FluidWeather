@@ -134,7 +134,7 @@ fun SunPage(state: HomeUiState) {
 @Composable
 private fun TwilightRow(label: String, morningFrom: Long?, morningTo: Long?, eveningFrom: Long?, eveningTo: Long?, time: (Long) -> String) {
   BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-    val stacked = maxWidth < 480.dp && LocalDensity.current.fontScale > 1.3f
+    val stacked = maxWidth < 480.dp && LocalDensity.current.fontScale >= 1.3f
     Column {
       Text(label, style = MaterialTheme.typography.bodyMedium, color = Dim)
       Row(Modifier.fillMaxWidth()) {

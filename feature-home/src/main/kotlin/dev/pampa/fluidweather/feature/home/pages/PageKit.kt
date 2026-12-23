@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Spacer
@@ -71,6 +72,7 @@ import dev.pampa.fluidweather.strings.R
 import androidx.compose.ui.res.stringResource
 import dev.pampa.fluidweather.strings.TimeFormats
 import dev.pampa.fluidweather.strings.formatNumber
+import dev.pampa.fluidweather.strings.keepUnits
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -143,7 +145,7 @@ internal fun StatRow(label: String, value: String, detail: String? = null) {
   Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
     SideOrBelow(
       start = { Text(label, style = MaterialTheme.typography.bodyMedium, color = Dim) },
-      end = { Text(value, style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"), color = White) },
+      end = { Text(value.keepUnits(), style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"), color = White) },
     )
     if (detail != null) {
       Text(detail, style = MaterialTheme.typography.bodySmall, color = Faint)
@@ -193,6 +195,8 @@ internal fun StatGrid(items: List<Pair<String, String>>) {
             fontFeatureSettings = "tnum",
           ),
           color = White,
+          // Un numero con la sua unita' conta come una parola sola: se non ci sta, la griglia passa a una colonna.
+          modifier = if (!value.first().isLetter() && value.count { it == ' ' } == 1) Modifier.width(IntrinsicSize.Max) else Modifier,
         )
       }
     }

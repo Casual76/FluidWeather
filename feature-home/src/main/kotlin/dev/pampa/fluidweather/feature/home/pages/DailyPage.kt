@@ -48,6 +48,7 @@ import dev.antigravity.fluidengine.ui.fluid.icons.WbSunny
 import dev.pampa.fluidweather.core.model.DailyAggregate
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.overlapping
+import dev.pampa.fluidweather.core.ui.SideOrBelow
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.feature.home.DayRangeBar
@@ -57,6 +58,7 @@ import dev.pampa.fluidweather.feature.home.dayDegrees
 import dev.pampa.fluidweather.feature.home.isNightAt
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.TimeFormats
+import dev.pampa.fluidweather.strings.keepUnits
 import dev.pampa.fluidweather.strings.labelRes
 import java.time.Instant
 import java.time.LocalDate
@@ -185,39 +187,38 @@ internal fun DailyPage(state: HomeUiState) {
         }
         range(Modifier.fillMaxWidth().padding(top = 4.dp))
       }
-      // La condizione sta qui, intera: nella riga sopra le restavano trenta dp.
+      // La condizione sta qui, intera: nella riga sopra le restavano trenta dp. Accanto alba e tramonto, sotto i numeri: ogni
+      // giorno ha le stesse righe, anche quando piove.
+      val sunrise = day.sunriseMillis
+      val sunset = day.sunsetMillis
+      SideOrBelow(
+        start = { kind?.labelRes()?.let { Text(stringResource(it), style = MaterialTheme.typography.labelSmall, color = Dim) } },
+        end = {
+          if (sunrise != null && sunset != null) {
+            val sunTimes = stringResource(R.string.a11y_sun_times, TimeFormats.time(sunrise, zone), TimeFormats.time(sunset, zone))
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+              modifier = Modifier.clearAndSetSemantics { contentDescription = sunTimes },
+            ) {
+              FluidIcon(FluidIcons.WbSunny, contentDescription = null, tint = WeatherColors.Sun, size = 12.dp)
+              Text(
+                "${TimeFormats.time(sunrise, zone)}–${TimeFormats.time(sunset, zone)}",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = Dim,
+              )
+            }
+          }
+        },
+        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+      )
       val summaryMeta = listOfNotNull(
-        kind?.labelRes()?.let { stringResource(it) },
         popMax?.let { stringResource(R.string.daily_rain, it.roundToInt()) },
         if (mm >= 0.1) units.precipitation(mm) else null,
         windMax?.let { stringResource(R.string.daily_wind, units.wind(it)) },
       ).joinToString(" · ")
-      val sunrise = day.sunriseMillis
-      val sunset = day.sunsetMillis
-      FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(top = 4.dp),
-      ) {
-        if (summaryMeta.isNotEmpty()) {
-          Text(summaryMeta.replace("/", "/\u2060"), style = MaterialTheme.typography.labelSmall, color = Dim)
-        }
-        if (sunrise != null && sunset != null) {
-          val sunTimes = stringResource(R.string.a11y_sun_times, TimeFormats.time(sunrise, zone), TimeFormats.time(sunset, zone))
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.clearAndSetSemantics { contentDescription = sunTimes },
-          ) {
-            FluidIcon(FluidIcons.WbSunny, contentDescription = null, tint = WeatherColors.Sun, size = 12.dp)
-            Text(
-              "${TimeFormats.time(sunrise, zone)}–${TimeFormats.time(sunset, zone)}",
-              style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-              color = Dim,
-            )
-          }
-        }
+      if (summaryMeta.isNotEmpty()) {
+        Text(summaryMeta.keepUnits().replace("/", "/\u2060"), style = MaterialTheme.typography.labelSmall, color = Dim)
       }
       AnimatedVisibility(
         visible = isExpanded,

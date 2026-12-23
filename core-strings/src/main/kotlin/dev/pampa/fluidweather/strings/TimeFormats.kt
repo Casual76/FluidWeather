@@ -109,6 +109,8 @@ object TimeFormats {
       .getOrDefault("")
       .replace('B', 'a')
       .replace('b', 'a')
+      // «3 PM» non va a capo in mezzo: Android 14 mette gia' uno spazio che non si spezza, prima no.
+      .replace(" a", "\u00A0a")
       .ifBlank { defaultPattern(skeleton) }
 
   private fun defaultPattern(skeleton: String): String = when (skeleton) {

@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.ui.Charts
@@ -43,7 +44,7 @@ fun DailyForecastRows(rows: List<DailyForecastRow>, periodMin: Double?, periodMa
           ),
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.width(50.dp),
+          modifier = Modifier.width(50.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)),
         )
         WeatherKindIcon(row.kind, size = 22.dp)
         Text(

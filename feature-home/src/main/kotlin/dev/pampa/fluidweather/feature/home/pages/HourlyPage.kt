@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -269,6 +270,7 @@ internal fun LazyListScope.hourlyPage(model: HourlyModel?, onSkyHour: (Long?) ->
       val symbol = units.precipitationSymbol()
       // I pollici con due decimali: «0.0 in» per una pioggia debole non direbbe niente.
       val decimals = UnitMath.precipitationDecimals(units.units.precipitation, 1)
+      val compact = hourlyFitsTable()
       PageSection(title)
       val band = model.chartPrecipBand
       FluidLineChart(
@@ -279,9 +281,12 @@ internal fun LazyListScope.hourlyPage(model: HourlyModel?, onSkyHour: (Long?) ->
         startAtZero = true,
         showLegend = false,
         height = 112.dp,
-        valueText = { v -> formatNumber(v.toDouble(), if (v % 1f == 0f) 0 else decimals, Locale.getDefault()) },
-        // L'unita' sta sotto il grafico, una volta sola: accanto ai numeri toccava le ore.
-        scaleLabel = symbol,
+        valueText = { v ->
+          if (compact) formatNumber(v.toDouble(), decimals, Locale.getDefault()) + "\u00A0" + symbol
+          else formatNumber(v.toDouble(), if (v % 1f == 0f) 0 else decimals, Locale.getDefault())
+        },
+        // Col testo grande l'unita' va sotto il grafico, una volta sola: accanto ai numeri toccava le ore.
+        scaleLabel = symbol.takeUnless { compact },
         onScrub = onScrub,
         contentDescription = if (band != null) stringResource(R.string.hourly_chart_band_a11y, title) else title,
         bands = band?.let { listOf(FluidChartBand(lower = it.lower, upper = it.upper)) } ?: emptyList(),
@@ -291,7 +296,7 @@ internal fun LazyListScope.hourlyPage(model: HourlyModel?, onSkyHour: (Long?) ->
   model.days.forEach { day ->
     item(key = "hourly-day-${day.label}") {
       PageSection(day.label)
-      if (LocalDensity.current.fontScale <= HourlyCompactMaxFontScale) HeaderRow(model.columns())
+      if (hourlyFitsTable()) HeaderRow(model.columns())
     }
     itemsIndexed(day.rows, key = { _, row -> row.timestampMillis }) { index, row ->
       HourRow(row, model, alternate = index % 2 == 1)
@@ -392,7 +397,12 @@ internal fun rememberHourlyModel(state: HomeUiState): HourlyModel? {
   }
 }
 
-private const val HourlyCompactMaxFontScale = 1.15f
+/** Le sette colonne della tabella ci stanno: testo quasi normale, e una finestra larga abbastanza per quel testo. */
+@Composable
+private fun hourlyFitsTable(): Boolean {
+  val density = LocalDensity.current
+  return density.fontScale <= 1.15f && LocalWindowInfo.current.containerSize.width >= 300 * density.density * density.fontScale
+}
 
 /**
  * Le colonne della tabella, ognuna larga quanto la sua scritta piu' lunga; lo spazio che avanza si divide fra loro. A 360 dp
@@ -450,7 +460,7 @@ private val HourlyRowShape = ContinuousCornerShape(10.dp)
 @Composable
 private fun HourRow(row: HourlyRow, model: HourlyModel, alternate: Boolean) {
   val rowBg = if (alternate) White.copy(alpha = 0.04f) else androidx.compose.ui.graphics.Color.Transparent
-  val compact = LocalDensity.current.fontScale <= HourlyCompactMaxFontScale
+  val compact = hourlyFitsTable()
   if (compact) {
     val columns = model.columns()
     Row(

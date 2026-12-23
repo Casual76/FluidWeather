@@ -261,9 +261,9 @@ private fun WindowRow(window: WindowVerdict) {
       )
     }
   }
-  if (LocalDensity.current.fontScale <= 1.15f) {
+  if (LocalDensity.current.fontScale <= 1f) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-      label(Modifier.width(96.dp))
+      label(Modifier.width(96.dp).padding(end = 8.dp))
       percent(Modifier.width(64.dp))
       band(Modifier.weight(1f))
     }
