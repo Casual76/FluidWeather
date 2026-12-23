@@ -47,6 +47,7 @@ import dev.pampa.fluidweather.core.data.RoomRainEventStore
 import dev.pampa.fluidweather.core.data.RoomVerificationStore
 import dev.pampa.fluidweather.core.data.SamplingSettingsStore
 import dev.pampa.fluidweather.core.data.SavedLocationsRepository
+import dev.pampa.fluidweather.core.model.AccumulationAnchor
 import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.core.model.AppNotification
 import dev.pampa.fluidweather.core.model.CalibrationRecord
@@ -59,6 +60,7 @@ import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.GeoPoint
 import dev.pampa.fluidweather.core.model.HorizonBucket
 import dev.pampa.fluidweather.core.model.LastFix
+import dev.pampa.fluidweather.core.model.MinutePoint
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.NotificationSettings
@@ -70,6 +72,7 @@ import dev.pampa.fluidweather.core.model.OnsetNotice
 import dev.pampa.fluidweather.core.model.OnsetWord
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.PlattMapRecord
+import dev.pampa.fluidweather.core.model.PrecipitationAccumulation
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.RainBoardIds
 import dev.pampa.fluidweather.core.model.RainEventPending
@@ -167,6 +170,8 @@ class BackgroundPlaceTest {
   private var online = true
   /** La pioggia ora per ora, se la prova la vuole diversa: percentuale, millimetri, condizione. */
   private var forecast: ((Long) -> Triple<Double, Double, WeatherKind>)? = null
+  /** Per i servizi piove da un'ora, quarto d'ora per quarto d'ora, e smette adesso. */
+  private var servicesSayRain = false
 
   /** Piove dalla prossima ora ovunque si chieda; le ore passate completano la giornata. */
   private val rounds = object : RoundSource {
@@ -194,7 +199,9 @@ class BackgroundPlaceTest {
         )
       }
       return WeatherRound(
-        listOf(ProviderFetch(descriptor, ForecastBundle(descriptor.id, now, latitude, longitude, emptyList()), null)),
+        listOf(ProviderFetch(descriptor, ForecastBundle(descriptor.id, now, latitude, longitude, emptyList(),
+          minutely = if (servicesSayRain) (-4..12).map { MinutePoint(now - Math.floorMod(now, 900_000L) + it * 900_000L, if (it <= 0) 0.6 else 0.0) } else emptyList(),
+          minutelyPrecipitation = PrecipitationAccumulation(900_000L, AccumulationAnchor.PRECEDING)), null)),
         FusedForecast(hours, mapOf(descriptor.id to 1.0)),
       )
     }
@@ -487,6 +494,29 @@ class BackgroundPlaceTest {
     dbz = 0
     assertEquals("Pioggia in esaurimento", told(195))
     assertTrue(follow.isFollowing())
+  }
+
+  /** Il quarto d'ora dei servizi e' un modello: non basta per dire «piove», e dove le ore dicono asciutto e' «possibile», come nella Home. */
+  @Test fun seguiLaPioggiaNonDicePioveColSoloQuartoDOraDeiServizi() = runBlocking {
+    allow(true)
+    val sink = FakeLiveSink()
+    val follow = RainFollowController({ sink }, ResourceNotificationTexts(app) { UnitFormatter(app.resources, UnitPreferences.forCountry("IT")) }, { 10_000L }, { now })
+    val followed = cycleOver(follow = follow)
+    servicesSayRain = true
+    var hours = dry
+    forecast = { hours }
+    suspend fun told(): String {
+      lastFix.record(LastFix(43.80, 11.20, now))
+      followed.run(CycleTrigger.MANUAL)
+      return sink.published.last().text.toString()
+    }
+    follow.start(RainFollowSnapshot(RainFollowStage.EXPECTED, null, 0.35f))
+    assertEquals("Pioggia possibile adesso", told())
+    // Con lo storico del barometro il verdetto porta con se' «piove adesso» dei servizi.
+    pressure.record((0..80).map { PressureSample(now - it * 15 * 60_000L, 1013.0, SampleSource.PERIODIC, altitudeMeters = 0.0, latitude = 43.8, longitude = 11.2) })
+    hours = Triple(90.0, 2.0, WeatherKind.RAIN)
+    now += 60_000L
+    assertEquals("Pioggia prevista adesso", told())
   }
 
   @Test fun aggiornaDalPolsoSenzaPosizioneNonFaTacereLaPioggiaDiQui() = runBlocking {
