@@ -55,12 +55,10 @@ import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.pampa.fluidweather.core.model.DailyAggregate
 import dev.pampa.fluidweather.core.model.AqiBand
-import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.Moon
 import dev.pampa.fluidweather.core.model.MoonPhase
 import dev.pampa.fluidweather.core.model.ReadinessStage
-import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.nearestHour
@@ -68,6 +66,7 @@ import dev.pampa.fluidweather.core.model.overlapping
 import dev.pampa.fluidweather.core.ui.AnimatedTwilightIcon
 import dev.pampa.fluidweather.core.ui.AnimatedWeatherIcon
 import dev.pampa.fluidweather.core.ui.BesideOrUnder
+import dev.pampa.fluidweather.core.ui.Celestial
 import dev.pampa.fluidweather.core.ui.Charts
 import dev.pampa.fluidweather.core.ui.HomeWidget
 import dev.pampa.fluidweather.core.ui.SideOrBelow
@@ -941,19 +940,10 @@ private fun ProviderPressureBody(state: HomeUiState) {
   )
 }
 
-/**
- * E' notte a quell'ora, li'? Con le coordinate risponde l'effemeride; senza, l'orologio nel fuso
- * della localita' — la stessa regola di ripiego del cielo.
- */
+/** E' notte a quell'ora, li'? La stessa regola del cielo della Home ([Celestial.sunUp]). */
 internal fun isNightAt(
   timestampMillis: Long,
   latitude: Double?,
   longitude: Double?,
   zone: ZoneId,
-): Boolean {
-  if (latitude != null && longitude != null) {
-    return SolarEphemeris.phaseAt(timestampMillis, latitude, longitude) == DayPhase.NIGHT
-  }
-  val hour = Instant.ofEpochMilli(timestampMillis).atZone(zone).hour
-  return hour >= 21 || hour < 6
-}
+): Boolean = !Celestial.sunUp(timestampMillis, latitude, longitude, zone)

@@ -45,7 +45,6 @@ import dev.pampa.fluidweather.core.data.SavedLocationsRepository
 import dev.pampa.fluidweather.core.model.AppearanceSettings
 import dev.pampa.fluidweather.core.model.BriefRainHeadline
 import dev.pampa.fluidweather.core.model.DataFreshness
-import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.NowcastVerdictRecord
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WeatherKind
@@ -54,6 +53,7 @@ import dev.pampa.fluidweather.core.model.WeatherZones
 import dev.pampa.fluidweather.core.model.WidgetStyle
 import dev.pampa.fluidweather.core.ui.AppDeepLink
 import dev.pampa.fluidweather.core.ui.AppDestination
+import dev.pampa.fluidweather.core.ui.Celestial
 import dev.pampa.fluidweather.core.ui.LocalUnits
 import dev.pampa.fluidweather.core.ui.SceneQuality
 import dev.pampa.fluidweather.core.ui.SkyState
@@ -117,7 +117,7 @@ internal object WidgetShowcaseSample {
       AppWidgetHour(
         timestampMillis = at,
         temperatureC = temp,
-        iconRes = kind.appWidgetIconRes(SkyScene.phaseOf(45.46, 9.19, at, zone)),
+        iconRes = kind.appWidgetIconRes(night = !Celestial.sunUp(at, 45.46, 9.19, zone)),
       )
     }
     val sampleDays = listOf(
@@ -131,7 +131,7 @@ internal object WidgetShowcaseSample {
         date = today.plusDays(idx.toLong() + 1L),
         minC = minC,
         maxC = maxC,
-        iconRes = kind.appWidgetIconRes(DayPhase.DAY),
+        iconRes = kind.appWidgetIconRes(),
       )
     }
     return AppWidgetTier.entries.associateWith { tier ->
@@ -140,7 +140,7 @@ internal object WidgetShowcaseSample {
         temperatureC = 21.0,
         kind = WeatherKind.PARTLY_CLOUDY,
         cloudCover = 38.0,
-        iconRes = WeatherKind.PARTLY_CLOUDY.appWidgetIconRes(phase),
+        iconRes = WeatherKind.PARTLY_CLOUDY.appWidgetIconRes(night = !Celestial.sunUp(nowMillis, 45.46, 9.19, zone)),
         latitude = 45.46,
         longitude = 9.19,
         dayPhase = phase,

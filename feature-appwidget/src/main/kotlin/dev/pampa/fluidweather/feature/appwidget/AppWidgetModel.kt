@@ -10,6 +10,7 @@ import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.model.*
+import dev.pampa.fluidweather.core.ui.Celestial
 import dev.pampa.fluidweather.strings.WeatherGlanceSummary
 import dev.pampa.fluidweather.strings.WidgetSharedRainFormatter
 import dev.pampa.fluidweather.core.model.rainProbabilityPercent
@@ -122,7 +123,7 @@ object AppWidgetModelBuilder {
       temperatureC = current?.temperatureC ?: forecast?.values?.get(FusionVariables.TEMPERATURE)?.value,
       kind = kind,
       cloudCover = forecast?.values?.get(FusionVariables.CLOUD_COVER)?.value,
-      iconRes = kind.appWidgetIconRes(phase),
+      iconRes = kind.appWidgetIconRes(night = !Celestial.sunUp(nowMillis, snapshot?.latitude, snapshot?.longitude, zone)),
       latitude = snapshot?.latitude,
       longitude = snapshot?.longitude,
       dayPhase = phase,
@@ -198,7 +199,7 @@ object AppWidgetModelBuilder {
       AppWidgetHour(
         timestampMillis = it.timestampMillis,
         temperatureC = it.values[FusionVariables.TEMPERATURE]?.value,
-        iconRes = it.kind.appWidgetIconRes(SkyScene.phaseOf(latitude, longitude, it.timestampMillis, zone)),
+        iconRes = it.kind.appWidgetIconRes(night = !Celestial.sunUp(it.timestampMillis, latitude, longitude, zone)),
       )
     }
 }
@@ -210,7 +211,7 @@ object AppWidgetModelBuilder {
  * differenza fra "pioggia" e "pioggia forte" sono un paio di gocce che la griglia di pixel non
  * rende. La distinzione fine la porta la **tinta**, come gia' fa la tessera dentro l'app.
  *
- * La [phase] invece cambia il disegno, e prima non arrivava fin qui: un cielo sereno alle due di
+ * La notte invece cambia il disegno, e prima non arrivava fin qui: un cielo sereno alle due di
  * notte prendeva `ic_weather_clear`, che e' un sole con i raggi. Solo le condizioni in cui si vede
  * il cielo hanno una versione notturna — sotto una coltre, nella nebbia o nella neve non si vede
  * ne' sole ne' luna, e due disegni sarebbero due modi di dire la stessa cosa.
@@ -219,8 +220,7 @@ object AppWidgetModelBuilder {
  * compilazione, non un widget che disegna un punto interrogativo senza che nessuno se ne accorga.
  */
 @DrawableRes
-fun WeatherKind?.appWidgetIconRes(phase: DayPhase = DayPhase.DAY): Int {
-  val night = phase == DayPhase.NIGHT
+fun WeatherKind?.appWidgetIconRes(night: Boolean = false): Int {
   return when (this) {
     WeatherKind.CLEAR, WeatherKind.MOSTLY_CLEAR ->
       if (night) R.drawable.ic_weather_clear_night else R.drawable.ic_weather_clear

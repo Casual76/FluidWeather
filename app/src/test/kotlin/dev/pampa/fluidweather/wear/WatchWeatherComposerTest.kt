@@ -160,7 +160,7 @@ class WatchWeatherComposerTest {
     assertEquals(widget.temperatureC, data.temperatureC)
     assertEquals(widget.kind, data.kind)
     assertEquals(widget.minC to widget.maxC, data.minC to data.maxC)
-    assertEquals(widget.dayPhase == DayPhase.NIGHT, data.night)
+    assertEquals(!SolarEphemeris.sunUp(now, gps.latitude, gps.longitude), data.night)
     val home = HomeUiState(temperatureC = 11.0, fusedHours = hours)
     assertEquals(home.detailsApparentC(now), data.apparentC)
     val foreign = brief.copy(precipitation = brief.precipitation.copy(place = Place.gps().copy(id = 9)))

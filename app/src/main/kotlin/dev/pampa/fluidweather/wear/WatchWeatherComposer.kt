@@ -94,8 +94,7 @@ object WatchWeatherComposer {
   private fun Double?.finite() = this?.takeIf { it.isFinite() }
   private fun FusedHour.value(variable: String) = values[variable]?.value.finite()
 
-  private fun WeatherSnapshot.night(atMillis: Long) =
-    SolarEphemeris.phaseAt(atMillis, latitude, longitude) == DayPhase.NIGHT
+  private fun WeatherSnapshot.night(atMillis: Long) = !SolarEphemeris.sunUp(atMillis, latitude, longitude)
 
   /** La testata usa il riepilogo GPS. La percepita della tessera Dettagli rimane quella delle ore fuse. */
   private fun WeatherSnapshot.current(nowMillis: Long, zone: ZoneId, brief: WeatherBrief?): WatchCurrent? {

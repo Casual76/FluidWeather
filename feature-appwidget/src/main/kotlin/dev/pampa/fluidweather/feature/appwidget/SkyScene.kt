@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import dev.pampa.fluidweather.core.model.DayPhase
 import dev.pampa.fluidweather.core.model.SolarEphemeris
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.ui.Celestial
 import dev.pampa.fluidweather.core.ui.SceneQuality
 import dev.pampa.fluidweather.core.ui.SkyFrame
 import dev.pampa.fluidweather.core.ui.SkyState
@@ -103,7 +104,7 @@ object SkyScene {
       )
       // A bounded tonal veil keeps the reference's calm sky and white glyph contrast.
       // SkyFrame still owns weather, atmosphere and solar state; HOME is untouched.
-      val night = phaseOf(latitude, longitude, nowMillis, zone) == DayPhase.NIGHT
+      val night = !Celestial.sunUp(nowMillis, latitude, longitude, zone)
       val cloudy = kind != null && kind != WeatherKind.CLEAR
       val top = if (night) Color(0xE60C2046) else if (cloudy) Color(0xE6475E77) else Color(0xE61B5288)
       val bottom = if (night) Color(0xD92C4770) else if (cloudy) Color(0xD9647C92) else Color(0xD93E78AD)

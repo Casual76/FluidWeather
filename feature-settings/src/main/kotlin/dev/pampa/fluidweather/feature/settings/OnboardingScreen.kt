@@ -86,6 +86,7 @@ import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.pampa.fluidweather.core.ai.AiAssistant
 import dev.pampa.fluidweather.core.data.AppearanceSettingsStore
+import dev.pampa.fluidweather.core.ui.Celestial
 import dev.pampa.fluidweather.feature.assistant.AiOnboardingPage
 import dev.pampa.fluidweather.core.data.OnboardingStore
 import dev.pampa.fluidweather.core.data.SamplingSettings
@@ -227,7 +228,7 @@ fun OnboardingScreen(
           LocalWeatherGlassLevel provides glassTier,
           LocalFluidSurfaceSide provides true,
         ) {
-          OnboardingPages(deps, phase, review, onFinished)
+          OnboardingPages(deps, review, onFinished)
         }
       }
     }
@@ -235,7 +236,7 @@ fun OnboardingScreen(
 }
 
 @Composable
-private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, review: Boolean, onFinished: () -> Unit) {
+private fun OnboardingPages(deps: OnboardingDependencies, review: Boolean, onFinished: () -> Unit) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val pages = remember(deps.barometerAvailable, review) { pagesFor(deps.barometerAvailable, review) }
@@ -431,7 +432,8 @@ private fun OnboardingPages(deps: OnboardingDependencies, phase: DayPhase, revie
           AnimatedWeatherIcon(
             kind = WeatherKind.PARTLY_CLOUDY,
             size = 64.dp,
-            night = phase == DayPhase.NIGHT,
+            // Senza ancora un posto: l'orologio, come il cielo qui dietro.
+            night = !Celestial.sunUp(System.currentTimeMillis(), null, null, ZoneId.systemDefault()),
             modifier = Modifier.padding(bottom = 14.dp),
           )
           Page(

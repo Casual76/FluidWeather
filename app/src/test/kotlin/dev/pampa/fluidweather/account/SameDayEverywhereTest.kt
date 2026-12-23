@@ -9,6 +9,8 @@ import dev.pampa.fluidweather.core.cycle.ResourceNotificationTexts
 import dev.pampa.fluidweather.core.cycle.DailySummary
 import dev.pampa.fluidweather.core.cycle.resolveStoredGps
 import dev.pampa.fluidweather.core.model.*
+import dev.pampa.fluidweather.core.ui.Celestial
+import dev.pampa.fluidweather.core.ui.CelestialBody
 import dev.pampa.fluidweather.core.weather.*
 import dev.pampa.fluidweather.feature.appwidget.AppWidgetModelBuilder
 import dev.pampa.fluidweather.feature.appwidget.AppWidgetTier
@@ -122,7 +124,7 @@ class SameDayEverywhereTest {
     val widget = AppWidgetModelBuilder.of(snapshot, "Firenze", null, now, AppWidgetTier.MEDIUM, rome, brief)
     assertEquals("$where, widget", min to max, degrees(widget.minC) to degrees(widget.maxC))
     val large = AppWidgetModelBuilder.of(snapshot, "Firenze", null, now, AppWidgetTier.LARGE, rome, brief)
-    assertEquals("$where, giorni del widget", days.drop(1).take(5).map { listOf(it.date, degrees(it.minC), degrees(it.maxC), it.kind.appWidgetIconRes(DayPhase.DAY)) },
+    assertEquals("$where, giorni del widget", days.drop(1).take(5).map { listOf(it.date, degrees(it.minC), degrees(it.maxC), it.kind.appWidgetIconRes()) },
       large.days.map { listOf(it.date, degrees(it.minC), degrees(it.maxC), it.iconRes) })
 
     // Orologio.
@@ -174,6 +176,30 @@ class SameDayEverywhereTest {
     TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"))
     check(midnight + 15 * hour + 20 * 60_000L, 34.6, "18°", "35°")
     check(midnight + 5 * hour, 16.4, "16°", "33°")
+  }
+
+  /** Una regola sola, quella del cielo della Home: dove c'e' il sole l'icona e' di giorno, e la luna arriva ovunque nello stesso minuto. */
+  @Test
+  fun `la luna prende il posto del sole nello stesso minuto ovunque`() {
+    val noon = midnight + 12 * hour
+    val snapshot = snapshot(noon, 30.0)
+    val kinds = snapshot.fused.hours.associate { it.timestampMillis to it.kind }
+    val changes = (0 until 24 * 60 step 5).filter { minute ->
+      val now = noon + minute * 60_000L
+      fun day(at: Long) = Celestial.sunUp(at, latitude, longitude, rome)
+      val where = java.time.Instant.ofEpochMilli(now).atZone(rome).toLocalTime().toString()
+      assertEquals("$where, astro in cielo", day(now), Celestial.at(now, latitude, longitude, rome)?.kind == CelestialBody.Kind.SUN)
+      assertEquals("$where, testata", !day(now), HomeUiState(latitude = latitude, longitude = longitude).withSnapshot(snapshot, now).atTime(now).night)
+      val widget = AppWidgetModelBuilder.of(snapshot, "Firenze", null, now, AppWidgetTier.LARGE, rome)
+      assertEquals("$where, widget", widget.kind.appWidgetIconRes(!day(now)), widget.iconRes)
+      assertEquals("$where, ore del widget", widget.hours.map { kinds[it.timestampMillis].appWidgetIconRes(!day(it.timestampMillis)) }, widget.hours.map { it.iconRes })
+      val watch = WatchWeatherComposer.compose(snapshot, null, WatchAlerts.Off, UnitPreferences.METRIC, "Firenze", now, rome, "it-IT",
+        resolveStoredGps(now, true, LastFix(latitude, longitude, now), null), null).location!!
+      assertEquals("$where, orologio", !day(now), watch.current!!.night)
+      assertEquals("$where, ore dell'orologio", watch.hours.map { !day(it.timestampMillis) }, watch.hours.map { it.night })
+      day(now) != day(now - 5 * 60_000L)
+    }
+    assertEquals("Un tramonto e un'alba", 2, changes.size)
   }
 
   @Test
