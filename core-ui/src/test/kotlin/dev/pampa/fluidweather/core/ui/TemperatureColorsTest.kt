@@ -40,11 +40,25 @@ class TemperatureColorsTest {
   }
 
   @Test
-  fun `si legge sulle pagine nere e sulle tessere scure`() {
-    val tile = Color(0xFF2B3240)
-    for (degrees in -40..45) {
+  fun `si stacca dal vetro delle tessere, dal gelo al caldo`() {
+    // Il vetro della Home come si vede col sereno, col coperto o la neve, e con la nebbia, il piu' chiaro: oltre i 30° non c'e'.
+    for ((tile, hottest) in listOf(Color(0xFF22477D) to 45, Color(0xFF474D59) to 45, Color(0xFF50555F) to 30)) for (degrees in -40..hottest) {
       val contrast = (TemperatureColors.at(degrees.toDouble()).luminance() + 0.05f) / (tile.luminance() + 0.05f)
-      assertTrue("$degrees°: $contrast", contrast >= 3f)
+      assertTrue("$degrees° su $tile: $contrast", contrast >= 3f)
+    }
+  }
+
+  @Test
+  fun `il gran caldo e' rosso, non un altro arancio`() {
+    assertTrue("30°", hsv(TemperatureColors.at(30.0))[0] in 20f..35f)
+    for (degrees in 37..45) assertTrue("$degrees°", hsv(TemperatureColors.at(degrees.toDouble()))[0] < 13f)
+  }
+
+  @Test
+  fun `le altre misure non si confondono con un grado della scala`() {
+    for (measure in listOf(WeatherColors.Pressure, WeatherColors.Wind, WeatherColors.Humidity)) for (degrees in -40..45) {
+      val apart = distance(measure, TemperatureColors.at(degrees.toDouble()))
+      assertTrue("$measure e $degrees°: $apart", apart >= 0.1f)
     }
   }
 

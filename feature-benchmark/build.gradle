@@ -18,6 +18,12 @@ android {
     compose true
   }
 
+  testOptions {
+    unitTests.includeAndroidResources = true
+  }
+
+  sourceSets.test.java.srcDir rootProject.file('core-ui/src/sharedTest/kotlin')
+
   compileOptions {
     sourceCompatibility engine.javaVersion
     targetCompatibility engine.javaVersion
@@ -35,4 +41,9 @@ dependencies {
   implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:${engine.coroutines}"
 
   testImplementation "junit:junit:${engine.junit}"
+  testImplementation "org.robolectric:robolectric:${engine.robolectric}"
+  testImplementation platform("androidx.compose:compose-bom:${engine.composeBom}")
+  testImplementation "androidx.compose.ui:ui-test-junit4"
+  debugImplementation platform("androidx.compose:compose-bom:${engine.composeBom}")
+  debugImplementation "androidx.compose.ui:ui-test-manifest"
 }

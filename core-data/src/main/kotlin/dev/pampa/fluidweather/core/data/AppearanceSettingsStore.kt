@@ -41,8 +41,12 @@ class AppearanceSettingsStore(
     context.appearanceStore.edit { it[Keys.AutoGlass] = enabled }
   }
 
+  /** Scegliere un livello e' anche dire che non lo si vuole automatico. */
   suspend fun setManualLevel(level: GlassLevel) {
-    context.appearanceStore.edit { it[Keys.ManualLevel] = level.name }
+    context.appearanceStore.edit {
+      it[Keys.ManualLevel] = level.name
+      it[Keys.AutoGlass] = false
+    }
   }
 
   suspend fun setReduceOnPowerSave(enabled: Boolean) {

@@ -85,7 +85,8 @@ class GlassOnSkyTest {
   @get:Rule(order = 0) val glass = RealGlass()
   @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
 
-  private data class Sky(val kind: WeatherKind, val alert: Boolean)
+  /** [whole]: la Home con tutte le sue tessere piene, non solo la striscia oraria. */
+  private data class Sky(val kind: WeatherKind, val alert: Boolean, val whole: Boolean = false)
 
   private var sky by mutableStateOf(Sky(WeatherKind.SNOW, alert = true))
   private var under by mutableStateOf(Color.White)
@@ -129,12 +130,13 @@ class GlassOnSkyTest {
       )
       CompositionLocalProvider(LocalFluidCanvasBackdrop provides scene, LocalGlassBackdrop provides scene) {
         val state = remember {
-          HomeScenes.state.copy(weatherBrief = null, nextHours = null, airQuality = null, officialAlerts = if (sky.alert) listOf(HomeScenes.alert("Orange", "Rain-flood", -1.0, 4.2)) else emptyList())
+          val state = if (sky.whole) HomeScenes.state else HomeScenes.state.copy(weatherBrief = null, nextHours = null, airQuality = null)
+          state.copy(officialAlerts = if (sky.alert) listOf(HomeScenes.alert("Orange", "Rain-flood", -1.0, 4.2)) else emptyList())
         }
         HomeGrid(
           state = state, headerWeather = HomeHeaderWeather(-8.0, sky.kind), onOpenRoutines = {}, onOpenSummary = {}, onOpenOfficialAlerts = {}, sharedWithYou = null,
           gridState = grid, quality = rememberFluidGlassQuality(), collapse = collapse, flingBehavior = ScrollableDefaults.flingBehavior(),
-          order = listOf(HomeWidget.HOURLY.id), overscroll = remember { FluidEdgeOverscrollState(reducedMotion = true) { false } },
+          order = if (sky.whole) HomeWidget.entries.map { it.id } else listOf(HomeWidget.HOURLY.id), overscroll = remember { FluidEdgeOverscrollState(reducedMotion = true) { false } },
           drag = remember { GridDragController(grid) { emptySet() } }, onMove = { _, _ -> }, onDrop = {}, onOpenWidget = {},
         )
       }
@@ -146,13 +148,13 @@ class GlassOnSkyTest {
    * terzo piu' scuro dei punti e l'inchiostro il colore dichiarato, posato su quel fondo.
    */
   private fun contrasts(image: Bitmap, wanted: Regex): List<Pair<String, Float>> =
-    compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes().flatMap { node ->
+    compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }.flatMap { node ->
       val layout = mutableListOf<TextLayoutResult>().also { node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(it) }.single()
       val text = layout.layoutInput.text.text
       if (!wanted.containsMatchIn(text)) return@flatMap emptyList()
       (0 until layout.lineCount).mapNotNull { line ->
         val box = layout.lineBox(line).translate(node.positionInRoot)
-        if (box.intersect(node.boundsInRoot).let { it.width < box.width * 0.9f || it.height < box.height * 0.7f }) return@mapNotNull null
+        if (box.top < 0f || box.bottom > image.height || box.intersect(node.boundsInRoot).let { it.width < box.width * 0.9f || it.height < box.height * 0.7f }) return@mapNotNull null
         val side = box.height.toInt()
         (box.left.toInt() until box.right.toInt() step side).filter { it + side * 0.4f <= box.right }.minOfOrNull { left ->
           val points = (box.top.toInt() until box.bottom.toInt()).flatMap { y -> (left until minOf(left + side, box.right.toInt())).map { x -> Color(image.getPixel(x, y)) } }
@@ -178,7 +180,7 @@ class GlassOnSkyTest {
       val first = settled()
       val name = "${compose.activity.resources.configuration.run { "$screenWidthDp-${(fontScale * 100).toInt()}" }}-${next.kind.name.lowercase()}${if (next.alert) "-allerta" else ""}"
       save(name, first)
-      val labels = contrasts(first, Regex("^(Ombrello|Giacca|Pioggia possibile)"))
+      val labels = contrasts(first, Regex("^(Ombrello|Giacca|Pioggia possibile|Aggiungi un momento)"))
       // La striscia in fondo allo schermo, dove il cielo e' piu' chiaro.
       compose.runOnUiThread { runBlocking { page!!.scroll { scrollBy(10_000f) } } }
       val last = settled(fresh = false)
@@ -199,6 +201,22 @@ class GlassOnSkyTest {
   @Test @Config(fontScale = 2f) fun `e col testo doppio`() = legible()
   @Test @Config(qualifiers = TALL) fun `e su un telefono alto`() = legible()
   @Test @Config(qualifiers = TALL, fontScale = 2f) fun `e su un telefono alto col testo doppio`() = legible()
+
+  /** Tutta la Home, dalla prima riga all'ultima, col sole fra le nuvole: e' il cielo piu' chiaro dietro il vetro. */
+  @Test fun `ogni scritta delle tessere si legge`() {
+    sky = Sky(WeatherKind.PARTLY_CLOUDY, alert = true, whole = true)
+    show { Home() }
+    val seen = mutableMapOf<String, Float>()
+    while (true) {
+      val image = settled(fresh = false)
+      // La terza etichetta della testata qui resta senza vetro ([RealGlass]), sul telefono no.
+      contrasts(image, Regex("^(?!Aria: )")).forEach { (text, ratio) -> seen.merge(text, ratio, ::minOf) }
+      if (!page!!.canScrollForward) break
+      compose.runOnUiThread { runBlocking { page!!.scroll { scrollBy(image.height * 0.8f) } } }
+    }
+    assertTrue("scritte viste: ${seen.size}", seen.size > 80)
+    assertEquals("Scritte poco leggibili sul vetro", "", seen.filterValues { it < 4.5f }.map { (text, ratio) -> "«$text» ${two(ratio)}" }.joinToString("\n"))
+  }
 
   @Test fun `la barra ha un lato solo, scuro, anche sopra il bianco`() {
     show {

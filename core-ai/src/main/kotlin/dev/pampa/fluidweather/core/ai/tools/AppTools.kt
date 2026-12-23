@@ -41,17 +41,20 @@ class SelectPlaceTool(private val resolver: WeatherPlaceResolver) : WeatherTool(
 class OpenPageTool : WeatherTool() {
   override val name = "apri"
   override val group = ToolGroup.APP
-  override val description = "Apre una pagina dell'app: radar, benchmark, segnalazione, impostazioni, impostazioni-ia, oppure la pagina di un widget (nowcast, orario, giornaliero, precipitazioni, pressione, aria, sole, luna, dettagli)."
+  override val description = "Apre una pagina dell'app: radar, benchmark, segnalazione, impostazioni, impostazioni-ia, oppure la pagina di un widget (nowcast, orario, giornaliero, precipitazioni, pressione, aria, sole, luna, dettagli). " +
+    "Con l'utente usa i nomi che legge nell'app: benchmark e' «Precisione delle fonti» («Source accuracy»), nowcast e' «Previsione del barometro» («Barometer forecast»)."
   override val parameters = Schema.obj(mapOf("pagina" to Schema.str("cosa aprire", OpenTarget.entries.map { it.id })), required = listOf("pagina"))
 
   override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
     if (!ctx.actionsEnabled) return actionOutput(ActionOutcome.UNAVAILABLE, "", execution)
     val target = OpenTarget.fromId(args.str("pagina")) ?: return ToolOutput.error("pagina sconosciuta")
-    return actionOutput(ctx.actions.perform(AssistantAction.Open(target)), "fatto: aperto ${target.id}", execution)
+    // Il nome che c'e' scritto in cima alla pagina, non quello interno: l'assistente lo ripete all'utente.
+    val title = runCatching { ctx.string(target.titleRes()) }.getOrElse { target.id }
+    return actionOutput(ctx.actions.perform(AssistantAction.Open(target)), "fatto: aperto \"$title\"", execution)
   }
 }
 
-/** Avvia la raffica manuale del barometro (con conferma). */
+/** Avvia le misure ravvicinate del barometro (con conferma). */
 class StartBurstTool internal constructor(
   private val burstRunning: (ToolContext) -> Boolean,
   private val calibrationRunning: (ToolContext) -> Boolean,
@@ -63,30 +66,30 @@ class StartBurstTool internal constructor(
 
   override val name = "avvia_raffica"
   override val group = ToolGroup.APP
-  override val description = "Avvia la raffica manuale del barometro (5 minuti di letture a 1 Hz) per un verdetto piu' preciso. Chiede conferma all'utente."
+  override val description = "Avvia le misure ravvicinate del barometro (5 minuti, una lettura al secondo) per un verdetto piu' preciso. Chiede conferma all'utente."
   override val parameters = Schema.obj(emptyMap())
 
   override suspend fun describe(args: JsonObject, ctx: ToolContext): ConfirmationText = if (ctx.isItalian) {
     ConfirmationText(
-      title = "Avvia la raffica del barometro",
-      detail = "5 minuti di letture a 1 Hz per affinare il verdetto locale",
+      title = "Avvia le misure ravvicinate del barometro",
+      detail = "Una lettura al secondo per cinque minuti, per una previsione più precisa",
     )
   } else {
     ConfirmationText(
-      title = "Start barometer burst",
-      detail = "5 minutes of 1 Hz readings to refine the local verdict",
+      title = "Start close barometer readings",
+      detail = "One reading a second for five minutes, for a sharper forecast",
     )
   }
 
   override suspend fun execute(args: JsonObject, ctx: ToolContext, execution: ToolExecution?): ToolOutput {
     if (!ctx.actionsEnabled) return actionOutput(ActionOutcome.UNAVAILABLE, "", execution)
     if (burstRunning(ctx)) {
-      return ToolOutput("una raffica e' gia' in corso", result = ToolResultDetails(ToolOutcome.COMPLETED))
+      return ToolOutput("le misure ravvicinate sono gia' in corso", result = ToolResultDetails(ToolOutcome.COMPLETED))
     }
     if (calibrationRunning(ctx)) {
-      return ToolOutput("la taratura iniziale e' in corso: la raffica non serve adesso", result = ToolResultDetails(ToolOutcome.COMPLETED))
+      return ToolOutput("la taratura iniziale e' in corso: le misure ravvicinate non servono adesso", result = ToolResultDetails(ToolOutcome.COMPLETED))
     }
-    return actionOutput(ctx.actions.perform(AssistantAction.StartBurst), "fatto: raffica avviata, durera' 5 minuti", execution)
+    return actionOutput(ctx.actions.perform(AssistantAction.StartBurst), "fatto: misure ravvicinate avviate, dureranno 5 minuti", execution)
   }
 }
 

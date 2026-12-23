@@ -110,6 +110,29 @@ class LiveSkyMotionAndTimelineTest {
   }
 
   @Test
+  fun `chi ha un passo piu' lungo disegna lo stesso, coi fotogrammi dell'altro`() = runBlocking {
+    val vsync = 1_000_000_000L / 60
+    var clock = 0L
+    val beat = LiveSkyMotion.Beat()
+    suspend fun loop(step: Long, drawn: MutableList<Long>) {
+      while (true) drawn += LiveSkyMotion.nextFrame(drawn.lastOrNull() ?: 0L, step * 1_000_000L,
+        sleep = { millis -> val until = clock + millis * 1_000_000L; while (clock < until) yield() },
+        frame = { val next = (clock / vsync + 1) * vsync; while (clock < next) yield(); next }, beat = beat)
+    }
+    val slow = mutableListOf<Long>()
+    val fast = mutableListOf<Long>()
+    val loops = listOf(launch { loop(67L, slow) }, launch { loop(33L, fast) })
+    repeat(3_000) {
+      clock += 1_000_000L
+      repeat(4) { yield() }
+    }
+    loops.forEach(Job::cancel)
+    assertTrue("67 ms: ${slow.size} fotogrammi in 3 secondi", slow.size >= 30)
+    assertTrue("33 ms: ${fast.size} fotogrammi in 3 secondi", fast.size in 80..92)
+    assertTrue("il lento non ne aggiunge: ${slow - fast.toSet()}", (slow - fast.toSet()).size <= 1)
+  }
+
+  @Test
   fun `il passo e' quello del budget quando tutto lo permette`() {
     assertEquals(33L, interval())
     assertEquals(50L, interval(budget = 50L))

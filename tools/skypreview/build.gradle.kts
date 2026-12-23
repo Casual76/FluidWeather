@@ -1,6 +1,6 @@
 // Il banco di anteprima del cielo.
 //
-// Compila gli STESSI pittori dell'app (core-ui/SkyPainters.kt, SkyPalette.kt, SkyState.kt) sopra
+// Compila gli STESSI pittori dell'app (core-ui/SkyPainters.kt, SkyPalette.kt, SkyState.kt e i file che nominano) sopra
 // il modello puro (core-model) e li fa disegnare da Compose Desktop dentro una bitmap: e' Skia
 // esattamente come sul telefono, quindi cio' che esce da qui e' cio' che vede l'utente, gradienti e
 // modi di fusione compresi. Serve perche' un cielo "giusto per costruzione" non e' mai bastato:
@@ -27,7 +27,8 @@ val repoRoot = layout.projectDirectory.dir("../..")
 val stageSkySources by tasks.registering(Sync::class) {
   from(repoRoot.dir("core-model/src/main/kotlin"))
   from(repoRoot.dir("core-ui/src/main/kotlin")) {
-    include("**/SkyPainters.kt", "**/SkyPalette.kt", "**/SkyState.kt", "**/SkyAtmosphere.kt", "**/Celestial.kt")
+    include("**/SkyPainters.kt", "**/SkyPalette.kt", "**/SkyState.kt", "**/SkyAtmosphere.kt", "**/Celestial.kt",
+      "**/SkyAtmospherePolicy.kt", "**/TextOnSky.kt", "**/LiveSky.kt")
   }
   into(layout.buildDirectory.dir("skysrc"))
 }

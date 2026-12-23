@@ -245,21 +245,19 @@ internal fun LazyListScope.hourlyPage(model: HourlyModel?, onSkyHour: (Long?) ->
       PageSection(title)
       model.agreement?.let { SourceAgreementChip(it) }
       val band = model.chartTempBand
-      FluidLineChart(
-        series = listOf(FluidChartSeries(label = stringResource(R.string.common_temperature), color = White)),
-        points = listOf(model.chartTemps),
-        xLabels = model.chartLabels,
-        fill = false,
-        startAtZero = false,
-        showLegend = false,
+      HourChart(
+        regular = RegularChartSeries(model.chartTemps, model.chartTimes, model.chartLabels, hasGaps = false),
+        series = FluidChartSeries(label = stringResource(R.string.common_temperature), color = White),
         height = 136.dp,
         valueText = { v -> formatNumber(v.toDouble(), 0, Locale.getDefault()) + "°" },
         deltaText = { from, to -> formatSignedNumber(to - from, 1, "°") },
         rangeHighlight = FluidChartRangeHighlight.Band,
         onScrub = onScrub,
         contentDescription = if (band != null) stringResource(R.string.hourly_chart_band_a11y, title) else title,
-        // FW-08: la fascia P10–P90 sotto la linea, ora per ora col colore della scala della temperatura.
-        bands = remember(model) { temperatureRibbon(model.chartTemps, model.chartCelsius, band) },
+        axis = steadyAxis(model.chartTemps.mapNotNull { it?.toDouble() }, UnitMath.temperatureDelta(TemperatureAxisC, model.temperatureUnit)),
+        // FW-08: sotto, tenue, la fascia P10–P90; sopra, sottile, il colore di ogni ora nella scala della temperatura.
+        bands = listOfNotNull(band?.let { FluidChartBand(it.lower, it.upper) }),
+        colorOf = remember(model) { temperatureSteps(model.chartCelsius) },
       )
     }
   }

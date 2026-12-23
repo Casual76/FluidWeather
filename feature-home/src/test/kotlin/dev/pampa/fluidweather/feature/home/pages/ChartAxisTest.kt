@@ -4,6 +4,7 @@ import dev.pampa.fluidweather.strings.TimeFormats
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -32,6 +33,28 @@ class ChartAxisTest {
     assertEquals(listOf("18:00", "00:00", "06:00", "12:00"), ticks("2026-12-22T14:10", "2026-12-23T14:05", most = 4))
     // Una storia di mezz'ora ha i quarti d'ora.
     assertEquals(listOf("14:15", "14:30"), ticks("2026-12-22T14:10", "2026-12-22T14:40", most = 5))
+  }
+
+  @Test
+  fun `il valore toccato ha i decimali che contano`() {
+    val language = Locale.getDefault()
+    Locale.setDefault(Locale.ITALY)
+    try {
+      // Fra 29,95 e 30,05 pollici di mercurio sta il tempo piu' comune: «30» non lo distingue.
+      assertEquals(listOf("29,960", "30", "30,040"), listOf(29.96f, 30f, 30.04f).map { chartNumber(it, 3) })
+      assertEquals(listOf("1013,2", "1013", "0,3"), listOf(1013.2f, 1013.04f, 0.3f).map { chartNumber(it, 1) })
+    } finally {
+      Locale.setDefault(language)
+    }
+  }
+
+  @Test
+  fun `una giornata di nebbia sembra ferma`() {
+    val axis = steadyAxis(listOf(3.0, 3.4, 3.8), TemperatureAxisC)
+    assertEquals(0.4f, axis.start, 0.01f)
+    assertEquals(6.4f, axis.endInclusive, 0.01f)
+    // Un giorno che cambia davvero si tiene i suoi estremi.
+    assertEquals(-9f..4f, steadyAxis(listOf(-9.0, 4.0), TemperatureAxisC))
   }
 
   @Test

@@ -21,7 +21,7 @@
   <string name="aria_include_page_default_desc">Puoi toglierla prima di ogni domanda in Cosa vede Aria</string>
   <string name="aria_tools_section">Strumenti meteo per Aria</string>
   <string name="aria_tools_title">%1$d strumenti federati · 9 schede visive</string>
-  <string name="aria_tools_desc">Aria può leggere previsioni fuse, radar, barometro, allerte e località direttamente da FluidWeather. Le azioni che salvano o modificano dati chiedono sempre conferma in PampAI.</string>
+  <string name="aria_tools_desc">Aria può leggere previsioni, radar, barometro, allerte e località direttamente da FluidWeather. Le azioni che salvano o modificano dati chiedono sempre conferma in PampAI.</string>
   <string name="aria_what_sees_title">Cosa vede Aria</string>
   <string name="aria_what_sees_page_row">La pagina «%1$s»</string>
   <string name="aria_what_sees_chars">%1$s caratteri su %2$s · passa solo con la domanda</string>
