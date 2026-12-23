@@ -747,8 +747,7 @@ private fun GlassChoice(
         title = level.label(),
         subtitle = level.description(),
         selected = !appearance.autoGlass && appearance.manualLevel == level,
-        // Scegliere un livello e' anche dire che non lo si vuole automatico.
-        onClick = { scope.launch { store.setManualLevel(level); store.setAutoGlass(false) } },
+        onClick = { scope.launch { store.setManualLevel(level) } },
       )
     }
   }
