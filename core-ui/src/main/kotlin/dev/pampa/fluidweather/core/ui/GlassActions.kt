@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.Measurable
@@ -140,7 +141,7 @@ private class RowSettle {
  * Dopo che il vetro si e' diviso o riunito i tasti cambiati non contano i tocchi per [GlassSettleMillis]. [moment] dice che
  * sono cambiati anche quando restano quanti erano: un altro valore vuol dire un'altra domanda (la pagina del primo avvio).
  * [ready] falso ferma entrambi i tasti, per il dito e per TalkBack, senza vibrare: per esempio mentre la pagina scorre.
- * Va letto da uno stato, cosi' la riga si ricompone quando cambia.
+ * Va letto da uno stato, cosi' la riga si ricompone quando cambia. [tint] e' la tinta del tasto principale; di serie l'accento.
  */
 @Composable
 fun GlassActionRow(
@@ -150,6 +151,7 @@ fun GlassActionRow(
   grip: FluidPressGrip = FluidPressGrip.HoldsFinger,
   moment: Any? = null,
   ready: () -> Boolean = { true },
+  tint: Color = Color.Unspecified,
 ) {
   val ns = rememberFluidGlassNamespace()
   val settle = remember { RowSettle() }
@@ -163,7 +165,7 @@ fun GlassActionRow(
     modifier = modifier,
     content = {
       ActionButton(
-        primary, FluidGlassButtonStyle.Prominent, grip, { settle.main && ready() }, ready,
+        primary, FluidGlassButtonStyle.Prominent(tint), grip, { settle.main && ready() }, ready,
         Modifier.layoutId(GlassActionTags.Primary).testTag(GlassActionTags.Primary).fluidGlassId(GlassActionTags.Primary, ns),
       )
       if (secondary != null) {
