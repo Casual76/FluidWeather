@@ -60,11 +60,16 @@ data class BarometerBaseline(
   fun altitudeAt(latitude: Double, longitude: Double): Double? = placeAt(latitude, longitude)?.altitudeMeters
 
   /**
-   * Se il terreno di quel posto basta a non cercarne la quota col GPS. Da solo dice i dislivelli: serve almeno un posto con la
-   * quota misurata da cui contarli, o chi ha tarato al chiuso resterebbe senza quota per sempre.
+   * Se il terreno di quel posto basta a non cercarne la quota col GPS: serve un posto misurato da cui contare il dislivello, o
+   * chi ha tarato al chiuso resterebbe senza quota per sempre, e il motore ci deve credere. Lui lo conta dall'ultimo posto
+   * misurato o da casa: devono andare bene tutti e due.
    */
-  fun knowsGroundAt(latitude: Double, longitude: Double): Boolean =
-    placeAt(latitude, longitude) != null && grounds.any { it.isPrecise && it.altitudeMeters != null }
+  fun knowsGroundAt(latitude: Double, longitude: Double): Boolean {
+    val here = placeAt(latitude, longitude) ?: return false
+    val measured = grounds.filter { it.isPrecise && it.altitudeMeters != null }.maxByOrNull { it.seenAtMillis } ?: return false
+    val home = referencePlace?.let { placeAt(it.first, it.second) }
+    return listOfNotNull(measured, home).all(here::reachesFrom)
+  }
 }
 
 private val Context.baselineStore: DataStore<Preferences> by preferencesDataStore(

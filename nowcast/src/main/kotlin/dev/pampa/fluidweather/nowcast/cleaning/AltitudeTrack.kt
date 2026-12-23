@@ -140,8 +140,7 @@ internal class AltitudeTracker(private val stepMeters: Double, private val media
     val from = anchor?.altitudeMeters
     if (stay.ground == null || from == null) return stay.settle(unknown, AltitudeSource.UNKNOWN, ruler)
     val rise = stay.ground.elevationMeters - anchor.elevationMeters
-    val error = FLOOR_METERS + abs(rise) * (SLOPE_SHARE + max(stay.ground.errorMeters, anchor.errorMeters) / SLOPE_REACH_METERS)
-    stay.settle(from + rise, if (error <= MAX_ERROR_METERS) AltitudeSource.TERRAIN else AltitudeSource.UNKNOWN, ruler)
+    stay.settle(from + rise, if (stay.ground.reachesFrom(anchor)) AltitudeSource.TERRAIN else AltitudeSource.UNKNOWN, ruler)
   }
 
   /**
@@ -214,19 +213,7 @@ internal class AltitudeTracker(private val stepMeters: Double, private val media
     /** Al livello del mare. */
     const val HPA_PER_METER = 0.12
 
-    /**
-     * Quanto sbaglia un dislivello preso dal terreno: il piano a cui si sta, piu' una parte del dislivello che cresce con
-     * l'errore della posizione. Misurato su 170 paesi italiani (Open-Meteo, 22/12/2026): con una posizione buona copre nove
-     * casi su dieci.
-     */
-    const val FLOOR_METERS = 10.0
-    const val SLOPE_SHARE = 0.1
-    const val SLOPE_REACH_METERS = 2_500.0
-
     /** Un dislivello che il ballonzolamento del GPS non fa. */
     const val CLIMB_METERS = 100.0
-
-    /** Oltre, cinque hPa, il terreno non dice piu' niente. */
-    const val MAX_ERROR_METERS = 40.0
   }
 }

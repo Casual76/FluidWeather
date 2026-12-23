@@ -86,6 +86,25 @@ class GroundMemoryTest {
     assertFalse(store.current().knowsGroundAt(43.95, 11.2))
     see(GroundPoint(44.0, 11.2, 95.0, 1_000.0))
     assertFalse("con sole celle il punto potrebbe essere quello di fronte", store.current().knowsGroundAt(44.0, 11.2))
+    // In montagna il motore a quel dislivello non crede: la quota va misurata.
+    see(GroundPoint(44.2, 11.2, 1_355.0, 30.0))
+    assertFalse("milletrecento metri piu' su", store.current().knowsGroundAt(44.2, 11.2))
+    // Misurata lassu', il paese accanto si conta da li'; ma chi torna a valle lo si conta anche da casa.
+    see(GroundPoint(44.2, 11.2, 1_355.0, 30.0, altitudeMeters = 1_400.0), now + 1)
+    see(GroundPoint(44.25, 11.2, 1_255.0, 30.0), now + 2)
+    assertTrue("dal rifugio misurato", store.current().knowsGroundAt(44.25, 11.2))
+    store.observeAltitude(60.0, 43.8 to 11.2)
+    assertFalse("il motore puo' contare anche da casa", store.current().knowsGroundAt(44.25, 11.2))
+  }
+
+  /** Casa e la palestra sotto casa, a duecento metri e trenta di dislivello: due posti, e ognuno ha la sua quota. */
+  @Test fun `fra due posti vicini vale il piu' vicino`() = runBlocking {
+    for (places in listOf(listOf(43.8 to 60.0, 43.803 to 90.0), listOf(43.803 to 90.0, 43.8 to 60.0))) {
+      store.clear()
+      for ((latitude, altitude) in places) see(GroundPoint(latitude, 11.2, altitude - 45, 30.0, altitudeMeters = altitude))
+      assertEquals(60.0, store.current().altitudeAt(43.8005, 11.2)!!, 0.0)
+      assertEquals(90.0, store.current().altitudeAt(43.8025, 11.2)!!, 0.0)
+    }
   }
 
   private fun bundle(takenAt: Long, hours: Iterable<Int>, hpa: (Int) -> Double?) = ForecastBundle(
