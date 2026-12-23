@@ -28,6 +28,7 @@ import dev.pampa.fluidweather.core.model.UnitOverrides
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WindUnit
 import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.strings.keepUnits
 import kotlinx.coroutines.launch
 
 class UnitsDependencies(val unitsStore: UnitsStore)
@@ -132,7 +133,7 @@ private fun <T : Enum<T>> UnitSelectRow(
   onSelect: (T?) -> Unit,
 ) {
   val defaultName = stringResource(R.string.units_default_name)
-  val defaultDetail = stringResource(R.string.units_auto, symbol(default))
+  val defaultDetail = stringResource(R.string.units_auto, symbol(default)).keepUnits()
   val selectOptions = buildList {
     add(
       FluidSelectOption(

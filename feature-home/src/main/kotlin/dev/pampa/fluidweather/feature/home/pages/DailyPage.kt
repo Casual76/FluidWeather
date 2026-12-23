@@ -218,7 +218,7 @@ internal fun DailyPage(state: HomeUiState) {
         windMax?.let { stringResource(R.string.daily_wind, units.wind(it)) },
       ).joinToString(" · ")
       if (summaryMeta.isNotEmpty()) {
-        Text(summaryMeta.keepUnits().replace("/", "/\u2060"), style = MaterialTheme.typography.labelSmall, color = Dim)
+        Text(summaryMeta.keepUnits(), style = MaterialTheme.typography.labelSmall, color = Dim)
       }
       AnimatedVisibility(
         visible = isExpanded,

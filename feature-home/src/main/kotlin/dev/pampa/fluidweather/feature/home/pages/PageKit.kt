@@ -189,7 +189,7 @@ internal fun StatGrid(items: List<Pair<String, String>>) {
       ) {
         Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = Faint)
         Text(
-          unbroken(value),
+          value.keepUnits(),
           style = MaterialTheme.typography.titleMedium.copy(
             fontWeight = FontWeight.SemiBold,
             fontFeatureSettings = "tnum",
@@ -202,9 +202,6 @@ internal fun StatGrid(items: List<Pair<String, String>>) {
     }
   }
 }
-
-/** «-0,40 hPa/h» va a capo intero: Android spezzerebbe dopo la barra. */
-private fun unbroken(value: String): String = value.replace("/", "/\u2060")
 
 /**
  * La curva morbida con le etichette dell'asse sotto e il massimo/minimo dichiarati: un grafico
