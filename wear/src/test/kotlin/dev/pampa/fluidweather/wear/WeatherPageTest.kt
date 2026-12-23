@@ -33,6 +33,15 @@ class WeatherPageTest {
   private fun WeatherPage.line(key: String) = rows.single { it.key == key }
   private val WeatherPage.notice get() = (status as FluidWearListStatus.Notice).text
 
+  @Test fun belowZeroKeepsItsMinusNowAndInTheDays() {
+    val cold = page(weather.copy(location = place.copy(
+      current = place.current!!.copy(minC = -5.0, maxC = -1.0), days = place.days.map { it.copy(minC = -12.0, maxC = 3.0) },
+    )))
+    assertEquals("↑\u00A0-1°   ↓\u00A0-5°", cold.line("range").text)
+    val days = cold.rows.filter { it.key.startsWith("day-") }
+    assertTrue("$days", days.isNotEmpty() && days.all { it.text.endsWith("↑\u00A03°   ↓\u00A0-12°") })
+  }
+
   @Test fun skyDisappearsWithTheFirstExpiryOrLossOfPosition() {
     val early = weather.copy(location = place.copy(current = place.current!!.copy(staleAfterMillis = now + 1)))
     assertNotNull(page(early).sky)

@@ -80,8 +80,8 @@ object Charts {
     values: List<Double>,
     modifier: Modifier = Modifier,
     color: Color,
-    /** Il pennello della linea, quando non e' tutta di [color] (la temperatura cambia colore a ogni ora). */
-    line: Brush = SolidColor(color),
+    /** La linea della temperatura cambia colore a ogni ora: il suo pennello, e attorno il filo scuro delle barre invece dell'alone. */
+    degrees: Brush? = null,
     fill: Boolean = true,
     strokeWidth: Dp = 2.dp,
     /**
@@ -139,7 +139,9 @@ object Charts {
         } else {
           null
         }
+        val line = degrees ?: SolidColor(color)
         val glowStroke = Stroke(width = strokeWidth.toPx() * 2.5f, cap = StrokeCap.Round)
+        val rimStroke = Stroke(width = (strokeWidth + TemperatureColors.RimWidth * 2).toPx(), cap = StrokeCap.Round)
         val stroke = Stroke(width = strokeWidth.toPx(), cap = StrokeCap.Round)
         val markerCenter = markerIndex?.takeIf { it in values.indices }?.let { Offset(xs[it], ys[it]) }
         val haloRadius = 7.dp.toPx()
@@ -150,7 +152,8 @@ object Charts {
           if (fillPath != null && fillBrush != null) {
             drawPath(fillPath, brush = fillBrush)
           }
-          drawPath(path, brush = line, alpha = 0.24f, style = glowStroke)
+          if (degrees == null) drawPath(path, brush = line, alpha = 0.24f, style = glowStroke)
+          else drawPath(path, color = TemperatureColors.Rim, style = rimStroke)
           drawPath(path, brush = line, style = stroke)
           if (markerCenter != null) {
             drawCircle(color = color.copy(alpha = 0.28f), radius = haloRadius, center = markerCenter)
@@ -164,8 +167,8 @@ object Charts {
 
   /**
    * La barra dei range del giornaliero: il segmento del giorno dentro l'intervallo del periodo, coi colori di
-   * [TemperatureColors], e il pallino di "adesso" quando e' il giorno di oggi. Da destra a sinistra si specchia, come i
-   * numeri ai suoi lati.
+   * [TemperatureColors] e il loro filo scuro attorno, e il pallino di "adesso" quando e' il giorno di oggi. Da destra a
+   * sinistra si specchia, come i numeri ai suoi lati.
    */
   @Composable
   fun RangeBar(
@@ -192,10 +195,13 @@ object Charts {
           strokeWidth = size.height,
           cap = StrokeCap.Round,
         )
+        val from = Offset(xOf(dayMin), size.height / 2)
+        val to = Offset(xOf(dayMax), size.height / 2)
+        drawLine(TemperatureColors.Rim, from, to, strokeWidth = size.height + TemperatureColors.RimWidth.toPx() * 2, cap = StrokeCap.Round)
         drawLine(
-          brush = Brush.horizontalGradient(*TemperatureColors.between(dayMin, dayMax), startX = xOf(dayMin), endX = xOf(dayMax)),
-          start = Offset(xOf(dayMin), size.height / 2),
-          end = Offset(xOf(dayMax), size.height / 2),
+          brush = Brush.horizontalGradient(*TemperatureColors.between(dayMin, dayMax), startX = from.x, endX = to.x),
+          start = from,
+          end = to,
           strokeWidth = size.height,
           cap = StrokeCap.Round,
         )

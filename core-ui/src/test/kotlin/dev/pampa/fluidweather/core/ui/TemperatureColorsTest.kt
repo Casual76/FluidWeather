@@ -1,14 +1,13 @@
 package dev.pampa.fluidweather.core.ui
 
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** La scala della temperatura e' una, assoluta, e non usa l'azzurro della pioggia. */
+/** La scala della temperatura e' una, assoluta, e non usa l'azzurro della pioggia. Che si stacchi dal vetro lo guarda `GlassOnSkyTest`. */
 class TemperatureColorsTest {
 
   @Test
@@ -37,15 +36,6 @@ class TemperatureColorsTest {
     assertTrue("la prova riconosce la pioggia", rain.all(::blue))
     for (degrees in -40..45) assertTrue("$degrees°", !blue(TemperatureColors.at(degrees.toDouble())))
     for (measure in listOf(WeatherColors.Pressure, WeatherColors.Wind, WeatherColors.Humidity, WeatherColors.Fog)) assertTrue("$measure", !blue(measure))
-  }
-
-  @Test
-  fun `si stacca dal vetro delle tessere, dal gelo al caldo`() {
-    // Il vetro della Home come si vede col sereno, col coperto o la neve, e con la nebbia, il piu' chiaro: oltre i 30° non c'e'.
-    for ((tile, hottest) in listOf(Color(0xFF22477D) to 45, Color(0xFF474D59) to 45, Color(0xFF50555F) to 30)) for (degrees in -40..hottest) {
-      val contrast = (TemperatureColors.at(degrees.toDouble()).luminance() + 0.05f) / (tile.luminance() + 0.05f)
-      assertTrue("$degrees° su $tile: $contrast", contrast >= 3f)
-    }
   }
 
   @Test
