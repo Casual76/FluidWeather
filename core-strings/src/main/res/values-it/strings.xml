@@ -125,8 +125,6 @@
   <string name="bench_last_round">Ultimo giro</string>
   <string name="bench_loading">Leggo le verifiche…</string>
   <string name="bench_mae">Errore medio %1$s</string>
-  <string name="bench_max">max %1$s</string>
-  <string name="bench_min">min %1$s</string>
   <string name="bench_override_active">Adesso usi solo %1$s, dove arriva.</string>
   <string name="bench_override_suffix">\u00A0· scelto da te</string>
   <string name="bench_per_variable">%1$s per variabile</string>

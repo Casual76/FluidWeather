@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.feature.benchmark
 
+import android.content.res.Resources
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -39,9 +41,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidButton
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonStyle
+import dev.antigravity.fluidengine.ui.fluid.FluidChartRangeHighlight
+import dev.antigravity.fluidengine.ui.fluid.FluidChartSeries
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassTabs
 import dev.antigravity.fluidengine.ui.fluid.FluidHairline
 import dev.antigravity.fluidengine.ui.fluid.FluidIcon
+import dev.antigravity.fluidengine.ui.fluid.FluidLineChart
 import dev.antigravity.fluidengine.ui.fluid.FluidPressGrip
 import dev.antigravity.fluidengine.ui.fluid.FluidProgressBar
 import dev.antigravity.fluidengine.ui.fluid.FluidSheetDetent
@@ -59,12 +64,12 @@ import dev.pampa.fluidweather.core.model.VerificationStore
 import dev.pampa.fluidweather.core.ui.BlackSheet
 import dev.pampa.fluidweather.core.ui.BlackSheetNote
 import dev.pampa.fluidweather.core.ui.BlackSheetSectionTitle
-import dev.pampa.fluidweather.core.ui.Charts
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.weather.Benchmark
 import dev.pampa.fluidweather.core.weather.BenchmarkReport
+import dev.pampa.fluidweather.core.weather.DailyError
 import dev.pampa.fluidweather.core.weather.ProviderRegistry
 import dev.pampa.fluidweather.core.weather.RainBoard
 import dev.pampa.fluidweather.core.weather.RainBoardReport
@@ -82,6 +87,7 @@ import dev.pampa.fluidweather.strings.rainRowLabelRes
 import androidx.compose.ui.res.stringResource
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.strings.TimeFormats
+import dev.pampa.fluidweather.strings.UnitFormatter
 import java.time.ZoneId
 
 /** Tutto quello che il Benchmark tocca; lo costruisce :app dal suo grafo. */
@@ -98,7 +104,6 @@ class BenchmarkDependencies(
 private val White = Color.White
 private val Dim = Color.White.copy(alpha = 0.7f)
 private val Faint = Color.White.copy(alpha = 0.5f)
-private val Blue = WeatherColors.RainLight
 private val Amber = WeatherColors.Warning
 private val Green = WeatherColors.Positive
 
@@ -346,21 +351,7 @@ private fun BenchmarkContent(deps: BenchmarkDependencies) {
     if (series.size < 2) {
       BlackSheetNote(stringResource(R.string.bench_curve_two_days))
     } else {
-      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(stringResource(R.string.bench_max, fmtMae(variables[safeVariableIndex], series.maxOf { it.mae })), style = MaterialTheme.typography.labelSmall, color = Faint)
-        Text(stringResource(R.string.bench_min, fmtMae(variables[safeVariableIndex], series.minOf { it.mae })), style = MaterialTheme.typography.labelSmall, color = Faint)
-      }
-      Charts.SmoothLine(
-        values = series.map { it.mae },
-        color = Blue,
-        modifier = Modifier
-          .fillMaxWidth()
-          .height(90.dp),
-      )
-      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(fmtEpochDay(series.first().epochDay), style = MaterialTheme.typography.labelSmall, color = Faint)
-        Text(fmtEpochDay(series.last().epochDay), style = MaterialTheme.typography.labelSmall, color = Faint)
-      }
+      ErrorCurve(series, variables[safeVariableIndex], "${providerLabels[safeProviderIndex]}, ${variableLabels[safeVariableIndex]}")
       Text(
         stringResource(R.string.bench_daily_error, series.sumOf { it.count }),
         style = MaterialTheme.typography.bodySmall,
@@ -388,6 +379,25 @@ private fun BenchmarkContent(deps: BenchmarkDependencies) {
   BlackSheetSectionTitle(stringResource(R.string.bench_how))
   BlackSheetNote(
     stringResource(R.string.bench_how_note),
+  )
+}
+
+/** L'errore di ogni giorno, da zero in su: l'altezza e' quella vera, e un giorno senza verifiche resta un buco. */
+@Composable
+internal fun ErrorCurve(series: List<DailyError>, variable: String, title: String) {
+  val units = rememberUnitFormatter()
+  val resources = LocalContext.current.resources
+  val days = (series.first().epochDay..series.last().epochDay).toList()
+  FluidLineChart(
+    series = listOf(FluidChartSeries(label = title, color = White)),
+    points = listOf(days.map { day -> series.firstOrNull { it.epochDay == day }?.mae?.toFloat() }),
+    // Solo il giorno del mese: col testo grande «13 dic» finirebbe sopra lo zero dell'asse.
+    xLabels = days.map { "${LocalDate.ofEpochDay(it).dayOfMonth}" },
+    startAtZero = true,
+    height = 104.dp,
+    valueText = { maeText(variable, it.toDouble(), units, resources) },
+    rangeHighlight = FluidChartRangeHighlight.Band,
+    contentDescription = title,
   )
 }
 
@@ -480,7 +490,7 @@ private fun RainRow(row: RainRowScore) {
 private fun ShareBar(share: Double) {
   FluidProgressBar(
     progress = { share.toFloat().coerceIn(0.02f, 1f) },
-    color = Blue,
+    color = White,
     modifier = Modifier.fillMaxWidth(),
   )
 }
@@ -524,20 +534,17 @@ internal fun variableLabel(variable: String): String = when (variable) {
 
 /** L'unita' del MAE per variabile, nelle unita' dell'utente: gradi, pressione, pioggia, punti, vento. */
 @Composable
-internal fun fmtMae(variable: String, mae: Double): String {
-  val units = rememberUnitFormatter()
-  return when (variable) {
-    FusionVariables.TEMPERATURE -> units.temperatureSpan(mae, 1)
-    FusionVariables.PRESSURE_MSL -> units.pressure(mae, 1)
-    FusionVariables.PRECIPITATION -> units.precipitation(mae, 2)
-    FusionVariables.CLOUD_COVER -> stringResource(R.string.mae_points, units.num(mae, 0))
-    FusionVariables.WIND_SPEED -> units.wind(mae, 1)
-    else -> units.num(mae, 2)
-  }
+internal fun fmtMae(variable: String, mae: Double): String = maeText(variable, mae, rememberUnitFormatter(), LocalContext.current.resources)
+
+private fun maeText(variable: String, mae: Double, units: UnitFormatter, resources: Resources): String = when (variable) {
+  FusionVariables.TEMPERATURE -> units.temperatureSpan(mae, 1)
+  FusionVariables.PRESSURE_MSL -> units.pressure(mae, 1)
+  FusionVariables.PRECIPITATION -> units.precipitation(mae, 2)
+  FusionVariables.CLOUD_COVER -> resources.getString(R.string.mae_points, units.num(mae, 0))
+  FusionVariables.WIND_SPEED -> units.wind(mae, 1)
+  else -> units.num(mae, 2)
 }
 
 private fun fmtDay(millis: Long): String = TimeFormats.shortDate(millis, ZoneId.systemDefault())
 
 private fun fmtTime(millis: Long): String = TimeFormats.time(millis, ZoneId.systemDefault())
-
-private fun fmtEpochDay(epochDay: Long): String = TimeFormats.shortDate(LocalDate.ofEpochDay(epochDay))
