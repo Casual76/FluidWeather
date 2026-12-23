@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.nowcast.cleaning
 
 import dev.pampa.fluidweather.core.model.ActivityKind
+import dev.pampa.fluidweather.core.model.GroundPoint
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.SampleSource
 import java.nio.ByteBuffer
@@ -40,14 +41,19 @@ class StillPhoneTest {
     }
   }
 
-  private fun fingerprint(samples: List<PressureSample>): String {
+  /** [full]: con tutto cio' che l'app sa, posto di casa, terreno, quota ricordata, precisione delle posizioni e previsione. */
+  private fun fingerprint(samples: List<PressureSample>, full: Boolean): String {
     val digest = MessageDigest.getInstance("SHA-256")
     fun add(value: Double) = digest.update(ByteBuffer.allocate(8).putLong(value.toRawBits()).array())
     for (day in 1..8) {
       val now = start + day * 12 * 3_600_000L
-      val result = CleaningPipeline().process(
-        samples.filter { it.timestampMillis in now - 24 * 3_600_000L..now }, referenceAltitudeMeters = 60.0, latitude = 43.8, longitude = 11.2,
-      )
+      val window = samples.filter { it.timestampMillis in now - 24 * 3_600_000L..now }
+      val result = if (!full) CleaningPipeline().process(window, referenceAltitudeMeters = 60.0, latitude = 43.8, longitude = 11.2) else {
+        CleaningPipeline().process(
+          window.map { it.copy(horizontalAccuracyMeters = if (it.latitude == 43.8) 30.0 else 1_800.0) }, referenceAltitudeMeters = 60.0, referencePlace = 43.8 to 11.2,
+          grounds = listOf(GroundPoint(43.8, 11.2, 15.0, 30.0, altitudeMeters = 60.0)), forecast = { 1_010.0 + it % 7 }, latitude = 43.8, longitude = 11.2,
+        )
+      }
       for (point in result.filtered) {
         for (value in listOf(point.levelHpa, point.trendHpaPerHour, point.levelSigmaHpa, point.trendSigmaHpaPerHour)) add(value)
       }
@@ -59,17 +65,18 @@ class StillPhoneTest {
 
   @Test
   fun `fermo a quota nota e' tutto identico al bit`() {
-    val prints = listOf(
-      "massima" to series(5, 5, { 60.0 }, wander = 0.0),
-      "bilanciata" to series(15, 5, { 60.0 }, wander = 2.0),
-      "risparmio" to series(30, 5, { 60.0 }, wander = 0.0),
-      "minima" to series(20, 1, { 60.0 }, wander = 0.0),
-      "GPS che balla" to series(15, 5, { 60.0 + it.nextGaussian() * 6 }, wander = 0.0),
-      "GPS che balla molto" to series(15, 5, { 60.0 + it.nextGaussian() * 15 }, wander = 0.0),
-      "quota una volta su tre" to series(15, 5, { if (it.nextInt(3) == 0) 60.0 else null }, wander = 2.0),
-    ).map { (name, samples) -> "$name ${fingerprint(samples)}" }
-    assertEquals(EXPECTED, prints.joinToString("\n"))
+    for (full in listOf(false, true)) assertEquals("con tutto cio' che l'app sa: $full", EXPECTED, prints(full))
   }
+
+  private fun prints(full: Boolean): String = listOf(
+    "massima" to series(5, 5, { 60.0 }, wander = 0.0),
+    "bilanciata" to series(15, 5, { 60.0 }, wander = 2.0),
+    "risparmio" to series(30, 5, { 60.0 }, wander = 0.0),
+    "minima" to series(20, 1, { 60.0 }, wander = 0.0),
+    "GPS che balla" to series(15, 5, { 60.0 + it.nextGaussian() * 6 }, wander = 0.0),
+    "GPS che balla molto" to series(15, 5, { 60.0 + it.nextGaussian() * 15 }, wander = 0.0),
+    "quota una volta su tre" to series(15, 5, { if (it.nextInt(3) == 0) 60.0 else null }, wander = 2.0),
+  ).joinToString("\n") { (name, samples) -> "$name ${fingerprint(samples, full)}" }
 
   private companion object {
     /** Presa su x86: su un altro processore seni e potenze possono cambiare l'ultimo bit. */

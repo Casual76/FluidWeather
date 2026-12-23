@@ -576,7 +576,11 @@ internal fun BarometerContent(bundle: WidgetFamilyBundle, layoutSize: DpSize = L
           Line(age, WIDGET_LEAST_SP, FontWeight.Medium, ink.ink).takeIf { model.stale },
           Line(ruler.firstThatFits(listOf(deltaText, shortDelta), 12f, FontWeight.Normal, room), 12f, FontWeight.Normal, ink.ink),
           tendencyText?.let { Line(it, WIDGET_LEAST_SP, FontWeight.Medium, ink.ink) },
-          sourceText?.let { Line(it, WIDGET_LEAST_SP, FontWeight.Normal, ink.secondary) },
+          sourceText?.let {
+            // Se la riga intera non ci sta, che la quota e' ignota si deve vedere lo stesso.
+            val wordings = listOfNotNull(it, resources.getString(R.string.widget_baro_no_altitude).takeIf { model.altitudeUnknown })
+            Line(ruler.firstThatFits(wordings, WIDGET_LEAST_SP, FontWeight.Normal, room), WIDGET_LEAST_SP, FontWeight.Normal, ink.secondary)
+          },
           Line(age, WIDGET_LEAST_SP, FontWeight.Normal, ink.secondary).takeIf { !model.stale && model.observedAtMillis != null },
         )
         var spare = height

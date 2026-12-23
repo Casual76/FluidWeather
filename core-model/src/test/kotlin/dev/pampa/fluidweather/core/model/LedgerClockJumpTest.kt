@@ -23,6 +23,7 @@ class LedgerClockJumpTest {
     officialAlertIds = listOf("a"), summaryEpochDay = epochDay(at), ordinarySentEpochDay = epochDay(at),
     lastSummaryMaxTempC = 20.0, lastSummaryMaxTempDay = epochDay(at), lastCycleAtMillis = at, lastCycleNote = "nota",
     routineNotifiedKeys = listOf("w@${at + hour}"), snoozedUntilMillis = at + NotificationLedger.SNOOZE_MILLIS,
+    officialLineages = mapOf("vento" to OfficialLineageMark(2, now + 5 * hour, missedAtMillis = at - hour)),
   )
 
   @Test fun `quello di adesso resta com'e'`() {
@@ -36,6 +37,8 @@ class LedgerClockJumpTest {
     val kept = NotificationLedger(
       nowcastAlertActive = true, rainPlaceKey = "gps", rainElsewhere = mapOf("place-7" to RainMemory()), officialAlertIds = listOf("a"),
       lastSummaryMaxTempC = 20.0, lastCycleNote = "nota",
+      // L'allerta resta con le sue date; il primo controllo che non l'ha trovata va rifatto, o resterebbe in tendina un anno.
+      officialLineages = mapOf("vento" to OfficialLineageMark(2, now + 5 * hour)),
     )
     assertEquals(kept, written(now + 365 * day).asOf(now, ZoneOffset.UTC))
   }

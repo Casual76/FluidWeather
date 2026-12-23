@@ -187,8 +187,8 @@ data class NotificationLedger(
 
   /**
    * Cio' che il registro ricorda «di domani» e' di quando il telefono era avanti: adesso non e' successo, e fino a quel giorno
-   * zittirebbe gli avvisi. Le allerte ufficiali restano, le loro date sono dei servizi; [nowcastAlertActive] pure, l'avviso e'
-   * ancora in tendina.
+   * zittirebbe gli avvisi. Le allerte ufficiali restano, le loro date sono dei servizi: si dimentica solo il controllo che non
+   * le ha trovate, o per toglierle si aspetterebbe quel giorno. [nowcastAlertActive] pure resta, l'avviso e' ancora in tendina.
    */
   fun asOf(nowMillis: Long, zone: ZoneId): NotificationLedger {
     val epochDay = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate().toEpochDay()
@@ -206,6 +206,7 @@ data class NotificationLedger(
     val alertAt = nowcastAlertAtMillis.within(0L)
     return with(rain.known()).copy(
       rainElsewhere = rainElsewhere.mapValues { it.value.known() },
+      officialLineages = officialLineages.mapValues { (_, mark) -> mark.copy(missedAtMillis = mark.missedAtMillis.within(0L)) },
       nowcastAlertAtMillis = alertAt,
       nowcastAlertProbability = nowcastAlertProbability.takeIf { alertAt != null },
       nowcastShownUntilMillis = nowcastShownUntilMillis.within(NOWCAST_AHEAD_MILLIS),

@@ -26,6 +26,7 @@ data class AggregatedPoint(
   val bootCount: Int? = null,
   val verticalAccuracyMeters: Double? = null,
   val speedMetersPerSecond: Double? = null,
+  val horizontalAccuracyMeters: Double? = null,
 )
 
 data class AggregationResult(
@@ -100,6 +101,7 @@ class BurstAggregator(
       bootCount = bootCount,
       verticalAccuracyMeters = verticalAccuracyMeters,
       speedMetersPerSecond = speedMetersPerSecond,
+      horizontalAccuracyMeters = horizontalAccuracyMeters,
     )
 
   private fun median(values: List<Double>): Double {

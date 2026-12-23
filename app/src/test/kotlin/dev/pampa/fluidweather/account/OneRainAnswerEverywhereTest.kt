@@ -312,8 +312,9 @@ class OneRainAnswerEverywhereTest {
     radarSeesRain()
     val started = System.currentTimeMillis()
     runBlocking { graph.weatherSnapshotStore.write(snapshot(started)) }
-    // Il brief arriva due volte, subito e poi col radar: si aspetta il secondo.
-    val loaded = home { state -> state.verdict != null && state.rain?.radar != null && state.weatherBrief!!.precipitation.evidence.any { it.type == WeatherEvidenceType.RADAR_ESTIMATE } }
+    // Il brief arriva due volte, subito e poi col radar: si aspetta il secondo. Il radar e il barometro correggono le ore uno per
+    // volta, in un ordine qualunque: anche quelli si aspettano tutti e due.
+    val loaded = home { state -> state.verdict != null && state.rain?.radar != null && state.rain?.verdict != null && state.weatherBrief!!.precipitation.evidence.any { it.type == WeatherEvidenceType.RADAR_ESTIMATE } }
     val now = System.currentTimeMillis()
     val stored = alongside { app.snapshotStore.read(WeatherSnapshot.GPS_KEY) }!!
     assertEquals(40, stored.rain!!.radar!!.atPointDbz)

@@ -10,7 +10,10 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.pampa.fluidweather.core.model.ForecastBundle
+import dev.pampa.fluidweather.core.model.ForecastPressure
 import dev.pampa.fluidweather.core.model.GroundPoint
+import java.util.TreeMap
 import kotlin.math.abs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -46,9 +49,23 @@ data class BarometerBaseline(
   val tideUpdatedAtMillis: Long = 0L,
   /** Ultimo tentativo di stima marea (riuscito o fallito): impedisce di ripetere il fit a ogni chiamata. */
   val tideAttemptedAtMillis: Long = 0L,
-  /** Il terreno degli ultimi posti di cui si e' chiesta la previsione stando li', dal piu' vecchio. */
+  /** Terreno e quota dei posti dove si e' chiesta la previsione stando li', da quello visto da piu' tempo. */
   val grounds: List<GroundPoint> = emptyList(),
-)
+  val forecast: ForecastPressure = ForecastPressure(),
+) {
+  private fun placeAt(latitude: Double, longitude: Double): GroundPoint? =
+    grounds.filter { it.isPrecise && it.isNear(latitude, longitude) }.minByOrNull { it.metersFrom(latitude, longitude) }
+
+  /** La quota misurata li' le altre volte, anche quando i campioni di allora non ci sono piu'. */
+  fun altitudeAt(latitude: Double, longitude: Double): Double? = placeAt(latitude, longitude)?.altitudeMeters
+
+  /**
+   * Se il terreno di quel posto basta a non cercarne la quota col GPS. Da solo dice i dislivelli: serve almeno un posto con la
+   * quota misurata da cui contarli, o chi ha tarato al chiuso resterebbe senza quota per sempre.
+   */
+  fun knowsGroundAt(latitude: Double, longitude: Double): Boolean =
+    placeAt(latitude, longitude) != null && grounds.any { it.isPrecise && it.altitudeMeters != null }
+}
 
 private val Context.baselineStore: DataStore<Preferences> by preferencesDataStore(
   name = "barometer_baseline",
@@ -93,6 +110,7 @@ class BarometerBaselineStore(private val store: DataStore<Preferences>) {
       tideUpdatedAtMillis = preferences[Keys.TideAt] ?: 0L,
       tideAttemptedAtMillis = preferences[Keys.TideAttemptedAt] ?: 0L,
       grounds = decodeGrounds(preferences[Keys.Grounds]),
+      forecast = decodeForecast(preferences[Keys.Forecast]),
     )
   }
 
@@ -118,14 +136,19 @@ class BarometerBaselineStore(private val store: DataStore<Preferences>) {
     }
   }
 
-  /** Il terreno di un posto: uno per punto, il piu' preciso, e solo gli ultimi [MAX_GROUNDS]. */
-  suspend fun observeGround(point: GroundPoint) {
+  /** Dove si e' adesso ([seen]); senza [point] scadono solo i posti vecchi. */
+  suspend fun observeGround(point: GroundPoint?, nowMillis: Long) {
     store.edit { preferences ->
-      val known = decodeGrounds(preferences[Keys.Grounds])
-      val same = known.firstOrNull { point.isNear(it.latitude, it.longitude) }
-      val kept = if (same != null && same.errorMeters <= point.errorMeters) same else point
-      preferences[Keys.Grounds] = (known - listOfNotNull(same).toSet() + kept).takeLast(MAX_GROUNDS)
-        .joinToString("\n") { "${it.latitude}\t${it.longitude}\t${it.elevationMeters}\t${it.errorMeters}" }
+      preferences[Keys.Grounds] = decodeGrounds(preferences[Keys.Grounds]).seen(point, nowMillis)
+        .joinToString("\n") { "${it.latitude}\t${it.longitude}\t${it.elevationMeters}\t${it.errorMeters}\t${it.altitudeMeters ?: ""}\t${it.seenAtMillis}" }
+    }
+  }
+
+  /** La previsione del posto dove si e'. */
+  suspend fun observeForecast(bundle: ForecastBundle) {
+    store.edit { preferences ->
+      val forecast = decodeForecast(preferences[Keys.Forecast]).updated(bundle)
+      preferences[Keys.Forecast] = "${forecast.takenAtMillis}\n" + forecast.hours.entries.joinToString("\n") { "${it.key}\t${it.value}" }
     }
   }
 
@@ -181,6 +204,7 @@ class BarometerBaselineStore(private val store: DataStore<Preferences>) {
     val AltitudeLatitude = doublePreferencesKey("reference_altitude_latitude")
     val AltitudeLongitude = doublePreferencesKey("reference_altitude_longitude")
     val Grounds = stringPreferencesKey("grounds")
+    val Forecast = stringPreferencesKey("forecast_pressure")
     val Normal = doublePreferencesKey("normal_hpa")
     val NormalAt = longPreferencesKey("normal_at")
     val Temperature = doublePreferencesKey("last_temperature_c")
@@ -211,9 +235,37 @@ class BarometerBaselineStore(private val store: DataStore<Preferences>) {
     /** I posti di una settimana di viaggi: la finestra piu' lunga che si guarda. */
     const val MAX_GROUNDS = 48
 
+    /**
+     * Con [point], dove si e' stati: uno per punto, col terreno piu' preciso e l'ultima quota misurata. Le quote sopravvivono
+     * ai campioni finche' ci si torna, e scadono come loro: trenta giorni dopo l'ultima visita di un posto non resta niente.
+     */
+    fun List<GroundPoint>.seen(point: GroundPoint?, nowMillis: Long): List<GroundPoint> {
+      // Una visita «di domani» e' di quando l'orologio era avanti: terrebbe il posto per sempre.
+      val known = map { it.copy(seenAtMillis = minOf(it.seenAtMillis, nowMillis)) }
+      val same = point?.let { here -> known.filter { here.isNear(it.latitude, it.longitude) }.minByOrNull { here.metersFrom(it.latitude, it.longitude) } }
+      val now = when {
+        point == null -> null
+        same == null -> point
+        else -> (if (same.errorMeters <= point.errorMeters) same else point)
+          .copy(altitudeMeters = point.altitudeMeters ?: same.altitudeMeters, seenAtMillis = maxOf(point.seenAtMillis, same.seenAtMillis))
+      }
+      return (known - listOfNotNull(same).toSet() + listOfNotNull(now))
+        .filter { nowMillis - it.seenAtMillis <= PressureRepository.KEEP_MILLIS }.takeLast(MAX_GROUNDS)
+    }
+
     private fun decodeGrounds(text: String?): List<GroundPoint> = text.orEmpty().split('\n').mapNotNull { line ->
-      val parts = line.split('\t').map { it.toDoubleOrNull() ?: return@mapNotNull null }
-      if (parts.size == 4) GroundPoint(parts[0], parts[1], parts[2], parts[3]) else null
+      val parts = line.split('\t').map(String::toDoubleOrNull)
+      if (parts.size < 4 || parts.take(4).any { it == null }) return@mapNotNull null
+      GroundPoint(parts[0]!!, parts[1]!!, parts[2]!!, parts[3]!!, parts.getOrNull(4), parts.getOrNull(5)?.toLong() ?: 0L)
+    }
+
+    private fun decodeForecast(text: String?): ForecastPressure {
+      val lines = text.orEmpty().split('\n')
+      val hours = lines.drop(1).mapNotNull { line ->
+        val (hour, hpa) = line.split('\t').takeIf { it.size == 2 } ?: return@mapNotNull null
+        (hour.toLongOrNull() ?: return@mapNotNull null) to (hpa.toDoubleOrNull() ?: return@mapNotNull null)
+      }
+      return ForecastPressure(TreeMap(hours.toMap()), lines.first().toLongOrNull() ?: 0L)
     }
   }
 }

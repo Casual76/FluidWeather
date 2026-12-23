@@ -290,6 +290,20 @@ class MigrationTest {
   }
 
   @Test
+  fun migration_10_11_oldSamplesDoNotKnowTheirPositionError() {
+    helper.createDatabase(DB, 10).use { db ->
+      db.execSQL("INSERT INTO pressure_samples (timestampMillis, pressureHpa, source, latitude, longitude, activity) VALUES (1700000000000, 1013.25, 'PERIODIC', 43.77, 11.25, 'STILL')")
+    }
+    helper.runMigrationsAndValidate(DB, 11, true, MIGRATION_10_11).use { db ->
+      db.query("SELECT pressureHpa, horizontalAccuracyMeters FROM pressure_samples").use {
+        assertTrue(it.moveToFirst())
+        assertEquals(1013.25, it.getDouble(0), 1e-6)
+        assertTrue(it.isNull(1))
+      }
+    }
+  }
+
+  @Test
   fun migration_6_9_usesCompleteChain() {
     helper.createDatabase(DB, 6).use { seedV6(it) }
     helper.runMigrationsAndValidate(DB, 9, true, *ALL_MIGRATIONS).use { db ->

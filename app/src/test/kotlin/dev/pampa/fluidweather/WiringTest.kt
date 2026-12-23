@@ -380,10 +380,12 @@ class WiringTest {
       graph.pressureRepository.record(listOf(PressureSample(
         now - hour, 1_005.8, SampleSource.PERIODIC, altitudeMeters = 60.0, latitude = 43.8, longitude = 11.2, verticalAccuracyMeters = 8.0,
       )))
-      graph.barometerBaselineStore.observeGround(GroundPoint(43.9, 11.2, 800.0, errorMeters = 30.0))
-      graph.barometerBaselineStore.observeGround(GroundPoint(44.0, 11.2, 800.0, errorMeters = 1_000.0))
+      for (ground in listOf(GroundPoint(43.8, 11.2, 15.0, 30.0, 60.0, now), GroundPoint(43.9, 11.2, 800.0, 30.0, null, now), GroundPoint(44.0, 11.2, 800.0, 1_000.0, null, now), GroundPoint(43.7, 11.2, 95.0, 30.0, 140.0, now))) {
+        graph.barometerBaselineStore.observeGround(ground, now)
+      }
     }
-    for ((latitude, altitude) in listOf(43.8 to 60.0, 43.9 to null)) {
+    // Quella di 43,7 non sta piu' in nessun campione: la ricorda il posto.
+    for ((latitude, altitude) in listOf(43.8 to 60.0, 43.9 to null, 43.7 to 140.0)) {
       val fix = ask(latitude)
       await("la posizione") { fix.isCompleted }
       assertEquals(altitude, runBlocking { fix.await() }!!.altitudeMeters)
@@ -400,7 +402,7 @@ class WiringTest {
     graph.lastFixStore.record(LastFix(43.8, 11.2, now, accuracyMeters = 25.0))
     val forecast = ForecastBundle(ProviderRegistry.OPEN_METEO, now, 43.8, 11.2, emptyList(), elevationMeters = 59.0)
     graph.nowcastUseCase.evaluate(WeatherSnapshot(WeatherSnapshot.GPS_KEY, 43.8, 11.2, now, emptyList(), FusedForecast(emptyList(), emptyMap()), forecast), now)
-    assertEquals(listOf(GroundPoint(43.8, 11.2, 59.0, 25.0)), graph.barometerBaselineStore.current().grounds)
+    assertEquals(listOf(GroundPoint(43.8, 11.2, 59.0, 25.0, seenAtMillis = now)), graph.barometerBaselineStore.current().grounds)
   }
 
   /** L'app vera, senza avviarla: la domanda che fanno i widget. */

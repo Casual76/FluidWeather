@@ -163,7 +163,10 @@ class MeteoalarmAreasTest {
     // Osterode e' un'area a se' dentro il circondario di Göttingen: le allerte dell'altra non la riguardano.
     val harz = german("Kreis Göttingen", "Kreis Osterode am Harz")
     fun near(municipality: String) = MeteoalarmFeeds.areaCandidates("DE", "Niedersachsen", "Landkreis Göttingen", municipality, 51.73, 10.24).toTypedArray()
-    assertEquals(listOf("Kreis Osterode am Harz"), check("DE", *near("Osterode am Harz"), xml = harz).areas())
+    for (town in listOf("Osterode am Harz", "Herzberg am Harz", "Bad Lauterberg im Harz", "Bad Grund (Harz)", "Hörden am Harz", "Walkenried")) {
+      assertEquals(town, listOf("Kreis Osterode am Harz"), check("DE", *near(town), xml = harz).areas())
+    }
+    assertEquals("quella del Brandeburgo", listOf("Landkreis Elbe-Elster", "Stadt Herzberg"), MeteoalarmFeeds.areaCandidates("DE", "Brandenburg", "Landkreis Elbe-Elster", "Herzberg", 51.69, 13.24))
     assertEquals(listOf("Kreis Göttingen"), check("DE", *near("Duderstadt"), xml = harz).areas())
     // Del distretto da solo non si sa niente: potrebbe essere una qualunque delle sue venti aree.
     val bavaria = at("Bayern", "Oberbayern", null)

@@ -111,5 +111,12 @@ val MIGRATION_9_10: Migration = object : Migration(9, 10) {
   }
 }
 
+/** 10 -> 11: quanto sbagliava la posizione di ogni lettura; le righe di prima non lo sanno. */
+val MIGRATION_10_11: Migration = object : Migration(10, 11) {
+  override fun migrate(db: SupportSQLiteDatabase) {
+    db.execSQL("ALTER TABLE `pressure_samples` ADD COLUMN `horizontalAccuracyMeters` REAL")
+  }
+}
+
 /** Tutte le migrazioni, nell'ordine: e' quello che `FluidWeatherDatabase.build` passa a Room. */
-val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)

@@ -43,6 +43,7 @@ import dev.pampa.fluidweather.nowcast.cleaning.AltitudeSource
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningPipeline
 import dev.pampa.fluidweather.nowcast.features.FeatureExtractorV3
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -581,7 +582,7 @@ class LocationCostTest {
 
   /** [source]: chi la chiede; [pressure] falso = telefono senza barometro, col giro programmato intero. */
   private fun pass(
-    shaking: Boolean, source: SampleSource = SampleSource.SURVEILLANCE, pressure: Boolean = true, provider: LocationProvider = this.provider, seconds: Int = 0,
+    shaking: Boolean, source: SampleSource = SampleSource.SURVEILLANCE, pressure: Boolean = true, provider: LocationProvider = this.provider, seconds: Int = 0, hPa: Float = 1_013f,
   ): Unit = runBlocking {
     now = System.currentTimeMillis()
     val barometer = if (pressure) barometerSensor else null
@@ -599,7 +600,7 @@ class LocationCostTest {
           SensorEventBuilder.newBuilder().setSensor(accelerometer).setValues(floatArrayOf(0f, 0f, z)).build(),
         )
         if (barometer != null) shadowOf(sensors).sendSensorEventToListeners(
-          SensorEventBuilder.newBuilder().setSensor(barometer).setValues(floatArrayOf(1_013f)).build(),
+          SensorEventBuilder.newBuilder().setSensor(barometer).setValues(floatArrayOf(hPa)).build(),
         )
         shadowOf(android.os.Looper.getMainLooper()).idle()
         delay(50)
@@ -619,6 +620,77 @@ class LocationCostTest {
     assertTrue("$asked", asked.isEmpty())
     val sample = runBlocking { PressureRepository(db.pressureDao()).samplesSince(0L) }.single()
     assertEquals("il campione sa comunque dov'e' nato", 43.8, sample.latitude!!, 1e-6)
+  }
+
+  /** In ufficio in dieci minuti, fra due passate: il telefono sembra fermo da ieri, ma dieci hPa in meno sono ottanta metri. */
+  @Test fun unSaltoDiPressioneFaRichiedereLaPosizione() {
+    val repository = PressureRepository(db.pressureDao())
+    fun office(answers: Boolean) = LocationProvider(app, lastFix, clock = { now }, altitudeNear = { _, _, _ -> null }, request = { name ->
+      asked += name
+      if (answers && name == LocationManager.NETWORK_PROVIDER) LocationSnapshot(43.818, 11.2, null, System.currentTimeMillis(), accuracyMeters = 25.0) else null
+    })
+    for (answers in listOf(true, false)) {
+      runBlocking {
+        forget()
+        repository.clear()
+        lastFix.record(LastFix(43.8, 11.2, System.currentTimeMillis() - 30 * minute, accuracyMeters = 25.0))
+        repository.record(listOf(PressureSample(System.currentTimeMillis() - 15 * minute, 1_013.0, SampleSource.PERIODIC, latitude = 43.8, longitude = 11.2)))
+      }
+      pass(shaking = false, provider = office(answers), hPa = 1_003f)
+      assertTrue("$asked", asked.isNotEmpty())
+      val sample = runBlocking { repository.latest(1).first() }.single()
+      if (answers) {
+        assertEquals(43.818, sample.latitude!!, 1e-6)
+        assertEquals("quanto puo' sbagliare", 25.0, sample.horizontalAccuracyMeters!!, 0.0)
+      } else {
+        assertNull("casa sua no di certo", sample.latitude)
+        assertNull(sample.horizontalAccuracyMeters)
+      }
+    }
+    // Lo stesso salto su un'ora e un quarto e' tempo.
+    runBlocking {
+      forget()
+      repository.clear()
+      lastFix.record(LastFix(43.8, 11.2, System.currentTimeMillis() - 30 * minute, accuracyMeters = 25.0))
+      repository.record(listOf(PressureSample(System.currentTimeMillis() - 75 * minute, 1_013.0, SampleSource.PERIODIC, latitude = 43.8, longitude = 11.2)))
+    }
+    pass(shaking = false, provider = office(true), hPa = 1_003f)
+    assertTrue("$asked", asked.isEmpty())
+  }
+
+  /** Mossi dopo l'ultima posizione: per il meteo va ancora bene, per dire dove si e' letta la pressione no. */
+  @Test fun unaPosizioneSuperataNonFirmaLeLetture() = runBlocking {
+    val fresh = provider.routineFix(moving)!!
+    assertTrue("appena presa", fresh.isHereAt(now) && !fresh.outdated)
+    networkAnswers = false
+    now += 4 * minute
+    val walking = provider.routineFix(moving)!!
+    assertTrue("di quattro minuti fa", walking.isHereAt(now))
+    assertEquals("chi cammina ne fa trecentosessanta in quattro minuti", 30.0 + 360.0, walking.copy(accuracyMeters = 30.0).errorAt(now)!!, 1.0)
+    now += 20 * minute
+    val lost = provider.routineFix(moving)!!
+    assertEquals("per il meteo resta", 43.8, lost.latitude, 0.0)
+    assertTrue(!lost.isHereAt(now))
+    val still = provider.routineFix(Movement(stillSinceMillis = fresh.fixedAtMillis))!!
+    assertTrue("fermo da allora", still.isHereAt(now))
+    // I sensori tacciono, ma le posizioni dicono da un'ora lo stesso punto.
+    forget()
+    networkAnswers = true
+    repeat(6) { provider.routineFix(moving); now += 15 * minute }
+    networkAnswers = false
+    provider.routineFix(moving)
+    assertTrue(provider.routineFix(Movement(unknown = true))!!.isHereAt(now))
+  }
+
+  /** La precisione serve dopo: dice se due posti vicini sono due posti, e quanto fidarsi del terreno. */
+  @Test fun laPrecisioneDellaPosizioneSiScrive() = runBlocking {
+    for (guard in listOf(null, DataWipeGuard())) {
+      forget()
+      LocationProvider(app, lastFix, clock = { now }, wipeGuard = guard, request = { name ->
+        if (name == LocationManager.NETWORK_PROVIDER) LocationSnapshot(43.8, 11.2, null, now, accuracyMeters = 25.0) else null
+      }).routineFix(moving)
+      assertEquals("$guard", 25.0, lastFix.current()!!.accuracyMeters!!, 0.0)
+    }
   }
 
   @Test fun senzaBarometroIlTelefonoFermoSiRiconosceLoStesso() {
