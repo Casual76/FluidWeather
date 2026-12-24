@@ -226,6 +226,32 @@ class RainEndTest {
   }
 
   @Test
+  fun `la scadenza dell'avviso segue la pioggia anche se le parole restano quelle`() {
+    // Cominciata alle 14 e data per finita alle 15; alle 14:37 la previsione la allunga di un'ora. Dalle 13 la fascia silenziosa
+    // tace la fine, quindi in tendina resta l'inizio: vale finche' piove.
+    val tray = Tray()
+    rounds(noon + 7 * minute, noon + 270 * minute, 15, quietless.copy(quietHoursEnabled = true, quietStartHour = 13, quietEndHour = 22), tray) {
+      if (it < noon + 150 * minute) day("..L.........") else day("..LL........")
+    }
+    assertEquals("${tray.sounds}", 1, tray.sounds.size)
+    assertTrue("${tray.seen}", "adesso" in tray.at(noon + 232 * minute).orEmpty())
+    assertEquals(null, tray.at(noon + 247 * minute))
+  }
+
+  @Test
+  fun `un avviso scaduto si toglie, non resta a dire cio' che diceva prima`() {
+    // Un giro ogni mezz'ora. Alle 14:37 e' solo possibile, fino alle 16. Alle 15:07 e' di nuovo probabile e senza una fine in vista:
+    // «probabile adesso» vale un'ora dalle 14, quindi non si scrive piu', ma nemmeno «possibile» e' vero.
+    val tray = Tray()
+    rounds(noon + 7 * minute, noon + 260 * minute, 30, tray = tray) {
+      if (it < noon + 150 * minute) day("..LL........") else if (it < noon + 180 * minute) day("..PP........") else day("..LLLLLLLLLL")
+    }
+    assertTrue("${tray.seen}", "possibile" in tray.at(noon + 157 * minute).orEmpty())
+    assertEquals(emptyList<String>(), tray.clashes)
+    assertEquals("${tray.sounds}", 1, tray.sounds.size)
+  }
+
+  @Test
   fun `se da possibile diventa forte si avvisa di nuovo, una volta sola`() {
     for (every in listOf(5, 15, 30)) for (p in listOf(0.0, 0.05, 0.3)) {
       // Pioviggine al 65% dalle 14 e temporale al 95%, 9 mm, dalle 15: il barometro abbassa la prima, il secondo no.
@@ -618,8 +644,21 @@ class RainEndTest {
     assertEquals(emptyList<String>(), tray.clashes)
     assertTrue("${tray.seen}", "smesso" in tray.at(noon + 187 * minute)!!)
     assertEquals(null, tray.at(noon + 202 * minute))
-    assertEquals("${tray.sounds}", 3, tray.sounds.size)
-    assertTrue("${tray.sounds}", tray.sounds.last().endsWith("Dovrebbe smettere verso le 18:00."))
+    // Un inizio, una fine (D-29): di quella ripresa in silenzio non si racconta anche la seconda.
+    assertEquals("${tray.sounds}", 2, tray.sounds.size)
+  }
+
+  /** D-29: Firenze, 21 ottobre. Una pioggia sola che va e viene: un inizio, una fine, e la forte che arriva dopo suona lo stesso. */
+  @Test
+  fun `una pioggia che va e viene si dice finita una volta`() {
+    val pauses = listOf(187, 367, 547)
+    fun forecast(it: Long, tail: String) = ((it - noon) / minute).toInt().let { m -> ".llllllllllll$tail".let { d -> if (m in pauses) d.replaceRange(m / 60, m / 60 + 1, ".") else d } }
+    val tray = Tray()
+    val said = rounds(noon + 7 * minute, noon + 15 * hour, 15, tray = tray) { day(forecast(it, "....")) }
+    assertEquals("$said", 1 to 1, said.onsets().size to said.ends().size)
+    assertEquals(emptyList<String>(), tray.clashes)
+    val heavier = rounds(noon + 7 * minute, noon + 17 * hour, 15) { day(forecast(it, "..LL...")) }
+    assertEquals("$heavier", 2 to 2, heavier.onsets().size to heavier.ends().size)
   }
 
   @Test

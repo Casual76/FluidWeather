@@ -367,13 +367,9 @@ object AlertPolicy {
     return knownOnset != null && knownOnset in inputs.nowMillis..horizonEnd
   }
 
-  /** Una fine gia' detta non si ripete; ma una pioggia annunciata dopo l'ultima fine ha diritto alla sua. */
-  private fun isAnotherEnd(atMillis: Long, inputs: AlertInputs): Boolean {
-    val onset = inputs.ledger.precipitationOnsetMillis
-    val said = inputs.ledger.precipitationEndMillis?.takeUnless { onset != null && onset > it } ?: return true
-    // Le ore si contano intere: detta alle 17:07, la fine delle 17 e' la stessa che valeva alle 16:52.
-    return abs((inputs.fusedHours.hourContaining(atMillis)?.timestampMillis ?: atMillis) - said) > EVENT_DISTINCT_MILLIS
-  }
+  /** Una pioggia annunciata finisce una volta (D-29): se riprende in silenzio, in silenzio smette. Quella annunciata dopo ha la sua. */
+  private fun endUnsaid(ledger: NotificationLedger): Boolean =
+    ledger.precipitationEndMillis?.let { said -> ledger.precipitationOnsetMillis?.let { it > said } == true } != false
 
   fun decide(inputs: AlertInputs, texts: NotificationTexts): AlertDecision {
     val planned = mutableListOf<PlannedNotification>()
@@ -522,7 +518,7 @@ object AlertPolicy {
       // della prossima. E' quella della pioggia annunciata: se deve ancora venire, «dovrebbe aver gia' smesso» parlerebbe di lei.
       val endToSay = transition?.takeIf {
         it.kind == TransitionKind.END && notice != null && (rungAt ?: 0L) < it.atMillis && !ordinaryBlockedByQuietOrSnooze &&
-          !inputs.ledger.rainEndSaid && isAnotherEnd(it.atMillis, inputs)
+          !inputs.ledger.rainEndSaid && endUnsaid(inputs.ledger)
       }
       // Il momento e' quello di tutta l'app, non il primo passo sopra la soglia dell'episodio.
       val due = transition?.kind == TransitionKind.ONSET || transition == null && episodeEval?.shouldNotifyEpisodeOnset == true || heavy && arrivingAt > now
@@ -615,7 +611,9 @@ object AlertPolicy {
           val at = if (next.startMillis > now) next.startMillis else minOf(notice.atMillis, now)
           val update = onsetNotification(next, at, heavier = told && notice.word == OnsetWord.HEAVIER)
           val expired = update.expiresAtMillis?.let { it <= now } == true
-          if (!expired && update.print() != notice.shown) refreshed += update.copy(onlyAlertOnce = true)
+          // Scaduto non si riscrive piu', e cio' che diceva prima puo' non essere piu' vero: si toglie.
+          if (expired) cancelPrecipitation = true
+          else if (update.print() != notice.shown) refreshed += update.copy(onlyAlertOnce = true)
           baseLedger = baseLedger.copy(rainOnset = OnsetNotice(notice.word, at, update.print().takeUnless { expired }))
         }
       }

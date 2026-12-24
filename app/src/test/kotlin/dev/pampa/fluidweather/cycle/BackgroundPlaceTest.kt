@@ -496,6 +496,20 @@ class BackgroundPlaceTest {
     assertTrue(follow.isFollowing())
   }
 
+  /** Senza permesso si segue la localita' salvata: la pioggia che il radar vede la', col suo nome. */
+  @Test fun seguiLaPioggiaDellaLocalitaSalvataDicePioveCoiSuoiDati() = runBlocking {
+    saved("Roma", "Europe/Rome")
+    val sink = FakeLiveSink()
+    val follow = RainFollowController({ sink }, ResourceNotificationTexts(app) { UnitFormatter(app.resources, UnitPreferences.forCountry("IT")) }, { 10_000L }, { now })
+    val followed = cycleOver(radar = { _, _ -> clearRadar(35) }, follow = follow)
+    val noon = now
+    forecast = { if (it in noon until noon + 3 * hour) Triple(90.0, 2.0, WeatherKind.RAIN) else dry }
+    follow.start(RainFollowSnapshot(RainFollowStage.EXPECTED, null, 0.35f))
+    now = noon + 30 * 60_000L
+    followed.run(CycleTrigger.MANUAL)
+    assertEquals("Roma · Piove · schiarita tra circa 150 min", sink.published.last().let { "${it.title} · ${it.text}" }.substringAfter(" · "))
+  }
+
   /** Il quarto d'ora dei servizi e' un modello: non basta per dire «piove», e dove le ore dicono asciutto e' «possibile», come nella Home. */
   @Test fun seguiLaPioggiaNonDicePioveColSoloQuartoDOraDeiServizi() = runBlocking {
     allow(true)

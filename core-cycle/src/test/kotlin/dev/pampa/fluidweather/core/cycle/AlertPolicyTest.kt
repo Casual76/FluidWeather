@@ -290,6 +290,7 @@ class AlertPolicyTest {
     assertNull(afterFallback.precipitationOnsetMillis)
     assertTrue(afterFallback.nowcastAlertActive)
     assertEquals(now, afterFallback.nowcastAlertAtMillis)
+    assertEquals("prende il posto della pioggia anche nel tetto del giorno", 1, afterFallback.ordinarySentCount)
 
     // Caso 2: allerta barometro GIA' attiva e non ancora ripetibile; lo stesso giro pianifica un ONSET.
     val activeLedger = NotificationLedger(
