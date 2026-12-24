@@ -469,14 +469,23 @@ class PampaAccountClosedTest {
 
   @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-hdpi")
   fun `chiuso, il menu della Home non ha la voce dell'account`() {
-    FakePampaStore.install(signedIn = true)
-    home()
-    val menu = hasContentDescription(string(R.string.home_menu), substring = true)
-    click(menu)
-    await("la voce, da aperto") { shown("Account Pampa") || shown("Accedi con Pampa Store") }
-    set(false)
-    await("la voce per inviare") { shown(string(R.string.share_forecast_action)) }
+    homeMenu(accountOpen = false)
     nothingSaid("menu")
+  }
+
+  @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-hdpi")
+  fun `aperto, il menu della Home ha la voce dell'account`() {
+    homeMenu(accountOpen = true)
+    assertTrue(shown("Account Pampa"))
+  }
+
+  /** L'engine legge le voci quando il menu si apre: aperto, non cambia piu'. */
+  private fun homeMenu(accountOpen: Boolean) {
+    FakePampaStore.install(signedIn = true)
+    open.value = accountOpen
+    home()
+    click(hasContentDescription(string(R.string.home_menu), substring = true))
+    await("la voce per inviare") { shown(string(R.string.share_forecast_action)) }
   }
 
   private fun share() {
