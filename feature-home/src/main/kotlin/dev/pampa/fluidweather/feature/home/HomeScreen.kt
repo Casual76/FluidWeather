@@ -377,7 +377,7 @@ fun HomeScreen(
       deps = deps,
       places = places,
       selectedPlace = selectedPlace,
-      chosenPlaceId = selectedId,
+      chosenPlaceId = if (loadedPlaces != null) selectedPlace.id else selectedId,
       placesRead = loadedPlaces != null,
       onOpenRadar = onOpenRadar,
       onOpenBenchmark = onOpenBenchmark,
@@ -413,7 +413,7 @@ private fun HomeShell(
   deps: HomeDependencies,
   places: List<Place>,
   selectedPlace: Place,
-  /** Il posto scelto, saputo subito: [selectedPlace] lo diventa quando le localita' sono state lette. */
+  /** Il posto della Home, saputo subito: prima di aver letto le localita' e' quello scelto, poi [selectedPlace] (se intanto e' stato tolto, il GPS). */
   chosenPlaceId: Long,
   /** Le localita' salvate sono state lette: prima [selectedPlace] e' il GPS, qualunque sia quella scelta. */
   placesRead: Boolean,
@@ -586,8 +586,8 @@ private fun HomeShell(
     if (externalSheetKey != null) closeSheets()
   }
   LaunchedEffect(officialAlertsOpen) { if (!officialAlertsOpen) officialAlertsLarge = false }
-  // Finite le allerte il foglio si chiude. Appena rinata la Home l'elenco e' vuoto, ma girando la risposta e' in memoria e arriva
-  // subito: si aspetta quell'attimo e basta. Piu' tardi il foglio salirebbe da solo sopra quello che si sta facendo.
+  // Finite le allerte il foglio si chiude. Girando si ritrovano subito ([HomeAlertsMemory]); dopo un processo ucciso l'elenco e' vuoto,
+  // e si aspetta un attimo e basta: piu' tardi il foglio salirebbe da solo sopra quello che si sta facendo.
   val noAlerts = state.officialAlerts.isEmpty()
   LaunchedEffect(officialAlertsOpen && noAlerts) {
     if (officialAlertsOpen && noAlerts) {

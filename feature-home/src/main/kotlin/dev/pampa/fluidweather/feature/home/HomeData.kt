@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.feature.home
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -144,7 +145,39 @@ class HomeDependencies(
    * null se la cella non c'è o ha pochi casi.
    */
   val rainNorm: suspend (latitude: Double, longitude: Double, nowMillis: Long, zone: ZoneId) -> RainNormInput? = { _, _, _, _ -> null },
+  /** Le allerte sullo schermo mentre l'Activity rinasce; vive quanto il processo. */
+  val alertsMemory: HomeAlertsMemory = HomeAlertsMemory(),
 )
+
+/**
+ * Le allerte ufficiali che la Home mostrava andandosene. Chi gira il tablet la fa rinascere, e per richiederle serve prima una
+ * posizione, che puo' metterci secondi: nel frattempo la barra spariva e il foglio aperto si perdeva. Vale un minuto, il tempo di
+ * rinascere: dopo si aspetta il servizio.
+ */
+class HomeAlertsMemory {
+  private class Seen(
+    val alerts: List<OfficialAlert>, val unverified: Boolean, val source: OfficialAlertSource?, val atMillis: Long, val generation: Long,
+  )
+  private val seen = mutableMapOf<Long, Seen>()
+
+  internal fun keep(placeId: Long, state: HomeUiState, nowMillis: Long, generation: Long) {
+    seen[placeId] = Seen(state.officialAlerts, state.officialAlertsUnverified, state.officialAlertsSource, nowMillis, generation)
+  }
+
+  internal fun recall(placeId: Long, fresh: HomeUiState, nowMillis: Long, generation: Long): HomeUiState {
+    val last = seen[placeId]?.takeIf { it.generation == generation && nowMillis - it.atMillis in 0..REBIRTH_MILLIS } ?: return fresh
+    return fresh.copy(
+      officialAlerts = last.alerts.filter { it.isActive(nowMillis) }, officialAlertsUnverified = last.unverified, officialAlertsSource = last.source,
+    )
+  }
+
+  /** Come un processo nuovo. */
+  fun clear() = seen.clear()
+
+  private companion object {
+    const val REBIRTH_MILLIS = 60_000L
+  }
+}
 
 data class HomeUiState(
   val loading: Boolean = true,
@@ -342,7 +375,10 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
     longitude = homePoint(place.latitude, place.longitude)?.longitude,
     sensorAvailable = deps.barometerAvailable,
     barometerApplies = place.isGps && deps.barometerAvailable,
-  )) }
+  ).let { deps.alertsMemory.recall(place.id, it, System.currentTimeMillis(), deps.dataGeneration()) }) }
+  DisposableEffect(deps, place) {
+    onDispose { deps.alertsMemory.keep(place.id, holder.value, System.currentTimeMillis(), deps.dataGeneration()) }
+  }
   var briefSnapshot by remember(deps, place) { mutableStateOf<WeatherSnapshot?>(null) }
   var invalidatedBefore by remember(deps) { mutableStateOf<Long?>(null) }
   var wiped by remember(deps, place) { mutableStateOf(false) }

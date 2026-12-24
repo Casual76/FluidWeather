@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather
 
 import android.content.Context
+import dev.pampa.fluidweather.feature.home.HomeAlertsMemory
 import dev.pampa.fluidweather.wear.WatchPayloadTransport
 import dev.pampa.fluidweather.wear.WatchPhone
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistPage
@@ -497,6 +498,9 @@ class AppGraph internal constructor(
     wipeGuard = wipeGuard,
     provisionalGate = storageProvisional,
   )
+  /** Le allerte che la Home mostrava, mentre l'Activity rinasce. */
+  val homeAlertsMemory = HomeAlertsMemory()
+
   val selectedPlaceStore = SelectedPlaceStore()
   val geocodingClient = GeocodingClient(providerHttp)
 

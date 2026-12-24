@@ -605,4 +605,24 @@ class PampaAccountClosedTest {
     set(true)
     await("di nuovo la persona") { shown(FakePampaStore.PERSON) }
   }
+
+  @Test @Config(qualifiers = "it-rIT-w360dp-h3000dp-hdpi")
+  fun `chiuso, il foglio di una previsione ricevuta non resta`() {
+    Locale.setDefault(Locale.ITALY)
+    val payload = """{\"v\":1,\"type\":\"forecast\",\"place\":\"Roma\",\"at\":${System.currentTimeMillis()},\"tempC\":12.0}"""
+    FakePampaStore.received = """{"id":"i1","from":{"id":"marta","kind":"person","name":"${FakePampaStore.PERSON}"},"kind":"copy","title":"Roma","payload":"$payload","at":${System.currentTimeMillis()}}"""
+    try {
+      FakePampaStore.install(signedIn = true)
+      home()
+      await("la sezione, da aperto") { shown("Condivisi con te") }
+      click(hasText("Roma", substring = true))
+      advance(1_500)
+      val sheetText = string(R.string.shared_forecast_sheet_title)
+      assertTrue("il foglio, da aperto", shown(sheetText))
+      set(false)
+      advance(3_000)
+      val left = heard().filter { FakePampaStore.PERSON in it || it == sheetText || PampaAccountWords.said(it) }
+      assertEquals("da chiuso il foglio ricevuto resta", emptyList<String>(), left)
+    } finally { FakePampaStore.received = null }
+  }
 }

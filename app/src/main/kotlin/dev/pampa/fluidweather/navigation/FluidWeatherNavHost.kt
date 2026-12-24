@@ -459,7 +459,7 @@ private fun FluidWeatherRoutes(
         hasNews = true,
         hasWelcome = false,
         suppressed = request != null,
-        busy = coveredByPage || benchmarkOpen || reportOpen || shareRequest != null || sharedForecastsUi.hasOpenSheet,
+        busy = coveredByPage || benchmarkOpen || reportOpen || shareRequest != null || accountOpen && sharedForecastsUi.hasOpenSheet,
       )
       val fallbackPlaceName = stringResource(R.string.place_my_location)
       HomeScreen(
@@ -517,7 +517,7 @@ private fun FluidWeatherRoutes(
           benchmarkOpen -> "benchmark"
           reportOpen -> "report"
           shareRequest != null -> "share"
-          sharedForecastsUi.hasOpenSheet -> "shared-with-you"
+          accountOpen && sharedForecastsUi.hasOpenSheet -> "shared-with-you"
           else -> null
         },
         sheets = { onDetentChange ->
@@ -541,7 +541,7 @@ private fun FluidWeatherRoutes(
             remoteWipeEpoch = graph.remoteWipeEpoch,
             onDismiss = { shareRequest = null },
           )
-          sharedForecastsUi.overlaySheets()
+          if (accountOpen) sharedForecastsUi.overlaySheets()
           FluidWelcomeSheet(
             visible = welcomeState.isShowing,
             onFinish = { welcomeState.dismiss() },
@@ -803,6 +803,7 @@ internal fun homeDependencies(graph: AppGraph): HomeDependencies = HomeDependenc
   geocodingClient = graph.geocodingClient,
   onWeatherAccent = { graph.weatherAccent.value = it },
   barometerAvailable = graph.barometer.isAvailable,
+  alertsMemory = graph.homeAlertsMemory,
   fetchOfficialAlerts = { lat, lon, _ ->
     withContext(Dispatchers.Default) {
       if (!graph.notificationSettingsStore.current().officialAlerts) {

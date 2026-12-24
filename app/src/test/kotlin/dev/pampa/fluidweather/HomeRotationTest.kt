@@ -2,6 +2,7 @@ package dev.pampa.fluidweather
 
 import android.Manifest
 import android.app.Application
+import android.location.LocationManager
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -42,6 +44,8 @@ import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.OfficialAlertSource
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.sensor.LocationProvider
+import dev.pampa.fluidweather.core.sensor.LocationSnapshot
 import dev.pampa.fluidweather.core.weather.AlertCoverage
 import dev.pampa.fluidweather.core.weather.CapResolution
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
@@ -54,8 +58,13 @@ import dev.pampa.fluidweather.testing.RealGlass
 import dev.pampa.fluidweather.testing.shoot
 import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -74,7 +83,12 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class HomeRotationTest {
   @get:Rule(order = 0) val glass = RealGlass()
-  @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
+  /**
+   * Un filo solo, come il principale nell'app: di suo la prova riprende dopo il disco sul filo del disco, e due scritture dello stato
+   * della Home si accavallano. Ogni tanto si perdevano le allerte appena arrivate.
+   */
+  @OptIn(ExperimentalCoroutinesApi::class, ExperimentalTestApi::class)
+  @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>(StandardTestDispatcher())
 
   private val app = ApplicationProvider.getApplicationContext<Application>()
   private lateinit var graph: AppGraph
@@ -86,6 +100,7 @@ class HomeRotationTest {
   private var alive by mutableStateOf(true)
   private var homeRequest by mutableStateOf<Long?>(null)
   private var external by mutableStateOf<String?>(null)
+  private var fixMillis = 50L
 
   @Before fun start() {
     for (scheme in listOf("http", "https")) {
@@ -102,7 +117,7 @@ class HomeRotationTest {
   }
 
   @After fun stop() {
-    runBlocking { graph.savedLocationsRepository.remove(town.id) }
+    forgetTown()
     graph.applicationScope.cancel()
     proxy.forEach { (key, value) -> if (value == null) System.clearProperty(key) else System.setProperty(key, value) }
   }
@@ -112,6 +127,12 @@ class HomeRotationTest {
     Snapshot.sendApplyNotifications()
     compose.mainClock.advanceTimeByFrame()
     shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+  }
+
+  /** Senza fermare il filo: la Home puo' avere in mano l'archivio e aspettare proprio lui per lasciarlo. */
+  private fun forgetTown() {
+    val removed = graph.applicationScope.launch(Dispatchers.IO) { graph.savedLocationsRepository.remove(town.id) }
+    await("tolta") { removed.isCompleted }
   }
 
   private fun await(what: String, seen: () -> Boolean) {
@@ -243,11 +264,18 @@ class HomeRotationTest {
   private fun found(vararg alerts: OfficialAlert) = CapResolution(alerts.toList(), coverage = AlertCoverage.COVERED, source = OfficialAlertSource.METEOALARM)
 
   /** La Home vera su una localita' salvata, con le allerte che dice la prova. */
-  private fun homeWithAlerts() {
-    runBlocking { graph.savedLocationsRepository.save(town) }
-    graph.selectedPlaceStore.select(town.id)
-    snapshot(WeatherSnapshot.keyFor(town.id), town.latitude, town.longitude)
+  private fun homeWithAlerts(onGps: Boolean = false) {
+    if (!onGps) {
+      runBlocking { graph.savedLocationsRepository.save(town) }
+      graph.selectedPlaceStore.select(town.id)
+      snapshot(WeatherSnapshot.keyFor(town.id), town.latitude, town.longitude)
+    }
     val deps = homeDependencies(graph)
+    if (onGps) {
+      shadowOf(app.getSystemService(LocationManager::class.java)).setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
+      val slow = LocationProvider(app, request = { delay(fixMillis); LocationSnapshot(44.5, 11.34, null, System.currentTimeMillis(), accuracyMeters = 20.0) })
+      HomeDependencies::class.java.getDeclaredField("locationProvider").apply { isAccessible = true }.set(deps, slow)
+    }
     val fetch: suspend (Double, Double, Long) -> CapResolution = { _, _, _ -> answer.await() }
     HomeDependencies::class.java.getDeclaredField("fetchOfficialAlerts").apply { isAccessible = true }.set(deps, fetch)
     show {
@@ -303,17 +331,61 @@ class HomeRotationTest {
     assertFalse("tornando al posto di prima", sees(sheet))
   }
 
-  /** Senza permesso il GPS risponde subito «nessuna allerta», prima che le localita' siano lette: il foglio si perdeva. */
+  /** Senza permesso il GPS non ha niente da dire, e lo dice prima che le localita' siano lette. */
   @Test fun leAllerteRestanoAperteAncheSenzaPermessoDiPosizione() {
     shadowOf(app).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
     alertsStayOpen()
   }
 
-  /** Un foglio che sale mentre si fa altro e' peggio di uno che non torna. */
+  /** Girando, posizione e servizio si richiedono: finche' tardano restano la barra e il foglio di prima. */
+  @Test fun leAllerteRestanoAperteAncheSePosizioneEServizioTardano() {
+    alertsOpened()
+    answer = CompletableDeferred()
+    repeat(2) {
+      turn()
+      assertTrue("la barra, subito", sees(banner))
+      atTown()
+      pass(4_000)
+      assertTrue("il foglio, e nessuno ha ancora risposto", sees(sheet))
+    }
+    answer.complete(found())
+    await("finite") { !sees(banner) }
+    pass(500)
+    assertFalse("finite, si chiude", sees(sheet))
+  }
+
+  /** «La mia posizione»: le allerte si chiedono solo dopo una posizione nuova, e quella puo' metterci secondi. */
+  @Test fun leAllerteRestanoAperteSuLaMiaPosizione() {
+    snapshot(WeatherSnapshot.GPS_KEY, 44.5, 11.34)
+    answer.complete(found(alert()))
+    homeWithAlerts(onGps = true)
+    await("la barra delle allerte") { sees(banner) }
+    click(banner)
+    assertTrue("le allerte si aprono", sees(sheet))
+    fixMillis = 4_000
+    turnQuickly()
+    await("il foglio, girato") { sees(sheet) }
+    pass(6_000)
+    assertTrue("e resta", sees(sheet))
+  }
+
+  /** Tolta Faenza da Aria o da un altro dispositivo, la Home torna qui: il foglio aperto non deve passare alle allerte di qui. */
+  @Test fun toltaLaLocalitaIlSuoFoglioSiChiude() {
+    alertsOpened()
+    forgetTown()
+    await("via Faenza") { compose.onAllNodes(hasText(town.name) and hasClickAction()).fetchSemanticsNodes().isEmpty() }
+    pass(2_000)
+    assertFalse("il foglio di Faenza", sees(sheet))
+  }
+
+  /** Dopo un processo ucciso in memoria non c'e' niente. Un foglio che sale mentre si fa altro e' peggio di uno che non torna. */
   @Test fun seIlServizioTardaIlFoglioNonSaleDaSolo() {
     alertsOpened()
     answer = CompletableDeferred()
-    turn()
+    alive = false
+    pass(64)
+    graph.homeAlertsMemory.clear()
+    alive = true
     atTown()
     pass(2_000)
     answer.complete(found(alert()))
@@ -326,9 +398,9 @@ class HomeRotationTest {
     alertsOpened()
     answer = CompletableDeferred<CapResolution>().apply { complete(found()) }
     turn()
-    atTown()
+    // Prima di rispondere il servizio aspetta letture vere dal disco: si aspetta lui, non l'orologio della prova.
+    await("finite") { !sees(banner) && !sees(sheet) }
     pass(2_000)
-    assertFalse("finite", sees(sheet))
     // Un'altra girata, e questa volta un'allerta nuova: la barra c'e', il foglio no.
     answer = CompletableDeferred<CapResolution>().apply { complete(found(alert())) }
     turn()
