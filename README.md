@@ -58,6 +58,9 @@ Che cosa resta aperto, e si sa:
 
 - Chi aggiorna l'app lontano da casa: se il GPS misura una quota diversa da quella creduta fin li', la serie fa un salto e
   per due ore e mezza puo' dire ALLERTA. Una volta sola.
+- Chi aggiorna l'app lontano da casa da piu' di mezza giornata, a meno di trentacinque metri di dislivello e col GPS che tace nei
+  due posti: la quota di casa puo' finire li', e la pressione resta spostata di due-cinque hPa finche' il GPS non misura o non si
+  ritara. Nessuna allerta falsa.
 - Dove il terreno non basta e il GPS tace, lo si riprova ogni giorno: sei volte in montagna a telefono fermo, quattordici col
   telefono in mano, tre in un ufficio trecento metri sotto casa. Sempre dentro il tetto di ventiquattro.
 - In una citta' molto ripida chi torna a casa e tiene il telefono in mano puo' avere un numero lontano piu' di tre hPa, a volte
