@@ -795,7 +795,7 @@ private fun DetailsTile(state: HomeUiState) {
     )
     DetailStat(
       label = stringResource(R.string.common_visibility),
-      value = value(FusionVariables.VISIBILITY)?.let { units.visibilityMeters(it, if (it < 10_000) 1 else 0) },
+      value = value(FusionVariables.VISIBILITY)?.let { units.visibilityMeters(it) },
       leading = {
         FluidIcon(
           imageVector = FluidIcons.Dehaze,

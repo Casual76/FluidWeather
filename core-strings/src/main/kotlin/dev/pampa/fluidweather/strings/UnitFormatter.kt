@@ -161,7 +161,8 @@ class UnitFormatter(
   )
 
   /** La visibilita' arriva in metri dai provider. */
-  fun visibilityMeters(meters: Double, decimals: Int = 0): String = distance(meters / 1000.0, decimals)
+  /** Sotto i dieci chilometri con un decimale: quattrocento metri di nebbia non sono «0 km». */
+  fun visibilityMeters(meters: Double, decimals: Int = if (meters < 10_000) 1 else 0): String = distance(meters / 1000.0, decimals)
 
   // ---------------------------------------------------------------------- numeri
 

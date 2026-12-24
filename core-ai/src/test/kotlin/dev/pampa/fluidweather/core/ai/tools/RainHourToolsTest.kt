@@ -107,6 +107,21 @@ class RainHourToolsTest {
     }
   }
 
+  /** Come la tessera e la pagina Dettagli: quattrocento metri di nebbia non sono «0 km», e da dieci in su i decimali non servono. */
+  @Test
+  fun `la visibilita' nella nebbia ha un decimale`() = runTest {
+    suspend fun told(meters: Double): String {
+      val foggy = snapshot.copy(fused = FusedForecast(snapshot.fused.hours.map { it.copy(values = it.values + (FusionVariables.VISIBILITY to FusedValue(meters, emptyList()))) }, emptyMap()))
+      val now = NowTool(resolver(foggy)) { _, _ -> SharedWeatherFactsOutcome("", invalidated = false) }.run(JsonObject(emptyMap()), ctx(midnight + 14 * hour)).text
+      val hours = HourlyForecastTool(resolver(foggy)).run(buildJsonObject { put("variabili", buildJsonArray { add("visibilita") }) }, ctx(midnight + 14 * hour)).text
+      return (now + "\n" + hours).replace('\u00a0', ' ')
+    }
+    val fog = told(400.0)
+    assertTrue(fog, "visibilita': 0,4 km" in fog && Regex("0,4 km").findAll(fog).count() > 1)
+    assertFalse(fog, Regex("\\b0 km").containsMatchIn(fog))
+    assertTrue("24 km" in told(24_100.0))
+  }
+
   /** Il giorno e' quello della tessera e dell'orologio: il barometro non lo abbassa, ma se i sensori vedono di piu' lo si dice. */
   @Test
   fun `la percentuale del giorno e' quella di tutta l'app`() = runTest {
