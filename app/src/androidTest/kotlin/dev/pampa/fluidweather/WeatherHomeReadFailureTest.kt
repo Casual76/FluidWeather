@@ -172,7 +172,7 @@ class WeatherHomeReadFailureTest {
     override suspend fun bootGuesses(bootCount: Int, untilMillis: Long) = emptyList<BootGuess>()
     override suspend fun deleteNewerThan(afterMillis: Long) = error("Read-only fixture")
     override suspend fun samplesOfBurst(burstId: String) = emptyList<PressureSampleEntity>()
-    override suspend fun samplesWithAltitude(south: Double, north: Double, west: Double, east: Double, limit: Int) = emptyList<PressureSampleEntity>()
+    override suspend fun measuredAltitudes(south: Double, north: Double, west: Double, east: Double, limit: Int) = emptyList<Double>()
     override suspend fun insertAll(samples: List<PressureSampleEntity>): Unit = error("Read-only fixture")
     override suspend fun deleteOlderThan(beforeMillis: Long): Unit = error("Read-only fixture")
     override suspend fun deleteOldest(beforeMillis: Long, limit: Int): Int = error("Read-only fixture")

@@ -97,8 +97,7 @@ class PressureRepository(private val dao: PressureDao, private val clock: () -> 
   suspend fun altitudeNear(latitude: Double, longitude: Double, radiusMeters: Double, known: BarometerBaseline? = null): Double? {
     val north = radiusMeters / METERS_PER_DEGREE
     val east = north / cos(Math.toRadians(latitude)).coerceAtLeast(0.01)
-    val altitudes = dao.samplesWithAltitude(latitude - north, latitude + north, longitude - east, longitude + east, ALTITUDE_MEASURES)
-      .mapNotNull { it.altitudeMeters }.sorted()
+    val altitudes = dao.measuredAltitudes(latitude - north, latitude + north, longitude - east, longitude + east, ALTITUDE_MEASURES).sorted()
     if (altitudes.isEmpty()) return known?.altitudeAt(latitude, longitude)
     val alone = altitudes.first() == altitudes.last()
     val spread = altitudes[altitudes.size * 9 / 10] - altitudes[altitudes.size / 10]

@@ -476,6 +476,12 @@ class AltitudeDaysTest {
     repository.record(yesterday(home))
     nowcast.evaluate(forecastOf(43.8, 55.0), now)
     assertNull("tarata altrove", baseline.current().referencePlace)
+    // Un sensore che legge otto hPa in piu', e la taratura lo sa: casa si trova lo stesso.
+    forget()
+    CalibrationStore(app).save(CalibrationRecord(8.0, 0.9, now, 600, 1_013.0, 1_013.0, altitudeMeters = 100.0))
+    repository.record(yesterday(home).map { it.copy(pressureHpa = it.pressureHpa + 8.0) })
+    nowcast.evaluate(forecastOf(43.8, 55.0), now)
+    assertEquals("sensore che sbaglia", 43.8 to 11.2, baseline.current().referencePlace)
   }
 
   /** Aggiorna in vacanza, dove il GPS tace, e il giorno dopo torna a casa: in montagna nessun allarme, e casa si ritrova. */

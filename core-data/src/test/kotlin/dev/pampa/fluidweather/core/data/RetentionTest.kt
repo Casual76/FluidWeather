@@ -38,7 +38,7 @@ class RetentionTest {
     override suspend fun bootGuesses(bootCount: Int, untilMillis: Long): List<BootGuess> = emptyList()
     override suspend fun deleteNewerThan(afterMillis: Long) = Unit
     override suspend fun samplesOfBurst(burstId: String): List<PressureSampleEntity> = emptyList()
-    override suspend fun samplesWithAltitude(south: Double, north: Double, west: Double, east: Double, limit: Int): List<PressureSampleEntity> = emptyList()
+    override suspend fun measuredAltitudes(south: Double, north: Double, west: Double, east: Double, limit: Int): List<Double> = emptyList()
     override suspend fun deleteOlderThan(beforeMillis: Long) {
       tagliatoPrimaDi = beforeMillis
     }

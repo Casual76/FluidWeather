@@ -148,13 +148,13 @@ interface PressureDao {
    * tre misure.
    */
   @Query(
-    "SELECT * FROM pressure_samples WHERE altitudeMeters IS NOT NULL AND verticalAccuracyMeters <= ${GroundPoint.MAX_VERTICAL_ERROR_METERS} " +
+    "SELECT altitudeMeters FROM pressure_samples WHERE altitudeMeters IS NOT NULL AND verticalAccuracyMeters <= ${GroundPoint.MAX_VERTICAL_ERROR_METERS} " +
       "AND latitude BETWEEN :south AND :north AND longitude BETWEEN :west AND :east " +
       "AND COALESCE(horizontalAccuracyMeters, 0) <= ${GroundPoint.SPOT_METERS} " +
       "AND NOT (activity IN ('IN_VEHICLE', 'ON_BICYCLE') AND COALESCE(activityConfidence, 0) >= 50) " +
       "GROUP BY altitudeMeters, timestampMillis / 3600000 ORDER BY timestampMillis DESC LIMIT :limit",
   )
-  suspend fun samplesWithAltitude(south: Double, north: Double, west: Double, east: Double, limit: Int): List<PressureSampleEntity>
+  suspend fun measuredAltitudes(south: Double, north: Double, west: Double, east: Double, limit: Int): List<Double>
 
   @Query("SELECT * FROM pressure_samples WHERE burstId = :burstId ORDER BY timestampMillis ASC")
   suspend fun samplesOfBurst(burstId: String): List<PressureSampleEntity>
