@@ -239,6 +239,8 @@ object AlertPolicy {
   /** Di quanto deve allungarsi l'avviso del barometro perche' valga la pena riscriverlo. */
   const val NOWCAST_REFRESH_MILLIS: Long = 10 * 60_000L
   const val EVENT_DISTINCT_MILLIS: Long = 2 * 3_600_000L
+  /** La 2.1.3 leggeva le ore di certi servizi con un'ora di ritardo: l'ora annunciata puo' essere quella accanto. */
+  private const val OLD_HOUR_MILLIS = 3_600_000L
   /** Di quanto deve slittare la fine gia' detta perche' valga la pena correggerla. */
   const val END_SHIFT_MILLIS: Long = 15 * 60_000L
 
@@ -372,7 +374,29 @@ object AlertPolicy {
   private fun endUnsaid(ledger: NotificationLedger): Boolean =
     ledger.precipitationEndMillis?.let { said -> ledger.precipitationOnsetMillis?.let { it > said } == true } != false
 
-  fun decide(inputs: AlertInputs, texts: NotificationTexts): AlertDecision {
+  /**
+   * La pioggia annunciata dalla 2.1.3 ([OnsetWord.HEARD]), vista col cielo di adesso. E' in corso solo se piove: se no si direbbe finita
+   * una pioggia mai arrivata, o smessa da ore. E si crede forte solo attorno all'ora annunciata: quella che arriva dopo e' una notizia
+   * (D-27).
+   */
+  private fun heardFromOldApp(inputs: AlertInputs): NotificationLedger {
+    val ledger = inputs.ledger
+    val heard = ledger.rainOnset ?: return ledger
+    val now = inputs.nowMillis
+    val outlook = RainOutlook.of(NextHoursTimelineModel.of(inputs.shortRangeSteps), inputs.fusedHours, now)
+    if (outlook.now == RainLevel.UNKNOWN && !inputs.rainingNow) return ledger
+    val falling = inputs.rainingNow || outlook.now == RainLevel.LIKELY
+    val strong = outlook.stretches.any { it.strong && abs(it.startMillis - heard.atMillis) <= OLD_HOUR_MILLIS }
+    return ledger.copy(
+      rainOpenAtMillis = ledger.rainSeenAtMillis?.takeIf { falling && now - it <= NotificationLedger.RAIN_OPEN_MILLIS },
+      rainOnset = heard.copy(word = if (strong) OnsetWord.STRONG else OnsetWord.LIKELY),
+    )
+  }
+
+  fun decide(inputs: AlertInputs, texts: NotificationTexts): AlertDecision =
+    decideNow(if (inputs.ledger.rainOnset?.word == OnsetWord.HEARD) inputs.copy(ledger = heardFromOldApp(inputs)) else inputs, texts)
+
+  private fun decideNow(inputs: AlertInputs, texts: NotificationTexts): AlertDecision {
     val planned = mutableListOf<PlannedNotification>()
     var baseLedger = inputs.ledger
     var cancelNowcast = false

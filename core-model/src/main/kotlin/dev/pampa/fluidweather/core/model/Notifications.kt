@@ -241,8 +241,11 @@ data class NotificationLedger(
   }
 }
 
-/** Quanto era sicura una pioggia quando la si e' annunciata; [STRONG] = da [RainLevels.STRONG_MM], [HEAVIER] = lo stesso, ma si era gia' detta [LIKELY]. */
-enum class OnsetWord { POSSIBLE, LIKELY, STRONG, HEAVIER }
+/**
+ * Quanto era sicura una pioggia quando la si e' annunciata; [STRONG] = da [RainLevels.STRONG_MM], [HEAVIER] = lo stesso, ma si era gia'
+ * detta [LIKELY]. [HEARD] = annunciata dalla 2.1.3, che non lo scriveva: lo decide il primo giro che vede il cielo.
+ */
+enum class OnsetWord { POSSIBLE, LIKELY, STRONG, HEAVIER, HEARD }
 
 /** Un avviso d'inizio gia' dato. */
 data class OnsetNotice(
@@ -270,21 +273,15 @@ data class RainMemory(
 ) {
   /**
    * Fino alla 2.1.3 di una pioggia annunciata restavano solo l'ora d'inizio e quella della fine, se detta. Chi aggiorna mentre
-   * piove l'ha gia' sentita: senza il resto il primo giro la annuncerebbe da capo, e non ne direbbe piu' la fine. Se ne ricava
-   * che all'ultimo giro pioveva ancora. Che la dicesse forte non si sa: gia' cominciata, una piu' forte resta una notizia (D-27);
-   * ancora in arrivo, e' quella appena annunciata.
+   * piove l'ha gia' sentita: senza il resto il primo giro la annuncerebbe da capo, e non ne direbbe piu' la fine. Qui si segna
+   * soltanto che si e' sentita: se piove davvero, e quanto forte, dal registro non si sa.
    */
   internal fun saidByOldApp(lastCycleMillis: Long?): RainMemory {
     val began = onsetMillis?.takeIf { onset == null && openAtMillis == null } ?: return this
     if (lastCycleMillis == null || lastCycleMillis - began > NotificationLedger.OLD_RAIN_MILLIS) return this
     val end = endMillis?.takeIf { it > began }
     if (end != null && end <= lastCycleMillis) return this
-    val falling = began <= lastCycleMillis
-    return copy(
-      openAtMillis = lastCycleMillis.takeIf { falling },
-      endSaid = end != null,
-      onset = OnsetNotice(if (falling) OnsetWord.LIKELY else OnsetWord.STRONG, began, shown = null),
-    )
+    return copy(endSaid = end != null, onset = OnsetNotice(OnsetWord.HEARD, began, shown = null))
   }
 
   /** Inizio e fine sono ore precise e valgono sempre; una pioggia in corso vale solo se la si e' vista da poco. */

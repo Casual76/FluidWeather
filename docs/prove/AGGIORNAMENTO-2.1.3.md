@@ -22,7 +22,8 @@ chiavi delle preferenze nell'archivio pieno sono 164:
 | **Perse** | **0** | |
 
 Restano nel database, ma l'app non li conta più: i pronostici, gli esiti e la classifica della pioggia segnati `board-2` (il motore era un altro)
-e le verifiche sui millimetri, che confrontavano ore diverse. Classifica e ricalibrazione ricominciano: servono 100 verifiche per finestra.
+e le verifiche sui millimetri, che confrontavano ore diverse. Ricominciano la ricalibrazione, che vuole 100 verifiche per finestra, e la parte sulla
+pioggia nella classifica dei servizi. Temperatura, vento, pressione e nuvole restano: nell'archivio pieno 1.392 verifiche su 1.740.
 
 **La pulizia toglie letture vecchie, ed è voluta.** Tutte e due le versioni tengono 30 giorni di barometro, 60 di verdetti, 180 di verifiche, due
 anni di apprendimento. La 2.1.3 però puliva solo nel giro del riepilogo giornaliero, che di serie è spento: chi non l'ha acceso ha mesi di

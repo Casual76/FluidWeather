@@ -23,11 +23,12 @@ private val UNDICI = ALLE + 10 * MINUTO
  * l'ora della prima riga bagnata, detta fino a un'ora e un quarto prima. Con tutti i servizi e' l'ora vera, con Open-Meteo da
  * solo quella dopo ([detta] = 1): lei leggeva la pioggia dell'ora che finisce come di quella che comincia.
  */
-private fun aggiornata(inizio: Int, fine: Int, mmOra: Double, siVede: Boolean, annunciata: Long? = UNDICI + inizio * ORA, fineDetta: Boolean = false) =
+private fun aggiornata(inizio: Int, fine: Int, mmOra: Double, siVede: Boolean, annunciata: Long? = UNDICI + inizio * ORA, fineDetta: Boolean = false, cielo: () -> Unit = {}) =
   DopoLAggiornamento("senza-quota", ALLE).apply {
     MeteoFinto.oggi = UNDICI + inizio * ORA..UNDICI + fine * ORA
     MeteoFinto.intensita = mmOra
     MeteoFinto.quartiBagnati = siVede
+    cielo()
     ritocca("notifications") {
       it.remove(longPreferencesKey("ledger_precip_onset"))
       it.remove(longPreferencesKey("ledger_precip_end"))
@@ -106,6 +107,17 @@ class PioggiaDopoLAggiornamentoTest {
     dopo = aggiornata(-3, 1, 1.4, siVede = true, fineDetta = true)
     assertEquals(emptyList<String>(), dopo.suona(0..12))
   }
+
+  /** Annunciata [oreFa] ore prima delle 11; adesso e' asciutto, e quella che c'e' stata e' [caduta]. */
+  private fun asciutto(oreFa: Int, caduta: LongRange? = null): List<String> {
+    dopo = aggiornata(0, 0, 1.4, siVede = true, annunciata = UNDICI - oreFa * ORA) { MeteoFinto.oggi = caduta }
+    return dopo.suona(0..9)
+  }
+
+  /** «Dovrebbe aver gia' smesso» per una pioggia che nessuno ha visto: il cielo e' asciutto e il registro ne ha solo l'annuncio. */
+  @Test fun `di una pioggia mai arrivata non si dice la fine`() = assertEquals(emptyList<String>(), asciutto(3))
+  @Test fun `nemmeno undici ore dopo`() = assertEquals(emptyList<String>(), asciutto(11))
+  @Test fun `ne' di quella finita da tre ore`() = assertEquals(emptyList<String>(), asciutto(6, UNDICI - 6 * ORA..UNDICI - 3 * ORA))
 
   @Test fun `la pioggia dopo, quella nuova, suona`() {
     dopo = aggiornata(-4, 1, 1.4, siVede = true)
