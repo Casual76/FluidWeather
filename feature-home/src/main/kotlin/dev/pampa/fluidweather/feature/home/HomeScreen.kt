@@ -1,5 +1,7 @@
 package dev.pampa.fluidweather.feature.home
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
@@ -77,6 +79,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,6 +92,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1399,6 +1404,11 @@ private val HeaderGap = 12.dp
 /** La pillola compatta, sotto la barra di stato. */
 private val CompactTop = 6.dp
 
+/** Il posto dell'ombra sotto la pillola: chi sfuma si disegna su un foglio a parte, e oltre il suo bordo si taglia. */
+private val CompactShade = 32.dp
+private const val CompactLeaveMillis = 170
+private const val CompactLeaveScale = 0.88f
+
 /**
  * La pillola compatta che prende il posto della testata quando questa e le sue etichette se ne sono andate: prima le
  * coprirebbe. Dice com'e' adesso e non dove: il nome del posto sta gia' nella barra in basso. Stesso vetro della barra. Un
@@ -1422,21 +1432,52 @@ internal fun CompactHeader(
   val collapsed by remember(gridState, collapse, above) {
     derivedStateOf { collapse.scrolledPx(gridState) >= collapse.labelsPx - above }
   }
-  // Compare e se ne va **per lente**, dal piano flottante dell'engine: prima scivolava dal bordo. Il contenitore e' largo
-  // quanto la Home e ha sempre la stessa altezza: chi se ne va resta disegnato dov'era.
-  FluidGlassContainer(modifier.statusBarsPadding().padding(top = CompactTop).fillMaxWidth().heightIn(min = 48.dp)) {
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-      val units = rememberUnitFormatter()
-      val now = listOfNotNull(temperatureC?.let { units.degrees(it) }, kind?.labelRes()?.let { stringResource(it) })
-      if (collapsed && !hidden && now.isNotEmpty()) {
-        FluidGlassButton(
-          text = now.joinToString("  ·  "),
-          leading = kind?.let { activeKind ->
-            { AnimatedWeatherIcon(kind = activeKind, size = 20.dp, night = night) }
-          },
-          onClick = onTap,
-          backdrop = backdrop,
-        )
+  val units = rememberUnitFormatter()
+  val now = listOfNotNull(temperatureC?.let { units.degrees(it) }, kind?.labelRes()?.let { stringResource(it) })
+  val visible = collapsed && !hidden && now.isNotEmpty()
+  // Cambiando luogo il dato puo' sparire mentre la pillola se ne va: fino in fondo dice quello che diceva.
+  var said by remember { mutableStateOf(now to kind) }
+  if (visible) SideEffect { said = now to kind }
+  val (words, sign) = if (visible) now to kind else said
+  // Compare **per lente**, dal piano flottante dell'engine. Se ne va invece tutta insieme, vetro e scritta: FW-34, togliere con la
+  // R40. L'uscita dell'engine svuota subito la capsula e la lascia un terzo di secondo sopra la testata che torna, tagliandone il
+  // numero. Quando non si vede piu' il contenitore si rifa' da capo, cosi' la capsula vuota non la disegna nessuno.
+  val still = LocalFluidMotionPolicy.current.reducedMotion
+  val leaving = remember { Animatable(0f) }
+  var composed by remember { mutableStateOf(visible) }
+  var round by remember { mutableIntStateOf(0) }
+  LaunchedEffect(visible) {
+    if (visible) {
+      if (composed) leaving.animateTo(0f, tween(CompactLeaveMillis)) else leaving.snapTo(0f)
+      composed = true
+    } else if (composed) {
+      leaving.animateTo(1f, tween(CompactLeaveMillis))
+      composed = false
+      round++
+    }
+  }
+  key(round) {
+    // Largo quanto la Home e sempre alto uguale: la pillola non sposta l'origine del vetro.
+    FluidGlassContainer(
+      modifier.graphicsLayer {
+        alpha = 1f - leaving.value
+        val scale = if (still) 1f else 1f - (1f - CompactLeaveScale) * leaving.value
+        scaleX = scale
+        scaleY = scale
+        transformOrigin = TransformOrigin(0.5f, 0f)
+      }.statusBarsPadding().padding(top = CompactTop, bottom = CompactShade).fillMaxWidth().heightIn(min = 48.dp),
+    ) {
+      Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        if (composed) {
+          FluidGlassButton(
+            text = words.joinToString("  ·  "),
+            leading = sign?.let { activeKind ->
+              { AnimatedWeatherIcon(kind = activeKind, size = 20.dp, night = night) }
+            },
+            onClick = onTap,
+            backdrop = backdrop,
+          )
+        }
       }
     }
   }

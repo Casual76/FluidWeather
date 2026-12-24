@@ -1,0 +1,92 @@
+package dev.pampa.fluidweather.feature.home
+
+import android.graphics.Bitmap
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.foundation.ThemeMode
+import dev.antigravity.fluidengine.ui.fluid.FluidEdgeOverscrollState
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidCanvasBackdrop
+import dev.antigravity.fluidengine.ui.fluid.LocalGlassBackdrop
+import dev.antigravity.fluidengine.ui.fluid.glassBackdropSource
+import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassQuality
+import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
+import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.ui.HomeWidget
+import dev.pampa.fluidweather.testing.RealGlass
+import dev.pampa.fluidweather.testing.pixels
+import java.io.File
+import java.time.Duration
+import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "it-rIT-w360dp-h740dp-xhdpi", instrumentedPackages = ["dev.pampa.fluidweather"])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SondaPillolaTest {
+  @get:Rule(order = 0) val glass = RealGlass()
+  @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
+  private lateinit var grid: LazyGridState
+
+  private fun frame() {
+    Snapshot.sendApplyNotifications(); compose.mainClock.advanceTimeByFrame(); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+  }
+
+  @Test fun film() {
+    compose.mainClock.autoAdvance = false
+    compose.setContent {
+      FluidTheme(settings = EngineSettings(themeMode = ThemeMode.DARK, reducedMotion = false), systemBars = false) {
+        val sky = rememberGlassBackdrop()
+        Box(Modifier.fillMaxSize()) {
+          Box(Modifier.fillMaxSize().glassBackdropSource(sky).background(Brush.verticalGradient(listOf(Color(0xFF1D5CBF), Color(0xFF6DA3E3)))))
+          CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, LocalFluidCanvasBackdrop provides sky, LocalGlassBackdrop provides sky) {
+            grid = rememberLazyGridState()
+            val collapse = remember { HeaderCollapseState() }
+            HomeGrid(
+              state = HomeScenes.state.copy(officialAlerts = emptyList()), headerWeather = HomeHeaderWeather(-8.0, WeatherKind.CLOUDY), onOpenRoutines = {}, onOpenSummary = {}, onOpenOfficialAlerts = {}, sharedWithYou = null,
+              gridState = grid, quality = rememberFluidGlassQuality(), collapse = collapse, flingBehavior = ScrollableDefaults.flingBehavior(), order = HomeWidget.entries.map { it.id },
+              overscroll = remember { FluidEdgeOverscrollState(reducedMotion = true) { false } }, drag = remember { GridDragController(grid) { emptySet() } },
+              onMove = { _, _ -> }, onDrop = {}, onOpenWidget = {},
+            )
+            CompactHeader(-8.0, grid, collapse, sky, {}, false, Modifier.align(Alignment.TopCenter), WeatherKind.CLOUDY)
+          }
+        }
+      }
+    }
+    repeat(20) { frame() }
+    val out = File(System.getenv("FLUIDWEATHER_SHOTS"), "pillola").apply { mkdirs() }
+    fun save(name: String) = compose.activity.pixels().let { Bitmap.createBitmap(it, 0, 0, it.width, 300) }.let { b -> File(out, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+    fun scroll(by: Float) = compose.runOnUiThread { grid.dispatchRawDelta(by) }
+    // Giu', un passo a fotogramma, finche' la pillola c'e' da un pezzo.
+    repeat(30) { scroll(40f); frame() }
+    repeat(60) { frame() }
+    save("a-ferma")
+    // Su, come col dito: venti pixel a fotogramma, e poi fermo.
+    var i = 0
+    repeat(70) { if (it < 60) scroll(-20f); frame(); save("b-su-%02d".format(i++)) }
+    println("NOMI in cima ${grid.firstVisibleItemIndex} ${grid.firstVisibleItemScrollOffset}")
+  }
+}

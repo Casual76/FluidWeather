@@ -91,8 +91,8 @@ class HomeHeaderUiTest {
     assertTrue("No margin for the numeral: $bounds", width < 332.dp && width > 0.dp)
   }
 
-  /** La pillola compatta compare e se ne va per lente, dal piano flottante, non scivolando dal bordo. */
-  @Test @Config(sdk = [35]) fun theCompactPillAppearsAndLeavesAsGlass() {
+  /** La pillola compatta compare per lente, dal piano flottante, non scivolando dal bordo. Come se ne va: [CompactPillLeavesTest]. */
+  @Test @Config(sdk = [35]) fun theCompactPillAppearsAsGlass() {
     FluidGlassDiagnostics.resetForTesting()
     FluidGlassContainerDiagnostics.resetForTesting()
     FluidGlassDiagnostics.forceShaderVerdictsForTesting(accept = true)
@@ -131,10 +131,15 @@ class HomeHeaderUiTest {
       // Il contenitore e' largo quanto la Home: chi se ne va resta disegnato dov'era, non nell'angolo di un riquadro vuoto.
       val glass = FluidGlassContainerDiagnostics.lastRest.single().bounds
       assertEquals(pill.left.value, glass.left / compose.density.density, 1f)
+      // Via, e di nuovo dentro: ogni volta nasce per lente.
       hidden = true
       Snapshot.sendApplyNotifications()
+      advance(400)
+      compose.onNodeWithText("7°").assertDoesNotExist()
+      hidden = false
+      Snapshot.sendApplyNotifications()
       advance(64)
-      assertEquals(listOf("Dematerialize"), changes())
+      assertEquals(listOf("Materialize"), changes())
     } finally {
       FluidGlassDiagnostics.resetForTesting()
       FluidGlassContainerDiagnostics.resetForTesting()
