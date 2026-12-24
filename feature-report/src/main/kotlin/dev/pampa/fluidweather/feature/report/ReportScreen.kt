@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -51,6 +52,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassContainer
 import dev.antigravity.fluidengine.ui.fluid.FluidHairline
@@ -77,6 +79,7 @@ import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.sensor.PhoneGeocoder
 import dev.pampa.fluidweather.core.ui.AnimatedObservedConditionIcon
 import dev.pampa.fluidweather.core.ui.BlackSheet
+import dev.pampa.fluidweather.core.ui.BlackSheetMargin
 import dev.pampa.fluidweather.core.ui.BlackSheetNote
 import dev.pampa.fluidweather.core.ui.BlackSheetSectionTitle
 import dev.pampa.fluidweather.core.ui.Celestial
@@ -337,9 +340,9 @@ internal fun ReportContent(deps: ReportDependencies) {
     controller = sweep,
     enablePageLean = false,
     hostBackground = Color.Transparent,
-    modifier = Modifier.fillMaxWidth(),
+    modifier = Modifier.fillMaxWidth().overSheetMargins(),
   ) {
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = BlackSheetMargin)) {
       val done = sent
       // La conferma prende il posto delle condizioni **e la loro altezza**: i tasti sotto restano dov'e' il dito e si aprono
       // li'. Se salissero con la pagina, per il contenitore del vetro sarebbero fermi e il morph partirebbe dal posto sbagliato.
@@ -485,6 +488,17 @@ internal fun ReportContent(deps: ReportDependencies) {
       }
     }
   }
+}
+
+/**
+ * FW-35 · L'onda dell'engine, dove legge fuori dal suo contenitore, ripete l'ultimo punto che ha dentro: le caselle, che ne
+ * toccavano il bordo, si allungavano in strisce fino al lato del foglio. Qui il contenitore arriva anche lui a quel lato, e sul
+ * suo bordo non c'e' niente da ripetere.
+ */
+private fun Modifier.overSheetMargins() = layout { measurable, constraints ->
+  val margin = BlackSheetMargin.roundToPx()
+  val wide = measurable.measure(constraints.offset(horizontal = 2 * margin))
+  layout(wide.width - 2 * margin, wide.height) { wide.place(-margin, 0) }
 }
 
 @Composable
