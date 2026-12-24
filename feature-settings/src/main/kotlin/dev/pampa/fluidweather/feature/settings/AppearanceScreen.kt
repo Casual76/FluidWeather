@@ -59,6 +59,7 @@ import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.fluidweather.core.data.AppearanceSettingsStore
 import dev.pampa.fluidweather.core.model.AppearanceSettings
 import dev.pampa.fluidweather.core.model.GlassLevel
+import dev.pampa.fluidweather.core.ui.LocalPampaAccountOpen
 import dev.pampa.fluidweather.core.ui.LocalTutorialController
 import dev.pampa.fluidweather.core.ui.SceneBudgetPolicy
 import dev.pampa.fluidweather.core.ui.SceneThrottleReason
@@ -90,7 +91,9 @@ fun AppearanceScreen(deps: AppearanceDependencies, onBack: () -> Unit) {
   val configuration = LocalConfiguration.current
   val engineWords = remember(resources, configuration) { FluidAppearanceStrings.fromResources(resources) }
   val engine by deps.engineSettings.settings.collectAsState(initial = EngineSettings())
-  val sharedOrigin by deps.engineSettings.appearanceOrigin.collectAsState(initial = null)
+  val storeOrigin by deps.engineSettings.appearanceOrigin.collectAsState(initial = null)
+  // Ad Account Pampa chiuso non si nomina neanche l'aspetto preso dallo Store: il tema continua a seguirlo, qui non si dice.
+  val sharedOrigin = storeOrigin.takeIf { LocalPampaAccountOpen.current }
   val appearance by deps.appearanceStore.settings.collectAsState(initial = AppearanceSettings())
   val dynamicSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
   val isDark = GlassDefaults.isDarkSurface()
