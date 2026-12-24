@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.core.ui
 
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.onVisibilityChanged
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -40,8 +42,6 @@ import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassAmbient
 import dev.pampa.fluidweather.core.model.ObservedCondition
 import dev.pampa.fluidweather.core.model.WeatherKind
-import kotlinx.coroutines.android.awaitFrame
-import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -92,16 +92,15 @@ private fun WeatherIconClock.Run(frameIntervalMillis: Long) {
   val ambient = rememberFluidGlassAmbient()
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   val seen by remember { derivedStateOf { onScreen > 0 } }
-  LaunchedEffect(seen, frameIntervalMillis, ambient, lifecycle) {
+  val view = LocalView.current
+  LaunchedEffect(seen, frameIntervalMillis, ambient, lifecycle, view) {
     if (!seen) return@LaunchedEffect
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
       // Riparte da dove si era fermato: le icone non saltano.
-      val start = awaitFrame() - (phase * WEATHER_ICON_CYCLE_NANOS).toLong()
-      var last = 0L
-      while (true) {
-        last = LiveSkyMotion.nextFrame(last, frameIntervalMillis * 1_000_000L, ::delay, ::awaitFrame)
-        ambient.markFrame(last)
-        phase = (last - start).mod(WEATHER_ICON_CYCLE_NANOS).toFloat() / WEATHER_ICON_CYCLE_NANOS
+      val start = withInfiniteAnimationFrameNanos { it } - (phase * WEATHER_ICON_CYCLE_NANOS).toLong()
+      view.onAmbientFrames(frameIntervalMillis * 1_000_000L) { now ->
+        ambient.markFrame(now)
+        phase = (now - start).mod(WEATHER_ICON_CYCLE_NANOS).toFloat() / WEATHER_ICON_CYCLE_NANOS
       }
     }
   }

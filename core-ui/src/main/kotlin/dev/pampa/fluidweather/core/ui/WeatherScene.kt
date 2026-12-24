@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.core.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
@@ -23,8 +24,12 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.imageResource
 import android.util.Log
+import android.view.View
+import android.view.ViewTreeObserver
+import android.view.animation.AnimationUtils
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
@@ -41,7 +46,6 @@ import dev.pampa.fluidweather.core.model.SolarEphemeris
 import kotlin.math.roundToInt
 import java.time.ZoneId
 import java.util.Random
-import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
@@ -209,15 +213,13 @@ fun WeatherScene(
   }
   val loopOn = loopInterval > 0L
   val frameNanos = (loopInterval.coerceAtLeast(16L)) * 1_000_000L
-  LaunchedEffect(loopOn, running, lifecycle, ambient, frameNanos) {
+  val view = LocalView.current
+  LaunchedEffect(loopOn, running, lifecycle, ambient, frameNanos, view) {
     if (!loopOn || !running) return@LaunchedEffect
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
       // Il tempo riparte da dove si era fermato: riprendendo l'app le nuvole non saltano.
-      val startNanos = awaitFrame() - (frameSeconds * 1_000_000_000f).toLong()
-      var lastWrite = 0L
-      while (true) {
-        val now = LiveSkyMotion.nextFrame(lastWrite, frameNanos, ::delay, ::awaitFrame)
-        lastWrite = now
+      val startNanos = withInfiniteAnimationFrameNanos { it } - (frameSeconds * 1_000_000_000f).toLong()
+      view.onAmbientFrames(frameNanos) { now ->
         // F7.38b / C8b: segna il fotogramma come animazione d'ambiente cosi' WindowFrames
         // non lo scambia per uno scorrimento degradando l'ottica del vetro a pagina ferma.
         ambient.markFrame(now)
@@ -449,3 +451,19 @@ private fun animatedSkyColor(target: Color, label: String, animated: Boolean, du
  * del vetro risparmiate su quattro.
  */
 private const val SceneFrameMillis = SceneBudgetPolicy.FPS_30_MILLIS
+
+/**
+ * Il ciclo di un'animazione d'ambiente, un passo ogni [stepNanos] al battito comune ([LiveSkyMotion.nextFrame]). [draw] scrive
+ * nell'orologio dei fotogrammi di Compose e non dopo un `awaitFrame`, che riprende a disegno gia' passato: cosi' quello che
+ * scrive si vede nello stesso fotogramma, insieme a chi altro disegna li'. Finche' gira ascolta che cosa disegna la finestra.
+ */
+internal suspend fun View.onAmbientFrames(stepNanos: Long, draw: (Long) -> Unit) {
+  val listener = ViewTreeObserver.OnDrawListener { LiveSkyMotion.sharedBeat.drawn(AnimationUtils.currentAnimationTimeMillis() * 1_000_000L) }
+  val observer = viewTreeObserver.apply { addOnDrawListener(listener) }
+  try {
+    var last = 0L
+    while (true) last = LiveSkyMotion.nextFrame(last, stepNanos, ::delay, { withInfiniteAnimationFrameNanos(it) }, draw = draw)
+  } finally {
+    (if (observer.isAlive) observer else viewTreeObserver).removeOnDrawListener(listener)
+  }
+}

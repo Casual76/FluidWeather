@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,7 +37,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -48,9 +51,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import dev.antigravity.fluidengine.ui.fluid.ContinuousCornerShape
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassContainer
 import dev.antigravity.fluidengine.ui.fluid.FluidHairline
@@ -77,6 +84,7 @@ import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.sensor.PhoneGeocoder
 import dev.pampa.fluidweather.core.ui.AnimatedObservedConditionIcon
 import dev.pampa.fluidweather.core.ui.BlackSheet
+import dev.pampa.fluidweather.core.ui.BlackSheetMargin
 import dev.pampa.fluidweather.core.ui.BlackSheetNote
 import dev.pampa.fluidweather.core.ui.BlackSheetSectionTitle
 import dev.pampa.fluidweather.core.ui.Celestial
@@ -126,6 +134,9 @@ private val ConditionShape = ContinuousCornerShape(FluidRadius.Group)
 private const val SubmitOriginKey = "report_submit"
 internal const val ReportActionsTag = "report_actions"
 private const val RECENT = 5
+
+/** L'icona della conferma grande. */
+private val LargeIcon = 96.dp
 
 /** Una segnalazione partita: [row] e' la riga in archivio, o null se non si e' salvata. */
 private class Sending(val condition: ObservedCondition, val row: Deferred<Observation?>)
@@ -229,6 +240,8 @@ internal fun ReportContent(deps: ReportDependencies) {
   var lastRow by rememberSaveable { mutableStateOf<Long?>(null) }
   // Chi ha premuto e' questo foglio: l'onda parte da qui. Dopo una rotazione c'e' solo da dire com'e' andata.
   var pressedHere by remember { mutableStateOf(false) }
+  // Il posto della domanda, che la conferma prende quando la segnalazione e' partita.
+  val room = remember { AskRoom() }
   // La scrittura che non e' riuscita, detta sotto il tasto che la ripete.
   var failure by rememberSaveable { mutableStateOf<Failure?>(null) }
   // La ricerca del posto non e' del foglio: chi ha gia' premuto «Segnala» lo puo' chiudere, e la segnalazione si salva.
@@ -285,7 +298,10 @@ internal fun ReportContent(deps: ReportDependencies) {
     }
     sending = null
     fun settle() {
-      if (recorded != null) sent = recorded
+      if (recorded != null) {
+        room.look()
+        sent = recorded
+      }
       submitting = false
     }
     when {
@@ -337,38 +353,11 @@ internal fun ReportContent(deps: ReportDependencies) {
     controller = sweep,
     enablePageLean = false,
     hostBackground = Color.Transparent,
-    modifier = Modifier.fillMaxWidth(),
+    modifier = Modifier.fillMaxWidth().overSheetMargins(),
   ) {
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = BlackSheetMargin)) {
       val done = sent
-      // La conferma prende il posto delle condizioni **e la loro altezza**: i tasti sotto restano dov'e' il dito e si aprono
-      // li'. Se salissero con la pagina, per il contenitore del vetro sarebbero fermi e il morph partirebbe dal posto sbagliato.
-      // Sta in basso, accanto ai tasti: in una finestra bassa e' quello che si vede.
-      var askHeightPx by remember { mutableIntStateOf(0) }
-      if (done != null) Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .heightIn(min = with(LocalDensity.current) { askHeightPx.toDp() })
-          .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-        verticalArrangement = Arrangement.Bottom,
-      ) {
-        BlackSheetSectionTitle(stringResource(R.string.report_done), heading = false)
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 10.dp)) {
-          AnimatedObservedConditionIcon(done.condition, size = 48.dp, night = isNight(done.timestampMillis, done.latitude, done.longitude))
-          Spacer(Modifier.width(14.dp))
-          Column {
-            Text(stringResource(done.condition.labelRes()), style = MaterialTheme.typography.titleLarge, color = White)
-            Text(
-              listOfNotNull(
-                fmtTime(done.timestampMillis),
-                if (done.latitude == null) stringResource(R.string.report_without_place) else done.placeName,
-              ).joinToString(" · "),
-              style = MaterialTheme.typography.bodyMedium,
-              color = Dim,
-            )
-          }
-        }
-      } else Column(Modifier.fillMaxWidth().onSizeChanged { askHeightPx = it.height }) {
+      if (done != null) Confirmation(done, room) else Column(Modifier.fillMaxWidth().onGloballyPositioned { room.asked = it }) {
         Text(
           stringResource(R.string.report_question),
           style = MaterialTheme.typography.headlineSmall,
@@ -481,6 +470,89 @@ internal fun ReportContent(deps: ReportDependencies) {
               )
             }
           }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * FW-35 · L'onda dell'engine, dove legge fuori dal suo contenitore, ripete l'ultimo punto che ha dentro: le caselle, che ne
+ * toccavano il bordo, si allungavano in strisce fino al lato del foglio. Qui il contenitore arriva anche lui a quel lato, e sul
+ * suo bordo non c'e' niente da ripetere.
+ */
+private fun Modifier.overSheetMargins() = layout { measurable, constraints ->
+  val margin = BlackSheetMargin.roundToPx()
+  val wide = measurable.measure(constraints.offset(horizontal = 2 * margin))
+  layout(wide.width - 2 * margin, wide.height) { wide.place(-margin, 0) }
+}
+
+/** Il posto della domanda: quanto e' grande, e quanto ne e' scorso fuori vista in cima. */
+private class AskRoom {
+  var asked: LayoutCoordinates? = null
+  var width = 0
+    private set
+  var height = 0
+    private set
+  var hidden = 0
+    private set
+
+  /** Si guarda una volta, quando la conferma sta per arrivare: se seguisse lo scorrimento, si muoverebbe sotto gli occhi. */
+  fun look() {
+    val from = asked?.takeIf { it.isAttached } ?: return
+    width = from.size.width
+    height = from.size.height
+    val seen = from.boundsInRoot()
+    hidden = if (seen.height > 0f) (seen.top - from.positionInRoot().y).toInt().coerceIn(0, height) else height
+  }
+}
+
+/**
+ * La segnalazione e' partita. Prende il posto della domanda **e la sua altezza**: i tasti sotto restano dov'e' il dito e si
+ * aprono li'. Se salissero con la pagina, per il contenitore del vetro sarebbero fermi e il morph partirebbe dal posto sbagliato.
+ * Quel posto e' quasi tutto il foglio: dove la conferma grande ci sta, sta in mezzo a quello che se ne vede; in una finestra
+ * bassa, o dopo una rotazione, resta piccola accanto ai tasti.
+ */
+@Composable
+private fun Confirmation(done: Observation, room: AskRoom) {
+  val said = stringResource(R.string.report_done)
+  val name = stringResource(done.condition.labelRes())
+  val whenAndWhere = listOfNotNull(
+    fmtTime(done.timestampMillis),
+    if (done.latitude == null) stringResource(R.string.report_without_place) else done.placeName,
+  ).joinToString(" · ")
+  val night = isNight(done.timestampMillis, done.latitude, done.longitude)
+  val density = LocalDensity.current
+  val type = MaterialTheme.typography
+  val measurer = rememberTextMeasurer()
+  val large = remember(done, density, type) {
+    fun tall(text: String, style: TextStyle) = measurer.measure(text, style, constraints = Constraints(maxWidth = room.width), density = density).size.height
+    val needs = with(density) { (LargeIcon + 18.dp + 6.dp + 4.dp + 40.dp).roundToPx() } +
+      tall(said.uppercase(), type.labelLarge) + tall(name, type.headlineMedium) + tall(whenAndWhere, type.bodyLarge)
+    room.width > 0 && needs <= room.height - room.hidden
+  }
+  Box(
+    contentAlignment = if (large) Alignment.Center else Alignment.BottomStart,
+    modifier = Modifier
+      .fillMaxWidth()
+      .heightIn(min = with(density) { room.height.toDp() })
+      .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+      .padding(top = with(density) { if (large) room.hidden.toDp() else 0.dp }),
+  ) {
+    if (large) Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+      AnimatedObservedConditionIcon(done.condition, size = LargeIcon, night = night)
+      Spacer(Modifier.height(18.dp))
+      Text(said.uppercase(), style = type.labelLarge, color = Dim, textAlign = TextAlign.Center)
+      Text(name, style = type.headlineMedium, color = White, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
+      Text(whenAndWhere, style = type.bodyLarge, color = Dim, textAlign = TextAlign.Center)
+    } else Column(Modifier.fillMaxWidth()) {
+      BlackSheetSectionTitle(said, heading = false)
+      Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 10.dp)) {
+        AnimatedObservedConditionIcon(done.condition, size = 48.dp, night = night)
+        Spacer(Modifier.width(14.dp))
+        Column {
+          Text(name, style = type.titleLarge, color = White)
+          Text(whenAndWhere, style = type.bodyMedium, color = Dim)
         }
       }
     }

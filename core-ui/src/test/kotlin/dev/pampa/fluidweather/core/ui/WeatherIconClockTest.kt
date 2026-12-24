@@ -3,7 +3,6 @@
 package dev.pampa.fluidweather.core.ui
 
 import android.os.Looper
-import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -63,15 +62,12 @@ class WeatherIconClockTest {
     shadowOf(Looper.getMainLooper()).idle()
   }
 
-  /**
-   * Quante volte in mezzo secondo le icone chiedono di ridisegnarsi. Il mezzo secondo e' quello di Robolectric, che coi
-   * fotogrammi corre un po' piu' di quello di Compose e senza sta fermo: il conto sta basso, mai alto.
-   */
+  /** Quante volte in mezzo secondo, dell'orologio di Compose, le icone chiedono di ridisegnarsi. */
   private fun redraws(): Int {
     repeat(50) { pass(4) }
     val running = clock ?: return 0
-    val end = SystemClock.uptimeMillis() + 500
-    val phases = generateSequence { running.phase.also { pass(4) }.takeIf { SystemClock.uptimeMillis() < end } }
+    val end = compose.mainClock.currentTime + 500
+    val phases = generateSequence { running.phase.also { pass(4) }.takeIf { compose.mainClock.currentTime < end } }
     return phases.take(200).zipWithNext().count { (a, b) -> a != b }
   }
 

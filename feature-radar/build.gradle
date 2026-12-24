@@ -43,6 +43,8 @@ dependencies {
   // Motore mappa 4.0: la superficie MapLibre col limite FPS dello schermo, gli strati raster del radar
   // (R36 FW-02, Ondata 2c-1), l'host dei modali sopra la mappa (`FluidMapGlassHost`) e le licenze.
   implementation project(':engine-map')
+  // La stessa libreria di engine-map, nella sua versione: serve a ritoccare i colori dei nomi sulla mappa ([RadarMapLabels]).
+  implementation "org.maplibre.gl:android-sdk-opengl:${engine.maplibre}"
   // Il tema (chiaro/scuro) vive nelle impostazioni del motore: la mappa e i controlli lo seguono.
   implementation project(':engine-storage')
   implementation project(':core-ui')

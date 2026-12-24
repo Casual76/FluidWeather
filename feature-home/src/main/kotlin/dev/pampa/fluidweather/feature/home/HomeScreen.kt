@@ -285,7 +285,7 @@ fun HomeScreen(
   /** Fogli di dettaglio esterni (Benchmark, Segnalazione) ospitati dentro l'host di vetro della Home. */
   externalSheetKey: Any? = null,
   sheets: @Composable (onDetentChange: (FluidSheetDetent) -> Unit) -> Unit = {},
-  /** Cio' che sta sopra tutto («Chiedi ad Aria»), col backdrop della chrome e il contesto visibile. */
+  /** Cio' che sta sopra tutto («Chiedi ad Aria»), col fondale di tutta la finestra e il contesto visibile. */
   overlay: @Composable BoxScope.(GlassBackdropState, HomeAriaContext) -> Unit = { _, _ -> },
   /**
    * Ondata 2c-4a · Le funzioni del Laboratorio accese (`FluidLab`, spente di serie): ognuna aggiunge la sua scheda in fondo
@@ -312,7 +312,7 @@ fun HomeScreen(
   // Null distinguishes Room's first read from a genuinely empty saved-place repository.
   val loadedPlaces by deps.savedLocations.places.collectAsState(initial = null)
   val places = loadedPlaces ?: listOf(Place.gps())
-  val selectedId by deps.selectedPlaceStore.selectedId.collectAsState(initial = Place.GPS_ID)
+  val selectedId by deps.selectedPlaceStore.selectedId.collectAsState()
   val selectedPlace = places.firstOrNull { it.id == selectedId } ?: Place.gps()
 
   val widgetPlaceId = loadedPlaces?.let {
@@ -374,6 +374,7 @@ fun HomeScreen(
       deps = deps,
       places = places,
       selectedPlace = selectedPlace,
+      placesRead = loadedPlaces != null,
       onOpenRadar = onOpenRadar,
       onOpenBenchmark = onOpenBenchmark,
       onOpenSettings = onOpenSettings,
@@ -408,6 +409,8 @@ private fun HomeShell(
   deps: HomeDependencies,
   places: List<Place>,
   selectedPlace: Place,
+  /** Le localita' salvate sono state lette: prima [selectedPlace] e' il GPS, qualunque sia quella scelta. */
+  placesRead: Boolean,
   onOpenRadar: () -> Unit,
   onOpenBenchmark: () -> Unit,
   onOpenSettings: () -> Unit,
@@ -435,9 +438,10 @@ private fun HomeShell(
   val canvasBackdrop = rememberGlassBackdrop()
   val contentBackdrop = rememberGlassBackdrop()
   val chromeBackdrop = rememberCombinedGlassBackdrop(canvasBackdrop, contentBackdrop)
-  // Coi due pannelli la pagina che i modali sfocano e' anche quella di destra.
+  // Coi due pannelli chi sta sopra tutta la finestra (i modali, gli avvisi, Aria) ha dietro anche la pagina di destra. Si registra
+  // solo finche' uno di loro la guarda: ferma, non costa niente.
   val detailBackdrop = rememberGlassBackdrop()
-  val pageBackdrop = rememberCombinedGlassBackdrop(chromeBackdrop, detailBackdrop)
+  val twoPaneBackdrop = rememberCombinedGlassBackdrop(chromeBackdrop, detailBackdrop)
   // La barra e la pillola guardano la pagina attraverso un velo scuro. Ogni vetro sceglie da solo se stare sul lato chiaro o
   // scuro, da quello che ha dietro: su un cielo chiaro due tasti giravano e due no. Col velo il bianco piu' bianco resta sotto
   // la soglia dell'engine (0,62), quindi restano scuri tutti, come le tessere.
@@ -496,6 +500,7 @@ private fun HomeShell(
     derivedStateOf { HomePaneLayout.of(with(density) { windowInfo.containerSize.width.toDp() }) }
   }
   val twoPane by remember(panesState) { derivedStateOf { panesState.value.twoPane } }
+  val pageBackdrop = if (twoPane) twoPaneBackdrop else chromeBackdrop
   // Il foglio aperto (col pannello solo, per posto) e la pagina di destra (coi due): salvati per id, cosi' sopravvivono
   // alla ricreazione dell'Activity (rotazione, DeX, processo ucciso). La pagina di destra non dipende dal posto.
   var sheetId by rememberSaveable(selectedPlace.id) { mutableStateOf<String?>(null) }
@@ -529,29 +534,40 @@ private fun HomeShell(
   val labModel = rememberHomeLabModel(state, deps, labPages)
   val labSheetOpen = detail.labSheet != null
   val selectedWidget: HomeWidget? = detail.sheet
-  var officialAlertsOpen by remember(selectedPlace.id) { mutableStateOf(false) }
+  // I fogli che si aprono con un tocco restano aperti quando l'Activity rinasce (il tablet che gira), come quelli delle tessere.
+  // Delle allerte si ricorda il posto e non solo «aperto»: appena rinata la Home sta sul GPS finche' non ha letto le localita',
+  // e una chiave la' prenderebbe quell'attimo per un cambio di posto.
+  var officialAlertsPlace by rememberSaveable { mutableStateOf<Long?>(null) }
+  val officialAlertsOpen = officialAlertsPlace == selectedPlace.id
+  LaunchedEffect(placesRead, selectedPlace.id) { if (placesRead && !officialAlertsOpen) officialAlertsPlace = null }
   var officialAlertsLarge by remember(selectedPlace.id) { mutableStateOf(false) }
   var widgetSheetLarge by remember { mutableStateOf(false) }
   var externalSheetLarge by remember { mutableStateOf(false) }
+  // La pillola e il suo pannello: il pannello nasce dal rettangolo della pillola.
+  var locationOpen by rememberSaveable { mutableStateOf(false) }
+  var summaryOpen by rememberSaveable { mutableStateOf(false) }
+  fun closeSheets() {
+    officialAlertsPlace = null
+    locationOpen = false
+    summaryOpen = false
+  }
   LaunchedEffect(homeRequestNonce) {
     homeRequestNonce?.let { nonce ->
       applyDetail(HomeDetailSelection.dismiss(currentDetail()))
-      officialAlertsOpen = false
-      officialAlertsLarge = false
+      closeSheets()
       onHomeRequestConsumed(nonce)
     }
   }
   // Un widget chiesto da fuori (assistente, chip) apre la sua pagina nera come un tocco.
   LaunchedEffect(requestedWidget, requestedWidgetNonce) {
     if (requestedWidget != null) {
+      // Un foglio ritrovato da prima non deve stargli davanti, ne' tornare quando la pagina si chiude.
+      closeSheets()
       applyDetail(HomeDetailSelection.open(currentDetail(), requestedWidget, twoPane))
       onWidgetConsumed()
     }
   }
 
-  // La pillola e il suo pannello: il pannello nasce dal rettangolo della pillola.
-  var locationOpen by remember { mutableStateOf(false) }
-  var summaryOpen by remember { mutableStateOf(false) }
   LaunchedEffect(selectedWidget, detail.labSheet) { widgetSheetLarge = false }
   // Ondata 2c-2 · «Il cielo nel tempo»: l'ora che il dito guarda sul grafico orario. Si azzera chiudendo il foglio,
   // anche se il dito non si e' mai alzato dal grafico.
@@ -560,14 +576,21 @@ private fun HomeShell(
   // Ondata 2c-3 · Coi due pannelli l'orario sta a destra e non si chiude: l'ora si azzera solo quando la pagina cambia.
   val hourlyVisible = HomeDetailSelection.hourlyVisible(detail, twoPane)
   LaunchedEffect(hourlyVisible) { if (!hourlyVisible) skyHour.value = null }
-  LaunchedEffect(externalSheetKey) { externalSheetLarge = false }
-  LaunchedEffect(officialAlertsOpen) { if (!officialAlertsOpen) officialAlertsLarge = false }
-  LaunchedEffect(state.officialAlerts.isEmpty()) {
-    if (state.officialAlerts.isEmpty()) {
-      officialAlertsOpen = false
-      officialAlertsLarge = false
-    }
+  LaunchedEffect(externalSheetKey) {
+    externalSheetLarge = false
+    if (externalSheetKey != null) closeSheets()
   }
+  LaunchedEffect(officialAlertsOpen) { if (!officialAlertsOpen) officialAlertsLarge = false }
+  // Finite le allerte il foglio si chiude. Appena rinata la Home l'elenco e' vuoto perche' il servizio non ha ancora risposto:
+  // si aspetta lui, e se intanto si apre altro il foglio non spunta piu'.
+  val noAlerts = state.officialAlerts.isEmpty()
+  var alertsSeen by remember(selectedPlace.id) { mutableStateOf(false) }
+  LaunchedEffect(selectedPlace.id, noAlerts, state.officialAlertsAnswered) {
+    if (!noAlerts) alertsSeen = true
+    else if (alertsSeen || state.officialAlertsAnswered) officialAlertsPlace = null
+  }
+  val otherOpen = summaryOpen || locationOpen || selectedWidget != null || labSheetOpen || externalSheetKey != null || coveredByPage
+  LaunchedEffect(noAlerts && otherOpen) { if (noAlerts && otherOpen) officialAlertsPlace = null }
   var pillBounds by remember { mutableStateOf<Rect?>(null) }
   val modalHost = rememberFluidGlassModalHostState()
 
@@ -583,7 +606,7 @@ private fun HomeShell(
   // Pubblica il fondale della Home all'host radice (notifiche in-app, tutorial, aggiornamenti).
   PublishScreenBackdrop(
     key = "home",
-    backdrop = chromeBackdrop.takeIf { glassLevel != GlassLevel.OFF },
+    backdrop = pageBackdrop.takeIf { glassLevel != GlassLevel.OFF },
     active = !coveredByPage,
   )
   // Anche gli scorrimenti programmatici (es. tocco sulla testata compatta per tornare in cima)
@@ -635,7 +658,7 @@ private fun HomeShell(
           headerWeather = headerWeather,
           onOpenRoutines = onOpenRoutines,
           onOpenSummary = { summaryOpen = true },
-          onOpenOfficialAlerts = { officialAlertsOpen = true },
+          onOpenOfficialAlerts = { officialAlertsPlace = selectedPlace.id },
           sharedWithYou = sharedWithYou,
           gridState = gridState,
           quality = glassQuality,
@@ -713,9 +736,11 @@ private fun HomeShell(
         )
       }
       // La rotella dell'aggiornamento: si rivela mentre il dito tira e resta finche' il giro
-      // non e' finito. Niente disco che galleggia: sta a meta' dello spazio aperto.
+      // non e' finito. Niente disco che galleggia: sta a meta' dello spazio aperto. Nascosta non c'e' proprio: gira anche
+      // con alfa zero, e chiederebbe ogni fotogramma dello schermo finche' la Home e' aperta.
+      val spinning by remember(overscroll) { derivedStateOf { overscroll.refreshPull > 0f } }
       val todaySpinner: @Composable BoxScope.() -> Unit = {
-        FluidSpinner(
+        if (state.refreshing || spinning) FluidSpinner(
           modifier = Modifier
             .align(Alignment.TopCenter)
             .statusBarsPadding()
@@ -807,7 +832,7 @@ private fun HomeShell(
         onDetentChange = { detent -> officialAlertsLarge = detent == FluidSheetDetent.Large },
         onDismiss = {
           officialAlertsLarge = false
-          officialAlertsOpen = false
+          officialAlertsPlace = null
         },
       )
       sheets { detent -> externalSheetLarge = detent == FluidSheetDetent.Large }
@@ -860,10 +885,10 @@ private fun HomeShell(
         headerWeather = headerWeather,
         activeWidget = if (twoPane) detail.pane.takeIf { detail.labPane == null } else selectedWidget,
       )
-      overlay(chromeBackdrop, ariaContext)
+      overlay(pageBackdrop, ariaContext)
       // Ultimo nella scatola: i fogli di vetro (dettaglio, Benchmark, Segnalazione, LocationPane)
       // stanno sopra la barra, il menu' e la pillola compressa dell'assistente.
-      FluidGlassModalHost(state = modalHost, backdrop = if (twoPane) pageBackdrop else chromeBackdrop)
+      FluidGlassModalHost(state = modalHost, backdrop = pageBackdrop)
     }
     }
   }
@@ -968,7 +993,11 @@ internal fun HomeGrid(
       .graphicsLayer { translationY = overscroll.offsetPx }
       .onSizeChanged { overscroll.updateViewport(it.height.toFloat()) }
       // Il cielo di questo riquadro finisce qui: sul tablet a destra c'e' l'altro.
-      .onGloballyPositioned { collapse.text.openPx = it.positionInRoot().x + it.size.width }
+      .onGloballyPositioned {
+        val left = it.positionInRoot().x
+        collapse.text.openPx = left + it.size.width
+        collapse.text.pane = if (twoPane) left..(left + it.size.width) else null
+      }
       .pointerInput(haptics) {
       // Un tick a ogni aggancio, non a ogni fotogramma: il bersaglio resta lo stesso finche' il
       // dito non entra in un'altra cella, e ripetere la vibrazione la renderebbe un ronzio.

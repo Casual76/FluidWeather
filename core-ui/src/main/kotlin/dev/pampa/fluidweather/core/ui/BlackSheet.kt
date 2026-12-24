@@ -55,6 +55,9 @@ import dev.pampa.fluidweather.strings.R
 /** Il nero delle pagine di dettaglio a tutta altezza: una stanza buia sopra il cielo. */
 val BlackSheetColor: Color = Color(0xFF0B0B0E)
 
+/** Quanto il contenuto di un foglio dettaglio sta lontano dai suoi lati. */
+val BlackSheetMargin: Dp = 20.dp
+
 /** I detent di serie dei fogli dettaglio 4.0 (D-04): vetro liquido a meta', opaco scuro in cima. */
 val DetailSheetDetents: Set<FluidSheetDetent> = setOf(FluidSheetDetent.Medium, FluidSheetDetent.Large)
 
@@ -87,7 +90,7 @@ fun BlackSheetLazy(
         modifier = Modifier
           .weight(1f)
           .fillMaxWidth()
-          .padding(horizontal = 20.dp),
+          .padding(horizontal = BlackSheetMargin),
       ) {
         content()
         item(key = "black-sheet-tail") { Spacer(Modifier.height(28.dp)) }
@@ -126,7 +129,7 @@ fun BlackSheet(
         modifier = Modifier
           .weight(1f)
           .fillMaxWidth()
-          .padding(horizontal = 20.dp)
+          .padding(horizontal = BlackSheetMargin)
           .verticalScroll(rememberScrollState()),
       ) {
         content()
@@ -186,7 +189,7 @@ private fun BlackSheetChrome(
       verticalAlignment = Alignment.CenterVertically,
       modifier = Modifier
         .fillMaxWidth()
-        .padding(start = 20.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+        .padding(start = BlackSheetMargin, end = 16.dp, top = 4.dp, bottom = 8.dp),
     ) {
       Text(
         text = title,

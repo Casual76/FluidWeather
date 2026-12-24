@@ -319,6 +319,7 @@ internal object EngineRadarMapRenderer : RadarMapRenderer {
         onLoadFailed = loadFailed,
         onMapLongClick = if (probe) longClick else null,
       )
+      RadarMapLabelsEffect(state)
       FluidSystemLocationEffect(state, enabled = scene.location)
       RadarUserDot(state)
     }

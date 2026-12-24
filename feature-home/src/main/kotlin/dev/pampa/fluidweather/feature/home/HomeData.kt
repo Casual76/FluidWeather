@@ -212,6 +212,8 @@ data class HomeUiState(
   val officialAlerts: List<OfficialAlert> = emptyList(),
   /** L'ultimo controllo non ha potuto dire niente del posto: il silenzio non vuol dire «nessuna allerta». */
   val officialAlertsUnverified: Boolean = false,
+  /** Il primo controllo e' finito, comunque sia andato: prima [officialAlerts] e' vuoto perche' non si sa ancora. */
+  val officialAlertsAnswered: Boolean = false,
   /** Il servizio del paese; null se non c'e' o se il paese non si sa. */
   val officialAlertsSource: OfficialAlertSource? = null,
   /** Radar e barometro di qui, dall'istantanea: li applica [atTime]. */
@@ -239,7 +241,10 @@ data class HomeUiState(
 internal fun HomeUiState.withOfficialAlerts(found: CapResolution, nowMillis: Long): HomeUiState {
   val unverified = found.coverage == AlertCoverage.UNKNOWN
   val alerts = if (unverified && found.active.isEmpty()) officialAlerts else found.active
-  return copy(officialAlerts = alerts.filter { it.isActive(nowMillis) }, officialAlertsUnverified = unverified, officialAlertsSource = found.source)
+  return copy(
+    officialAlerts = alerts.filter { it.isActive(nowMillis) }, officialAlertsUnverified = unverified, officialAlertsSource = found.source,
+    officialAlertsAnswered = true,
+  )
 }
 
 /**
@@ -427,7 +432,8 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
             canRefresh = false
           }
           else -> {
-            value = value.copy(loading = false, refreshing = false, hasLocation = false)
+            // Senza un posto le allerte non le chiedera' nessuno.
+            value = value.copy(loading = false, refreshing = false, hasLocation = false, officialAlertsAnswered = true)
             return@coroutineScope
           }
         }
