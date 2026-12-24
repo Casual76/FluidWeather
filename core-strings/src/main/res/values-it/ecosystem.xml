@@ -83,6 +83,9 @@
   <string name="welcome_feat_home_text">Ombrello, finestra asciutta, UV e comfort a colpo d\'occhio, insieme alle allerte ufficiali attive in Home.</string>
   <string name="welcome_feat_pampa_title">Condivisione Pampa e Aria v2.1</string>
   <string name="welcome_feat_pampa_text">Invia cartoline meteo tramite Pampa, sincronizza i luoghi nei due sensi e chiedi ad Aria cosa portare o il meteo per i tuoi impegni.</string>
+  <!-- La stessa novita' con l'Account Pampa chiuso. -->
+  <string name="welcome_feat_share_title">Condivisione e Aria v2.1</string>
+  <string name="welcome_feat_share_text">Invia cartoline meteo con le altre app e chiedi ad Aria cosa portare o il meteo per i tuoi impegni.</string>
   <string name="data_app_diagnostics_title">Registro stabilità e fluidità</string>
   <string name="data_app_diagnostics_desc">Rapporti locali di chiusure e fluidità conservati solo sul telefono</string>
 

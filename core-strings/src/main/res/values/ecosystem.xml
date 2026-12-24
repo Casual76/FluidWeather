@@ -83,6 +83,9 @@
   <string name="welcome_feat_home_text">At-a-glance umbrella, dry window, UV, and comfort chips, plus active official alerts right on Home.</string>
   <string name="welcome_feat_pampa_title">Pampa Suite sharing &amp; Aria v2.1</string>
   <string name="welcome_feat_pampa_text">Send forecast cards via Pampa People, sync places both ways, and ask Aria what to pack or check your agenda.</string>
+  <!-- La stessa novita' con l'Account Pampa chiuso. -->
+  <string name="welcome_feat_share_title">Sharing &amp; Aria v2.1</string>
+  <string name="welcome_feat_share_text">Send forecast cards with your other apps, and ask Aria what to pack or check your agenda.</string>
   <string name="data_app_diagnostics_title">App stability &amp; frame log</string>
   <string name="data_app_diagnostics_desc">Crash and smoothness notes kept only on this phone</string>
 
