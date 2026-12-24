@@ -1,8 +1,8 @@
 package dev.pampa.fluidweather.account
 
 import android.app.Application
+import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import dev.antigravity.fluidengine.account.AccountProtocol
 import dev.antigravity.fluidengine.account.AccountState
@@ -10,6 +10,7 @@ import dev.antigravity.fluidengine.account.AccountTransport
 import dev.antigravity.fluidengine.account.CallResult
 import dev.antigravity.fluidengine.account.PampaAccount
 import dev.antigravity.fluidengine.account.PampaAccountClient
+import dev.antigravity.fluidengine.account.PampaIconOutcome
 import dev.antigravity.fluidengine.account.PampaSharedAppearance
 import dev.antigravity.fluidengine.account.PlacesAccess
 import dev.antigravity.fluidengine.account.PlacesResult
@@ -43,34 +44,19 @@ class PampaEcosystemIntegrationTest {
 
   private val app: Application = ApplicationProvider.getApplicationContext()
 
+  /** Le versioni pubblicate si aprono da `MainActivity`: con un altro nome, a chi aggiorna l'icona sparirebbe dalla Home (D-33). */
   @Test
-  fun `manifest declares exactly 4 ICON_SET activity-aliases with only default enabled`() {
-    val flags = PackageManager.GET_ACTIVITIES or PackageManager.GET_META_DATA or PackageManager.MATCH_DISABLED_COMPONENTS
-    val pkgInfo = if (Build.VERSION.SDK_INT >= 33) {
-      app.packageManager.getPackageInfo(app.packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
-    } else {
-      @Suppress("DEPRECATION")
-      app.packageManager.getPackageInfo(app.packageName, flags)
-    }
-
-    val aliases = pkgInfo.activities.orEmpty().filter {
-      it.targetActivity != null && it.metaData?.getString(AccountProtocol.META_ICON_SET) != null
-    }
-    assertEquals(4, aliases.size)
-    assertEquals(
-      setOf("default", "tinted", "dark", "clear"),
-      aliases.map { it.metaData.getString(AccountProtocol.META_ICON_SET) }.toSet(),
-    )
-    aliases.forEach { alias ->
-      assertEquals("dev.pampa.fluidweather.MainActivity", alias.targetActivity)
-    }
-    val enabled = aliases.filter { it.enabled }
-    assertEquals(1, enabled.size)
-    assertEquals("default", enabled.single().metaData.getString(AccountProtocol.META_ICON_SET))
-
-    val icons = PampaAccount.icons(app)
-    assertTrue(icons.hasAliases)
-    assertEquals("default", icons.currentIconSet())
+  fun `l'icona apre lo stesso componente della 2_1_3, uno solo`() {
+    val flags = PackageManager.GET_ACTIVITIES or PackageManager.MATCH_DISABLED_COMPONENTS
+    val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
+    @Suppress("DEPRECATION")
+    val icons = app.packageManager.queryIntentActivities(launcher, flags).map { it.activityInfo }
+    assertEquals(listOf("dev.pampa.fluidweather.MainActivity"), icons.map { it.name })
+    assertTrue("acceso e apribile da fuori", icons.single().run { enabled && exported && targetActivity == null })
+    @Suppress("DEPRECATION")
+    val all = app.packageManager.getPackageInfo(app.packageName, flags).activities.orEmpty()
+    assertEquals("nessun alias", emptyList<String>(), all.filter { it.targetActivity != null }.map { it.name })
+    assertEquals(PampaIconOutcome.NO_ALIASES, PampaAccount.icons(app).request("tinted"))
   }
 
   @Test
