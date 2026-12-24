@@ -19,26 +19,44 @@ Identificativo `dev.pampa.fluidweather.debug`, versione `2.2.0-beta.2-local`, ce
 - I gesti di Alessio si chiedono uno alla volta: «Alessio, per favore: …».
 - Per ogni punto: OK, KO o non provato, che cosa si è visto, ora. Un KO ha un modo per rifarlo.
 
-## Blocco 1 · S25 e Galaxy Watch 7, 40 minuti
+## Permessi, e come si toglie
 
-| Min | Prova | Esito atteso |
-|---|---|---|
-| 0–6 | **Preparazione.** Stato iniziale annotato: `font_scale`, TalkBack, risparmio energetico, Doze, always-on, versione dell'app vera. Installare prima l'orologio, poi il telefono (`--user 0`, `-R`). | — |
-| 6–10 | **Primo avvio.** Posizione precisa, poi «Consenti sempre», notifiche. Nelle Impostazioni accendere le allerte ufficiali. | Ogni permesso è chiesto una volta e spiegato; «Più tardi» funziona. I tasti si leggono. |
-| 10–14 | **Home.** Nome del posto nella barra col testo di Alessio e al 200% (`font_scale`, poi rimesso). Aggiungere «Bologna» e «Sydney», passare da una all'altra tre volte. Tirare per aggiornare. | Nome intero, o tagliato solo se lungo. Annotare se si nota il salto di misura del nome, il sole che cambia prima del cielo e le scritte durante l'aggiornamento. |
-| 14–18 | **Fluidità.** scrcpy a 0. `dumpsys gfxinfo` sull'app: Home ferma 30 secondi, scorrimento, cambio di posto. | Scorrimento senza scatti visibili; a schermo fermo non più di 30 fotogrammi al secondo. |
-| 18–23 | **Ad app chiusa.** Chiuderla dai recenti; far partire il lavoro periodico dell'app con `cmd jobscheduler run -f --user 0 dev.pampa.fluidweather.debug <id>` (id da `dumpsys jobscheduler`, solo le sue righe). Poi la Diagnostica dell'app. | Il giro ha trovato la posizione con l'app chiusa. Tempo della lettura delle quote, se la Diagnostica lo dice. |
-| 23–27 | **Accordo fra schermate,** stesso minuto: titolo della Home, riepilogo rapido, widget no, orologio, complicazioni. Se piove o sta per piovere, «Segui la pioggia». | Stessa pioggia, stessa massima e minima. **Da guardare in particolare:** il riepilogo non deve dire «Dati sulla pioggia non disponibili» mentre la Home parla di pioggia. |
-| 27–30 | **TalkBack,** lo accende Alessio: tessere Orario e Giornaliero, barra, testata. | Giornaliero dice «Minima» e «Massima». Annotare quanto è faticoso l'Orario (difetto già noto). |
-| 30–34 | **«Cancella tutti i dati»** nell'app di prova, con almeno un avviso in tendina (un'allerta ufficiale, se c'è) e l'app aperta sull'orologio. Che cosa resta in tendina lo legge **Alessio**: niente catture. | Tendina senza avvisi dell'app, orologio svuotato in pochi secondi, quadrante con «—». |
-| 34–40 | **Ripristino:** disinstallare solo le due copie `.debug`, rileggere ogni valore, Alessio controlla le complicazioni, debug senza fili dell'orologio spento per ultimo. | Dispositivi come prima. |
+L'app di prova chiede, uno alla volta e solo dalle sue schermate: posizione precisa, posizione «Consenti sempre», notifiche, attività fisica,
+esclusione dal risparmio della batteria. Gli altri del manifest non si chiedono: rete, avvio, vibrazione, sveglie esatte, servizio in primo piano.
+«Installa app sconosciute» non si concede. L'app dell'orologio non chiede niente. I permessi se ne vanno con la disinstallazione:
+`pm uninstall --user 0 dev.pampa.fluidweather.debug` su S25 e tablet, `pm uninstall dev.pampa.fluidweather.debug` sull'orologio. Mai `-k`. Dopo,
+`pm list packages -u` non deve più trovarla.
 
-**Se c'è un'allerta in vigore,** nel blocco 1 leggere livello e testo su Home, avviso, orologio e complicazione: colore giusto, stesso livello
-(«Arancione» e «Grave» per la stessa allerta è già noto).
+**Prova che l'app vera non si tocca.** Prima e dopo, su ogni dispositivo, `dumpsys package dev.pampa.fluidweather` in sola lettura, tenendo solo
+`versionName`, `versionCode`, `firstInstallTime`, `lastUpdateTime` e `ceDataInode` dell'utente 0. Il confronto resta sul PC; nel verbale solo
+«identici» o «diversi». `ceDataInode` cambia se i dati vengono cancellati o l'app reinstallata. Se qualcosa è diverso: fermarsi e scriverlo.
 
-## Blocco 2 · Tab S9, 20 minuti
+## Blocco 1 · S25 e Galaxy Watch 7, 15:20–16:00
 
-Al permesso di posizione si risponde «Non consentire»; si usano «Bologna» e «Sydney».
+Alessio sta vicino **una volta sola**, all'inizio, per circa 20 minuti (punti A). Il resto lo fa l'operatore.
+
+| Ora | Chi | Prova | Esito atteso |
+|---|---|---|---|
+| 15:20 | A | **Orologio collegato:** debug senza fili acceso; se serve, codice di abbinamento nel campo privato. | — |
+| 15:22 | | Stato iniziale annotato: `font_scale`, TalkBack, risparmio energetico, Doze, always-on, app vera. Installare orologio e telefono. Primo avvio: posizione precisa, «Consenti sempre», notifiche. Accendere le allerte ufficiali e il riepilogo giornaliero, con l'ora fra 8 minuti. Aggiungere «Bologna» e «Sydney». | Ogni permesso è chiesto una volta e spiegato. |
+| 15:27 | A | **Home a occhio:** scorrere, tirare per aggiornare, passare tre volte da «Bologna» a «Sydney» e ritorno. | Fluida. Il nome del posto si legge. Danno fastidio il nome che cambia misura, il sole che cambia prima del cielo, le scritte durante l'aggiornamento? |
+| 15:31 | A | **Telefono e orologio insieme:** pioggia, massima e minima, allerta se c'è. | Dicono la stessa cosa. |
+| 15:33 | A | **TalkBack,** lo accende e lo spegne lui: tessere Orario e Giornaliero, barra. | Giornaliero dice «Minima» e «Massima». L'Orario è faticoso: difetto già noto, dire quanto. |
+| 15:36 | A | **«Cancella tutti i dati»** nell'app di prova, col riepilogo (e l'allerta, se c'è) in tendina e l'app aperta sull'orologio. La tendina la legge lui, prima e dopo: niente catture. | Nessun avviso dell'app in tendina; orologio vuoto in pochi secondi. |
+| 15:40 | | **Alessio è libero.** Rifare il primo avvio. Nome nella barra al 200% (`font_scale`, poi rimesso), solo con «Bologna» e «Sydney». | Nome intero. |
+| 15:43 | | **Ad app chiusa:** toglierla dai recenti, `cmd jobscheduler run -f --user 0 dev.pampa.fluidweather.debug <id>` (id da `dumpsys jobscheduler`, solo le sue righe), poi la Diagnostica dell'app. | Il giro ha trovato la posizione con l'app chiusa. |
+| 15:47 | | **Fluidità,** scrcpy a 0: `dumpsys gfxinfo` con la Home ferma 30 secondi, scorrendo, cambiando posto. | Scorrimento senza scatti; da ferma non più di 30 fotogrammi al secondo. |
+| 15:51 | | **Riepilogo rapido** contro titolo della Home, stesso minuto, per «Bologna», «Sydney» e, se si trova, un posto dove piove adesso. | Il riepilogo non dice «Dati sulla pioggia non disponibili» mentre la Home parla di pioggia. |
+| 15:54 | | **Ripristino:** via le due copie `.debug`, ogni valore riletto, app vera identica, debug senza fili dell'orologio spento per ultimo. | Dispositivi come prima. |
+
+Il quadrante e le complicazioni di Alessio **non si toccano**: in questa finestra non si provano.
+**Se c'è un'allerta in vigore,** leggere livello e testo su Home, avviso e orologio («Arancione» e «Grave» per la stessa allerta è già noto).
+**M-216, difetto dell'engine da non contare:** tornando a una pagina con lo scorrimento veloce, la barra può restare senza vetro da ferma. Annotare
+in quale pagina.
+
+## Blocco 2 · Tab S9, 16:00–16:20
+
+Senza Alessio. Al permesso di posizione si risponde «Non consentire»; si usano «Bologna» e «Sydney».
 
 | Min | Prova | Esito atteso |
 |---|---|---|
