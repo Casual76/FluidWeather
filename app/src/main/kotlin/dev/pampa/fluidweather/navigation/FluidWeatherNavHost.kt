@@ -477,7 +477,7 @@ private fun FluidWeatherRoutes(
           val label = if (place.isGps) state.locationName ?: fallbackPlaceName else place.name
           shareRequest = ShareForecastRequest(state = state, place = place, resolvedName = label)
         },
-        sharedWithYou = if (sharedForecastsUi.visibleItems.isNotEmpty()) {
+        sharedWithYou = if (accountOpen && sharedForecastsUi.visibleItems.isNotEmpty()) {
           { sharedForecastsUi.gridSection() }
         } else {
           null

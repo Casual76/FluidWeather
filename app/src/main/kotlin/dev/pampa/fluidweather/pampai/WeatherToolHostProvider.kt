@@ -261,7 +261,7 @@ internal class BridgedTool(
         val targetKey = resolveTargetKey(args, ctx)
         val recorded = confirmationRegistry.record(inner.name, args, token, text, targetKey)
         if (!recorded) {
-          throw IllegalStateException("Conferma dell'account precedente ancora pendente: completa l'operazione in FluidWeather")
+          throw IllegalStateException("C'e' ancora una conferma in sospeso da prima: completa l'operazione in FluidWeather")
         }
       }
       text
@@ -284,7 +284,7 @@ internal class BridgedTool(
       val token = ctx.sessionStamp as? StorageGuardToken
         ?: return ToolOutput.error("Archivio meteo in ripristino")
       val binding = reg.consumeMatching(inner.name, args, token)
-        ?: return ToolOutput.error("Conferma scaduta o non piu' valida per questo account: ripeti la richiesta")
+        ?: return ToolOutput.error("Conferma scaduta o non piu' valida: ripeti la richiesta")
       val currentDescribed = inner.describe(args, ctx)
       val currentTargetKey = resolveTargetKey(args, ctx)
       if (currentDescribed != binding.describedText || currentTargetKey != binding.targetKey) {

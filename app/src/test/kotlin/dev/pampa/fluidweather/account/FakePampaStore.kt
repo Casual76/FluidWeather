@@ -20,6 +20,9 @@ internal object FakePampaStore {
   const val PERSON = "Marta Prova"
   const val PLACE = "Casa di Ada"
 
+  /** Le previsioni ricevute da [PERSON], come JSON. */
+  var received: String? = null
+
   fun install(signedIn: Boolean) {
     val client = PampaAccountClient(
       locate = { StoreHost("dev.pampa.store.finto", "dev.pampa.store.finto.account", "9.9.9") },
@@ -49,7 +52,7 @@ internal object FakePampaStore {
         """{"ok":false,"access":"not_asked"}"""
       }
     AccountProtocol.METHOD_PEOPLE_ROW -> """{"ok":true,"row":[{"id":"marta","kind":"person","name":"$PERSON"}]}"""
-    AccountProtocol.METHOD_SHARE_RECEIVED -> """{"ok":true,"items":[]}"""
+    AccountProtocol.METHOD_SHARE_RECEIVED -> """{"ok":true,"items":[${received.orEmpty()}]}"""
     else -> """{"ok":false,"reason":"unavailable"}"""
   }
 }

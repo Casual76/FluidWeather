@@ -561,4 +561,48 @@ class PampaAccountClosedTest {
     open.value = false
     assertFalse(WeatherReportSection.format(WeatherReportSection.collect(app, graph)).contains("pampa", ignoreCase = true))
   }
+
+  @Test @Config(qualifiers = "it-rIT-w360dp-h3000dp-hdpi")
+  fun `chiuso, le previsioni ricevute da una persona non si vedono`() {
+    Locale.setDefault(Locale.ITALY)
+    val payload = """{\"v\":1,\"type\":\"forecast\",\"place\":\"Roma\",\"at\":${System.currentTimeMillis()},\"tempC\":12.0}"""
+    FakePampaStore.received = """{"id":"i1","from":{"id":"marta","kind":"person","name":"${FakePampaStore.PERSON}"},"kind":"copy","title":"Roma","payload":"$payload","at":${System.currentTimeMillis()}}"""
+    try {
+      FakePampaStore.install(signedIn = true)
+      home()
+      await("la sezione, da aperto") { shown("Condivisi con te") }
+      set(false)
+      advance(3_000)
+      assertFalse("la sezione resta", shown("Condivisi con te") || shown(FakePampaStore.PERSON))
+    } finally { FakePampaStore.received = null }
+  }
+
+  @Test fun `chiuso, la domanda del ripristino si toglie e non torna da sola`() {
+    Locale.setDefault(Locale.ITALY)
+    FakePampaStore.install(signedIn = true)
+    show("dati")
+    await("la copia") { shown(string(R.string.data_backup_restore)) }
+    click(hasText(string(R.string.data_backup_restore_action)))
+    await("la domanda") { shown(string(R.string.data_backup_restore_confirm_title)) }
+    set(false)
+    nothingSaid("dati con la domanda aperta")
+    set(true)
+    advance(2_000)
+    assertFalse("la domanda torna da sola", shown(string(R.string.data_backup_restore_confirm_title)))
+  }
+
+  @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-hdpi")
+  fun `si chiude col foglio di invio davanti e si riapre`() {
+    Locale.setDefault(Locale.ITALY)
+    FakePampaStore.install(signedIn = true)
+    home()
+    share()
+    await("la persona") { shown(FakePampaStore.PERSON) }
+    set(false)
+    advance(1_000)
+    assertFalse(shown(FakePampaStore.PERSON))
+    assertTrue("il foglio resta", shown(OTHER_APPS))
+    set(true)
+    await("di nuovo la persona") { shown(FakePampaStore.PERSON) }
+  }
 }

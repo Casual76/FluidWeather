@@ -169,6 +169,8 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
   // ricomposizione di un cambio account (senza aspettare LaunchedEffect).
   var backupFeedback by remember { mutableStateOf<Pair<String?, String>?>(null) }
   var pendingRestore by remember { mutableStateOf<BackupRestoreRequest?>(null) }
+  // Chiuso l'account la domanda si toglie: riaprendolo non deve tornare da sola.
+  LaunchedEffect(accountOpen) { if (!accountOpen) pendingRestore = null }
   val sweep = rememberFluidSweepController()
   val backupBusy = backupBusyAccountKey != null && backupBusyAccountKey == currentAccountKey
   val syncBusy = syncBusyAccountKey != null && syncBusyAccountKey == currentAccountKey
