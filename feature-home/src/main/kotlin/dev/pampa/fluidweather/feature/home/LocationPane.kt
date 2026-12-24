@@ -255,7 +255,7 @@ private fun SearchTroubleRow(trouble: SearchTrouble, onRetry: () -> Unit) {
       Text(
         stringResource(R.string.common_retry),
         style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
+        color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.padding(top = 6.dp),
       )
     }
@@ -267,7 +267,7 @@ private fun PaneLabel(text: String) {
   Text(
     text = text.uppercase(),
     style = MaterialTheme.typography.labelMedium,
-    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
   )
 }
@@ -321,7 +321,7 @@ private fun PlaceRow(
           Text(
             place.region!!,
             style = MaterialTheme.typography.bodySmall,
-            color = onSurface.copy(alpha = 0.55f),
+            color = onSurface.copy(alpha = 0.75f),
           )
         }
       }
@@ -411,7 +411,7 @@ private fun SharedPlaceRow(
           Text(
             subtitle,
             style = MaterialTheme.typography.bodySmall,
-            color = onSurface.copy(alpha = 0.55f),
+            color = onSurface.copy(alpha = 0.75f),
           )
         }
       }
@@ -454,7 +454,7 @@ private fun SharedPlacesConnectRow(onClick: () -> Unit) {
         Text(
           stringResource(R.string.loc_pampa_connect_desc),
           style = MaterialTheme.typography.bodySmall,
-          color = onSurface.copy(alpha = 0.55f),
+          color = onSurface.copy(alpha = 0.75f),
         )
       }
     }

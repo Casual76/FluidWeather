@@ -338,6 +338,8 @@ half4 main(float2 fc) {
       // Con poche nuvole l'astro si vede sempre: verso di lui si assottigliano, e di piu' dove sono gia' sottili, cosi' il chiarore
       // non e' un cerchio. Le distanze sono in raggi del disco (0,046 del lato corto, 16,5 unita').
       d *= 1.0 - uBody.z * (1.0 - smoothstep(1.0, 7.0, length(fc - uBody.xy) / (16.5 * uUnit) + (body - 0.45) * 7.0));
+      // Verso il sereno la soglia da sola lascia ancora nuvole: le ultime sfumano, invece di sparire in un fotogramma.
+      d *= smoothstep(0.0, 0.08, uCover);
     }
     if (d > 0.002) {
       // La luce: la pendenza della forma verso l'astro. Dove da quella parte c'e' meno nuvola, la faccia e' illuminata.

@@ -430,6 +430,9 @@ private fun HomeShell(
   val canvasBackdrop = rememberGlassBackdrop()
   val contentBackdrop = rememberGlassBackdrop()
   val chromeBackdrop = rememberCombinedGlassBackdrop(canvasBackdrop, contentBackdrop)
+  // Coi due pannelli la pagina che i modali sfocano e' anche quella di destra.
+  val detailBackdrop = rememberGlassBackdrop()
+  val pageBackdrop = rememberCombinedGlassBackdrop(chromeBackdrop, detailBackdrop)
   // La barra e la pillola guardano la pagina attraverso un velo scuro. Ogni vetro sceglie da solo se stare sul lato chiaro o
   // scuro, da quello che ha dietro: su un cielo chiaro due tasti giravano e due no. Col velo il bianco piu' bianco resta sotto
   // la soglia dell'engine (0,62), quindi restano scuri tutti, come le tessere.
@@ -740,6 +743,7 @@ private fun HomeShell(
               state = state,
               deps = deps,
               onSkyHour = { skyHour.value = it },
+              modifier = Modifier.glassBackdropSource(detailBackdrop, frozen = frozen),
               labPage = detail.labPane,
               labModel = labModel,
             )
@@ -854,7 +858,7 @@ private fun HomeShell(
       overlay(chromeBackdrop, ariaContext)
       // Ultimo nella scatola: i fogli di vetro (dettaglio, Benchmark, Segnalazione, LocationPane)
       // stanno sopra la barra, il menu' e la pillola compressa dell'assistente.
-      FluidGlassModalHost(state = modalHost, backdrop = chromeBackdrop)
+      FluidGlassModalHost(state = modalHost, backdrop = if (twoPane) pageBackdrop else chromeBackdrop)
     }
     }
   }

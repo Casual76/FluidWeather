@@ -8,11 +8,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.semantics.contentDescription
 import dev.antigravity.fluidengine.ui.fluid.FluidButtonSizing
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassButton
@@ -29,8 +31,10 @@ import dev.antigravity.fluidengine.ui.fluid.icons.Share
 import dev.pampa.fluidweather.core.ui.icons.Radar
 import dev.pampa.fluidweather.core.ui.icons.RateReview
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,7 +43,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.ui.fluid.FluidContextAction
@@ -54,6 +62,8 @@ import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
 import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
 import dev.antigravity.fluidengine.ui.tutorial.fluidTutorialAnchor
 import dev.pampa.fluidweather.strings.R
+import kotlin.math.pow
+import kotlin.math.sqrt
 import androidx.compose.ui.res.stringResource
 
 /**
@@ -82,6 +92,18 @@ class HomeAssistantSlot(
 val HomeBarHeight = 54.dp
 private val BarIconSize = 22.dp
 private val BarGap = 10.dp
+
+private val PillIconSize = 16.dp
+
+/** Il posto che l'icona si prende nel tasto di vetro, con lo spazio prima del nome. */
+private val PillIconRoom = 30.dp
+
+/**
+ * Fin dove il nome rimpicciolisce per starci: da 16 a 14 sp col testo normale, fino a 16 col testo grande. Coi puntini a una
+ * scala piu' alta il tasto dell'engine crede che la scritta vada a capo, allarga i margini e restano sette lettere (FW-32).
+ */
+private const val PillMinFontScale = 0.875f
+private const val PillLargeMinFontScale = 1f
 
 /** La barra non si allarga oltre un telefono grande: su tablet resta centrata. */
 private val BarMaxWidth = 560.dp
@@ -290,52 +312,90 @@ private fun LocationPill(
   // e ignora il trascinamento mentre Aria occupa la barra.
   val currentSwipe = rememberUpdatedState(onSwipe)
 
-  FluidGlassButton(
-    text = name,
-    onClick = onTap,
-    backdrop = backdrop,
-    enabled = enabled,
-    size = FluidGlassSize.Large,
-    sizing = FluidButtonSizing.Flexible,
-    // Niente feedback aptico qui: il pannello di vetro che si apre dice Open da solo, e due
-    // aperture per un tocco solo si sentono come un difetto.
-    haptic = null,
-    grip = FluidPressGrip.YieldsToScroll,
-    maxLines = 1,
-    leading = {
-      FluidIcon(
-        imageVector = if (isGps) FluidIcons.MyLocation else FluidIcons.LocationOn,
-        contentDescription = null,
-        tint = LocalContentColor.current.copy(alpha = 0.78f),
-        size = 16.dp,
+  BoxWithConstraints(modifier) {
+    val fit = rememberPillFit(name, maxWidth)
+    CompositionLocalProvider(LocalDensity provides fit.density) {
+      FluidGlassButton(
+        text = name,
+        onClick = onTap,
+        backdrop = backdrop,
+        enabled = enabled,
+        size = FluidGlassSize.Large,
+        sizing = FluidButtonSizing.Flexible,
+        // Niente feedback aptico qui: il pannello di vetro che si apre dice Open da solo, e due
+        // aperture per un tocco solo si sentono come un difetto.
+        haptic = null,
+        grip = FluidPressGrip.YieldsToScroll,
+        maxLines = 1,
+        leading = if (!fit.icon) null else {
+          {
+            FluidIcon(
+              imageVector = if (isGps) FluidIcons.MyLocation else FluidIcons.LocationOn,
+              contentDescription = null,
+              tint = LocalContentColor.current.copy(alpha = 0.78f),
+              size = PillIconSize,
+            )
+          }
+        },
+        modifier = Modifier
+          .fluidExpandOrigin(open = { expanded }, onMeasured = onBounds)
+          .pointerInput(enabled) {
+            if (!enabled) return@pointerInput
+            var totalDrag = 0f
+            detectHorizontalDragGestures(
+              onDragStart = { totalDrag = 0f },
+              onHorizontalDrag = { change, delta ->
+                change.consume()
+                totalDrag += delta
+              },
+              onDragEnd = {
+                when {
+                  totalDrag < -SWIPE_THRESHOLD_PX -> {
+                    haptics.play(FluidHapticEvent.Threshold)
+                    currentSwipe.value(true)
+                  }
+                  totalDrag > SWIPE_THRESHOLD_PX -> {
+                    haptics.play(FluidHapticEvent.Threshold)
+                    currentSwipe.value(false)
+                  }
+                }
+                totalDrag = 0f
+              },
+              onDragCancel = { totalDrag = 0f },
+            )
+          },
       )
-    },
-    modifier = modifier
-      .fluidExpandOrigin(open = { expanded }, onMeasured = onBounds)
-      .pointerInput(enabled) {
-        if (!enabled) return@pointerInput
-        var totalDrag = 0f
-        detectHorizontalDragGestures(
-          onDragStart = { totalDrag = 0f },
-          onHorizontalDrag = { change, delta ->
-            change.consume()
-            totalDrag += delta
-          },
-          onDragEnd = {
-            when {
-              totalDrag < -SWIPE_THRESHOLD_PX -> {
-                haptics.play(FluidHapticEvent.Threshold)
-                currentSwipe.value(true)
-              }
-              totalDrag > SWIPE_THRESHOLD_PX -> {
-                haptics.play(FluidHapticEvent.Threshold)
-                currentSwipe.value(false)
-              }
-            }
-            totalDrag = 0f
-          },
-          onDragCancel = { totalDrag = 0f },
-        )
-      },
-  )
+    }
+  }
+}
+
+private class PillFit(val icon: Boolean, val density: Density)
+
+/**
+ * Come il nome del posto sta nella pillola. Fra i tre tasti tondi, su un telefono largo 360 dp, ha un centinaio di dp: con
+ * l'icona e il testo grande restava «M…». Quando non ci sta tutto cede prima l'icona, che e' un ornamento, poi il testo
+ * rimpicciolisce fino a starci; un nome ancora piu' lungo prende i puntini.
+ */
+@Composable
+private fun rememberPillFit(name: String, width: Dp): PillFit {
+  val density = LocalDensity.current
+  // Lo stile di un tasto di vetro alto quanto la barra.
+  val style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
+  val measurer = rememberTextMeasurer()
+  return remember(name, width, density, style) {
+    fun needs(at: Density) = with(at) {
+      val text = measurer.measure(name, style, softWrap = false, maxLines = 1, density = at).size
+      // Il margine del tasto di vetro: quanto la curva della capsula entra all'altezza della scritta, e cinque dp.
+      val radius = HomeBarHeight / 2
+      val curve = radius - sqrt((radius.value * radius.value - (text.height.toDp() / 2).value.pow(2)).coerceAtLeast(0f)).dp
+      text.width.toDp() + (curve + 5.dp) * 2
+    }
+    val floor = minOf(density.fontScale, if (density.fontScale > PillLargeMinFontScale) PillLargeMinFontScale else PillMinFontScale)
+    when {
+      needs(density) + PillIconRoom <= width -> PillFit(icon = true, density)
+      needs(density) <= width || density.fontScale <= floor -> PillFit(icon = false, density)
+      else -> (generateSequence(density.fontScale - 0.025f) { it - 0.025f }.takeWhile { it > floor } + floor).map { Density(density.density, it) }
+        .let { sizes -> PillFit(icon = false, sizes.firstOrNull { needs(it) <= width } ?: sizes.last()) }
+    }
+  }
 }

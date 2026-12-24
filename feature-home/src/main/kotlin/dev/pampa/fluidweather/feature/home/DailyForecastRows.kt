@@ -32,6 +32,9 @@ fun DailyForecastRows(rows: List<DailyForecastRow>, periodMin: Double?, periodMa
     DayRangeBar(periodMin, periodMax, row.minC, row.maxC, row.nowC, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f), modifier)
   Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
     rows.forEach { row ->
+      // Corte, cosi' massima e minima stanno su una riga; TalkBack le dice per esteso.
+      val low = stringResource(R.string.accessibility_minimum, dayDegrees(units, row.minC))
+      val high = stringResource(R.string.accessibility_maximum, dayDegrees(units, row.maxC))
       if (compact) Row(Modifier.fillMaxWidth().testTag("daily_row_${row.id}").semantics(mergeDescendants = true) {},
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -51,7 +54,7 @@ fun DailyForecastRows(rows: List<DailyForecastRow>, periodMin: Double?, periodMa
           color = MaterialTheme.colorScheme.onSurface,
           textAlign = TextAlign.End,
           maxLines = 1,
-          modifier = Modifier.widthIn(min = 28.dp),
+          modifier = Modifier.widthIn(min = 28.dp).semantics { contentDescription = low },
         )
         Range(row, Modifier.weight(1f).height(6.dp))
         Text(
@@ -62,7 +65,7 @@ fun DailyForecastRows(rows: List<DailyForecastRow>, periodMin: Double?, periodMa
           ),
           textAlign = TextAlign.End,
           maxLines = 1,
-          modifier = Modifier.widthIn(min = 28.dp),
+          modifier = Modifier.widthIn(min = 28.dp).semantics { contentDescription = high },
         )
       } else Column(Modifier.fillMaxWidth().testTag("daily_row_${row.id}").semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         // Day gets the full available width. Values flow as complete labelled phrases.
@@ -73,9 +76,6 @@ fun DailyForecastRows(rows: List<DailyForecastRow>, periodMin: Double?, periodMa
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
           WeatherKindIcon(row.kind, size = 22.dp)
-          // Corte, cosi' massima e minima stanno su una riga; TalkBack le dice per esteso.
-          val low = stringResource(R.string.accessibility_minimum, dayDegrees(units, row.minC))
-          val high = stringResource(R.string.accessibility_maximum, dayDegrees(units, row.maxC))
           Text(stringResource(R.string.daily_max, dayDegrees(units, row.maxC)),
             style = MaterialTheme.typography.labelMedium, modifier = Modifier.testTag("daily_max_${row.id}").semantics { contentDescription = high })
           Text(stringResource(R.string.daily_min, dayDegrees(units, row.minC)),

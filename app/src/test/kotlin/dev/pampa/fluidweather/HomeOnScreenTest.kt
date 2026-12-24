@@ -148,6 +148,21 @@ class HomeOnScreenTest {
     assertFalse("col pannello dei posti davanti", moves())
   }
 
+  /** A due pannelli la pagina di destra resta, sfocata, dietro il pannello dei posti: al suo posto compariva il cielo vuoto. */
+  @Test @Config(qualifiers = "it-rIT-w1280dp-h800dp-land-mdpi") fun aDuePannelliLaPaginaDiDestraRestaDietroIPosti() {
+    home(WeatherKind.CLEAR, reducedMotion = true)
+    fun right(): Double {
+      pass(1_500)
+      glass.settle(compose)
+      val image = compose.activity.pixels()
+      return (600..1200 step 20).flatMap { x -> (150..450 step 20).map { y -> Color(image.getPixel(x, y)).luminance() } }.average()
+    }
+    val page = right()
+    compose.onNode(hasClickAction() and hasText(app.getString(R.string.place_my_location))).performSemanticsAction(SemanticsActions.OnClick)
+    val behind = right()
+    assertTrue("la pagina $page, dietro i posti $behind", behind < page + 0.1)
+  }
+
   /** Il foglio si apre sopra la Home, e le sue icone hanno l'orologio della Home. */
   @Test @Config(qualifiers = "it-rIT-w400dp-h800dp-mdpi") fun ancheLeIconeDiSegnalaSiFermanoColVetroSpento() {
     runBlocking { graph.appearanceSettingsStore.setManualLevel(GlassLevel.OFF) }

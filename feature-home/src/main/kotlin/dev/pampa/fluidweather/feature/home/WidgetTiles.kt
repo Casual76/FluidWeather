@@ -60,6 +60,7 @@ import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.pampa.fluidweather.core.model.DailyAggregate
 import dev.pampa.fluidweather.core.model.AqiBand
+import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.Moon
 import dev.pampa.fluidweather.core.model.MoonPhase
@@ -329,7 +330,7 @@ private fun HourlyTile(state: HomeUiState) {
       Box(Modifier.width(hourColumnWidth).fillMaxHeight().padding(horizontal = 3.dp).clip(SubTileShape).background(SubTileFill))
     }
     Column {
-      // Riga 1: l'ora e l'icona animata (alba e tramonto mostrano l'icona dedicata del crepuscolo).
+      // Riga 1: l'ora e l'icona animata.
       Row(Modifier.padding(top = 4.dp)) {
         hours.forEachIndexed { index, hour ->
           Column(Modifier.width(hourColumnWidth), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -344,10 +345,8 @@ private fun HourlyTile(state: HomeUiState) {
               softWrap = false,
             )
             Spacer(Modifier.height(5.dp))
-            val isSunEdge = listOfNotNull(sunrise, sunset)
-              .any { abs(it - hour.timestampMillis) < 30 * 60_000L }
-            if (isSunEdge) {
-              AnimatedTwilightIcon(size = 24.dp)
+            if (showsTwilight(hour, sunrise, sunset)) {
+              AnimatedTwilightIcon(size = 24.dp, contentDescription = hour.kind?.labelRes()?.let { stringResource(it) })
             } else {
               WeatherKindIcon(
                 kind = hour.kind,
@@ -796,7 +795,7 @@ private fun DetailsTile(state: HomeUiState) {
     )
     DetailStat(
       label = stringResource(R.string.common_visibility),
-      value = value(FusionVariables.VISIBILITY)?.let { units.visibilityMeters(it) },
+      value = value(FusionVariables.VISIBILITY)?.let { units.visibilityMeters(it, if (it < 10_000) 1 else 0) },
       leading = {
         FluidIcon(
           imageVector = FluidIcons.Dehaze,
@@ -902,6 +901,10 @@ internal fun WeatherKindIcon(
     contentDescription = kind?.labelRes()?.let { stringResource(it) },
   )
 }
+
+/** L'alba e il tramonto hanno la loro icona, a mezz'ora da loro; ma non nascondono la pioggia o il temporale di quell'ora. */
+internal fun showsTwilight(hour: FusedHour, sunriseMillis: Long?, sunsetMillis: Long?): Boolean =
+  hour.kind?.isPrecipitation != true && listOfNotNull(sunriseMillis, sunsetMillis).any { abs(it - hour.timestampMillis) < 30 * 60_000L }
 
 /** E' notte a quell'ora, li'? La stessa regola del cielo della Home ([Celestial.sunUp]). */
 internal fun isNightAt(
