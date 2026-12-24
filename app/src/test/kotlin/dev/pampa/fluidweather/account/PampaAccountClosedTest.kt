@@ -25,6 +25,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.core.content.FileProvider
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
@@ -91,9 +92,12 @@ import org.robolectric.annotation.GraphicsMode
 private const val IT = "it-rIT-w360dp-h4000dp-hdpi"
 private const val EN = "en-rUS-w360dp-h4000dp-hdpi"
 
+/** L'ultima voce del foglio di invio quando il file e' pronto. */
+private const val OTHER_APPS = "Altre app"
+
 // A testo doppio le pagine si allungano: piu' alto, perche' anche l'ultima riga si componga, da aperto come da chiuso.
-private const val IT_TALL = "it-rIT-w360dp-h8000dp-hdpi"
-private const val EN_TALL = "en-rUS-w360dp-h8000dp-hdpi"
+private const val IT_TALL = "it-rIT-w360dp-h12000dp-hdpi"
+private const val EN_TALL = "en-rUS-w360dp-h12000dp-hdpi"
 
 /**
  * L'Account Pampa chiuso al pubblico: chi non e' dentro non vede e non sente niente che ne parli; chi e' dentro, o quando e'
@@ -129,6 +133,7 @@ class PampaAccountClosedTest {
     WorkManagerTestInitHelper.initializeTestWorkManager(app)
     EngineSharedAppearance.install(storeAppearance)
     shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+    forgetFileProviderRoots()
     graph = AppGraph(app, null, pampaAccountOpenForTest = open)
     runBlocking {
       graph.onboardingStore.setDone(true)
@@ -142,6 +147,11 @@ class PampaAccountClosedTest {
     EngineSharedAppearance.reset()
     Locale.setDefault(language)
     proxy.forEach { (key, value) -> if (value == null) System.clearProperty(key) else System.setProperty(key, value) }
+  }
+
+  /** FileProvider tiene in una mappa statica le cartelle della prima prova: nelle successive il file da inviare «non si legge». */
+  private fun forgetFileProviderRoots() {
+    (FileProvider::class.java.getDeclaredField("sCache").apply { isAccessible = true }.get(null) as MutableMap<*, *>).clear()
   }
 
   private fun advance(ms: Long) = repeat((ms / 16).toInt()) {
@@ -459,8 +469,9 @@ class PampaAccountClosedTest {
     FakePampaStore.install(signedIn = true)
     home()
     share()
+    await("il foglio pronto") { shown(OTHER_APPS) }
     await("la persona") { shown(FakePampaStore.PERSON) }
-    compose.activity.shoot(name("aperto-invia"))
+    shootSheet(name("aperto-invia"))
   }
 
   @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-hdpi")
@@ -469,10 +480,18 @@ class PampaAccountClosedTest {
     open.value = false
     home()
     share()
+    await("il foglio pronto") { shown(OTHER_APPS) }
     advance(3_000)
     assertFalse(shown(FakePampaStore.PERSON))
-    nothingSaid("invia previsione")
-    compose.activity.shoot(name("chiuso-invia"))
+    // «Copia» qui e' il tasto degli appunti del foglio dell'engine, non una copia sull'account.
+    assertEquals("invia previsione parla dell'account", emptyList<String>(), heard().filter { it != "Copia" && PampaAccountWords.said(it) })
+    shootSheet(name("chiuso-invia"))
+  }
+
+  /** Come [shoot], dopo che il foglio e' salito: nelle semantiche c'e' da subito, sullo schermo no. */
+  private fun shootSheet(name: String) {
+    advance(2_000)
+    compose.activity.shoot(name)
   }
 
   private fun welcome() {
@@ -489,7 +508,7 @@ class PampaAccountClosedTest {
     await("la novita' senza Pampa") { shown(string(R.string.welcome_feat_share_title)) }
     assertTrue(shown(string(R.string.welcome_feat_share_text)))
     nothingSaid("novita'")
-    compose.activity.shoot(name("chiuso-novita"))
+    shootSheet(name("chiuso-novita"))
   }
 
   @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-hdpi") fun `chiuso, le novita' in italiano`() = welcomeClosed(Locale.ITALY)
@@ -502,7 +521,7 @@ class PampaAccountClosedTest {
     welcome()
     await("la novita' di Pampa") { shown(string(R.string.welcome_feat_pampa_title)) }
     assertTrue(shown(string(R.string.welcome_feat_pampa_text)))
-    compose.activity.shoot(name("aperto-novita"))
+    shootSheet(name("aperto-novita"))
   }
 
   @Test fun `la sezione di Segnala un problema nomina l'account solo da aperto`() = runBlocking {
