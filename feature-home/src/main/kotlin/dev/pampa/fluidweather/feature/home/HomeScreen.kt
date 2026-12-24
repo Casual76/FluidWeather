@@ -280,7 +280,7 @@ fun HomeScreen(
   /** Fogli di dettaglio esterni (Benchmark, Segnalazione) ospitati dentro l'host di vetro della Home. */
   externalSheetKey: Any? = null,
   sheets: @Composable (onDetentChange: (FluidSheetDetent) -> Unit) -> Unit = {},
-  /** Cio' che sta sopra tutto («Chiedi ad Aria»), col backdrop della chrome e il contesto visibile. */
+  /** Cio' che sta sopra tutto («Chiedi ad Aria»), col fondale di tutta la finestra e il contesto visibile. */
   overlay: @Composable BoxScope.(GlassBackdropState, HomeAriaContext) -> Unit = { _, _ -> },
   /**
    * Ondata 2c-4a · Le funzioni del Laboratorio accese (`FluidLab`, spente di serie): ognuna aggiunge la sua scheda in fondo
@@ -433,9 +433,10 @@ private fun HomeShell(
   val canvasBackdrop = rememberGlassBackdrop()
   val contentBackdrop = rememberGlassBackdrop()
   val chromeBackdrop = rememberCombinedGlassBackdrop(canvasBackdrop, contentBackdrop)
-  // Coi due pannelli la pagina che i modali sfocano e' anche quella di destra.
+  // Coi due pannelli chi sta sopra tutta la finestra (i modali, gli avvisi, Aria) ha dietro anche la pagina di destra. Si registra
+  // solo finche' uno di loro la guarda: ferma, non costa niente.
   val detailBackdrop = rememberGlassBackdrop()
-  val pageBackdrop = rememberCombinedGlassBackdrop(chromeBackdrop, detailBackdrop)
+  val twoPaneBackdrop = rememberCombinedGlassBackdrop(chromeBackdrop, detailBackdrop)
   // La barra e la pillola guardano la pagina attraverso un velo scuro. Ogni vetro sceglie da solo se stare sul lato chiaro o
   // scuro, da quello che ha dietro: su un cielo chiaro due tasti giravano e due no. Col velo il bianco piu' bianco resta sotto
   // la soglia dell'engine (0,62), quindi restano scuri tutti, come le tessere.
@@ -494,6 +495,7 @@ private fun HomeShell(
     derivedStateOf { HomePaneLayout.of(with(density) { windowInfo.containerSize.width.toDp() }) }
   }
   val twoPane by remember(panesState) { derivedStateOf { panesState.value.twoPane } }
+  val pageBackdrop = if (twoPane) twoPaneBackdrop else chromeBackdrop
   // Il foglio aperto (col pannello solo, per posto) e la pagina di destra (coi due): salvati per id, cosi' sopravvivono
   // alla ricreazione dell'Activity (rotazione, DeX, processo ucciso). La pagina di destra non dipende dal posto.
   var sheetId by rememberSaveable(selectedPlace.id) { mutableStateOf<String?>(null) }
@@ -599,7 +601,7 @@ private fun HomeShell(
   // Pubblica il fondale della Home all'host radice (notifiche in-app, tutorial, aggiornamenti).
   PublishScreenBackdrop(
     key = "home",
-    backdrop = chromeBackdrop.takeIf { glassLevel != GlassLevel.OFF },
+    backdrop = pageBackdrop.takeIf { glassLevel != GlassLevel.OFF },
     active = !coveredByPage,
   )
   // Anche gli scorrimenti programmatici (es. tocco sulla testata compatta per tornare in cima)
@@ -876,10 +878,10 @@ private fun HomeShell(
         headerWeather = headerWeather,
         activeWidget = if (twoPane) detail.pane.takeIf { detail.labPane == null } else selectedWidget,
       )
-      overlay(chromeBackdrop, ariaContext)
+      overlay(pageBackdrop, ariaContext)
       // Ultimo nella scatola: i fogli di vetro (dettaglio, Benchmark, Segnalazione, LocationPane)
       // stanno sopra la barra, il menu' e la pillola compressa dell'assistente.
-      FluidGlassModalHost(state = modalHost, backdrop = if (twoPane) pageBackdrop else chromeBackdrop)
+      FluidGlassModalHost(state = modalHost, backdrop = pageBackdrop)
     }
     }
   }

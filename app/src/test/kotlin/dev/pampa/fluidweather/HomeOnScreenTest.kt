@@ -6,6 +6,14 @@ import android.Manifest
 import android.app.Application
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.SemanticsActions
@@ -13,13 +21,20 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
+import dev.antigravity.fluidengine.aiui.aria.FluidAskAriaTags
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
+import dev.antigravity.fluidengine.ui.fluid.FluidNotification
+import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHost
+import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHostState
+import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
+import dev.antigravity.fluidengine.ui.glass.backdrop.backdrops.LayerBackdrop
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.model.AppearanceSettings
 import dev.pampa.fluidweather.core.model.FusedForecast
@@ -32,15 +47,21 @@ import dev.pampa.fluidweather.core.ui.AppDestination
 import dev.pampa.fluidweather.core.ui.AppRequest
 import dev.pampa.fluidweather.core.ui.AppScreen
 import dev.pampa.fluidweather.core.ui.LiveSkyMotion
+import dev.pampa.fluidweather.core.ui.LocalScreenBackdropSink
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.navigation.FluidWeatherNavHost
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.testing.RealGlass
 import dev.pampa.fluidweather.testing.pixels
+import dev.pampa.fluidweather.testing.shoot
 import java.time.Duration
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -86,6 +107,9 @@ class HomeOnScreenTest {
     proxy.forEach { (key, value) -> if (value == null) System.clearProperty(key) else System.setProperty(key, value) }
   }
 
+  private val notices = FluidNotificationHostState()
+  private var published by mutableStateOf<GlassBackdropState?>(null)
+
   private fun pass(millis: Long) = repeat((millis / 16).toInt()) {
     compose.mainClock.advanceTimeByFrame()
     shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
@@ -108,7 +132,15 @@ class HomeOnScreenTest {
     runBlocking { graph.weatherSnapshotStore.write(WeatherSnapshot(WeatherSnapshot.GPS_KEY, 5.0, noon, now, emptyList(), FusedForecast(hours, emptyMap()), null)) }
     compose.mainClock.autoAdvance = false
     compose.setContent {
-      FluidTheme(settings = EngineSettings(themeMode = ThemeMode.DARK, reducedMotion = reducedMotion), systemBars = false) { FluidWeatherNavHost(graph, startAtOnboarding = false, request = request) }
+      FluidTheme(settings = EngineSettings(themeMode = ThemeMode.DARK, reducedMotion = reducedMotion), systemBars = false) {
+        // Come in MainActivity: gli avvisi stanno sopra la navigazione, col fondale che la schermata ha pubblicato.
+        CompositionLocalProvider(LocalScreenBackdropSink provides { _, backdrop -> published = backdrop }) {
+          Box(Modifier.fillMaxSize()) {
+            FluidWeatherNavHost(graph, startAtOnboarding = false, request = request)
+            FluidNotificationHost(notices, Modifier.align(Alignment.TopCenter), published)
+          }
+        }
+      }
     }
     await("le ore") { compose.onAllNodes(hasText("-2°", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size > 5 }
   }
@@ -161,6 +193,51 @@ class HomeOnScreenTest {
     compose.onNode(hasClickAction() and hasText(app.getString(R.string.place_my_location))).performSemanticsAction(SemanticsActions.OnClick)
     val behind = right()
     assertTrue("la pagina $page, dietro i posti $behind", behind < page + 0.1)
+  }
+
+  /** Quanta luce c'e' in media fra [left] e [right] e fra [top] e [bottom], in dp. */
+  private fun light(left: Int, top: Int, right: Int, bottom: Int): Double {
+    val image = compose.activity.pixels()
+    return (left until right step 4).flatMap { x -> (top until bottom step 4).map { y -> Color(image.getPixel(x, y)).luminance() } }.average()
+  }
+
+  /** Chi sta leggendo i pezzi del fondale pubblicato: il cielo, la griglia e, a due pannelli, la pagina di destra. */
+  private fun readers() = published!!.backdrop.layerSources.map { (it as LayerBackdrop).readerCount }
+
+  /**
+   * L'avviso passa sopra i due pannelli: a sinistra ha dietro il cielo chiaro, a destra la pagina scura. Dentro il vetro si vedeva
+   * il cielo anche a destra.
+   */
+  @Test @Config(qualifiers = "it-rIT-w1280dp-h800dp-land-mdpi") fun aDuePannelliLAvvisoELaRigaDiAriaHannoDietroLaPagina() {
+    home(WeatherKind.CLEAR, reducedMotion = true)
+    pass(1_500)
+    glass.settle(compose)
+    assertEquals("$published", 3, readers().size)
+    assertEquals("ferma, nessuno rilegge la pagina di destra", 0, readers().last())
+    val scope = CoroutineScope(Dispatchers.Main)
+    scope.launch { notices.show(FluidNotification(id = "prova", title = "Oggi a Bologna", message = "Sereno", durationMillis = 60_000L)) }
+    pass(1_500)
+    glass.settle(compose)
+    compose.activity.shoot("avviso/due-pannelli")
+    assertTrue("l'avviso la legge", readers().last() > 0)
+    val title = compose.onNode(hasText("Oggi a Bologna", substring = true)).fetchSemanticsNode().boundsInRoot
+    // In fondo alla scheda, sotto le scritte: e' larga 560 dp in mezzo alla finestra, e il pannello di destra comincia a 512.
+    fun card(left: Int, right: Int) = light(left, title.bottom.toInt() + 24, right, title.bottom.toInt() + 30)
+    val (sky, page) = card(title.left.toInt(), 500) to card(560, 840)
+    println("avviso: sul cielo $sky, sulla pagina $page")
+    assertTrue("sul cielo $sky, sulla pagina $page", page < sky / 2)
+
+    notices.dismissCurrent()
+    pass(1_500)
+    compose.onNode(hasTestTag(FluidAskAriaTags.Home)).performSemanticsAction(SemanticsActions.OnClick)
+    pass(1_500)
+    glass.settle(compose)
+    compose.activity.shoot("avviso/aria")
+    val line = compose.onNode(hasTestTag(FluidAskAriaTags.Unavailable)).fetchSemanticsNode().boundsInRoot
+    val behind = light(530, line.top.toInt() + 4, line.right.toInt() - 30, line.top.toInt() + 8)
+    println("aria: sulla pagina $behind")
+    assertTrue("Aria sulla pagina: $behind", behind < 0.2)
+    scope.cancel()
   }
 
   /** Il foglio si apre sopra la Home, e le sue icone hanno l'orologio della Home. */
