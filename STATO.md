@@ -84,6 +84,7 @@ Ordine ottimizzato per procedere senza attese mentre `[Fluid engine v4]` prepara
 - [x] **D-29 (2026-12-24, Alessio):** una pioggia annunciata si dice finita **una volta sola**. Se riprende senza un avviso nuovo, «ha smesso» sparisce in silenzio e le pause dopo tacciono; suona di nuovo solo per una pioggia nuova o più forte. Misura del revisore: 58 fini di troppo su 437 in 867 giorni, circa due suoni in meno al mese.
 - [x] **D-30 (2026-12-24, Alessio):** le zone delle allerte Meteoalarm restano riconosciute **dal nome**: niente richiesta di permesso per i confini ufficiali. Dove il nome non si riconosce l'app dice che non può verificare.
 - [x] **D-31 (2026-12-24, Alessio):** prova sui dispositivi il 24/12 se l'engine trova posto, altrimenti dopo Natale. Copione: [docs/prove/2026-12-24-DISPOSITIVI.md](docs/prove/2026-12-24-DISPOSITIVI.md).
+- [x] **D-32 (2026-12-24, Alessio nel thread «Fluid engine v4», verificato lì):** Weather esce nel **primo gruppo della grande uscita**, con PampAI, Sounds, Classeviva, Fluidify, Transit, Store con Account, la galleria e l'engine **R39.4**. Il giorno lo decide il trailer. Da ora solo correzioni; quando esce la R39.4 si cambia il puntatore e si rifà il giro completo. Versione proposta `2.2.0` (`versionCode` 27, orologio 77); note in [docs/releases/2.2.0-bozza.md](docs/releases/2.2.0-bozza.md). Da provare prima: l'aggiornamento sopra la 2.1.3. **Nessuna pubblicazione** senza il sì scritto di Alessio e il VIA dell'engine.
 
 ---
 
