@@ -88,6 +88,7 @@ import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
 import dev.pampa.fluidweather.core.ai.AiAssistant
 import dev.pampa.fluidweather.core.data.AppearanceSettingsStore
 import dev.pampa.fluidweather.core.ui.Celestial
+import dev.pampa.fluidweather.core.ui.LocalPampaAccountOpen
 import dev.pampa.fluidweather.feature.assistant.AiOnboardingPage
 import dev.pampa.fluidweather.core.data.OnboardingStore
 import dev.pampa.fluidweather.core.data.SamplingSettings
@@ -268,6 +269,7 @@ private fun OnboardingPages(deps: OnboardingDependencies, review: Boolean, onFin
   val activityGranted = remember(permissionEpoch) { granted(Manifest.permission.ACTIVITY_RECOGNITION) }
   val access = rememberBackgroundAccess()
   val lifecycleOwner = LocalLifecycleOwner.current
+  val accountOpen = LocalPampaAccountOpen.current
   val accountStateFlow = remember(context) { PampaAccount.state(context) }
   val accountState by accountStateFlow.collectAsState()
   val currentAccountKey = (accountState as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
@@ -325,7 +327,7 @@ private fun OnboardingPages(deps: OnboardingDependencies, review: Boolean, onFin
   // e' un vetro solo per tutto il primo avvio e cambia scritta, «Più tardi» e «Ripristina» nascono da lui e ci rientrano.
   val nextLabel = stringResource(R.string.common_next)
   val candidate = availableBackup?.takeIf {
-    it.accountId == currentAccountKey && deps.backup != null && restoredAccountKey != it.accountId
+    accountOpen && it.accountId == currentAccountKey && deps.backup != null && restoredAccountKey != it.accountId
   }
   fun finish() {
     scope.launch {
@@ -410,7 +412,8 @@ private fun OnboardingPages(deps: OnboardingDependencies, review: Boolean, onFin
   // finche' non c'e' la sua.
   val today = remember { formatBackupDate(System.currentTimeMillis()) }
   val expectedDate = candidate?.let { formatBackupDate(it.backup.createdAt) } ?: today
-  val mayCome = if (deps.backup == null) null else {
+  // Con l'account chiuso la copia non arrivera' mai: nessun posto tenuto per il suo tasto.
+  val mayCome = if (deps.backup == null || !accountOpen) null else {
     StageActions(GlassAction(nextLabel) {}, GlassAction(stringResource(R.string.onb_restore_backup, expectedDate), loading = true) {})
   }
   @Composable
@@ -548,7 +551,7 @@ private fun OnboardingPages(deps: OnboardingDependencies, review: Boolean, onFin
     }
   }
 
-  val restoreTarget = pendingRestore?.takeIf { it.accountId == currentAccountKey }
+  val restoreTarget = pendingRestore?.takeIf { accountOpen && it.accountId == currentAccountKey }
   if (restoreTarget != null) {
     val formatted = formatBackupDate(restoreTarget.backup.createdAt)
     FluidAlert(

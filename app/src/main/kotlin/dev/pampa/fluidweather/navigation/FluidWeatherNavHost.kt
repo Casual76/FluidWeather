@@ -63,7 +63,9 @@ import dev.pampa.fluidweather.account.SaveSharedPlaceOutcome
 import dev.pampa.fluidweather.account.ShareForecastRequest
 import dev.pampa.fluidweather.account.rememberHomeSharedForecastsUi
 import dev.pampa.fluidweather.account.rememberHomeSharedPlaces
+import dev.pampa.fluidweather.core.ui.LocalPampaAccountOpen
 import dev.pampa.fluidweather.core.weather.haversineKm
+import dev.pampa.fluidweather.feature.home.HomeSharedPlacesSlot
 import dev.pampa.fluidweather.feature.home.PAMPA_PLACE_DEDUP_KM
 import kotlinx.coroutines.Dispatchers
 import dev.pampa.fluidweather.core.weather.RainNorms
@@ -202,7 +204,9 @@ fun FluidWeatherNavHost(
     initial = UnitPreferences.forCountry(LocalLocale.current.platformLocale.country),
   )
   val places by graph.savedLocationsRepository.places.collectAsState(initial = emptyList())
+  val pampaAccountOpen by graph.pampaAccountOpen.collectAsState()
   CompositionLocalProvider(
+    LocalPampaAccountOpen provides pampaAccountOpen,
     LocalUnits provides units,
     LocalLocationFacts provides LocationFacts(savedPlace = places.any { !it.isGps }, barometer = graph.barometer.isAvailable),
     LocalFluidFirstUseMemory provides graph.firstUseStore,
@@ -405,7 +409,13 @@ private fun FluidWeatherRoutes(
       val reportDeps = remember(graph) { reportDependencies(graph) }
       var shareRequest by remember { mutableStateOf<ShareForecastRequest?>(null) }
       val accountMenuAction = rememberPampaAccountMenuAction()
-      val sharedPlaces = rememberHomeSharedPlaces(graph.wipeGuard, graph.remoteWipeEpoch)
+      val accountOpen = LocalPampaAccountOpen.current
+      // Con l'account chiuso niente «Usa i luoghi Pampa», sezione condivisa e tasto per salvarne uno: lo slot resta vuoto.
+      val sharedPlaces = if (accountOpen) {
+        rememberHomeSharedPlaces(graph.wipeGuard, graph.remoteWipeEpoch)
+      } else {
+        HomeSharedPlacesSlot()
+      }
       val homeContext = LocalContext.current
       val sharedForecastsUi = rememberHomeSharedForecastsUi(
         store = graph.sharedForecasts,
@@ -554,8 +564,8 @@ private fun FluidWeatherRoutes(
               ),
               FluidWelcomeFeature(
                 icon = FluidIcons.Share,
-                title = stringResource(R.string.welcome_feat_pampa_title),
-                text = stringResource(R.string.welcome_feat_pampa_text),
+                title = stringResource(if (accountOpen) R.string.welcome_feat_pampa_title else R.string.welcome_feat_share_title),
+                text = stringResource(if (accountOpen) R.string.welcome_feat_pampa_text else R.string.welcome_feat_share_text),
               ),
             ),
           )

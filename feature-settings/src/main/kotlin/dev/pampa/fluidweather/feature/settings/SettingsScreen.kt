@@ -18,6 +18,7 @@ import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.theme.FluidSyncIndicator
+import dev.pampa.fluidweather.core.ui.LocalPampaAccountOpen
 import dev.pampa.fluidweather.strings.R
 
 /**
@@ -50,16 +51,20 @@ fun SettingsScreen(
   watch: (@Composable () -> Unit)? = null,
 ) {
   val context = LocalContext.current
+  val accountOpen = LocalPampaAccountOpen.current
   val accountState by remember(context) { PampaAccount.state(context) }.collectAsState()
   val currentAccountId = (accountState as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
   val syncState by (sync?.state?.collectAsState() ?: remember { mutableStateOf(SyncUiState()) })
-  val showSyncBadge = currentAccountId != null &&
+  val showSyncBadge = accountOpen && currentAccountId != null &&
     syncState.mode == SyncUiMode.Active &&
     syncState.accountId == currentAccountId
   FluidScreen(title = stringResource(R.string.settings_title), onBack = onBack) {
-    item {
-      FluidListGroup {
-        PampaAccountRow()
+    // Account chiuso: via il gruppo intero, non solo la riga, o resterebbe una scheda vuota.
+    if (accountOpen) {
+      item(key = "pampa_account") {
+        FluidListGroup {
+          PampaAccountRow()
+        }
       }
     }
     item {

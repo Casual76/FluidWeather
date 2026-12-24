@@ -47,6 +47,7 @@ import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.ui.AnimatedWeatherIcon
+import dev.pampa.fluidweather.core.ui.LocalPampaAccountOpen
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.feature.home.HomeUiState
@@ -104,6 +105,7 @@ internal fun HomeForecastShareHost(
   onDismiss: () -> Unit,
 ) {
   val context = LocalContext.current
+  val accountOpen = LocalPampaAccountOpen.current
   val scope = rememberCoroutineScope()
   val renderer = rememberFluidShareImageRenderer()
   val units = rememberUnitFormatter()
@@ -279,8 +281,9 @@ internal fun HomeForecastShareHost(
     }
   }
 
-  // Carica la fila persone solo quando il foglio e' aperto, con chiave su richiesta, account e wipe.
-  val peopleRow = if (shareItem != null && request != null) {
+  // Carica la fila persone solo quando il foglio e' aperto, con chiave su richiesta, account e wipe. Il foglio dell'engine
+  // non ne ha di suo: senza `people` restano le altre app. Con l'account chiuso la fila non si legge nemmeno.
+  val peopleRow = if (accountOpen && shareItem != null && request != null) {
     key(request.requestedAtMillis, currentAccountId, wipeEpoch) {
       rememberPampaPeopleRow()
     }

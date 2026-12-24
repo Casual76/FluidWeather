@@ -55,6 +55,7 @@ import dev.pampa.fluidweather.core.model.PressureCsv
 import dev.pampa.fluidweather.core.model.RainEventStore
 import dev.pampa.fluidweather.core.model.RainVerificationCsv
 import dev.pampa.fluidweather.core.model.VerificationStore
+import dev.pampa.fluidweather.core.ui.LocalPampaAccountOpen
 import dev.pampa.fluidweather.nowcast.features.FeatureExtractorV3
 import java.io.File
 import java.time.Instant
@@ -110,6 +111,7 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
   val observationCount by produceState(initialValue = -1, epoch) {
     value = runCatching { deps.observations.since(0L, Long.MAX_VALUE).size }.getOrDefault(0)
   }
+  val accountOpen = LocalPampaAccountOpen.current
   val accountStateFlow = remember(context) { PampaAccount.state(context) }
   val accountState by accountStateFlow.collectAsState()
   val currentAccountKey = (accountState as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
@@ -225,10 +227,15 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
         }
       }
       item {
-        FluidSectionFootnote(text = stringResource(R.string.data_privacy_note, stringResource(locationWhenClosed())))
+        val note = stringResource(R.string.data_privacy_note, stringResource(locationWhenClosed()))
+        FluidSectionFootnote(
+          text = if (accountOpen) "$note ${stringResource(R.string.data_privacy_note_account)}" else note,
+        )
       }
       item {
-        FluidSectionFootnote(text = stringResource(R.string.data_new_phone_note))
+        FluidSectionFootnote(
+          text = stringResource(if (accountOpen) R.string.data_new_phone_note else R.string.data_new_phone_note_local),
+        )
       }
       item {
         FluidSectionFootnote(text = stringResource(R.string.data_watch_note))
@@ -240,7 +247,7 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
       item {
         FluidSectionFootnote(text = stringResource(R.string.data_ai_note))
       }
-      if (deps.sync != null) {
+      if (accountOpen && deps.sync != null) {
         val syncController = deps.sync
         val renderedAccountKey = currentAccountKey
         val isSyncingNow = syncBusy || effectiveSyncState.status.state == SyncState.SYNCING
@@ -334,104 +341,106 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
           }
         }
       }
-      item { FluidSectionHeader(title = stringResource(R.string.data_backup_section)) }
-      item {
-        val status = backupStatus
-        val latestDate = (status as? BackupUiStatus.Available)?.latest?.createdAt?.let { formatBackupDate(it) }
-        val backupSubtitle = visibleBackupFeedback ?: when (status) {
-          BackupUiStatus.Loading -> stringResource(R.string.data_backup_loading)
-          BackupUiStatus.NoStore -> stringResource(R.string.data_backup_no_store)
-          BackupUiStatus.StoreTooOld -> stringResource(R.string.data_backup_store_too_old)
-          BackupUiStatus.SignedOut -> stringResource(R.string.data_backup_signed_out)
-          BackupUiStatus.NoE2e -> stringResource(R.string.data_backup_no_e2e)
-          BackupUiStatus.Locked -> stringResource(R.string.data_backup_locked)
-          BackupUiStatus.Offline -> stringResource(R.string.data_backup_offline)
-          BackupUiStatus.Unavailable -> stringResource(R.string.data_backup_unavailable)
-          is BackupUiStatus.Available -> when (status.count) {
-            0 -> stringResource(R.string.data_backup_none)
-            1 -> stringResource(R.string.data_backup_available_one, latestDate.orEmpty())
-            else -> stringResource(R.string.data_backup_available_many, status.count, latestDate.orEmpty())
+      if (accountOpen) {
+        item { FluidSectionHeader(title = stringResource(R.string.data_backup_section)) }
+        item {
+          val status = backupStatus
+          val latestDate = (status as? BackupUiStatus.Available)?.latest?.createdAt?.let { formatBackupDate(it) }
+          val backupSubtitle = visibleBackupFeedback ?: when (status) {
+            BackupUiStatus.Loading -> stringResource(R.string.data_backup_loading)
+            BackupUiStatus.NoStore -> stringResource(R.string.data_backup_no_store)
+            BackupUiStatus.StoreTooOld -> stringResource(R.string.data_backup_store_too_old)
+            BackupUiStatus.SignedOut -> stringResource(R.string.data_backup_signed_out)
+            BackupUiStatus.NoE2e -> stringResource(R.string.data_backup_no_e2e)
+            BackupUiStatus.Locked -> stringResource(R.string.data_backup_locked)
+            BackupUiStatus.Offline -> stringResource(R.string.data_backup_offline)
+            BackupUiStatus.Unavailable -> stringResource(R.string.data_backup_unavailable)
+            is BackupUiStatus.Available -> when (status.count) {
+              0 -> stringResource(R.string.data_backup_none)
+              1 -> stringResource(R.string.data_backup_available_one, latestDate.orEmpty())
+              else -> stringResource(R.string.data_backup_available_many, status.count, latestDate.orEmpty())
+            }
           }
-        }
-        val storeAction = when (status) {
-          BackupUiStatus.NoStore -> PampaAccountAction.DOWNLOAD_STORE
-          BackupUiStatus.StoreTooOld -> PampaAccountAction.UPDATE_STORE
-          BackupUiStatus.SignedOut -> PampaAccountAction.SIGN_IN
-          else -> PampaAccountAction.OPEN_ACCOUNT
-        }
-        FluidListGroup {
-          FluidListRow(
-            title = stringResource(R.string.data_backup_title),
-            subtitle = backupSubtitle,
-            onClick = if (status is BackupUiStatus.Available || status is BackupUiStatus.Loading) {
-              null
-            } else {
-              { openPampaAccountAction(context, storeAction) }
-            },
-          )
-          val controller = deps.backup
-          if (controller != null && status is BackupUiStatus.Available) {
-            FluidListDivider()
+          val storeAction = when (status) {
+            BackupUiStatus.NoStore -> PampaAccountAction.DOWNLOAD_STORE
+            BackupUiStatus.StoreTooOld -> PampaAccountAction.UPDATE_STORE
+            BackupUiStatus.SignedOut -> PampaAccountAction.SIGN_IN
+            else -> PampaAccountAction.OPEN_ACCOUNT
+          }
+          FluidListGroup {
             FluidListRow(
-              title = stringResource(R.string.data_backup_now),
-              subtitle = stringResource(R.string.data_backup_now_desc),
-              badge = {
-                FluidButton(
-                  text = if (backupBusy) "…" else stringResource(R.string.data_backup_now),
-                  style = FluidButtonStyle.Tinted,
-                  enabled = !backupBusy,
-                  onClick = {
-                    val liveKey = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
-                    if (liveKey != status.accountId) return@FluidButton
-                    val actionAccountKey = status.accountId
-                    backupBusyAccountKey = actionAccountKey
-                    backupFeedback = null
-                    scope.launch {
-                      val result = try {
-                        controller.backupNow(expectedAccountId = actionAccountKey)
-                      } catch (cancelled: CancellationException) {
-                        throw cancelled
-                      } catch (_: Exception) {
-                        BackupActionResult.Failed
-                      }
-                      val afterKey = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
-                      if (afterKey == actionAccountKey) {
-                        backupFeedback = actionAccountKey to backupResultText(context, result)
-                        backupBusyAccountKey = null
-                        backupReloadEpoch++
-                      }
-                    }
-                  },
-                )
+              title = stringResource(R.string.data_backup_title),
+              subtitle = backupSubtitle,
+              onClick = if (status is BackupUiStatus.Available || status is BackupUiStatus.Loading) {
+                null
+              } else {
+                { openPampaAccountAction(context, storeAction) }
               },
             )
-            val latest = status.latest
-            if (latest != null) {
+            val controller = deps.backup
+            if (controller != null && status is BackupUiStatus.Available) {
               FluidListDivider()
               FluidListRow(
-                title = stringResource(R.string.data_backup_restore),
-                subtitle = stringResource(R.string.data_backup_restore_desc, latestDate.orEmpty()),
+                title = stringResource(R.string.data_backup_now),
+                subtitle = stringResource(R.string.data_backup_now_desc),
                 badge = {
                   FluidButton(
-                    text = if (backupBusy) "…" else stringResource(R.string.data_backup_restore_action),
+                    text = if (backupBusy) "…" else stringResource(R.string.data_backup_now),
                     style = FluidButtonStyle.Tinted,
                     enabled = !backupBusy,
                     onClick = {
                       val liveKey = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
-                      if (liveKey == status.accountId) {
-                        pendingRestore = BackupRestoreRequest(status.accountId, latest)
+                      if (liveKey != status.accountId) return@FluidButton
+                      val actionAccountKey = status.accountId
+                      backupBusyAccountKey = actionAccountKey
+                      backupFeedback = null
+                      scope.launch {
+                        val result = try {
+                          controller.backupNow(expectedAccountId = actionAccountKey)
+                        } catch (cancelled: CancellationException) {
+                          throw cancelled
+                        } catch (_: Exception) {
+                          BackupActionResult.Failed
+                        }
+                        val afterKey = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
+                        if (afterKey == actionAccountKey) {
+                          backupFeedback = actionAccountKey to backupResultText(context, result)
+                          backupBusyAccountKey = null
+                          backupReloadEpoch++
+                        }
                       }
                     },
                   )
                 },
               )
+              val latest = status.latest
+              if (latest != null) {
+                FluidListDivider()
+                FluidListRow(
+                  title = stringResource(R.string.data_backup_restore),
+                  subtitle = stringResource(R.string.data_backup_restore_desc, latestDate.orEmpty()),
+                  badge = {
+                    FluidButton(
+                      text = if (backupBusy) "…" else stringResource(R.string.data_backup_restore_action),
+                      style = FluidButtonStyle.Tinted,
+                      enabled = !backupBusy,
+                      onClick = {
+                        val liveKey = (accountStateFlow.value as? AccountState.SignedIn)?.profile?.id?.takeIf { it.isNotBlank() }
+                        if (liveKey == status.accountId) {
+                          pendingRestore = BackupRestoreRequest(status.accountId, latest)
+                        }
+                      },
+                    )
+                  },
+                )
+              }
+              FluidListDivider()
+              FluidListRow(
+                title = stringResource(R.string.data_backup_manage),
+                subtitle = stringResource(R.string.data_backup_manage_desc),
+                onClick = { openPampaAccountAction(context, PampaAccountAction.OPEN_ACCOUNT) },
+              )
             }
-            FluidListDivider()
-            FluidListRow(
-              title = stringResource(R.string.data_backup_manage),
-              subtitle = stringResource(R.string.data_backup_manage_desc),
-              onClick = { openPampaAccountAction(context, PampaAccountAction.OPEN_ACCOUNT) },
-            )
           }
         }
       }
@@ -486,7 +495,7 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
     }
   }
 
-  val restoreTarget = pendingRestore?.takeIf { it.accountId == currentAccountKey }
+  val restoreTarget = pendingRestore?.takeIf { accountOpen && it.accountId == currentAccountKey }
   if (restoreTarget != null) {
     val formattedDate = formatBackupDate(restoreTarget.backup.createdAt)
     FluidAlert(
