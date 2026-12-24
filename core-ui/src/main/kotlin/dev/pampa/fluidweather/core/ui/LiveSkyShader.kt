@@ -122,7 +122,7 @@ internal object LiveSkyShader {
     shader.setColor(TEXT_DROP, a.textDrop.red, b.textDrop.red, a.textDrop.green, b.textDrop.green, a.textDrop.blue, b.textDrop.blue, k)
     val relief = mix(a.textRelief, b.textRelief, k)
     if (text == null) shader.setFloatUniform(TEXT, 0f, 0f, 0f, relief)
-    else shader.setFloatUniform(TEXT, text.leftPx / height, text.rightPx / height, text.end(height), relief)
+    else shader.setFloatUniform(TEXT, text.shadeLeftPx / height, text.shadeRightPx / height, text.end(height), relief)
     // La luce sta dove il Canvas disegna l'astro, anche in orizzontale e accanto al testo.
     fun place(x: Float, y: Float) = follow?.place(x, y, width, height) ?: TextOnSky.place(x, y, text, width, height)
     val light = place(mix(a.lightX, b.lightX, k), mix(a.lightY, b.lightY, k))

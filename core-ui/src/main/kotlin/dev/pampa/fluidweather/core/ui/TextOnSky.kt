@@ -43,6 +43,14 @@ class SkyText(
   var numberBottomPx by mutableFloatStateOf(numberBottomPx)
   var numberRightPx by mutableFloatStateOf(numberRightPx)
 
+  /**
+   * Sul tablet il riquadro della testata, da sinistra a destra: e' molto piu' largo delle scritte, e un cielo scuro solo attorno a
+   * loro era una fascia verticale. Li' si scurisce tutto il riquadro, come fa da se' su un telefono. Null: solo attorno.
+   */
+  var pane by mutableStateOf<ClosedFloatingPointRange<Float>?>(null)
+  internal val shadeLeftPx: Float get() = pane?.start ?: leftPx
+  internal val shadeRightPx: Float get() = pane?.endInclusive ?: rightPx
+
   private val measures get() = listOf(leftPx, rightPx, bottomPx, openPx, numberTopPx, numberBottomPx, numberRightPx)
 
   /** Prima della prima misura i bordi sono all'infinito. */
@@ -132,7 +140,7 @@ object TextOnSky {
 
   /** Quanto una nuvola nel punto ([x], [y]), in px, sta dietro [text]: 1 dietro le scritte, 0 dove e' libera. Lo shader fa lo stesso. */
   internal fun behind(x: Float, y: Float, text: SkyText, height: Float): Float {
-    val aside = maxOf(text.leftPx - x, x - text.rightPx, 0f) / (SIDE * height)
+    val aside = maxOf(text.shadeLeftPx - x, x - text.shadeRightPx, 0f) / (SIDE * height)
     val below = maxOf(y - text.bottomPx, 0f) / (BELOW * height)
     return 1f - smooth(hypot(aside, below))
   }

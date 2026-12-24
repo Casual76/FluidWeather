@@ -240,6 +240,23 @@ class HomeOnScreenTest {
     scope.cancel()
   }
 
+  /** Quanto il cielo accanto alle scritte della testata e' piu' scuro di quello sul bordo del riquadro: 1, uguale. */
+  private fun column(name: String): Double {
+    pass(1_500)
+    glass.settle(compose)
+    compose.activity.shoot("colonna/$name")
+    val edge = listOf(light(4, 40, 60, 205), light(450, 40, 506, 205)).average()
+    val beside = listOf(light(130, 40, 170, 205), light(345, 40, 385, 205)).average()
+    return ((edge + 0.05) / (beside + 0.05)).also { println("colonna, $name: bordo $edge, accanto alle scritte $beside, $it") }
+  }
+
+  /** A due pannelli il cielo si fa scuro dietro le scritte della testata, che sono strette: ne usciva una fascia verticale. */
+  @Test @Config(qualifiers = "it-rIT-w1280dp-h762dp-land-mdpi") fun sulTabletDietroLaTestataNonCeUnaColonnaScura() {
+    home(WeatherKind.CLOUDY, reducedMotion = true)
+    val seen = column("coperto")
+    assertTrue("$seen", seen < 1.15)
+  }
+
   /** Il foglio si apre sopra la Home, e le sue icone hanno l'orologio della Home. */
   @Test @Config(qualifiers = "it-rIT-w400dp-h800dp-mdpi") fun ancheLeIconeDiSegnalaSiFermanoColVetroSpento() {
     runBlocking { graph.appearanceSettingsStore.setManualLevel(GlassLevel.OFF) }

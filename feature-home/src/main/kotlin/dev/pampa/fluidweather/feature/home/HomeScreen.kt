@@ -988,7 +988,11 @@ internal fun HomeGrid(
       .graphicsLayer { translationY = overscroll.offsetPx }
       .onSizeChanged { overscroll.updateViewport(it.height.toFloat()) }
       // Il cielo di questo riquadro finisce qui: sul tablet a destra c'e' l'altro.
-      .onGloballyPositioned { collapse.text.openPx = it.positionInRoot().x + it.size.width }
+      .onGloballyPositioned {
+        val left = it.positionInRoot().x
+        collapse.text.openPx = left + it.size.width
+        collapse.text.pane = if (twoPane) left..(left + it.size.width) else null
+      }
       .pointerInput(haptics) {
       // Un tick a ogni aggancio, non a ogni fotogramma: il bersaglio resta lo stesso finche' il
       // dito non entra in un'altra cella, e ripetere la vibrazione la renderebbe un ronzio.
