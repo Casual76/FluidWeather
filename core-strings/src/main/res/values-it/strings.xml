@@ -50,6 +50,7 @@
   <string name="about_updates_title">Aggiornamenti</string>
   <string name="about_version">Versione</string>
   <string name="accent_amethyst">Ametista</string>
+  <string name="accent_indigo">Indaco</string>
   <string name="accent_weather">Meteo</string>
   <string name="ai_error_microphone">Il microfono è occupato: chiudi l\'app che lo sta usando</string>
   <string name="ai_listening_stop">Ferma</string>
