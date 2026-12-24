@@ -1334,6 +1334,7 @@ class AppGraph internal constructor(
     runStep { latestActivityStore.clear() }
     runStep { localClimatologyStore.clear() }
     runStep { notificationLedgerStore.update { NotificationLedger() } }
+    runStep { systemNotifier.clear() }
     runStep { weatherSnapshotStore.clear() }
     runStep { deleteDirectoryStrict(File(appContext.cacheDir, "providers")) }
     runStep { radarTiles.clear() }

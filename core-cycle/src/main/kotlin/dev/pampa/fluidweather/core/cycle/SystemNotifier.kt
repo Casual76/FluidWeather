@@ -257,6 +257,14 @@ class SystemNotifier(private val context: Context, private val clock: () -> Long
     // Pulisce anche eventuali notifiche numeriche residue pubblicate prima della migrazione a engine-notify.
     runCatching { NotificationManagerCompat.from(context).cancel(id) }
   }
+
+  /** «Cancella tutti i dati»: un avviso dice dove si e' e, col nome di un momento, che cosa si fa. Via tutti, con la loro sveglia. */
+  fun clear() {
+    val prefix = engineTag(0).removeSuffix("0")
+    context.getSystemService(NotificationManager::class.java).activeNotifications
+      .mapNotNull { it.tag?.takeIf { tag -> tag.startsWith(prefix) }?.removePrefix(prefix)?.toIntOrNull() }
+      .forEach(::cancel)
+  }
 }
 
 /** Toglie dalla tendina una notifica che non e' piu' vera ([AppNotification.expiresAtMillis]), o ci mette la successiva. */

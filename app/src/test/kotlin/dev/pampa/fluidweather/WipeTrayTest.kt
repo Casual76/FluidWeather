@@ -1,0 +1,51 @@
+package dev.pampa.fluidweather
+
+import android.Manifest
+import android.app.Application
+import android.app.NotificationManager
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.testing.WorkManagerTestInitHelper
+import dev.pampa.fluidweather.core.model.AppNotification
+import dev.pampa.fluidweather.core.model.NotificationChannelKind
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** «Cancella tutti i dati» e l'uscita dall'account con gli avvisi ancora in tendina: dicono dove si e' e che cosa si fa. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class, qualifiers = "it-rIT")
+class WipeTrayTest {
+  private val app = ApplicationProvider.getApplicationContext<Application>()
+  private val notifications = app.getSystemService(NotificationManager::class.java)
+  private val graph: AppGraph
+
+  init {
+    WorkManagerTestInitHelper.initializeTestWorkManager(app)
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    graph = AppGraph(app)
+  }
+
+  @After fun stop() = graph.applicationScope.cancel()
+
+  private fun tray() = notifications.activeNotifications.map { "${it.notification.extras.getCharSequence("android.title")}" }
+
+  private fun leave(wipe: suspend () -> Unit) = runBlocking {
+    val until = System.currentTimeMillis() + 3 * 3_600_000L
+    graph.systemNotifier.post(AppNotification(NotificationChannelKind.PRECIPITATION, 200, "Pioggia in arrivo · Mare", "Verso le 15:00 (95%)", expiresAtMillis = until))
+    graph.systemNotifier.post(AppNotification(NotificationChannelKind.PRECIPITATION, 70_001, "Palestra: pioggia prevista", "17:00–18:00", sensitive = true, expiresAtMillis = until))
+    graph.systemNotifier.post(AppNotification(NotificationChannelKind.OFFICIAL_ALERTS, 301, "Allerta arancione · Vento · Firenze", "Fino a domani", expiresAtMillis = until))
+    assertEquals(3, tray().size)
+    wipe()
+    assertEquals(emptyList<String>(), tray())
+  }
+
+  @Test fun deletingEverythingEmptiesTheTray() = leave { graph.wipeAllData() }
+
+  @Test fun signingOutEmptiesTheTray() = leave { graph.wipeOnRemoteSignOut() }
+}
