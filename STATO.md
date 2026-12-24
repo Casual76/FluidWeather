@@ -82,6 +82,8 @@ Ordine ottimizzato per procedere senza attese mentre `[Fluid engine v4]` prepara
 - [x] **D-27 (2026-12-23, Alessio):** se è stata annunciata solo pioggia debole e ne arriva una forte (probabile, almeno 1 mm in un'ora), l'avviso **suona di nuovo, una volta**, anche se nel frattempo non ha mai smesso di piovere. Se quella annunciata era già forte, tace. Completa D-24; fascia silenziosa e «Posticipa» valgono sempre. Misura (14 città, 867 giorni): 76 avvisi d'inizio in più, 75 giusti, circa 2,6 al mese; coi suoni del barometro che calano, in tutto uno in più ogni 18 giorni. Quando risuona il titolo dice «Pioggia più forte in arrivo».
 - [x] **D-28 (2026-12-23 sera, Alessio in questo thread):** questo orchestratore passa sull'account **terziario** (`claude-3`). Per il resto vale D-25: i delegate Claude nuovi partono sul **primario** con `delegate_task`, chi sta già lavorando finisce dov'è. Il tool nativo `Agent` ora erediterebbe il terziario, quindi non si usa.
 - [x] **D-29 (2026-12-24, Alessio):** una pioggia annunciata si dice finita **una volta sola**. Se riprende senza un avviso nuovo, «ha smesso» sparisce in silenzio e le pause dopo tacciono; suona di nuovo solo per una pioggia nuova o più forte. Misura del revisore: 58 fini di troppo su 437 in 867 giorni, circa due suoni in meno al mese.
+- [x] **D-30 (2026-12-24, Alessio):** le zone delle allerte Meteoalarm restano riconosciute **dal nome**: niente richiesta di permesso per i confini ufficiali. Dove il nome non si riconosce l'app dice che non può verificare.
+- [x] **D-31 (2026-12-24, Alessio):** prova sui dispositivi il 24/12 se l'engine trova posto, altrimenti dopo Natale. Copione: [docs/prove/2026-12-24-DISPOSITIVI.md](docs/prove/2026-12-24-DISPOSITIVI.md).
 
 ---
 
