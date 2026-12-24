@@ -29,7 +29,8 @@ internal data class WeatherReportSnapshot(
   val configuredProviderKeysCount: Int,
   val fusionOverride: String,
   val widgetStyle: String,
-  val pampaAccountState: String,
+  /** Null con l'account chiuso: la sezione, che chi segnala puo' leggere, allora non lo nomina. */
+  val pampaAccountState: String?,
   val iconSet: String,
   val ariaStatus: String,
   val recentCrashesCount: Int,
@@ -90,7 +91,7 @@ internal object WeatherReportSection {
         AccountState.SignedOut -> "signed_out"
         is AccountState.StoreTooOld -> "store_too_old"
         AccountState.NoStore, null -> "no_store"
-      },
+      }.takeIf { graph.pampaAccountOpen.value },
       iconSet = iconSet,
       ariaStatus = if (aria != null) {
         "ready=${aria.ready} tools=${aria.tools} page=${aria.page} protocol=${aria.protocol ?: 0}"
@@ -113,7 +114,7 @@ internal object WeatherReportSection {
     appendLine("configuredProviderKeysCount=${snapshot.configuredProviderKeysCount}")
     appendLine("fusionOverride=${snapshot.fusionOverride}")
     appendLine("widgetStyle=${snapshot.widgetStyle}")
-    appendLine("pampaAccount=${snapshot.pampaAccountState}")
+    snapshot.pampaAccountState?.let { appendLine("pampaAccount=$it") }
     appendLine("iconSet=${snapshot.iconSet}")
     appendLine("aria=${snapshot.ariaStatus}")
     appendLine("recentCrashesCount=${snapshot.recentCrashesCount}")

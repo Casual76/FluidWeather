@@ -148,12 +148,22 @@ class AppGraph internal constructor(
   context: Context,
   watchTransport: WatchPayloadTransport?,
   http: EngineHttp? = null,
+  /** Solo per le prove, al posto di quella di [pampaAccountOpen]. */
+  pampaAccountOpenForTest: StateFlow<Boolean>? = null,
   /** L'ora del telefono, che chi lo usa puo' spostare: una sola per tutto cio' che scrive e che legge. */
   private val clock: () -> Long = System::currentTimeMillis,
 ) {
   constructor(context: Context) : this(context, null)
 
   private val appContext: Context = context.applicationContext
+
+  /**
+   * L'unico posto da cui si legge se l'app puo' parlare di Account Pampa: la interfaccia lo riceve da
+   * `LocalPampaAccountOpen`. Falso solo quando l'account e' chiuso al pubblico e nessuno e' entrato; vero se e' aperto, se la
+   * persona e' gia' dentro o se Pampa Store e' vecchio e non dice niente. La regola e' dell'engine: con la R39.4 al posto di
+   * `MutableStateFlow(true)` va il suo osservabile di `PampaAccount` (su [appContext]). Fino ad allora vale sempre vero.
+   */
+  val pampaAccountOpen: StateFlow<Boolean> by lazy { pampaAccountOpenForTest ?: MutableStateFlow(true) }
 
   /** Vive quanto il processo: quello che parte qui non ha nessuno da cui essere cancellato. */
   val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
