@@ -68,7 +68,7 @@ class LiveSkyMotionAndTimelineTest {
           drawn += LiveSkyMotion.nextFrame(drawn.lastOrNull() ?: 0L, step * 1_000_000L,
             // Un risveglio arriva sempre un po' tardi.
             sleep = { if (sleeps) clock += it * 1_000_000L + 400_000L },
-            frame = { asked++; clock = (clock / vsync + 1) * vsync; clock }, beat = beat)
+            frame = { draw -> asked++; clock = (clock / vsync + 1) * vsync; draw(clock) }, beat = beat)
         }
         drawn to asked
       }
@@ -88,7 +88,7 @@ class LiveSkyMotionAndTimelineTest {
       suspend fun loop(drawn: MutableList<Long>) {
         while (true) drawn += LiveSkyMotion.nextFrame(drawn.lastOrNull() ?: 0L, 33_000_000L,
           sleep = { millis -> val until = clock + millis * 1_000_000L; while (clock < until) yield() },
-          frame = { val next = (clock / vsync + 1) * vsync; while (clock < next) yield(); next },
+          frame = { draw -> val next = (clock / vsync + 1) * vsync; while (clock < next) yield(); draw(next) },
           beat = beat)
       }
       val sky = mutableListOf<Long>()
@@ -109,6 +109,51 @@ class LiveSkyMotionAndTimelineTest {
     }
   }
 
+  /** La perla di Aria respira a trenta con un orologio suo, da un vsync qualunque. */
+  @Test
+  fun `il battito va insieme a chi disegna gia' al suo passo`() = runBlocking {
+    for (hertz in listOf(60, 90, 120)) for (late in 0 until hertz / 30) {
+      val vsync = 1_000_000_000L / hertz
+      var clock = 0L
+      val beat = LiveSkyMotion.Beat()
+      val sky = mutableListOf<Long>()
+      val pearl = (0L..100L).map { (it * (hertz / 30) + late) * vsync }.toSet()
+      val loop = launch {
+        while (true) sky += LiveSkyMotion.nextFrame(sky.lastOrNull() ?: 0L, 33_000_000L,
+          sleep = { millis -> val until = clock + millis * 1_000_000L; while (clock < until) yield() },
+          frame = { draw -> val next = (clock / vsync + 1) * vsync; while (clock < next) yield(); draw(next) }, beat = beat)
+      }
+      var seen = 0L
+      repeat(3_000) {
+        clock += 1_000_000L
+        repeat(4) { yield() }
+        // La finestra disegna alla fine del vsync, e l'ora che dice e' al millisecondo.
+        val now = clock / vsync * vsync
+        if (now != seen && (now in pearl || now == sky.lastOrNull())) beat.drawn(now / 1_000_000L * 1_000_000L)
+        seen = now
+      }
+      loop.cancel()
+      val last = sky.filter { it > 1_000_000_000L }
+      val alone = last.count { it !in pearl }
+      assertTrue("$hertz Hz, $late vsync dopo: $alone fotogrammi in piu' su ${last.size}", alone <= 1)
+      assertTrue("$hertz Hz, $late vsync dopo: ${last.size} in due secondi", last.size >= 56)
+    }
+  }
+
+  @Test
+  fun `chi scorre disegna a ogni vsync e il cielo tiene il suo passo`() = runBlocking {
+    val vsync = 1_000_000_000L / 60
+    var clock = 0L
+    val beat = LiveSkyMotion.Beat()
+    val sky = mutableListOf<Long>()
+    repeat(60) {
+      sky += LiveSkyMotion.nextFrame(sky.lastOrNull() ?: 0L, 33_000_000L, sleep = {},
+        frame = { draw -> clock += vsync; draw(clock).also { beat.drawn(clock) } }, beat = beat)
+    }
+    val steps = sky.zipWithNext { a, b -> (b - a) / vsync }
+    assertTrue("$steps", steps.count { it != 2L } <= 2)
+  }
+
   @Test
   fun `chi ha un passo piu' lungo disegna lo stesso, coi fotogrammi dell'altro`() = runBlocking {
     val vsync = 1_000_000_000L / 60
@@ -117,7 +162,7 @@ class LiveSkyMotionAndTimelineTest {
     suspend fun loop(step: Long, drawn: MutableList<Long>) {
       while (true) drawn += LiveSkyMotion.nextFrame(drawn.lastOrNull() ?: 0L, step * 1_000_000L,
         sleep = { millis -> val until = clock + millis * 1_000_000L; while (clock < until) yield() },
-        frame = { val next = (clock / vsync + 1) * vsync; while (clock < next) yield(); next }, beat = beat)
+        frame = { draw -> val next = (clock / vsync + 1) * vsync; while (clock < next) yield(); draw(next) }, beat = beat)
     }
     val slow = mutableListOf<Long>()
     val fast = mutableListOf<Long>()

@@ -646,6 +646,51 @@ object LiveSkyMotion {
 
     /** Il passo di chi l'ha chiesto. */
     internal var stepNanos: Long = Long.MAX_VALUE
+
+    /** Se il battito aspetta ancora che la finestra lo disegni. */
+    private var waiting = false
+    private var windowNanos = 0L
+
+    /** Gli ultimi due fotogrammi che la finestra ha disegnato per qualcun altro. */
+    private var otherNanos = 0L
+    private var otherBeforeNanos = 0L
+
+    /** Se si sta aspettando qualcun altro, e l'ultima volta che e' successo. */
+    private var holding = false
+    private var heldNanos = -HOLD_AGAIN_NANOS
+
+    internal fun take(now: Long, step: Long) {
+      atNanos = now
+      stepNanos = step
+      waiting = true
+      holding = false
+    }
+
+    /** La finestra disegna il fotogramma di [nanos]; chi la ascolta puo' essere piu' d'uno. */
+    fun drawn(nanos: Long) {
+      if (nanos == windowNanos) return
+      windowNanos = nanos
+      if (waiting) {
+        waiting = false
+        return
+      }
+      otherBeforeNanos = otherNanos
+      otherNanos = nanos
+    }
+
+    /**
+     * Se conviene aspettare chi disegna gia', piu' o meno al nostro passo: la perla di Aria respira a trenta con un orologio
+     * suo, e trenta suoi piu' trenta nostri fanno sessanta. Si salta un fotogramma, e da li' si va insieme. Una volta al secondo
+     * e non di piu': chi disegna a ogni vsync (uno scorrimento), visto fra un nostro fotogramma e l'altro, sembra lo stesso.
+     */
+    internal fun holds(now: Long, step: Long): Boolean {
+      if (!holding && now - heldNanos in 0L..<HOLD_AGAIN_NANOS) return false
+      val pace = otherNanos - otherBeforeNanos
+      if (otherNanos <= atNanos || pace !in OTHER_PACE_NANOS..step * 3 / 2 || now - otherNanos !in 0L..<pace - EARLY_NANOS) return false
+      if (!holding) heldNanos = now
+      holding = true
+      return true
+    }
   }
 
   internal val sharedBeat = Beat()
@@ -658,23 +703,42 @@ object LiveSkyMotion {
    * Chi condivide [beat] disegna insieme: il cielo a 30 e le icone a 30, ognuno per conto suo, farebbero 60 fotogrammi al
    * secondo. Il primo che trova passato il passo dal battito decide il fotogramma, gli altri prendono lo stesso. Chi ha un passo
    * piu' lungo entra nei fotogrammi di chi l'ha corto: aspettando il suo passo dal battito degli altri non disegnerebbe mai.
+   *
+   * [draw] scrive dentro il fotogramma, prima che la finestra lo disegni: scritto appena dopo, si vedrebbe solo in quello
+   * seguente, che cosi' sarebbe un fotogramma in piu'.
    */
   suspend fun nextFrame(
     lastNanos: Long,
     stepNanos: Long,
     sleep: suspend (Long) -> Unit,
-    frame: suspend () -> Long,
+    frame: suspend ((Long) -> Boolean) -> Boolean,
     beat: Beat = sharedBeat,
+    draw: (Long) -> Unit = {},
   ): Long {
     val nap = stepNanos / 1_000_000L - WAKE_EARLY_MILLIS
     if (nap > 0L) sleep(nap)
-    var now = frame()
-    while (now - lastNanos < stepNanos || (now > beat.atNanos && now - beat.atNanos < minOf(stepNanos, beat.stepNanos))) now = frame()
-    beat.atNanos = now
-    beat.stepNanos = stepNanos
-    return now
+    var drawn = 0L
+    while (!frame { now ->
+        val early = now - lastNanos < stepNanos || (now > beat.atNanos && now - beat.atNanos < minOf(stepNanos, beat.stepNanos))
+        val due = !early && (now == beat.atNanos || !beat.holds(now, stepNanos))
+        if (due) {
+          drawn = now
+          beat.take(now, stepNanos)
+          draw(now)
+        }
+        due
+      }
+    ) Unit
+    return drawn
   }
 
+  /** Sotto questo ritmo non e' un respiro: e' qualcosa che si muove davvero. */
+  private const val OTHER_PACE_NANOS = 25_000_000L
+
+  /** Un vsync puo' cadere un po' prima del previsto. */
+  private const val EARLY_NANOS = 4_000_000L
+
+  private const val HOLD_AGAIN_NANOS = 1_000_000_000L
   private const val WAKE_EARLY_MILLIS = 8L
 
   /**
