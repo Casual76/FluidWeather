@@ -1,0 +1,13 @@
+{
+ "da": "beta-fluidweather-v2.2.0-beta.1 (68d910e2), MIGRATION_8_9 di Migrations.kt, parola per parola",
+ "sql": [
+  "ALTER TABLE `forecast_verifications` ADD COLUMN `latitude` REAL",
+  "ALTER TABLE `forecast_verifications` ADD COLUMN `longitude` REAL",
+  "ALTER TABLE `forecast_verifications` ADD COLUMN `semanticsVersion` TEXT NOT NULL DEFAULT 'legacy'",
+  "CREATE TABLE `pending_predictions_v9` (`providerId` TEXT NOT NULL, `variable` TEXT NOT NULL, `targetTimestampMillis` INTEGER NOT NULL, `predictedValue` REAL NOT NULL, `issuedAtMillis` INTEGER NOT NULL, `latitude` REAL, `longitude` REAL, `placeKey` TEXT NOT NULL DEFAULT 'legacy', `semanticsVersion` TEXT NOT NULL DEFAULT 'legacy', PRIMARY KEY(`providerId`, `variable`, `targetTimestampMillis`, `placeKey`, `semanticsVersion`))",
+  "INSERT INTO `pending_predictions_v9` (providerId, variable, targetTimestampMillis, predictedValue, issuedAtMillis, latitude, longitude) SELECT providerId, variable, targetTimestampMillis, predictedValue, issuedAtMillis, latitude, longitude FROM `pending_predictions`",
+  "DROP TABLE `pending_predictions`",
+  "ALTER TABLE `pending_predictions_v9` RENAME TO `pending_predictions`",
+  "CREATE INDEX `index_pending_predictions_targetTimestampMillis` ON `pending_predictions` (`targetTimestampMillis`)"
+ ]
+}
