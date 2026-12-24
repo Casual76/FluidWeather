@@ -510,6 +510,20 @@ class BackgroundPlaceTest {
     assertEquals("Roma · Piove · schiarita tra circa 150 min", sink.published.last().let { "${it.title} · ${it.text}" }.substringAfter(" · "))
   }
 
+  /** Lo stesso quarto d'ora vale per la localita' salvata: valutata come se si fosse li' non lo si troverebbe, e si smetterebbe di seguire. */
+  @Test fun seguiLaPioggiaDellaLocalitaSalvataConosceIlSuoQuartoDOra() = runBlocking {
+    saved("Roma", "Europe/Rome")
+    val sink = FakeLiveSink()
+    val follow = RainFollowController({ sink }, ResourceNotificationTexts(app) { UnitFormatter(app.resources, UnitPreferences.forCountry("IT")) }, { 10_000L }, { now })
+    val followed = cycleOver(follow = follow)
+    servicesSayRain = true
+    forecast = { dry }
+    follow.start(RainFollowSnapshot(RainFollowStage.EXPECTED, null, 0.35f))
+    followed.run(CycleTrigger.MANUAL)
+    assertEquals("Pioggia possibile adesso", sink.published.last().text.toString())
+    assertTrue(follow.isFollowing())
+  }
+
   /** Il quarto d'ora dei servizi e' un modello: non basta per dire «piove», e dove le ore dicono asciutto e' «possibile», come nella Home. */
   @Test fun seguiLaPioggiaNonDicePioveColSoloQuartoDOraDeiServizi() = runBlocking {
     allow(true)

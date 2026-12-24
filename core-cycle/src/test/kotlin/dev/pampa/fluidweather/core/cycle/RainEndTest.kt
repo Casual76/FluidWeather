@@ -648,6 +648,13 @@ class RainEndTest {
     assertEquals("${tray.sounds}", 2, tray.sounds.size)
   }
 
+  /** Detta la fine per le 17; alle 16:07 la previsione mette una pausa, e una forte dalle 17 alle 20. E' un'altra pioggia, e ha la sua fine. */
+  @Test
+  fun `la pioggia annunciata per l'ora in cui l'altra doveva smettere ha la sua fine`() {
+    val said = rounds(noon + 7 * minute, noon + 11 * hour, 15) { day(if (it < noon + 4 * hour) "..LLL......" else "..LL.LLL...") }
+    assertEquals("$said", 2 to 2, said.onsets().size to said.ends().size)
+  }
+
   /** D-29: Firenze, 21 ottobre. Una pioggia sola che va e viene: un inizio, una fine, e la forte che arriva dopo suona lo stesso. */
   @Test
   fun `una pioggia che va e viene si dice finita una volta`() {

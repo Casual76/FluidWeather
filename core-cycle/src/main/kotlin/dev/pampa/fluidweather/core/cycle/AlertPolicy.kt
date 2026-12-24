@@ -77,7 +77,8 @@ sealed interface LedgerMutation {
       ledger.copy(
         precipitationOnsetMillis = atMillis,
         // La fine detta vale se viene prima di quest'inizio; altrimenti non era la fine, e quella di questa pioggia resta da dire.
-        precipitationEndMillis = ledger.precipitationEndMillis?.takeUnless { ledger.rainEndSaid && it >= atMillis },
+        // Anche se nel frattempo e' asciutto: annunciata per l'ora in cui doveva smettere, e' un'altra pioggia.
+        precipitationEndMillis = ledger.precipitationEndMillis?.takeUnless { it >= atMillis },
         rainEndSaid = ledger.rainEndSaid && ledger.precipitationEndMillis?.let { it < atMillis } == true,
         nowcastAlertActive = if (clearNowcastActive) false else ledger.nowcastAlertActive,
         rainEpisodeActive = if (markEpisodeActive) true else ledger.rainEpisodeActive,
