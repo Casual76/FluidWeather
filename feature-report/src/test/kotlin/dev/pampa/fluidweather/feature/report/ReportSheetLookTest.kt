@@ -167,4 +167,43 @@ class ReportSheetLookTest {
 
   @Test fun `l'onda non lascia strisce accanto alle caselle, sul tablet`() = theWaveLeavesTheMarginsClean("tablet")
   @Test @Config(qualifiers = PHONE) fun `l'onda non lascia strisce accanto alle caselle, sul telefono`() = theWaveLeavesTheMarginsClean("telefono")
+
+  /** Le righe vuote (di un colore solo fra [area].left e [area].right) sopra e sotto quello che sta in [area]. */
+  private fun Bitmap.empty(area: Rect): Pair<Int, Int> {
+    val rows = (area.top.toInt() until area.bottom.toInt()).map { y ->
+      val line = (area.left.toInt() until area.right.toInt() step 2).map { Color(getPixel(it, y)).luminance() }
+      line.max() - line.min() < 0.02f
+    }
+    return rows.takeWhile { it }.size to rows.takeLastWhile { it }.size
+  }
+
+  /**
+   * Partita la segnalazione, la conferma sta in mezzo al posto delle caselle: nel foglio del tablet ne restava vuoto piu' di
+   * meta'. Dove il foglio e' scorso conta solo quello che si vede.
+   */
+  private fun theConfirmationFillsTheRoom(name: String, fontScale: Float = 1f) {
+    open(fontScale, reduced = true)
+    val button = compose.onNodeWithTag(GlassActionTags.Primary).fetchSemanticsNode().boundsInRoot
+    send()
+    advance(3_000)
+    glass.settle(compose, fresh = false)
+    compose.activity.shoot("segnala/$name-dopo")
+    assertEquals("il tasto non si muove", button.top, compose.onNodeWithTag(GlassActionTags.Primary).fetchSemanticsNode().boundsInRoot.top, 2 * dp)
+    val header = compose.onNodeWithText(text(R.string.report_title)).fetchSemanticsNode().boundsInRoot
+    val said = compose.onNodeWithText(text(R.string.report_done).uppercase(), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    val area = Rect(button.left, header.bottom + 14 * dp, button.right, button.top - 2 * dp)
+    val (above, below) = compose.activity.pixels().empty(area)
+    println("$name: posto ${area.height}, vuoto sopra $above, sotto $below")
+    assertEquals("in mezzo, in orizzontale", area.center.x, said.center.x, 4 * dp)
+    assertTrue("in mezzo, in verticale: $above e $below", abs(above - below) < 0.2f * area.height)
+    assertTrue("il posto e' usato: $above su ${area.height}", above < 0.45f * area.height)
+    assertEquals("", compose.unreadableTexts().joinToString("\n"))
+    val poor = compose.textContrasts().filter { it.second < 4.5f }
+    assertEquals("", poor.joinToString())
+  }
+
+  @Test fun `la conferma sta in mezzo al foglio, sul tablet`() = theConfirmationFillsTheRoom("tablet")
+  @Test @Config(qualifiers = PHONE) fun `la conferma sta in mezzo al foglio, sul telefono`() = theConfirmationFillsTheRoom("telefono")
+  @Test @Config(qualifiers = "it-rIT-w800dp-h1200dp-mdpi") fun `la conferma sta in mezzo al foglio, sul tablet in piedi`() = theConfirmationFillsTheRoom("tablet-in-piedi")
+  @Test fun `la conferma sta in mezzo al foglio, col testo doppio`() = theConfirmationFillsTheRoom("tablet-200", 2f)
 }
