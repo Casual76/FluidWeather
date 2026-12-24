@@ -85,6 +85,7 @@ class HomeRotationTest {
   private var wide by mutableStateOf(true)
   private var alive by mutableStateOf(true)
   private var homeRequest by mutableStateOf<Long?>(null)
+  private var external by mutableStateOf<String?>(null)
 
   @Before fun start() {
     for (scheme in listOf("http", "https")) {
@@ -232,7 +233,6 @@ class HomeRotationTest {
   // ------------------------------------------------------------------------------------------------- le allerte
 
   private var answer = CompletableDeferred<CapResolution>()
-  private var asked = 0
 
   private fun alert() = OfficialAlert(
     id = "vento", source = OfficialAlertSource.METEOALARM, event = "Orange Wind Warning", severity = "Moderate",
@@ -248,74 +248,144 @@ class HomeRotationTest {
     graph.selectedPlaceStore.select(town.id)
     snapshot(WeatherSnapshot.keyFor(town.id), town.latitude, town.longitude)
     val deps = homeDependencies(graph)
-    val fetch: suspend (Double, Double, Long) -> CapResolution = { _, _, _ -> asked++; answer.await() }
+    val fetch: suspend (Double, Double, Long) -> CapResolution = { _, _, _ -> answer.await() }
     HomeDependencies::class.java.getDeclaredField("fetchOfficialAlerts").apply { isAccessible = true }.set(deps, fetch)
     show {
       HomeScreen(
         deps = deps, onOpenRadar = {}, onOpenBenchmark = {}, onOpenSettings = {}, onOpenReport = {}, onOpenRoutines = {}, onOpenAiSettings = {},
-        homeRequestNonce = homeRequest, onHomeRequestConsumed = { homeRequest = null },
+        externalSheetKey = external, homeRequestNonce = homeRequest, onHomeRequestConsumed = { homeRequest = null },
       )
     }
   }
 
   private val sheet = hasText("Vento forte su Faenza")
+  private val banner = hasTestTag("home_official_alert_banner")
+  private val summary = hasTestTag("weather_summary_sheet")
 
-  /** Apre le allerte, poi gira il tablet mentre il servizio non ha ancora risposto. */
-  private fun turnedWaiting() {
+  private fun alertsOpened() {
     answer.complete(found(alert()))
     homeWithAlerts()
-    await("la barra delle allerte") { sees(hasTestTag("home_official_alert_banner")) }
-    click(hasTestTag("home_official_alert_banner"))
+    await("la barra delle allerte") { sees(banner) }
+    click(banner)
     assertTrue("le allerte si aprono", sees(sheet))
-    answer = CompletableDeferred()
-    turn()
-    // Le localita' salvate si rileggono dal database: per un attimo la Home rinata sta sul GPS.
-    await("il posto scelto") { compose.onAllNodes(hasText(town.name) and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
-    assertFalse("senza una risposta non c'e' niente da mostrare", sees(sheet))
   }
 
-  private fun answer(next: CapResolution) {
-    val before = asked
-    await("la domanda al servizio") { asked >= before.coerceAtLeast(2) }
-    answer.complete(next)
-    pass(1_500)
+  /** Le localita' salvate si rileggono dal database: per un attimo la Home rinata sta sul GPS. */
+  private fun atTown() = await("il posto scelto") { compose.onAllNodes(hasText(town.name) and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+
+  /** Rinasce senza aspettare: il resto lo aspetta chi guarda. */
+  private fun turnQuickly() {
+    alive = false
+    pass(64)
+    wide = !wide
+    alive = true
   }
 
-  @Test fun leAllerteTornanoQuandoIlServizioRisponde() {
-    turnedWaiting()
-    answer(found(alert()))
-    await("il foglio delle allerte") { sees(sheet) }
+  private fun alertsStayOpen() {
+    alertsOpened()
+    repeat(3) { time ->
+      turnQuickly()
+      await("il foglio delle allerte, girata $time") { sees(sheet) }
+      pass(2_000)
+      assertTrue("e resta, girata $time", sees(sheet))
+    }
+  }
+
+  @Test fun leAllerteRestanoAperte() {
+    alertsStayOpen()
     // Cambiato posto non e' piu' il suo foglio, nemmeno tornando indietro.
     graph.selectedPlaceStore.select(Place.GPS_ID)
     pass(1_500)
     assertFalse("un altro posto", sees(sheet))
     graph.selectedPlaceStore.select(town.id)
-    await("la barra delle allerte") { sees(hasTestTag("home_official_alert_banner")) }
+    await("la barra delle allerte") { sees(banner) }
     pass(500)
     assertFalse("tornando al posto di prima", sees(sheet))
   }
 
+  /** Senza permesso il GPS risponde subito «nessuna allerta», prima che le localita' siano lette: il foglio si perdeva. */
+  @Test fun leAllerteRestanoAperteAncheSenzaPermessoDiPosizione() {
+    shadowOf(app).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+    alertsStayOpen()
+  }
+
+  /** Un foglio che sale mentre si fa altro e' peggio di uno che non torna. */
+  @Test fun seIlServizioTardaIlFoglioNonSaleDaSolo() {
+    alertsOpened()
+    answer = CompletableDeferred()
+    turn()
+    atTown()
+    pass(2_000)
+    answer.complete(found(alert()))
+    await("la barra delle allerte") { sees(banner) }
+    pass(1_000)
+    assertFalse("nessuno l'ha chiesto", sees(sheet))
+  }
+
   @Test fun leAllerteFiniteMentreLAppEraATerraNonRiapronoIlFoglio() {
-    turnedWaiting()
-    answer(found())
+    alertsOpened()
+    answer = CompletableDeferred<CapResolution>().apply { complete(found()) }
+    turn()
+    atTown()
+    pass(2_000)
     assertFalse("finite", sees(sheet))
     // Un'altra girata, e questa volta un'allerta nuova: la barra c'e', il foglio no.
     answer = CompletableDeferred<CapResolution>().apply { complete(found(alert())) }
     turn()
-    await("la barra delle allerte") { sees(hasTestTag("home_official_alert_banner")) }
+    await("la barra delle allerte") { sees(banner) }
     pass(500)
     assertFalse("nessuno l'ha chiesto", sees(sheet))
   }
 
-  @Test fun chiTornaAllaHomeOApreAltroNonTrovaIlFoglioDopo() {
-    turnedWaiting()
+  // ------------------------------------------------------------------------------------------------- chi chiude i fogli
+
+  private fun summaryOpened() {
+    answer.complete(found())
+    homeWithAlerts()
+    atTown()
+    click(hasText(app.getString(R.string.weather_summary_ui_title)))
+    assertTrue("il riepilogo si apre", sees(summary))
+  }
+
+  /** Dopo un processo ucciso si riparte da «La mia posizione»: il riepilogo e la tessera di Faenza non si riaprono coi dati di qui. */
+  @Test fun dopoUnProcessoUccisoNonSiRiapreIlFoglioDiUnAltroPosto() {
+    wide = false
+    snapshot(WeatherSnapshot.GPS_KEY, 44.5, 11.34)
+    summaryOpened()
+    alive = false
+    pass(64)
+    graph.selectedPlaceStore.select(Place.GPS_ID)
+    alive = true
+    pass(1_500)
+    assertFalse("il riepilogo", sees(summary))
+
+    graph.selectedPlaceStore.select(town.id)
+    atTown()
+    click(hasText(app.getString(R.string.widget_hourly).uppercase()))
+    val page = hasText(app.getString(R.string.hourly_chart_title).uppercase())
+    assertTrue("il foglio si apre", sees(page))
+    alive = false
+    pass(64)
+    graph.selectedPlaceStore.select(Place.GPS_ID)
+    alive = true
+    pass(1_500)
+    assertFalse("il foglio della tessera", sees(page))
+  }
+
+  @Test fun unAltroFoglioOLaRichiestaDiTornareAllaHomeLiChiudono() {
+    summaryOpened()
+    external = "segnala"
+    pass(1_000)
+    assertFalse("davanti a un altro foglio", sees(summary))
+    external = null
+    pass(1_000)
+    assertFalse("e chiuso quello non torna", sees(summary))
+
     click(hasText(town.name))
-    answer(found(alert()))
-    await("la barra delle allerte") { sees(hasTestTag("home_official_alert_banner")) }
-    assertFalse("sopra i posti", sees(sheet))
-    assertTrue("i posti restano", sees(hasText(app.getString(R.string.loc_saved).uppercase())))
+    val places = hasText(app.getString(R.string.loc_saved).uppercase())
+    assertTrue("i posti si aprono", sees(places))
     homeRequest = 1L
     pass(1_000)
-    assertFalse("la richiesta di tornare alla Home li chiude", sees(hasText(app.getString(R.string.loc_saved).uppercase())))
+    assertFalse("la richiesta di tornare alla Home li chiude", sees(places))
   }
 }

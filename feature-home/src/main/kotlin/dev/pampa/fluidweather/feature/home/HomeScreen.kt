@@ -74,6 +74,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -86,6 +87,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -507,10 +510,10 @@ private fun HomeShell(
   // Il foglio aperto (col pannello solo, per posto) e la pagina di destra (coi due): salvati per id, cosi' sopravvivono
   // alla ricreazione dell'Activity (rotazione, DeX, processo ucciso). La pagina di destra non dipende dal posto. Il posto e'
   // quello scelto: appena rinata la Home sta un attimo sul GPS, e quell'attimo chiuderebbe il foglio.
-  var sheetId by rememberSaveable(chosenPlaceId) { mutableStateOf<String?>(null) }
+  var sheetId by rememberSaveable(chosenPlaceId, saver = savedFor(chosenPlaceId, null)) { mutableStateOf<String?>(null) }
   var paneId by rememberSaveable { mutableStateOf(HomeDetailSelection.DefaultPane.id) }
   // Ondata 2c-4a · Le pagine del Laboratorio, salvate allo stesso modo (il foglio per posto, la pagina di destra no).
-  var labSheetId by rememberSaveable(chosenPlaceId) { mutableStateOf<String?>(null) }
+  var labSheetId by rememberSaveable(chosenPlaceId, saver = savedFor(chosenPlaceId, null)) { mutableStateOf<String?>(null) }
   var labPaneId by rememberSaveable { mutableStateOf<String?>(null) }
   fun currentDetail(): HomeDetailState = HomeLabSelection.restrictTo(
     HomeDetailSelection.adapt(
@@ -539,19 +542,17 @@ private fun HomeShell(
   val labSheetOpen = detail.labSheet != null
   val selectedWidget: HomeWidget? = detail.sheet
   // I fogli che si aprono con un tocco restano aperti quando l'Activity rinasce (il tablet che gira), come quelli delle tessere.
-  // Delle allerte si ricorda il posto e non solo «aperto»: appena rinata la Home sta sul GPS finche' non ha letto le localita',
-  // e una chiave la' prenderebbe quell'attimo per un cambio di posto.
-  var officialAlertsPlace by rememberSaveable { mutableStateOf<Long?>(null) }
-  val officialAlertsOpen = officialAlertsPlace == selectedPlace.id
-  LaunchedEffect(placesRead, selectedPlace.id) { if (placesRead && !officialAlertsOpen) officialAlertsPlace = null }
+  // Prima di aver letto le localita' la Home sta sul GPS, che ha le sue allerte: fin li' il foglio aspetta.
+  var alertsAsked by rememberSaveable(chosenPlaceId, saver = savedFor(chosenPlaceId, false)) { mutableStateOf(false) }
+  val officialAlertsOpen = alertsAsked && placesRead
   var officialAlertsLarge by remember(selectedPlace.id) { mutableStateOf(false) }
   var widgetSheetLarge by remember { mutableStateOf(false) }
   var externalSheetLarge by remember { mutableStateOf(false) }
   // La pillola e il suo pannello: il pannello nasce dal rettangolo della pillola.
   var locationOpen by rememberSaveable { mutableStateOf(false) }
-  var summaryOpen by rememberSaveable { mutableStateOf(false) }
+  var summaryOpen by rememberSaveable(saver = savedFor(chosenPlaceId, false)) { mutableStateOf(false) }
   fun closeSheets() {
-    officialAlertsPlace = null
+    alertsAsked = false
     locationOpen = false
     summaryOpen = false
   }
@@ -585,16 +586,17 @@ private fun HomeShell(
     if (externalSheetKey != null) closeSheets()
   }
   LaunchedEffect(officialAlertsOpen) { if (!officialAlertsOpen) officialAlertsLarge = false }
-  // Finite le allerte il foglio si chiude. Appena rinata la Home l'elenco e' vuoto perche' il servizio non ha ancora risposto:
-  // si aspetta lui, e se intanto si apre altro il foglio non spunta piu'.
+  // Finite le allerte il foglio si chiude. Appena rinata la Home l'elenco e' vuoto, ma girando la risposta e' in memoria e arriva
+  // subito: si aspetta quell'attimo e basta. Piu' tardi il foglio salirebbe da solo sopra quello che si sta facendo.
   val noAlerts = state.officialAlerts.isEmpty()
-  var alertsSeen by remember(selectedPlace.id) { mutableStateOf(false) }
-  LaunchedEffect(selectedPlace.id, noAlerts, state.officialAlertsAnswered) {
-    if (!noAlerts) alertsSeen = true
-    else if (alertsSeen || state.officialAlertsAnswered) officialAlertsPlace = null
+  LaunchedEffect(officialAlertsOpen && noAlerts) {
+    if (officialAlertsOpen && noAlerts) {
+      delay(AlertsReturnMillis)
+      alertsAsked = false
+    }
   }
   val otherOpen = summaryOpen || locationOpen || selectedWidget != null || labSheetOpen || externalSheetKey != null || coveredByPage
-  LaunchedEffect(noAlerts && otherOpen) { if (noAlerts && otherOpen) officialAlertsPlace = null }
+  LaunchedEffect(noAlerts && otherOpen) { if (noAlerts && otherOpen) alertsAsked = false }
   var pillBounds by remember { mutableStateOf<Rect?>(null) }
   val modalHost = rememberFluidGlassModalHostState()
 
@@ -662,7 +664,7 @@ private fun HomeShell(
           headerWeather = headerWeather,
           onOpenRoutines = onOpenRoutines,
           onOpenSummary = { summaryOpen = true },
-          onOpenOfficialAlerts = { officialAlertsPlace = selectedPlace.id },
+          onOpenOfficialAlerts = { alertsAsked = true },
           sharedWithYou = sharedWithYou,
           gridState = gridState,
           quality = glassQuality,
@@ -836,7 +838,7 @@ private fun HomeShell(
         onDetentChange = { detent -> officialAlertsLarge = detent == FluidSheetDetent.Large },
         onDismiss = {
           officialAlertsLarge = false
-          officialAlertsPlace = null
+          alertsAsked = false
         },
       )
       sheets { detent -> externalSheetLarge = detent == FluidSheetDetent.Large }
@@ -1433,6 +1435,19 @@ private val HeroBottom = 18.dp
 
 /** Lo spazio sotto l'allerta e sotto le etichette della testata. */
 private val HeaderGap = 12.dp
+
+/** Quanto si aspettano le allerte per rimettere il loro foglio dov'era. */
+private const val AlertsReturnMillis = 1_500L
+
+/**
+ * Salva uno stato insieme al posto a cui si riferisce. Dopo un processo ucciso la Home riparte da «La mia posizione»: il foglio di
+ * un'altra localita' si riaprirebbe coi dati di qui, quindi con un posto diverso si riparte da [first].
+ */
+@Suppress("UNCHECKED_CAST")
+private fun <T> savedFor(place: Long, first: T): Saver<MutableState<T>, Any> = listSaver<MutableState<T>, Any?>(
+  save = { listOf(place, it.value) },
+  restore = { saved -> mutableStateOf(if (saved[0] == place) saved[1] as T else first) },
+)
 
 /** La pillola compatta, sotto la barra di stato. */
 private val CompactTop = 6.dp

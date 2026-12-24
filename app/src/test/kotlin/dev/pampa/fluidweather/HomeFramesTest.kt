@@ -201,10 +201,14 @@ class HomeFramesTest {
     return Seen(line, asked).also(::println)
   }
 
-  /** Un secondo di solo respiro: ogni sei o sette la perla fa un gesto, e quello si muove a ogni fotogramma. */
+  /**
+   * Un secondo di solo respiro: ogni sei o sette la perla fa un gesto, e quello si muove a ogni fotogramma. Il cielo le si riaccoda
+   * entro un secondo dalla fine del gesto, quindi anche il secondo prima deve essere calmo.
+   */
   private fun calm(): Seen {
-    repeat(6) {
+    repeat(8) {
       val gestures = pearl!!.steps - pearl!!.breaths
+      pass(70)
       val seen = watch(60)
       if (pearl!!.steps - pearl!!.breaths == gestures) return seen
     }

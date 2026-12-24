@@ -47,8 +47,8 @@ class RadarMapLabelsTest {
     assertTrue("${ink.luminance()}", ink.luminance() in 0.4f..0.6f)
   }
 
-  /** Le scritte dei due stili, dal servizio (24/12/2026): si ritoccano solo i nomi dei posti, e solo in quello scuro. */
-  @Test fun `solo i nomi dei posti, e il radar chiaro non cambia`() {
+  /** Le scritte dei due stili, dal servizio (24/12/2026): si ritoccano solo i nomi dei posti e dei mari, e solo in quello scuro. */
+  @Test fun `solo i nomi dei posti e dei mari, e il radar chiaro non cambia`() {
     val dark = listOf(
       "water_name", "road_oneway", "road_oneway_opposite", "highway_name_other", "highway_name_motorway", "place_other", "place_suburb",
       "place_village", "place_town", "place_city", "place_city_large", "place_state", "place_country_other", "place_country_minor", "place_country_major",
@@ -58,7 +58,7 @@ class RadarMapLabelsTest {
       "highway-shield-non-us", "highway-shield-us-interstate", "road_shield_us", "airport", "label_other", "label_village", "label_town", "label_state",
       "label_city", "label_city_capital", "label_country_3", "label_country_2", "label_country_1",
     )
-    assertEquals(dark.drop(5), dark.filter(RadarMapLabels::isPlace))
-    assertEquals(emptyList<String>(), light.filter(RadarMapLabels::isPlace))
+    assertEquals(listOf("water_name") + dark.drop(5), dark.filter(RadarMapLabels::isName))
+    assertEquals(emptyList<String>(), light.filter(RadarMapLabels::isName))
   }
 }

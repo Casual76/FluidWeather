@@ -25,11 +25,11 @@ internal object RadarMapLabels {
   const val HALO_WIDTH = 1.6f
   const val HALO_BLUR = 0.4f
 
-  /** Le citta', le regioni e i paesi. Solo lo stile scuro li chiama cosi': quello chiaro resta com'e'. */
-  fun isPlace(layerId: String): Boolean = layerId.startsWith("place_")
+  /** Le citta', le regioni, i paesi e i mari, che lo stile scuro scrive quasi neri. Solo lui li chiama cosi': quello chiaro resta com'e'. */
+  fun isName(layerId: String): Boolean = layerId.startsWith("place_") || layerId == "water_name"
 
   fun repaint(style: Style) = style.layers.forEach { layer ->
-    if (layer is SymbolLayer && isPlace(layer.id)) layer.setProperties(
+    if (layer is SymbolLayer && isName(layer.id)) layer.setProperties(
       PropertyFactory.textColor(INK),
       PropertyFactory.textHaloColor(HALO),
       PropertyFactory.textHaloWidth(HALO_WIDTH),
