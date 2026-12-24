@@ -61,6 +61,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
@@ -1323,7 +1324,8 @@ private fun PinLabel(pin: RadarPin, palette: RadarPalette) {
       FluidIcon(
         imageVector = icon,
         contentDescription = pin.kind?.labelRes()?.let { stringResource(it) },
-        tint = WeatherColors.precipitationFor(pin.kind),
+        // I colori del meteo sono fatti per il cielo: su un pannello chiaro, cosi' chiari non si vedono.
+        tint = WeatherColors.precipitationFor(pin.kind).let { if (palette.dark) it else lerp(it, Color.Black, 0.45f) },
         size = 13.dp,
         modifier = Modifier.testTag(RadarTags.pinRainBadge(pin.name)),
       )
@@ -1335,7 +1337,7 @@ private fun PinLabel(pin: RadarPin, palette: RadarPalette) {
       Text(
         units.degrees(temperature),
         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-        color = palette.accent,
+        color = palette.onPanel,
       )
     }
   }
