@@ -307,7 +307,7 @@ fun HomeScreen(
   // Null distinguishes Room's first read from a genuinely empty saved-place repository.
   val loadedPlaces by deps.savedLocations.places.collectAsState(initial = null)
   val places = loadedPlaces ?: listOf(Place.gps())
-  val selectedId by deps.selectedPlaceStore.selectedId.collectAsState(initial = Place.GPS_ID)
+  val selectedId by deps.selectedPlaceStore.selectedId.collectAsState()
   val selectedPlace = places.firstOrNull { it.id == selectedId } ?: Place.gps()
 
   val widgetPlaceId = loadedPlaces?.let {
@@ -369,6 +369,7 @@ fun HomeScreen(
       deps = deps,
       places = places,
       selectedPlace = selectedPlace,
+      placesRead = loadedPlaces != null,
       onOpenRadar = onOpenRadar,
       onOpenBenchmark = onOpenBenchmark,
       onOpenSettings = onOpenSettings,
@@ -403,6 +404,8 @@ private fun HomeShell(
   deps: HomeDependencies,
   places: List<Place>,
   selectedPlace: Place,
+  /** Le localita' salvate sono state lette: prima [selectedPlace] e' il GPS, qualunque sia quella scelta. */
+  placesRead: Boolean,
   onOpenRadar: () -> Unit,
   onOpenBenchmark: () -> Unit,
   onOpenSettings: () -> Unit,
@@ -524,29 +527,40 @@ private fun HomeShell(
   val labModel = rememberHomeLabModel(state, deps, labPages)
   val labSheetOpen = detail.labSheet != null
   val selectedWidget: HomeWidget? = detail.sheet
-  var officialAlertsOpen by remember(selectedPlace.id) { mutableStateOf(false) }
+  // I fogli che si aprono con un tocco restano aperti quando l'Activity rinasce (il tablet che gira), come quelli delle tessere.
+  // Delle allerte si ricorda il posto e non solo «aperto»: appena rinata la Home sta sul GPS finche' non ha letto le localita',
+  // e una chiave la' prenderebbe quell'attimo per un cambio di posto.
+  var officialAlertsPlace by rememberSaveable { mutableStateOf<Long?>(null) }
+  val officialAlertsOpen = officialAlertsPlace == selectedPlace.id
+  LaunchedEffect(placesRead, selectedPlace.id) { if (placesRead && !officialAlertsOpen) officialAlertsPlace = null }
   var officialAlertsLarge by remember(selectedPlace.id) { mutableStateOf(false) }
   var widgetSheetLarge by remember { mutableStateOf(false) }
   var externalSheetLarge by remember { mutableStateOf(false) }
+  // La pillola e il suo pannello: il pannello nasce dal rettangolo della pillola.
+  var locationOpen by rememberSaveable { mutableStateOf(false) }
+  var summaryOpen by rememberSaveable { mutableStateOf(false) }
+  fun closeSheets() {
+    officialAlertsPlace = null
+    locationOpen = false
+    summaryOpen = false
+  }
   LaunchedEffect(homeRequestNonce) {
     homeRequestNonce?.let { nonce ->
       applyDetail(HomeDetailSelection.dismiss(currentDetail()))
-      officialAlertsOpen = false
-      officialAlertsLarge = false
+      closeSheets()
       onHomeRequestConsumed(nonce)
     }
   }
   // Un widget chiesto da fuori (assistente, chip) apre la sua pagina nera come un tocco.
   LaunchedEffect(requestedWidget, requestedWidgetNonce) {
     if (requestedWidget != null) {
+      // Un foglio ritrovato da prima non deve stargli davanti, ne' tornare quando la pagina si chiude.
+      closeSheets()
       applyDetail(HomeDetailSelection.open(currentDetail(), requestedWidget, twoPane))
       onWidgetConsumed()
     }
   }
 
-  // La pillola e il suo pannello: il pannello nasce dal rettangolo della pillola.
-  var locationOpen by remember { mutableStateOf(false) }
-  var summaryOpen by remember { mutableStateOf(false) }
   LaunchedEffect(selectedWidget, detail.labSheet) { widgetSheetLarge = false }
   // Ondata 2c-2 · «Il cielo nel tempo»: l'ora che il dito guarda sul grafico orario. Si azzera chiudendo il foglio,
   // anche se il dito non si e' mai alzato dal grafico.
@@ -555,14 +569,21 @@ private fun HomeShell(
   // Ondata 2c-3 · Coi due pannelli l'orario sta a destra e non si chiude: l'ora si azzera solo quando la pagina cambia.
   val hourlyVisible = HomeDetailSelection.hourlyVisible(detail, twoPane)
   LaunchedEffect(hourlyVisible) { if (!hourlyVisible) skyHour.value = null }
-  LaunchedEffect(externalSheetKey) { externalSheetLarge = false }
-  LaunchedEffect(officialAlertsOpen) { if (!officialAlertsOpen) officialAlertsLarge = false }
-  LaunchedEffect(state.officialAlerts.isEmpty()) {
-    if (state.officialAlerts.isEmpty()) {
-      officialAlertsOpen = false
-      officialAlertsLarge = false
-    }
+  LaunchedEffect(externalSheetKey) {
+    externalSheetLarge = false
+    if (externalSheetKey != null) closeSheets()
   }
+  LaunchedEffect(officialAlertsOpen) { if (!officialAlertsOpen) officialAlertsLarge = false }
+  // Finite le allerte il foglio si chiude. Appena rinata la Home l'elenco e' vuoto perche' il servizio non ha ancora risposto:
+  // si aspetta lui, e se intanto si apre altro il foglio non spunta piu'.
+  val noAlerts = state.officialAlerts.isEmpty()
+  var alertsSeen by remember(selectedPlace.id) { mutableStateOf(false) }
+  LaunchedEffect(selectedPlace.id, noAlerts, state.officialAlertsAnswered) {
+    if (!noAlerts) alertsSeen = true
+    else if (alertsSeen || state.officialAlertsAnswered) officialAlertsPlace = null
+  }
+  val otherOpen = summaryOpen || locationOpen || selectedWidget != null || labSheetOpen || externalSheetKey != null || coveredByPage
+  LaunchedEffect(noAlerts && otherOpen) { if (noAlerts && otherOpen) officialAlertsPlace = null }
   var pillBounds by remember { mutableStateOf<Rect?>(null) }
   val modalHost = rememberFluidGlassModalHostState()
 
@@ -630,7 +651,7 @@ private fun HomeShell(
           headerWeather = headerWeather,
           onOpenRoutines = onOpenRoutines,
           onOpenSummary = { summaryOpen = true },
-          onOpenOfficialAlerts = { officialAlertsOpen = true },
+          onOpenOfficialAlerts = { officialAlertsPlace = selectedPlace.id },
           sharedWithYou = sharedWithYou,
           gridState = gridState,
           quality = glassQuality,
@@ -802,7 +823,7 @@ private fun HomeShell(
         onDetentChange = { detent -> officialAlertsLarge = detent == FluidSheetDetent.Large },
         onDismiss = {
           officialAlertsLarge = false
-          officialAlertsOpen = false
+          officialAlertsPlace = null
         },
       )
       sheets { detent -> externalSheetLarge = detent == FluidSheetDetent.Large }

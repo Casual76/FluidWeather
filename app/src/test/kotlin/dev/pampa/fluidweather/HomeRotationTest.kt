@@ -1,0 +1,283 @@
+package dev.pampa.fluidweather
+
+import android.Manifest
+import android.app.Application
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.testing.WorkManagerTestInitHelper
+import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.foundation.ThemeMode
+import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.pampa.fluidweather.core.model.FusedForecast
+import dev.pampa.fluidweather.core.model.FusedHour
+import dev.pampa.fluidweather.core.model.FusedValue
+import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.OfficialAlert
+import dev.pampa.fluidweather.core.model.OfficialAlertSource
+import dev.pampa.fluidweather.core.model.Place
+import dev.pampa.fluidweather.core.model.WeatherKind
+import dev.pampa.fluidweather.core.weather.AlertCoverage
+import dev.pampa.fluidweather.core.weather.CapResolution
+import dev.pampa.fluidweather.core.weather.WeatherSnapshot
+import dev.pampa.fluidweather.feature.home.HomeDependencies
+import dev.pampa.fluidweather.feature.home.HomeScreen
+import dev.pampa.fluidweather.navigation.FluidWeatherNavHost
+import dev.pampa.fluidweather.navigation.homeDependencies
+import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.testing.RealGlass
+import dev.pampa.fluidweather.testing.shoot
+import java.time.Duration
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Il tablet che gira: l'Activity rinasce, e quello che era aperto sopra la Home resta aperto. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class, qualifiers = "it-rIT-w1280dp-h1280dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class HomeRotationTest {
+  @get:Rule(order = 0) val glass = RealGlass()
+  @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
+
+  private val app = ApplicationProvider.getApplicationContext<Application>()
+  private lateinit var graph: AppGraph
+  private val hour = 3_600_000L
+  private val proxy = listOf("http.proxyHost", "http.proxyPort", "https.proxyHost", "https.proxyPort").associateWith { System.getProperty(it) }
+  private val town = Place(7, "Faenza", "Emilia-Romagna", 44.29, 11.88, "Europe/Rome")
+
+  private var wide by mutableStateOf(true)
+  private var alive by mutableStateOf(true)
+  private var homeRequest by mutableStateOf<Long?>(null)
+
+  @Before fun start() {
+    for (scheme in listOf("http", "https")) {
+      System.setProperty("$scheme.proxyHost", "127.0.0.1")
+      System.setProperty("$scheme.proxyPort", "9")
+    }
+    WorkManagerTestInitHelper.initializeTestWorkManager(app)
+    shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+    graph = AppGraph(app)
+    runBlocking {
+      graph.onboardingStore.setDone(true)
+      graph.lastFixStore.clear()
+    }
+  }
+
+  @After fun stop() {
+    runBlocking { graph.savedLocationsRepository.remove(town.id) }
+    graph.applicationScope.cancel()
+    proxy.forEach { (key, value) -> if (value == null) System.clearProperty(key) else System.setProperty(key, value) }
+  }
+
+  private fun pass(millis: Long) = repeat((millis / 16).toInt()) {
+    // Dopo altre prove nello stesso processo Compose non se ne accorge da solo, e la finestra girata resterebbe vuota.
+    Snapshot.sendApplyNotifications()
+    compose.mainClock.advanceTimeByFrame()
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+  }
+
+  private fun await(what: String, seen: () -> Boolean) {
+    repeat(600) {
+      pass(32)
+      if (runCatching(seen).getOrDefault(false)) return
+      Thread.sleep(10)
+    }
+    throw AssertionError("non si vede: $what")
+  }
+
+  private fun sees(what: SemanticsMatcher) = compose.onAllNodes(what, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+  private fun snapshot(key: String, latitude: Double, longitude: Double) = runBlocking {
+    val now = System.currentTimeMillis()
+    val hours = (-24..48).map { FusedHour(now + it * hour, mapOf(FusionVariables.TEMPERATURE to FusedValue(-2.0, emptyList())), WeatherKind.CLOUDY) }
+    graph.weatherSnapshotStore.write(WeatherSnapshot(key, latitude, longitude, now, emptyList(), FusedForecast(hours, emptyMap()), null))
+  }
+
+  /** La finestra del tablet, coricata o in piedi: conta la sua larghezza, non quella dello schermo della prova. */
+  @Composable
+  private fun Tablet(content: @Composable () -> Unit) {
+    val (width, height) = if (wide) 1280.dp to 800.dp else 800.dp to 1280.dp
+    val size = with(LocalDensity.current) { IntSize(width.roundToPx(), height.roundToPx()) }
+    val window = object : WindowInfo {
+      override val isWindowFocused = true
+      override val containerSize = size
+    }
+    CompositionLocalProvider(LocalWindowInfo provides window) { Box(Modifier.requiredSize(width, height)) { content() } }
+  }
+
+  private fun show(content: @Composable () -> Unit) {
+    compose.mainClock.autoAdvance = false
+    compose.setContent {
+      FluidTheme(settings = EngineSettings(themeMode = ThemeMode.DARK, reducedMotion = true), systemBars = false) {
+        val saved = rememberSaveableStateHolder()
+        if (alive) saved.SaveableStateProvider("activity") { Tablet(content) }
+      }
+    }
+    await("le ore") { compose.onAllNodes(hasText("-2°", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size > 5 }
+  }
+
+  /** L'Activity se ne va, tutta, e rinasce con la finestra girata: resta solo quello che si e' salvato. */
+  private fun turn() {
+    alive = false
+    pass(64)
+    wide = !wide
+    alive = true
+    pass(1_500)
+  }
+
+  /** L'ultimo e' quello piu' in alto: sotto il pannello dei posti c'e' ancora la pillola, con la stessa scritta. */
+  private fun click(what: SemanticsMatcher) {
+    compose.onAllNodes(what and hasClickAction()).onLast().performSemanticsAction(SemanticsActions.OnClick)
+    pass(1_000)
+  }
+
+  /** Aperto, resta aperto girando in tutti e due i versi; chiuso, non torna. */
+  private fun staysOpen(name: String, open: SemanticsMatcher, close: SemanticsMatcher, seen: SemanticsMatcher) {
+    snapshot(WeatherSnapshot.GPS_KEY, 44.5, 11.34)
+    show { FluidWeatherNavHost(graph, startAtOnboarding = false) }
+    click(open)
+    assertTrue("$name si apre", sees(seen))
+    compose.activity.shoot("rotazione/$name-prima")
+    for (now in listOf("in verticale", "e di nuovo in orizzontale")) {
+      turn()
+      compose.activity.shoot("rotazione/$name-$now")
+      assertTrue("$name $now", sees(seen))
+    }
+    click(close)
+    assertFalse("$name si chiude", sees(seen))
+    turn()
+    assertFalse("$name chiuso non torna", sees(seen))
+  }
+
+  @Test fun ilRiepilogoRapidoRestaAperto() =
+    staysOpen("riepilogo", hasText(app.getString(R.string.weather_summary_ui_title)), hasText(app.getString(R.string.weather_summary_ui_close)), hasTestTag("weather_summary_sheet"))
+
+  @Test fun lElencoDeiPostiRestaAperto() = hasText(app.getString(R.string.place_my_location)).let { here ->
+    staysOpen("posti", open = here, close = here, seen = hasText(app.getString(R.string.loc_saved).uppercase()))
+  }
+
+  // ------------------------------------------------------------------------------------------------- le allerte
+
+  private var answer = CompletableDeferred<CapResolution>()
+  private var asked = 0
+
+  private fun alert() = OfficialAlert(
+    id = "vento", source = OfficialAlertSource.METEOALARM, event = "Orange Wind Warning", severity = "Moderate",
+    headline = "Vento forte su Faenza", description = null, instruction = null, areaDescription = "Emilia-Romagna", sender = null,
+    onsetMillis = System.currentTimeMillis() - hour, expiresMillis = System.currentTimeMillis() + 6 * hour, link = null,
+  )
+
+  private fun found(vararg alerts: OfficialAlert) = CapResolution(alerts.toList(), coverage = AlertCoverage.COVERED, source = OfficialAlertSource.METEOALARM)
+
+  /** La Home vera su una localita' salvata, con le allerte che dice la prova. */
+  private fun homeWithAlerts() {
+    runBlocking { graph.savedLocationsRepository.save(town) }
+    graph.selectedPlaceStore.select(town.id)
+    snapshot(WeatherSnapshot.keyFor(town.id), town.latitude, town.longitude)
+    val deps = homeDependencies(graph)
+    val fetch: suspend (Double, Double, Long) -> CapResolution = { _, _, _ -> asked++; answer.await() }
+    HomeDependencies::class.java.getDeclaredField("fetchOfficialAlerts").apply { isAccessible = true }.set(deps, fetch)
+    show {
+      HomeScreen(
+        deps = deps, onOpenRadar = {}, onOpenBenchmark = {}, onOpenSettings = {}, onOpenReport = {}, onOpenRoutines = {}, onOpenAiSettings = {},
+        homeRequestNonce = homeRequest, onHomeRequestConsumed = { homeRequest = null },
+      )
+    }
+  }
+
+  private val sheet = hasText("Vento forte su Faenza")
+
+  /** Apre le allerte, poi gira il tablet mentre il servizio non ha ancora risposto. */
+  private fun turnedWaiting() {
+    answer.complete(found(alert()))
+    homeWithAlerts()
+    await("la barra delle allerte") { sees(hasTestTag("home_official_alert_banner")) }
+    click(hasTestTag("home_official_alert_banner"))
+    assertTrue("le allerte si aprono", sees(sheet))
+    answer = CompletableDeferred()
+    turn()
+    // Le localita' salvate si rileggono dal database: per un attimo la Home rinata sta sul GPS.
+    await("il posto scelto") { compose.onAllNodes(hasText(town.name) and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+    assertFalse("senza una risposta non c'e' niente da mostrare", sees(sheet))
+  }
+
+  private fun answer(next: CapResolution) {
+    val before = asked
+    await("la domanda al servizio") { asked >= before.coerceAtLeast(2) }
+    answer.complete(next)
+    pass(1_500)
+  }
+
+  @Test fun leAllerteTornanoQuandoIlServizioRisponde() {
+    turnedWaiting()
+    answer(found(alert()))
+    await("il foglio delle allerte") { sees(sheet) }
+    // Cambiato posto non e' piu' il suo foglio, nemmeno tornando indietro.
+    graph.selectedPlaceStore.select(Place.GPS_ID)
+    pass(1_500)
+    assertFalse("un altro posto", sees(sheet))
+    graph.selectedPlaceStore.select(town.id)
+    await("la barra delle allerte") { sees(hasTestTag("home_official_alert_banner")) }
+    pass(500)
+    assertFalse("tornando al posto di prima", sees(sheet))
+  }
+
+  @Test fun leAllerteFiniteMentreLAppEraATerraNonRiapronoIlFoglio() {
+    turnedWaiting()
+    answer(found())
+    assertFalse("finite", sees(sheet))
+    // Un'altra girata, e questa volta un'allerta nuova: la barra c'e', il foglio no.
+    answer = CompletableDeferred<CapResolution>().apply { complete(found(alert())) }
+    turn()
+    await("la barra delle allerte") { sees(hasTestTag("home_official_alert_banner")) }
+    pass(500)
+    assertFalse("nessuno l'ha chiesto", sees(sheet))
+  }
+
+  @Test fun chiTornaAllaHomeOApreAltroNonTrovaIlFoglioDopo() {
+    turnedWaiting()
+    click(hasText(town.name))
+    answer(found(alert()))
+    await("la barra delle allerte") { sees(hasTestTag("home_official_alert_banner")) }
+    assertFalse("sopra i posti", sees(sheet))
+    assertTrue("i posti restano", sees(hasText(app.getString(R.string.loc_saved).uppercase())))
+    homeRequest = 1L
+    pass(1_000)
+    assertFalse("la richiesta di tornare alla Home li chiude", sees(hasText(app.getString(R.string.loc_saved).uppercase())))
+  }
+}
