@@ -374,6 +374,7 @@ fun HomeScreen(
       deps = deps,
       places = places,
       selectedPlace = selectedPlace,
+      chosenPlaceId = selectedId,
       placesRead = loadedPlaces != null,
       onOpenRadar = onOpenRadar,
       onOpenBenchmark = onOpenBenchmark,
@@ -409,6 +410,8 @@ private fun HomeShell(
   deps: HomeDependencies,
   places: List<Place>,
   selectedPlace: Place,
+  /** Il posto scelto, saputo subito: [selectedPlace] lo diventa quando le localita' sono state lette. */
+  chosenPlaceId: Long,
   /** Le localita' salvate sono state lette: prima [selectedPlace] e' il GPS, qualunque sia quella scelta. */
   placesRead: Boolean,
   onOpenRadar: () -> Unit,
@@ -502,11 +505,12 @@ private fun HomeShell(
   val twoPane by remember(panesState) { derivedStateOf { panesState.value.twoPane } }
   val pageBackdrop = if (twoPane) twoPaneBackdrop else chromeBackdrop
   // Il foglio aperto (col pannello solo, per posto) e la pagina di destra (coi due): salvati per id, cosi' sopravvivono
-  // alla ricreazione dell'Activity (rotazione, DeX, processo ucciso). La pagina di destra non dipende dal posto.
-  var sheetId by rememberSaveable(selectedPlace.id) { mutableStateOf<String?>(null) }
+  // alla ricreazione dell'Activity (rotazione, DeX, processo ucciso). La pagina di destra non dipende dal posto. Il posto e'
+  // quello scelto: appena rinata la Home sta un attimo sul GPS, e quell'attimo chiuderebbe il foglio.
+  var sheetId by rememberSaveable(chosenPlaceId) { mutableStateOf<String?>(null) }
   var paneId by rememberSaveable { mutableStateOf(HomeDetailSelection.DefaultPane.id) }
   // Ondata 2c-4a · Le pagine del Laboratorio, salvate allo stesso modo (il foglio per posto, la pagina di destra no).
-  var labSheetId by rememberSaveable(selectedPlace.id) { mutableStateOf<String?>(null) }
+  var labSheetId by rememberSaveable(chosenPlaceId) { mutableStateOf<String?>(null) }
   var labPaneId by rememberSaveable { mutableStateOf<String?>(null) }
   fun currentDetail(): HomeDetailState = HomeLabSelection.restrictTo(
     HomeDetailSelection.adapt(

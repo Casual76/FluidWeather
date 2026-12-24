@@ -20,11 +20,13 @@ import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -160,6 +162,12 @@ class HomeRotationTest {
     pass(1_500)
   }
 
+  /** Rinasce com'era, senza girare: il tema che cambia, il telefono, la finestra di DeX. */
+  private fun reborn() {
+    wide = !wide
+    turn()
+  }
+
   /** L'ultimo e' quello piu' in alto: sotto il pannello dei posti c'e' ancora la pillola, con la stessa scritta. */
   private fun click(what: SemanticsMatcher) {
     compose.onAllNodes(what and hasClickAction()).onLast().performSemanticsAction(SemanticsActions.OnClick)
@@ -189,6 +197,36 @@ class HomeRotationTest {
 
   @Test fun lElencoDeiPostiRestaAperto() = hasText(app.getString(R.string.place_my_location)).let { here ->
     staysOpen("posti", open = here, close = here, seen = hasText(app.getString(R.string.loc_saved).uppercase()))
+  }
+
+  /** Il pannello resta aperto, e con lui il nome che si stava cercando. */
+  @Test fun ilNomeCercatoRestaScritto() {
+    snapshot(WeatherSnapshot.GPS_KEY, 44.5, 11.34)
+    show { FluidWeatherNavHost(graph, startAtOnboarding = false) }
+    click(hasText(app.getString(R.string.place_my_location)))
+    compose.onNode(hasSetTextAction()).performTextInput("Faen")
+    pass(500)
+    turn()
+    assertTrue(sees(hasSetTextAction() and hasText("Faen")))
+  }
+
+  /** Con una localita' salvata la Home rinata sta un attimo sul GPS: il foglio di una tessera si chiudeva. */
+  @Test fun ilFoglioDiUnaTesseraRestaApertoAncheSuUnaLocalitaSalvata() {
+    wide = false
+    answer.complete(found())
+    homeWithAlerts()
+    await("il posto scelto") { compose.onAllNodes(hasText(town.name) and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+    click(hasText(app.getString(R.string.widget_hourly).uppercase()))
+    val page = hasText(app.getString(R.string.hourly_chart_title).uppercase())
+    assertTrue("il foglio si apre", sees(page))
+    reborn()
+    await("il posto scelto") { compose.onAllNodes(hasText(town.name) and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+    pass(500)
+    assertTrue("il foglio resta", sees(page))
+    // Cambiando posto si chiude, come prima.
+    graph.selectedPlaceStore.select(Place.GPS_ID)
+    pass(1_500)
+    assertFalse("un altro posto", sees(page))
   }
 
   // ------------------------------------------------------------------------------------------------- le allerte
