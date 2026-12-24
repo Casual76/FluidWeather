@@ -239,8 +239,10 @@ object AlertPolicy {
   /** Di quanto deve allungarsi l'avviso del barometro perche' valga la pena riscriverlo. */
   const val NOWCAST_REFRESH_MILLIS: Long = 10 * 60_000L
   const val EVENT_DISTINCT_MILLIS: Long = 2 * 3_600_000L
-  /** La 2.1.3 leggeva le ore di certi servizi con un'ora di ritardo: l'ora annunciata puo' essere quella accanto. */
+  /** La 2.1.3 leggeva le ore di certi servizi con un'ora di ritardo: la pioggia puo' essere cominciata un'ora prima di quella annunciata. */
   private const val OLD_HOUR_MILLIS = 3_600_000L
+  /** Un passo della previsione breve. */
+  private const val OLD_STEP_MILLIS = 900_000L
   /** Di quanto deve slittare la fine gia' detta perche' valga la pena correggerla. */
   const val END_SHIFT_MILLIS: Long = 15 * 60_000L
 
@@ -376,8 +378,8 @@ object AlertPolicy {
 
   /**
    * La pioggia annunciata dalla 2.1.3 ([OnsetWord.HEARD]), vista col cielo di adesso. E' in corso solo se piove: se no si direbbe finita
-   * una pioggia mai arrivata, o smessa da ore. E si crede forte solo attorno all'ora annunciata: quella che arriva dopo e' una notizia
-   * (D-27).
+   * una pioggia mai arrivata, o smessa da ore. E si crede forte solo se la forte comincia all'ora annunciata, o in quella prima (la 2.1.3
+   * leggeva certe ore in ritardo, mai in anticipo): una forte che comincia dopo e' una notizia (D-27).
    */
   private fun heardFromOldApp(inputs: AlertInputs): NotificationLedger {
     val ledger = inputs.ledger
@@ -386,7 +388,7 @@ object AlertPolicy {
     val outlook = RainOutlook.of(NextHoursTimelineModel.of(inputs.shortRangeSteps), inputs.fusedHours, now)
     if (outlook.now == RainLevel.UNKNOWN && !inputs.rainingNow) return ledger
     val falling = inputs.rainingNow || outlook.now == RainLevel.LIKELY
-    val strong = outlook.stretches.any { it.strong && abs(it.startMillis - heard.atMillis) <= OLD_HOUR_MILLIS }
+    val strong = outlook.stretches.any { it.strong && it.startMillis - heard.atMillis in -OLD_HOUR_MILLIS..OLD_STEP_MILLIS }
     return ledger.copy(
       rainOpenAtMillis = ledger.rainSeenAtMillis?.takeIf { falling && now - it <= NotificationLedger.RAIN_OPEN_MILLIS },
       rainOnset = heard.copy(word = if (strong) OnsetWord.STRONG else OnsetWord.LIKELY),
@@ -520,6 +522,8 @@ object AlertPolicy {
         val shifted = it.atMillis.takeIf { at -> rungAt == null || abs(at - rungAt) <= EVENT_DISTINCT_MILLIS }
         val last = maxOf(rungAt ?: 0L, shifted ?: 0L, inputs.ledger.precipitationEndMillis ?: 0L, open ?: 0L)
         when {
+          // Quella della 2.1.3 si decide al primo giro coi dati, anche se arrivano tardi.
+          it.word == OnsetWord.HEARD -> it
           now - last <= EVENT_DISTINCT_MILLIS || !wetNow && open != null -> it
           it.shown != null -> it.copy(word = OnsetWord.POSSIBLE)
           else -> null

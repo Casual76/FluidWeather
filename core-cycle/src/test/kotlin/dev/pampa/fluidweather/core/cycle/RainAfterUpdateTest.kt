@@ -165,6 +165,28 @@ class RainAfterUpdateTest {
     assertEquals("con la correzione", 1, strong(said))
   }
 
+  private fun List<Rung>.startAt(event: Long) = count { it.kind == TransitionKind.ONSET && it.event == event }
+
+  /** Pioviggina dalle 14, forte dalle 15: si aggiorna prima che cominci, o quando pioviggina gia'. */
+  @Test fun `la forte che comincia un'ora dopo la debole annunciata suona`() {
+    val hours = { _: Long -> day("..lLLL........") }
+    val always = new(NotificationLedger(), noon + 5 * minute, noon + 8 * hour, hours = hours)
+    assertEquals("con l'app di oggi dall'inizio", 1, always.startAt(noon + 3 * hour))
+    for (at in listOf(65, 130)) {
+      val said = new(old(noon + 5 * minute, noon + (at - 5) * minute, hours = hours), noon + at * minute, noon + 8 * hour, hours = hours)
+      assertEquals("aggiornando dopo $at minuti: $said", 1, said.startAt(noon + 3 * hour))
+    }
+  }
+
+  /** Piove da ore, si aggiorna, e i primi due giri sono senza rete. */
+  @Test fun `quella in corso non si riannuncia nemmeno se i dati arrivano tardi`() {
+    val rain = day(".LLLLLLLL.....")
+    val left = old(noon + 5 * minute, noon + 4 * hour, hours = { rain })
+    val said = new(left, noon + 245 * minute, noon + 12 * hour, hours = { now -> if (now < noon + 270 * minute) emptyList() else rain })
+    assertEquals("$said", 0, said.count { it.kind == TransitionKind.ONSET })
+    assertEquals("$said", 1, said.count { it.kind == TransitionKind.END })
+  }
+
   // --- previsioni vere (la stessa raccolta di RainEndTest)
 
   private fun JsonElement?.numbers() = (this as JsonArray).map { if (it is JsonNull) null else (it as JsonPrimitive).doubleOrNull }
