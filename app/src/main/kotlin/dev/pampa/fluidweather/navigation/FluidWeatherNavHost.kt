@@ -408,8 +408,8 @@ private fun FluidWeatherRoutes(
       }
       val reportDeps = remember(graph) { reportDependencies(graph) }
       var shareRequest by remember { mutableStateOf<ShareForecastRequest?>(null) }
-      val accountMenuAction = rememberPampaAccountMenuAction()
       val accountOpen = LocalPampaAccountOpen.current
+      val accountMenuAction = if (accountOpen) rememberPampaAccountMenuAction() else null
       // Con l'account chiuso niente «Usa i luoghi Pampa», sezione condivisa e tasto per salvarne uno: lo slot resta vuoto.
       val sharedPlaces = if (accountOpen) {
         rememberHomeSharedPlaces(graph.wipeGuard, graph.remoteWipeEpoch)

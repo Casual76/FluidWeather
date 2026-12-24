@@ -343,6 +343,16 @@ class PampaAccountClosedTest {
   @Test fun `aperto e senza account c'e' tutto`() = openScreens(signedIn = false)
   @Test fun `aperto e con un account collegato c'e' tutto`() = openScreens(signedIn = true)
 
+  /** L'aspetto comune non passa dall'account: chi ha scelto un tema solo qui deve poter tornare a quello dello Store. */
+  @Test fun `chiuso, Aspetto dice ancora che cosa segue lo Store`() {
+    Locale.setDefault(Locale.ITALY)
+    FakePampaStore.install(signedIn = false)
+    chooseLocally()
+    open.value = false
+    show("aspetto")
+    await("l'aspetto preso dallo Store") { shown("Da Pampa Store") && shown("Torna a seguire Pampa Store") }
+  }
+
   @Test fun `chiuso non restano schede, titoli o spazi vuoti`() {
     Locale.setDefault(Locale.ITALY)
     FakePampaStore.install(signedIn = false)
@@ -455,6 +465,18 @@ class PampaAccountClosedTest {
     set(false)
     nothingSaid("posti, con qualcuno dentro")
     assertFalse(shown(FakePampaStore.PLACE))
+  }
+
+  @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-hdpi")
+  fun `chiuso, il menu della Home non ha la voce dell'account`() {
+    FakePampaStore.install(signedIn = true)
+    home()
+    val menu = hasContentDescription(string(R.string.home_menu), substring = true)
+    click(menu)
+    await("la voce, da aperto") { shown("Account Pampa") || shown("Accedi con Pampa Store") }
+    set(false)
+    await("la voce per inviare") { shown(string(R.string.share_forecast_action)) }
+    nothingSaid("menu")
   }
 
   private fun share() {

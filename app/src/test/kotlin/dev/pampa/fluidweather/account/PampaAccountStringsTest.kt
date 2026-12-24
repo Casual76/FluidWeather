@@ -37,10 +37,9 @@ class PampaAccountStringsTest {
     // Invia previsione, previsioni ricevute (solo con un account collegato), finestra delle novita'.
     "share_forecast_signed_out", "share_forecast_not_allowed", "shared_forecast_conversation_hint",
     "welcome_feat_pampa_title", "welcome_feat_pampa_text",
-    // Dell'engine: lo stato della sincronizzazione (il segno su «Dati e privacy») e l'aspetto preso da Pampa Store (Aspetto).
+    // Dell'engine: lo stato della sincronizzazione (il segno su «Dati e privacy»).
     "fluid_label_sync_completed", "fluid_label_sync_details_title", "fluid_label_sync_failed", "fluid_label_sync_never_completed",
-    "fluid_label_sync_partial", "fluid_appearance_from_shared", "fluid_appearance_follow_shared",
-    "fluid_appearance_follow_shared_detail",
+    "fluid_label_sync_partial",
   )
 
   /** Restano anche con l'account chiuso: parlano d'altro. */
