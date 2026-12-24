@@ -11,11 +11,14 @@ già pronto va bene, senza altre app Pampa dentro; se ce ne sono, uno nuovo. Mai
 | `fluidweather-phone-debug-2.1.3-656b52b2.apk` | 71.766.970 | `149fa16282f75b23127513795b4a3734e0b7b235b1da92e4e385a2419730029c` |
 | `pieno-2026-12-25.tar`, l'archivio di un mese di uso, tutto inventato | 1.269.760 | `80cfca47ab6ebf39c01eeeb4d2e4a9628ab05ac99768933aa6212200ef20f209` |
 | `pieno-2026-12-25.json`, che cosa aspettarsi | 18.857 | `ffab815a62417205b93ea836c9f3b1581adaabae9cb6300cd26c29278bae6c98` |
-| `fluidweather-phone-debug-70bc9e8b.apk`, la 2.2.0 | 97.494.744 | `a54c1e7e6b2bc039db28cac3483844e98811c23636545c0582b3d70381b0b3d6` |
+| `fluidweather-phone-debug-42e2abfb.apk`, la 2.2.0 | 97.494.744 | `e4f64974aff8488811091a6ae8569a254d7f87ca341840557665417c5346bc28` |
 
 Si usa la 2.2.0 di debug e non quella di `staging`: la seconda ha solo codice ARM e su un emulatore x86_64 può non installarsi. L'app compressa si
 prova sull'S25.
 Con l'aggiornamento il nome sotto l'icona passa da «FluidWeather» a «FluidWeather prova»: è voluto e vale solo per le copie di prova.
+
+**Non più `70bc9e8b`:** la review ci ha trovato due errori negli avvisi di pioggia di chi aggiorna, corretti in `42e2abfb`. L'archivio ha una pioggia
+annunciata in mattinata: se a Bologna è asciutto **non deve uscire** «Pioggia in esaurimento · Dovrebbe aver già smesso». Se esce, è un KO.
 
 ## I passi
 
