@@ -157,7 +157,7 @@ data class NotificationLedger(
     val known = rainPlaceKey ?: lastCyclePlaceKey?.takeIf { it != NO_PLACE } ?: placeKey
     val here = samePlace(known, placeKey)
     val back = rainElsewhere.keys.lastOrNull { samePlace(it, placeKey) }
-    val left = rain.copy(seenAtMillis = rainSeenAtMillis ?: lastCycleAtMillis)
+    val left = (if (rainPlaceKey == null) rain.saidByOldApp(lastCycleAtMillis) else rain).copy(seenAtMillis = rainSeenAtMillis ?: lastCycleAtMillis)
     return with((if (here) left else back?.let(rainElsewhere::get) ?: RainMemory()).stillOpenAt(nowMillis)).copy(
       rainPlaceKey = placeKey,
       rainElsewhere = if (here) rainElsewhere else {
@@ -234,6 +234,8 @@ data class NotificationLedger(
     const val MAX_ROUTINE_KEYS = 40
     const val MAX_RAIN_PLACES = 4
     const val RAIN_OPEN_MILLIS = 3 * 3_600_000L
+    /** Quanto indietro una pioggia annunciata dalla 2.1.3 e' ancora quella che cade adesso: oltre mezza giornata non si sa piu'. */
+    const val OLD_RAIN_MILLIS = 12 * 3_600_000L
     /** Un ciclo senza posizione ne' localita' salvate. */
     const val NO_PLACE = "none"
   }
@@ -266,6 +268,25 @@ data class RainMemory(
   val kind: WeatherKind? = null,
   val onset: OnsetNotice? = null,
 ) {
+  /**
+   * Fino alla 2.1.3 di una pioggia annunciata restavano solo l'ora d'inizio e quella della fine, se detta. Chi aggiorna mentre
+   * piove l'ha gia' sentita: senza il resto il primo giro la annuncerebbe da capo, e non ne direbbe piu' la fine. Se ne ricava
+   * che all'ultimo giro pioveva ancora. Che la dicesse forte non si sa: gia' cominciata, una piu' forte resta una notizia (D-27);
+   * ancora in arrivo, e' quella appena annunciata.
+   */
+  internal fun saidByOldApp(lastCycleMillis: Long?): RainMemory {
+    val began = onsetMillis?.takeIf { onset == null && openAtMillis == null } ?: return this
+    if (lastCycleMillis == null || lastCycleMillis - began > NotificationLedger.OLD_RAIN_MILLIS) return this
+    val end = endMillis?.takeIf { it > began }
+    if (end != null && end <= lastCycleMillis) return this
+    val falling = began <= lastCycleMillis
+    return copy(
+      openAtMillis = lastCycleMillis.takeIf { falling },
+      endSaid = end != null,
+      onset = OnsetNotice(if (falling) OnsetWord.LIKELY else OnsetWord.STRONG, began, shown = null),
+    )
+  }
+
   /** Inizio e fine sono ore precise e valgono sempre; una pioggia in corso vale solo se la si e' vista da poco. */
   internal fun stillOpenAt(nowMillis: Long): RainMemory {
     val seen = maxOf(seenAtMillis ?: return this, episodeEtaMillis ?: Long.MIN_VALUE)

@@ -1,0 +1,13 @@
+// Si aggiunge in fondo a `app/build.gradle` della worktree della 2.1.3 (`apply from:`): solo dipendenze delle prove, l'APK non cambia.
+android.testOptions.unitTests.includeAndroidResources = true
+
+tasks.withType(Test).configureEach { maxHeapSize = '3g' }
+
+dependencies {
+  testImplementation "junit:junit:${engine.junit}"
+  testImplementation "org.robolectric:robolectric:${engine.robolectric}"
+  testImplementation "androidx.work:work-testing:${appVersions.work}"
+  testImplementation "androidx.work:work-runtime-ktx:${appVersions.work}"
+  testImplementation "androidx.datastore:datastore-preferences:${engine.datastore}"
+  testImplementation "androidx.test:core:${appVersions.androidxTestRunner}"
+}

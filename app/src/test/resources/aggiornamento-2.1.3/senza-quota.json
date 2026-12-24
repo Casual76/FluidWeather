@@ -1,0 +1,304 @@
+{
+ "barometro": {
+  "quanti": 788,
+  "primo": 1794910100000,
+  "ultimo": 1795078081000,
+  "impronta": "f4739d2917850cc94f159343",
+  "per sorgente": {
+   "CALIBRATION": 600,
+   "PERIODIC": 94,
+   "SURVEILLANCE": 94
+  },
+  "per attivita'": {
+   "ON_BICYCLE": 4,
+   "STILL": 762,
+   "UNKNOWN": 18,
+   "WALKING": 4
+  },
+  "senza quota": 788,
+  "senza posizione": 26,
+  "media delle ore": "1007.8901233906912"
+ },
+ "taratura": {
+  "errore": "-7.88340204732906",
+  "fiducia": "0.18000000000000005",
+  "quando": "1795079880000",
+  "letture": "600",
+  "locale": "1024.1500240255032",
+  "riferimento": "1024.41756004796",
+  "quota": null,
+  "tratti": "1",
+  "dispersione": "0.0"
+ },
+ "esito della taratura": "OK",
+ "raffica in sospeso": null,
+ "memoria del barometro": {
+  "quota": null,
+  "normale": null,
+  "normale del": "0",
+  "gradi": "10.685826771653542",
+  "latitudine": "44.4938",
+  "longitudine": "11.3387"
+ },
+ "verdetti": {
+  "quanti": 6,
+  "primo": 1794971880000,
+  "ultimo": 1795079880000,
+  "impronta": "43f0c1d5b1b0528d2376b956"
+ },
+ "apprendimento: pronostici": {
+  "quanti": 12,
+  "primo": 1794971880000,
+  "ultimo": 1795079880001,
+  "impronta": "af5c1c07a3440c08a3bdfe47"
+ },
+ "apprendimento: esiti": {
+  "quanti": 2,
+  "impronta": "3c4b86410d6b52918075ff77"
+ },
+ "mappe di Platt": {
+  "versione": "v3-2026-10-01+panel-1+board-2#platt-2",
+  "ultima stima": 1795079880000,
+  "mappe": 9,
+  "impronta": "9a6058398d03008a77f6be62"
+ },
+ "verifiche dei servizi": {
+  "quanti": 690,
+  "primo": 1794928680000,
+  "ultimo": 1795079880000,
+  "impronta": "aaedf19103255afc8b871f49"
+ },
+ "eventi di pioggia giudicati": {
+  "quanti": 64,
+  "impronta": "a9c59c7f7af4ec5244818e37"
+ },
+ "eventi di pioggia in attesa": {
+  "quanti": 128,
+  "impronta": "6235d6f9db2fd24e6266318b"
+ },
+ "climatologia": {
+  "quanti": 1,
+  "impronta": "a0b4c7bdc64d837731e12f36"
+ },
+ "localita'": [],
+ "scelta all'avvio": "dove sono",
+ "momenti": [],
+ "segnalazioni": [],
+ "preferenze": {
+  "campionamento": {
+   "modalita'": "BILANCIATA",
+   "continuo ad app aperta": "false"
+  },
+  "un servizio solo": null,
+  "tema": {
+   "tema": "SYSTEM",
+   "accento": "BRAND",
+   "colore": "fluid",
+   "dallo sfondo": "true",
+   "nero": "false",
+   "vibrazione": "true"
+  },
+  "vetro": {
+   "automatico": "true",
+   "a mano": "FULL",
+   "meno col risparmio": "true"
+  },
+  "ordine della Home": [],
+  "unita'": {
+   "temperatura": null,
+   "vento": null,
+   "pressione": null,
+   "pioggia": null,
+   "distanza": null
+  },
+  "notifiche": {
+   "barometro": "true",
+   "pioggia": "true",
+   "ufficiali": "false",
+   "riepilogo": "false",
+   "ora del riepilogo": "7:30"
+  },
+  "aggiornamenti": {
+   "canale": "STABLE",
+   "versione ignorata": ""
+  },
+  "introduzione finita": true,
+  "suggerimenti": {
+   "visti": [],
+   "spenti": false,
+   "dalla versione": 24
+  }
+ },
+ "chiavi dei servizi": {},
+ "registro degli avvisi": {
+  "allerta del barometro": null,
+  "sua probabilita'": null,
+  "accesa": "false",
+  "pioggia dalle": null,
+  "pioggia fino alle": null,
+  "allerte ufficiali": "[]",
+  "riepilogo del": null
+ },
+ "istantanee": {
+  "gps": {
+   "presa": "1795079880000",
+   "latitudine": "44.4938",
+   "longitudine": "11.3387",
+   "fuso": "Europe\/Rome",
+   "ore": "96",
+   "servizi": "6",
+   "gradi e pressione": "59f0ff936371d1d294d9068d",
+   "ultimo giro iscritto": "1795079880000"
+  }
+ },
+ "ultima posizione": {
+  "latitudine": "44.4938",
+  "longitudine": "11.3387",
+  "quando": "1795079880000"
+ },
+ "ultima attivita'": null,
+ "arresti anomali": [],
+ "chiavi": {
+  "GlanceAppWidgetManager": {
+   "list::Providers": "Set "
+  },
+  "barometer_baseline": {
+   "last_latitude": "Double 44.4938",
+   "last_longitude": "Double 11.3387",
+   "last_temperature_c": "Double 10.685826771653542"
+  },
+  "calibration": {
+   "bias_hpa": "Double -7.88340204732906",
+   "calibrated_at": "Long 1795079880000",
+   "confidence": "Double 0.18000000000000005",
+   "last_outcome": "String OK",
+   "local_msl": "Double 1024.1500240255032",
+   "reference_msl": "Double 1024.41756004796",
+   "sample_count": "Integer 600",
+   "segment_count": "Integer 1",
+   "spread_hpa": "Double 0.0"
+  },
+  "fluid_engine": {
+   "engine_manifest_fetched_at": "Long 1798125023134",
+   "engine_manifest_json": "String {\"app\":{\"id\":\"fluidweather\",\"packageName\":\"dev.pampa.fluidweather\"},\"engine\":{\"schema\":1,\"flags\":{\"ai_assistant\":true}}}"
+  },
+  "last_fix": {
+   "last_fix_at": "Long 1795079880000",
+   "last_fix_latitude": "Double 44.4938",
+   "last_fix_longitude": "Double 11.3387"
+  },
+  "learning": {
+   "platt_fresh_0-1h_active": "Boolean false",
+   "platt_fresh_0-1h_at": "Long 1795079880000",
+   "platt_fresh_0-1h_dry": "Integer 0",
+   "platt_fresh_0-1h_n": "Integer 0",
+   "platt_fresh_0-1h_rule": "Boolean false",
+   "platt_fresh_0-1h_status": "String TOO_FEW_SAMPLES",
+   "platt_fresh_0-1h_tdays": "Integer 0",
+   "platt_fresh_0-1h_wet": "Integer 0",
+   "platt_fresh_1-3h_active": "Boolean false",
+   "platt_fresh_1-3h_at": "Long 1795079880000",
+   "platt_fresh_1-3h_dry": "Integer 0",
+   "platt_fresh_1-3h_n": "Integer 0",
+   "platt_fresh_1-3h_rule": "Boolean false",
+   "platt_fresh_1-3h_status": "String TOO_FEW_SAMPLES",
+   "platt_fresh_1-3h_tdays": "Integer 0",
+   "platt_fresh_1-3h_wet": "Integer 0",
+   "platt_fresh_3-6h_active": "Boolean false",
+   "platt_fresh_3-6h_at": "Long 1795079880000",
+   "platt_fresh_3-6h_dry": "Integer 0",
+   "platt_fresh_3-6h_n": "Integer 0",
+   "platt_fresh_3-6h_rule": "Boolean false",
+   "platt_fresh_3-6h_status": "String TOO_FEW_SAMPLES",
+   "platt_fresh_3-6h_tdays": "Integer 0",
+   "platt_fresh_3-6h_wet": "Integer 0",
+   "platt_last_fit": "Long 1795079880000",
+   "platt_none_0-1h_active": "Boolean false",
+   "platt_none_0-1h_at": "Long 1795079880000",
+   "platt_none_0-1h_dry": "Integer 0",
+   "platt_none_0-1h_n": "Integer 0",
+   "platt_none_0-1h_rule": "Boolean false",
+   "platt_none_0-1h_status": "String TOO_FEW_SAMPLES",
+   "platt_none_0-1h_tdays": "Integer 0",
+   "platt_none_0-1h_wet": "Integer 0",
+   "platt_none_1-3h_active": "Boolean false",
+   "platt_none_1-3h_at": "Long 1795079880000",
+   "platt_none_1-3h_dry": "Integer 0",
+   "platt_none_1-3h_n": "Integer 0",
+   "platt_none_1-3h_rule": "Boolean false",
+   "platt_none_1-3h_status": "String TOO_FEW_SAMPLES",
+   "platt_none_1-3h_tdays": "Integer 0",
+   "platt_none_1-3h_wet": "Integer 0",
+   "platt_none_3-6h_active": "Boolean false",
+   "platt_none_3-6h_at": "Long 1795079880000",
+   "platt_none_3-6h_dry": "Integer 0",
+   "platt_none_3-6h_n": "Integer 0",
+   "platt_none_3-6h_rule": "Boolean false",
+   "platt_none_3-6h_status": "String TOO_FEW_SAMPLES",
+   "platt_none_3-6h_tdays": "Integer 0",
+   "platt_none_3-6h_wet": "Integer 0",
+   "platt_stale_0-1h_active": "Boolean false",
+   "platt_stale_0-1h_at": "Long 1795079880000",
+   "platt_stale_0-1h_dry": "Integer 0",
+   "platt_stale_0-1h_n": "Integer 0",
+   "platt_stale_0-1h_rule": "Boolean false",
+   "platt_stale_0-1h_status": "String TOO_FEW_SAMPLES",
+   "platt_stale_0-1h_tdays": "Integer 0",
+   "platt_stale_0-1h_wet": "Integer 0",
+   "platt_stale_1-3h_active": "Boolean false",
+   "platt_stale_1-3h_at": "Long 1795079880000",
+   "platt_stale_1-3h_dry": "Integer 0",
+   "platt_stale_1-3h_n": "Integer 0",
+   "platt_stale_1-3h_rule": "Boolean false",
+   "platt_stale_1-3h_status": "String TOO_FEW_SAMPLES",
+   "platt_stale_1-3h_tdays": "Integer 0",
+   "platt_stale_1-3h_wet": "Integer 0",
+   "platt_stale_3-6h_active": "Boolean false",
+   "platt_stale_3-6h_at": "Long 1795079880000",
+   "platt_stale_3-6h_dry": "Integer 0",
+   "platt_stale_3-6h_n": "Integer 0",
+   "platt_stale_3-6h_rule": "Boolean false",
+   "platt_stale_3-6h_status": "String TOO_FEW_SAMPLES",
+   "platt_stale_3-6h_tdays": "Integer 0",
+   "platt_stale_3-6h_wet": "Integer 0",
+   "platt_version": "String v3-2026-10-01+panel-1+board-2#platt-2"
+  },
+  "notifications": {
+   "ledger_cycle_at": "Long 1795079880000",
+   "ledger_cycle_note": "String 10:18 · passata· 6\/6 provider· verdetto allerta· 0 notifiche",
+   "ledger_nowcast_active": "Boolean false",
+   "ledger_official_ids": "String "
+  },
+  "onboarding": {
+   "onboarding_done": "Boolean true"
+  },
+  "rain_truth": {
+   "rain_maintenance_last_run": "Long 1795079880000",
+   "rc_base_c177_45": "String impronta 9c9615721124588cf657b729 (531 caratteri)",
+   "rc_built_c177_45": "Long 1794928680000",
+   "rc_clima_c177_45": "String impronta af9e1775489c81f25c5d823e (373 caratteri)",
+   "rc_lat_c177_45": "Double 44.375",
+   "rc_lon_c177_45": "Double 11.375",
+   "rc_used_c177_45": "Long 1795015080000"
+  },
+  "tutorials": {
+   "baseline_version_code": "Integer 24"
+  }
+ },
+ "file": {
+  "cache\/fluidweather.db.lck": 0,
+  "cache\/radar-assessment-inputs\/40463f34d6a161e5_4026ad6a161e4f76.radarin": 67,
+  "databases\/fluidweather.db": 327680,
+  "files\/datastore\/GlanceAppWidgetManager.preferences_pb": 23,
+  "files\/datastore\/barometer_baseline.preferences_pb": 90,
+  "files\/datastore\/calibration.preferences_pb": 215,
+  "files\/datastore\/fluid_engine.preferences_pb": 188,
+  "files\/datastore\/last_fix.preferences_pb": 89,
+  "files\/datastore\/learning.preferences_pb": 2311,
+  "files\/datastore\/notifications.preferences_pb": 173,
+  "files\/datastore\/onboarding.preferences_pb": 23,
+  "files\/datastore\/rain_truth.preferences_pb": 1110,
+  "files\/datastore\/tutorials.preferences_pb": 29,
+  "files\/snapshots\/gps.json": 278799
+ }
+}

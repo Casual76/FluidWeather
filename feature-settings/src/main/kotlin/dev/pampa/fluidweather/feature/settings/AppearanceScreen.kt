@@ -174,10 +174,10 @@ fun AppearanceScreen(deps: AppearanceDependencies, onBack: () -> Unit) {
                 .padding(start = 7.dp, end = 16.dp, top = 6.dp, bottom = 8.dp),
             ) {
               WeatherAccent.palettes.forEach { preset ->
-                val label = if (preset.name == WeatherAccent.Amethyst.name) {
-                  stringResource(R.string.accent_amethyst)
-                } else {
-                  preset.label
+                val label = when (preset.name) {
+                  WeatherAccent.Amethyst.name -> stringResource(R.string.accent_amethyst)
+                  WeatherAccent.Indigo.name -> stringResource(R.string.accent_indigo)
+                  else -> preset.label
                 }
                 FluidColorDot(
                   color = preset.resolve(isDark),

@@ -1,0 +1,152 @@
+{
+ "barometro": {
+  "quanti": 0,
+  "impronta": "e3b0c44298fc1c149afbf4c8",
+  "per sorgente": {},
+  "per attivita'": {},
+  "senza quota": 0,
+  "senza posizione": 0,
+  "media delle ore": null
+ },
+ "taratura": null,
+ "esito della taratura": null,
+ "raffica in sospeso": null,
+ "memoria del barometro": {
+  "quota": null,
+  "normale": null,
+  "normale del": "0",
+  "gradi": null,
+  "latitudine": null,
+  "longitudine": null
+ },
+ "verdetti": {
+  "quanti": 0,
+  "impronta": "e3b0c44298fc1c149afbf4c8"
+ },
+ "apprendimento: pronostici": {
+  "quanti": 0,
+  "impronta": "e3b0c44298fc1c149afbf4c8"
+ },
+ "apprendimento: esiti": {
+  "quanti": 0,
+  "impronta": "e3b0c44298fc1c149afbf4c8"
+ },
+ "mappe di Platt": {
+  "versione": "v3-2026-10-01+panel-1+board-2#platt-2",
+  "ultima stima": 0,
+  "mappe": 0,
+  "impronta": "e3b0c44298fc1c149afbf4c8"
+ },
+ "verifiche dei servizi": {
+  "quanti": 0,
+  "impronta": "e3b0c44298fc1c149afbf4c8"
+ },
+ "eventi di pioggia giudicati": {
+  "quanti": 0,
+  "impronta": "e3b0c44298fc1c149afbf4c8"
+ },
+ "eventi di pioggia in attesa": {
+  "quanti": 0,
+  "impronta": "e3b0c44298fc1c149afbf4c8"
+ },
+ "climatologia": {
+  "quanti": 0,
+  "impronta": "e3b0c44298fc1c149afbf4c8"
+ },
+ "localita'": [],
+ "scelta all'avvio": "dove sono",
+ "momenti": [],
+ "segnalazioni": [],
+ "preferenze": {
+  "campionamento": {
+   "modalita'": "BILANCIATA",
+   "continuo ad app aperta": "false"
+  },
+  "un servizio solo": null,
+  "tema": {
+   "tema": "SYSTEM",
+   "accento": "BRAND",
+   "colore": "fluid",
+   "dallo sfondo": "true",
+   "nero": "false",
+   "vibrazione": "true"
+  },
+  "vetro": {
+   "automatico": "true",
+   "a mano": "FULL",
+   "meno col risparmio": "true"
+  },
+  "ordine della Home": [],
+  "unita'": {
+   "temperatura": null,
+   "vento": null,
+   "pressione": null,
+   "pioggia": null,
+   "distanza": null
+  },
+  "notifiche": {
+   "barometro": "true",
+   "pioggia": "true",
+   "ufficiali": "false",
+   "riepilogo": "false",
+   "ora del riepilogo": "7:30"
+  },
+  "aggiornamenti": {
+   "canale": "STABLE",
+   "versione ignorata": ""
+  },
+  "introduzione finita": false,
+  "suggerimenti": {
+   "visti": [],
+   "spenti": false,
+   "dalla versione": 24
+  }
+ },
+ "chiavi dei servizi": {},
+ "registro degli avvisi": {
+  "allerta del barometro": null,
+  "sua probabilita'": null,
+  "accesa": "false",
+  "pioggia dalle": null,
+  "pioggia fino alle": null,
+  "allerte ufficiali": "[]",
+  "riepilogo del": null
+ },
+ "istantanee": {
+  "gps": null
+ },
+ "ultima posizione": null,
+ "ultima attivita'": null,
+ "arresti anomali": [],
+ "lavori": {
+  "pressure-sampling": [
+   "RUNNING [dev.pampa.fluidweather.core.sensor.PressureSamplingWorker]"
+  ],
+  "pressure-sampling-now": [],
+  "pressure-sampling-massima": []
+ },
+ "sveglie": [],
+ "chiavi": {
+  "GlanceAppWidgetManager": {
+   "list::Providers": "Set "
+  },
+  "fluid_engine": {
+   "engine_manifest_fetched_at": "Long 1798125031553",
+   "engine_manifest_json": "String {\"app\":{\"id\":\"fluidweather\",\"packageName\":\"dev.pampa.fluidweather\"},\"engine\":{\"schema\":1,\"flags\":{\"ai_assistant\":true}}}"
+  },
+  "learning": {
+   "platt_version": "String v3-2026-10-01+panel-1+board-2#platt-2"
+  },
+  "tutorials": {
+   "baseline_version_code": "Integer 24"
+  }
+ },
+ "file": {
+  "cache\/fluidweather.db.lck": 0,
+  "databases\/fluidweather.db": 118784,
+  "files\/datastore\/GlanceAppWidgetManager.preferences_pb": 23,
+  "files\/datastore\/fluid_engine.preferences_pb": 188,
+  "files\/datastore\/learning.preferences_pb": 58,
+  "files\/datastore\/tutorials.preferences_pb": 29
+ }
+}
