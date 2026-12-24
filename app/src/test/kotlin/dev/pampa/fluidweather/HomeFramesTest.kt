@@ -241,4 +241,11 @@ class HomeFramesTest {
       assertTrue("$seen", seen.drawn <= 34)
     }
   }
+
+  /** Fra un fotogramma e l'altro lo schermo dorme: la rotella nascosta chiedeva ogni vsync senza disegnare niente. */
+  @Test fun fermaLaHomeNonChiedeFotogrammiCheNonDisegna() {
+    still()
+    val seen = watch(60)
+    assertTrue("$seen", seen.asked <= 40)
+  }
 }

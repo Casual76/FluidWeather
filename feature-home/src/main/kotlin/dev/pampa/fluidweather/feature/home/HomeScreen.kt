@@ -731,9 +731,11 @@ private fun HomeShell(
         )
       }
       // La rotella dell'aggiornamento: si rivela mentre il dito tira e resta finche' il giro
-      // non e' finito. Niente disco che galleggia: sta a meta' dello spazio aperto.
+      // non e' finito. Niente disco che galleggia: sta a meta' dello spazio aperto. Nascosta non c'e' proprio: gira anche
+      // con alfa zero, e chiederebbe ogni fotogramma dello schermo finche' la Home e' aperta.
+      val spinning by remember(overscroll) { derivedStateOf { overscroll.refreshPull > 0f } }
       val todaySpinner: @Composable BoxScope.() -> Unit = {
-        FluidSpinner(
+        if (state.refreshing || spinning) FluidSpinner(
           modifier = Modifier
             .align(Alignment.TopCenter)
             .statusBarsPadding()
