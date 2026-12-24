@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Sul telefono di chi prova sta accanto all'app vera: stesso nome e stessa icona si scambiano (S25, 24/12/2026). -->
+  <string name="app_name" translatable="false">FluidWeather prova</string>
+</resources>
