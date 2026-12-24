@@ -99,7 +99,7 @@ private val PillIconSize = 16.dp
 private val PillIconRoom = 30.dp
 
 /**
- * Fin dove il nome rimpicciolisce per starci: da 16 a 14 sp col testo normale, fino a 16 col testo grande. Coi puntini a una
+ * Fin dove il nome rimpicciolisce per starci: da 17 a 15 sp col testo normale, fino a 17 col testo grande. Coi puntini a una
  * scala piu' alta il tasto dell'engine crede che la scritta vada a capo, allarga i margini e restano sette lettere (FW-32).
  */
 private const val PillMinFontScale = 0.875f
