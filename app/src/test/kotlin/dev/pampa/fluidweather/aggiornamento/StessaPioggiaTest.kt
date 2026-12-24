@@ -90,7 +90,7 @@ class PioggiaDopoLAggiornamentoTest {
   }
 
   @Test fun `un annuncio di ieri non zittisce la pioggia di oggi`() {
-    dopo = aggiornata(0, 9, 1.4, siVede = false, annunciata = ALLE - 20 * ORA)
+    dopo = aggiornata(-1, 9, 1.4, siVede = false, annunciata = ALLE - 20 * ORA)
     val suoni = dopo.suona(0..6)
     assertEquals("$suoni", 1, inizi(suoni).size)
   }

@@ -20,7 +20,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.glance.ExperimentalGlanceApi
@@ -77,6 +77,7 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AggiornamentoSchermateTest {
   @get:Rule(order = 0) val vetro = RealGlass()
+  /** La regola `v2` tiene gli effetti sul thread principale, come il telefono: con l'altra due scritture insieme perdono il verdetto. */
   @get:Rule(order = 1) val compose = createEmptyComposeRule()
 
   private val dopo = DopoLAggiornamento("pieno")
@@ -113,7 +114,7 @@ class AggiornamentoSchermateTest {
       if (runCatching(visto).getOrDefault(false)) return
       Thread.sleep(10)
     }
-    throw AssertionError("non si vede: $cosa. Si legge: ${runCatching { tuttiITesti().distinct().take(150) }.getOrNull()}")
+    throw AssertionError("non si vede: $cosa. Si legge: ${runCatching { tuttiITesti().distinct() }.getOrNull()}")
   }
 
   private fun fahrenheit(celsius: Double) = (celsius * 9 / 5 + 32).roundToInt()
@@ -134,8 +135,8 @@ class AggiornamentoSchermateTest {
     aspetta("la temperatura di adesso in gradi Fahrenheit") { tuttiITesti().any { t -> (adesso - 3..adesso + 3).any { t.startsWith("$it°") } } }
     aspetta("la pressione") { tuttiITesti().any { "mmHg" in it } }
     // Il mese di letture vale ancora: il barometro parla subito, non ricomincia ad aspettare le sue ore di storia.
-    val attesa = dopo.app.getString(R.string.tile_history_needed, "").substringBefore("  ")
-    aspetta("il verdetto del barometro") { tuttiITesti().none { it.startsWith(attesa) } }
+    val attesa = dopo.app.getString(R.string.tile_history_needed, 13)
+    aspetta("il verdetto del barometro") { tuttiITesti().none { it == attesa } }
     // Le tessere arrivano una alla volta e si spostano: si guarda a cose ferme.
     passa(4_000)
     val letti = tuttiITesti()

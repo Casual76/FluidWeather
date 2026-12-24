@@ -59,8 +59,7 @@ class AggiornamentoInterrottoTest {
     val diverse = voci.flatMap { Inventario.differenze(dopo.prima.get(it), adesso.get(it), it) }
     assertEquals("$quando: " + diverse.joinToString("\n"), 0, diverse.size)
     dopo.telefono.uccidi()
-    val dopoTutto = dopo.tabelle(tabelle.mapValues { it.value.first })
-    for ((nome, tabella) in tabelle) assertEquals("$quando: $nome, riga per riga", tabella.second, dopoTutto.getValue(nome).second)
+    assertEquals("$quando, riga per riga", emptyList<String>(), dopo.diverse(tabelle))
   }
 
   /** Il database com'e' con una transazione aperta, cioe' quello che resta se il processo muore li'. */

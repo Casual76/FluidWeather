@@ -25,6 +25,7 @@ import dev.pampa.fluidweather.core.model.SamplingMode
 import dev.pampa.fluidweather.core.sensor.PressureSamplingWorker
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
@@ -73,7 +74,9 @@ class AggiornamentoTest {
    *   (`VerificationSemantics`). Che le righe ci siano tutte lo dice il confronto delle tabelle.
    */
   private val volute = setOf("/mappe di Platt/versione", "/mappe di Platt/ultima stima", "/mappe di Platt/mappe", "/mappe di Platt/impronta",
-    "/verifiche dei servizi/quanti", "/verifiche dei servizi/impronta")
+    "/verifiche dei servizi/quanti", "/verifiche dei servizi/impronta",
+    // Aprendosi l'app puo' prendere una posizione: e' lo stesso posto, piu' fresca.
+    "/ultima posizione/quando")
 
   private fun nienteDiPerso(quando: String, prima: JSONObject = dopo.prima, ammesse: Set<String> = volute) {
     val diverse = Inventario.differenze(prima.soloLeVoci(), dopo.inventario().soloLeVoci()).filter { d -> ammesse.none { d.startsWith("$it:") } }
@@ -93,8 +96,7 @@ class AggiornamentoTest {
     dopo.riapri()
     nienteDiPerso("al secondo avvio")
     dopo.telefono.uccidi()
-    val adesso = dopo.tabelle(tabelle.mapValues { it.value.first })
-    for ((nome, tabella) in tabelle) assertEquals("$nome, riga per riga", tabella.second, adesso.getValue(nome).second)
+    assertEquals("riga per riga", emptyList<String>(), dopo.diverse(tabelle))
     println("TABELLE " + tabelle.mapValues { it.value.second.size })
   }
 
@@ -232,7 +234,11 @@ class AggiornamentoTest {
     dopo.telefono.respira(2_000)
     val appenaAperta = dopo.telefono.fai { graph.pressureRepository.allSamples().size }
     assertEquals("finche' nessun servizio conferma l'ora non si butta niente", quante, appenaAperta)
-    // Il primo giro sente l'ora dai servizi: da li' si pulisce, a pezzi, e si arriva in fondo entro pochi giri.
+    ReteFinta.spenta = true
+    dopo.giro()
+    assertEquals("nemmeno un giro senza rete butta qualcosa", quante, dopo.telefono.fai { graph.pressureRepository.allSamples().size })
+    ReteFinta.spenta = false
+    // Il primo giro con la rete sente l'ora dai servizi: da li' si pulisce, a pezzi, e si arriva in fondo entro pochi giri.
     var giri = 0
     do {
       dopo.vaiA(dopo.telefono.ora() + 26 * 60_000L)
@@ -286,6 +292,33 @@ class AggiornamentoTest {
     val (mare, sicura) = mareAdesso(BOLOGNA)!!
     assertEquals(MeteoFinto.mslHpa(dopo.telefono.ora()), mare, 0.8)
     assertTrue("a casa la quota si sa", sicura)
+  }
+
+  /**
+   * La taratura senza quota si e' presa dentro anche i 54 metri: quando la quota arriva si contano due volte, sei hPa. La 2.1.3 ci
+   * metteva giorni ad accorgersene; adesso si corregge al primo giro che si confronta coi servizi, cioe' entro un'ora.
+   */
+  @Test fun `la quota che arriva dopo una taratura senza quota si conta una volta sola, entro un'ora`() {
+    archivio("senza-quota").aggiorna()
+    val visti = mutableListOf<String>()
+    var male = 0
+    for (n in 0..18) {
+      dopo.vaiA(T0 + 12 * 60_000L + n * 20 * 60_000L)
+      dopo.telefono.fai {
+        val t = dopo.telefono.ora()
+        graph.pressureRepository.record((0 until 5).map { s ->
+          PressureSample(t - 60_000L + s * 1_000L, MeteoFinto.stazioneHpa(t, 54.0), SampleSource.PERIODIC, "casa-$n", altitudeMeters = 54.0, latitude = BOLOGNA.first, longitude = BOLOGNA.second,
+            activity = ActivityKind.STILL, activityConfidence = 90, verticalAccuracyMeters = 4.0, horizontalAccuracyMeters = 12.0)
+        })
+      }
+      dopo.giro()
+      val (mare, sicura) = mareAdesso(BOLOGNA)!!
+      val errore = mare - MeteoFinto.mslHpa(dopo.telefono.ora())
+      visti += "%+.1f%s".format(Locale.ROOT, errore, if (sicura) " sicuro" else " stimato")
+      if (n * 20 > 60 && sicura && abs(errore) > 2.0) male++
+    }
+    println("SENZA QUOTA, POI LA QUOTA: $visti; taratura ${dopo.telefono.fai { graph.calibrationStore.current() }}")
+    assertEquals("$visti", 0, male)
   }
 
   @Test fun `chi aggiorna lontano da casa non porta con se' la quota di casa come se fosse misurata li'`() {
@@ -387,7 +420,7 @@ class AggiornamentoTest {
     val SPOSTATE = setOf("provider_keys")
     /** Lasciate apposta: l'assistente con le chiavi proprie (D-01) e le mappe di Platt di regole che non ci sono piu' (`board-3`). */
     val LASCIATE = listOf("ai/", "ai_keys/", "learning/platt_")
-    /** Riscritte al primo avvio, per mestiere: la versione delle mappe del modello, la copia del manifesto remoto. */
-    val RISCRITTE = setOf("learning/platt_version", "fluid_engine/engine_manifest_fetched_at", "fluid_engine/engine_manifest_json")
+    /** Riscritte al primo avvio, per mestiere: la versione delle mappe del modello, la posizione se se ne prende una, la copia del manifesto remoto. */
+    val RISCRITTE = setOf("learning/platt_version", "last_fix/last_fix_at", "last_fix/last_fix_latitude", "last_fix/last_fix_longitude", "fluid_engine/engine_manifest_fetched_at", "fluid_engine/engine_manifest_json")
   }
 }

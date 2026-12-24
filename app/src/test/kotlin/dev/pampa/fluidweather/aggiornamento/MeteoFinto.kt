@@ -35,9 +35,12 @@ internal object MeteoFinto {
   /** Fin dove arrivano le previsioni: quattro giorni bastano, e l'archivio della prova resta piccolo. */
   private const val GIORNI = 4L
 
-  /** L'aggiornamento: giovedi' 19 novembre 2026, le 10:20 a Bologna, e piove dalle 7. */
-  val T0: Long = Instant.parse("2026-11-19T09:20:00Z").toEpochMilli()
-  private val MEZZANOTTE_T0: Long = Instant.parse("2026-11-19T00:00:00Z").toEpochMilli()
+  /**
+   * L'aggiornamento: giovedi' 19 novembre 2026, le 10:20 a Bologna, e piove dalle 7. Chi rifa' l'archivio per un telefono vero, dove
+   * l'orologio e' quello di oggi, da' un altro giorno con `AGG213_T0`, sempre alle 09:20 UTC; le prove di qui valgono solo per questo.
+   */
+  val T0: Long = Instant.parse(System.getenv("AGG213_T0")?.ifBlank { null } ?: "2026-11-19T09:20:00Z").toEpochMilli()
+  private val MEZZANOTTE_T0: Long = T0 / GIORNO * GIORNO
 
   /** Le piogge su Bologna, in UTC. L'ultima, quella in corso, si puo' spostare. */
   private val PIOGGE_PASSATE: List<LongRange> = (1..12).map { n ->

@@ -111,6 +111,16 @@ internal class DopoLAggiornamento(archivio: String, adesso: Long = MeteoFinto.T0
     }
   }
 
+  /** Che cosa manca o e' di troppo rispetto a [prima], tabella per tabella; vuoto se sono uguali. */
+  fun diverse(prima: Map<String, Pair<List<String>, List<String>>>): List<String> {
+    val adesso = tabelle(prima.mapValues { it.value.first })
+    return prima.mapNotNull { (nome, tabella) ->
+      val righe = adesso.getValue(nome).second
+      if (righe == tabella.second) null
+      else "$nome: ${tabella.second.size} righe, ora ${righe.size}; sparita ${(tabella.second - righe.toSet()).firstOrNull()}, nuova ${(righe - tabella.second.toSet()).firstOrNull()}"
+    }
+  }
+
   /** Mette mano al database prima che l'app nasca. */
   fun <T> sulDatabase(cosa: (SQLiteDatabase) -> T): T = SQLiteDatabase.openDatabase(fileDelDatabase.path, null, SQLiteDatabase.OPEN_READWRITE).use(cosa)
 

@@ -27,3 +27,6 @@ tools/aggiornamento-2.1.3/prepara.sh riporta ../agg-2.1.3-archivio
 Il codice di produzione della 2.1.3 non cambia: si aggiungono una prova (`Archivio213Test.kt`) e le sue dipendenze (`prove.gradle`). La rete, il
 Keystore, il sensore e l'orologio sono finti e stanno in `MeteoFinto.kt` e `TelefonoFinto.kt`, gli stessi file che usa la prova di qui.
 Gli archivi insieme restano sotto i 300 KB.
+
+L'aggiornamento avviene sempre il 19 novembre 2026 alle 09:20 UTC. Per un telefono vero serve la data del giorno: `AGG213_T0=<data>T09:20:00Z`
+nell'ambiente del comando, e quell'archivio **non si riporta qui** ([la prova sul telefono](../../docs/prove/AGGIORNAMENTO-2.1.3.md)).
