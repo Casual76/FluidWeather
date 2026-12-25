@@ -151,6 +151,8 @@ androidComponents.onVariants(androidComponents.selector().all()) { variant ->
       }
     }
     tasks.matching { it.name == "assemble${variant.name.capitalize()}" }.configureEach { dependsOn check }
+    // Anche chi si ferma al pacchetto, o lo installa senza passare da `assemble`.
+    tasks.matching { it.name == "package${variant.name.capitalize()}" }.configureEach { finalizedBy check }
   }
 }
 
