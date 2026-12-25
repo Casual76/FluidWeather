@@ -64,6 +64,17 @@ class RadarTileWipeTest {
     }
   }
 
+  @Test(timeout = 10_000) fun `clear removes downloads left behind by a dead process and nothing else`() = runBlocking {
+    val root = Files.createTempDirectory("radar-leftovers").toFile()
+    try {
+      val left = listOf("fluid-radar-123.transfer", "fluid-radar-123.transfer.part").map { File(root, it).apply { writeText("tile") } }
+      val other = File(root, "providers.txt").apply { writeText("not ours") }
+      RadarTileStore(File(root, "tiles"), Http(), decoder).clear()
+      assertEquals(emptyList<File>(), left.filter { it.exists() })
+      assertTrue(other.exists())
+    } finally { root.deleteRecursively() }
+  }
+
   @Test(timeout = 10_000) fun `cached decoder completing after wipe cannot return stale raster`() = runBlocking {
     val root = Files.createTempDirectory("radar-read-wipe").toFile()
     val unblock = CountDownLatch(1)

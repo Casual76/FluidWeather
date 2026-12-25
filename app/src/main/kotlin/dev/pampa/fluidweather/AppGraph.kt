@@ -1358,6 +1358,7 @@ class AppGraph internal constructor(
     runStep { weatherSnapshotStore.clear() }
     runStep { deleteDirectoryStrict(File(appContext.cacheDir, "providers")) }
     runStep { radarTiles.clear() }
+    runStep { deleteMapCacheStrict(appContext.filesDir) }
     runStep { aiAssistant.clearOnWipe(strict = effectiveProfile) }
     runStep { sharedForecasts.clear() }
     runStep { FluidDiagnostics.get()?.clear() }
@@ -1431,6 +1432,17 @@ class AppGraph internal constructor(
     }
   }
 
+  /**
+   * 2.2.1 · L'archivio di MapLibre: le tessere viste sulla mappa del radar, cioe' i posti guardati, con l'indirizzo da cui
+   * venivano. Quello di OpenWeatherMap contiene la chiave dell'utente. Lo tiene la libreria per conto suo in `filesDir`, col
+   * giornale di SQLite accanto.
+   */
+  private fun deleteMapCacheStrict(filesDir: File) {
+    filesDir.listFiles { file -> file.name.startsWith(MAP_CACHE_FILE) }.orEmpty().forEach { file ->
+      if (!file.delete() && file.exists()) throw IOException("Impossibile eliminare l'archivio della mappa ${file.name}")
+    }
+  }
+
   /** Il riepilogo giornaliero segue l'impostazione: programmato all'ora scelta, o cancellato. */
   suspend fun rescheduleDailySummary() {
     val settings = notificationSettingsStore.current()
@@ -1447,6 +1459,9 @@ class AppGraph internal constructor(
      * al mare si muove piano, ma non e' immobile, e un bias sbagliato resta sbagliato per giorni.
      */
     const val REFERENCE_MAX_AGE_MILLIS = 3 * 3_600_000L
+
+    /** Il nome che MapLibre da' al suo archivio (`FileSource`, `libmaplibre.so`). */
+    const val MAP_CACHE_FILE = "mbgl-offline.db"
 
     /** Di quanto un giro puo' tardare sulla sua cadenza prima che il widget smetta di fidarsi del precedente. */
     private const val LATE_CYCLE_MINUTES = 15

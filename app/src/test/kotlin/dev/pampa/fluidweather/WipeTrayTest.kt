@@ -7,10 +7,14 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.pampa.fluidweather.core.model.AppNotification
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
+import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -48,4 +52,30 @@ class WipeTrayTest {
   @Test fun deletingEverythingEmptiesTheTray() = leave { graph.wipeAllData() }
 
   @Test fun signingOutEmptiesTheTray() = leave { graph.wipeOnRemoteSignOut() }
+
+  // --- 2.2.1 · L'archivio della mappa: dice dove si e' guardato, e nell'indirizzo delle tessere c'e' la chiave API ---
+
+  private val mapFiles = listOf("mbgl-offline.db", "mbgl-offline.db-journal").map { File(app.filesDir, it) }
+
+  private fun forgetsTheMap(wipe: suspend () -> Unit) = runBlocking {
+    app.filesDir.mkdirs()
+    mapFiles.forEach { it.writeText("tessera") }
+    wipe()
+    assertEquals(emptyList<File>(), mapFiles.filter { it.exists() })
+  }
+
+  @Test fun deletingEverythingForgetsTheMap() = forgetsTheMap { graph.wipeAllData() }
+
+  @Test fun signingOutForgetsTheMap() = forgetsTheMap { graph.wipeOnRemoteSignOut() }
+
+  /** Un file che non si cancella: l'uscita non risulta finita (l'engine la rifa' solo se il gestore lancia), e il giro dopo la finisce. */
+  @Test fun aSignOutThatCannotFinishSaysSo() = runBlocking {
+    val stuck = File(app.filesDir, "mbgl-offline.db")
+    assertTrue(File(stuck, "dentro").mkdirs())
+    assertTrue(runCatching { graph.wipeOnRemoteSignOut() }.exceptionOrNull() is IOException)
+
+    stuck.deleteRecursively()
+    graph.wipeOnRemoteSignOut()
+    assertFalse(stuck.exists())
+  }
 }

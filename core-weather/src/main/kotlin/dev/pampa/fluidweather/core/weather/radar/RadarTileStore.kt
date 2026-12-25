@@ -69,7 +69,6 @@ class RadarTileStore(
   private val generation = AtomicLong()
   private val mutex = Mutex()
   private val filesLock = Any() // also coordinates the existing non-suspending, deletion-only prune.
-  private val transfers = mutableSetOf<File>()
   private var disabled = false
 
   private fun check(e: Epoch) {
@@ -128,7 +127,7 @@ class RadarTileStore(
     // EngineHttp owns <target>.part. Neither target may be a durable URL cache name until
     // successful decode and a final epoch check. The unique transfer lives outside the cache dir.
     val transfer = transaction(epoch) {
-      File.createTempFile("fluid-radar-", ".transfer", directory.absoluteFile.parentFile).also { transfers += it }
+      File.createTempFile(TRANSFER_PREFIX, ".transfer", directory.absoluteFile.parentFile)
     }
     try {
       val failure = try { http.download(url, transfer); null }
@@ -160,7 +159,7 @@ class RadarTileStore(
     } finally {
       withContext(NonCancellable + Dispatchers.IO) {
         mutex.withLock { synchronized(filesLock) {
-          transfer.delete(); File(transfer.parentFile, transfer.name + ".part").delete(); transfers -= transfer
+          transfer.delete(); File(transfer.parentFile, transfer.name + ".part").delete()
         } }
       }
     }
@@ -181,10 +180,9 @@ class RadarTileStore(
     withContext(NonCancellable + Dispatchers.IO) {
       mutex.withLock { synchronized(filesLock) {
         disabled = true
-        transfers.forEach { transfer ->
-          for (part in listOf(transfer, File(transfer.parentFile, transfer.name + ".part"))) {
-            if (part.exists() && !part.delete()) throw IOException("Cannot clear radar transfer")
-          }
+        // Letti dalla cartella: anche quelli rimasti da un'app chiusa a meta' scaricamento.
+        directory.absoluteFile.parentFile?.listFiles { file -> file.name.startsWith(TRANSFER_PREFIX) }?.forEach { part ->
+          if (!part.delete() && part.exists()) throw IOException("Cannot clear radar transfer")
         }
         if (directory.exists() && !directory.deleteRecursively()) throw IOException("Cannot clear radar tiles")
         disabled = false
@@ -203,4 +201,9 @@ class RadarTileStore(
 
   private fun sha256(text: String): String =
     MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }.take(32)
+
+  private companion object {
+    /** I file in arrivo stanno accanto alla cartella delle tile, non dentro. */
+    const val TRANSFER_PREFIX = "fluid-radar-"
+  }
 }
