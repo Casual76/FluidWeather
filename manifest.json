@@ -209,21 +209,22 @@
       }
     ],
     "beta": {
-      "version": "2.2.0-beta.1",
-      "releaseDate": "2026-11-17",
-      "changelog": "Questa beta migliora l'affidabilità delle funzioni che usi ogni giorno.\n\n- Gli avvisi di pioggia e del barometro possono riprovare l'invio quando Android lo consente. Nelle impostazioni puoi verificare se permessi o canali bloccano le notifiche. Il riepilogo giornaliero recupera le occasioni saltate e tiene conto dei cambi di ora e fuso.\n- Home e widget mostrano l'età effettiva delle previsioni. I dati mancanti sulla pioggia restano riconoscibili e un aggiornamento senza risultati conserva l'ultima previsione utile. Il radar può riprovare il caricamento e segnala le immagini vecchie.\n- La taratura confronta letture vicine nel tempo e nello spazio. Il nowcast segnala quando il barometro non ha misure recenti a sufficienza. La memoria locale usa il luogo in cui sono state raccolte le misure.\n- La cancellazione dei dati protegge anche da salvataggi di operazioni già avviate e segnala eventuali cancellazioni incomplete.\n\nLa beta aggiorna il database locale preservando le misure e lo storico. Tornare a una versione precedente può cancellare l'archivio locale.",
-      "releaseTag": "beta-fluidweather-v2.2.0-beta.1",
-      "apkAsset": "fluidweather-2.2.0-beta.1.apk",
-      "sizeBytes": 25069047,
-      "sha256": "4c05bab1b80844ee7d737838318caa3da61f80133bea822b67dc4e08675b086f"
+      "version": "2.2.0",
+      "releaseDate": "2026-12-25",
+      "changelog": "- Un cielo vero nella Home, che segue il tempo di adesso, e il nuovo aspetto del Fluid Engine 4.0.\n- Home, widget, avvisi e Aria danno la stessa risposta sulla pioggia, e gli avvisi dicono quando comincia e quando finisce.\n- Il barometro impara la quota dei tuoi posti; allerte ufficiali più affidabili, widget nuovi e due pannelli sui tablet.\n- Aggiornando restano località, preferenze e le misure degli ultimi 30 giorni: se vuoi le più vecchie, esportale prima. L'assistente con la tua chiave lascia il posto ad Aria, con PampAI.",
+      "releaseTag": "stable-fluidweather-v2.2.0",
+      "apkAsset": "fluidweather-2.2.0.apk",
+      "sizeBytes": 29003316,
+      "sha256": "397bbe15de10e9aaa2104eb2f9e565b2fbf0d545791b13680eb38728782ef108"
     },
     "stable": {
-      "version": "2.1.3",
-      "releaseDate": "2026-11-08",
-      "changelog": "# FluidWeather 2.1.3\n\n- Widget ridisegnato: temperatura in primo piano, icone meteo a colori, ore allineate e barre delle temperature giornaliere nei formati grandi.\n- Nuovi formati per adattarsi meglio allo spazio del launcher, compresi i widget quadrati.\n- Riepilogo rapido e momenti personali più compatti, con icone, orari e valori immediatamente leggibili.\n- Fonti e informazioni complete raggiungibili dai dettagli, senza appesantire la schermata principale.\n- Correzioni di spaziatura e leggibilità con testo ingrandito.",
-      "releaseTag": "stable-fluidweather-v2.1.3",
-      "apkAsset": "fluidweather-2.1.3.apk",
-      "sizeBytes": 25033536
+      "version": "2.2.0",
+      "releaseDate": "2026-12-25",
+      "changelog": "- Un cielo vero nella Home, che segue il tempo di adesso, e il nuovo aspetto del Fluid Engine 4.0.\n- Home, widget, avvisi e Aria danno la stessa risposta sulla pioggia, e gli avvisi dicono quando comincia e quando finisce.\n- Il barometro impara la quota dei tuoi posti; allerte ufficiali più affidabili, widget nuovi e due pannelli sui tablet.\n- Aggiornando restano località, preferenze e le misure degli ultimi 30 giorni: se vuoi le più vecchie, esportale prima. L'assistente con la tua chiave lascia il posto ad Aria, con PampAI.",
+      "releaseTag": "stable-fluidweather-v2.2.0",
+      "apkAsset": "fluidweather-2.2.0.apk",
+      "sizeBytes": 29003316,
+      "sha256": "397bbe15de10e9aaa2104eb2f9e565b2fbf0d545791b13680eb38728782ef108"
     }
   },
   "engine": {
