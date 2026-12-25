@@ -8,13 +8,16 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.testing.WorkManagerTestInitHelper
 import dev.pampa.fluidweather.AppGraph
 import dev.pampa.fluidweather.aggiornamento.DopoLAggiornamento.Companion.BOLOGNA
 import dev.pampa.fluidweather.aggiornamento.DopoLAggiornamento.Companion.BOLZANO
 import dev.pampa.fluidweather.aggiornamento.MeteoFinto.GIORNO
 import dev.pampa.fluidweather.aggiornamento.MeteoFinto.ORA
 import dev.pampa.fluidweather.aggiornamento.MeteoFinto.T0
+import dev.pampa.fluidweather.core.cycle.AppUpdatedWorker
 import dev.pampa.fluidweather.core.cycle.CycleTrigger
 import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.core.model.FusionVariables
@@ -22,9 +25,11 @@ import dev.pampa.fluidweather.core.model.NotificationChannelKind
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.SampleSource
 import dev.pampa.fluidweather.core.model.SamplingMode
+import dev.pampa.fluidweather.core.model.todayRange
 import dev.pampa.fluidweather.core.sensor.PressureSamplingWorker
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import java.io.File
+import java.time.ZoneId
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -387,6 +392,33 @@ class AggiornamentoTest {
     // Il suggerimento della pagina delle chiavi proprie se n'e' andato con la pagina (D-01).
     assertEquals(mapOf("suggerimenti" to listOf("settings_ai")), spariti)
     assertEquals(19, prima.length())
+  }
+
+  /**
+   * La 2.1.3 teneva le ore da adesso in poi: la giornata non e' intera, quindi massima e minima non si dicono. Il lavoro
+   * dell'aggiornamento le riempie appena c'e' rete, senza che nessuno apra l'app e senza suonare di nuovo.
+   */
+  @Test fun `dopo l'aggiornamento massima e minima tornano da sole`() {
+    archivio("pieno").aggiorna()
+    fun istantanea() = dopo.telefono.fai { graph.weatherSnapshotStore.read(WeatherSnapshot.GPS_KEY) }!!
+    fun estremi() = istantanea().run { fused.hours.todayRange(dopo.telefono.ora(), ZoneId.of("Europe/Rome"), context?.current) }
+    assertEquals("con le sole ore della 2.1.3 non si inventa niente", null to null, estremi())
+    val chiesto = istantanea().fetchedAtMillis
+
+    val manager = WorkManager.getInstance(dopo.app)
+    val lavoro = manager.getWorkInfosForUniqueWork(AppUpdatedWorker.UNIQUE_NAME).get().single()
+    assertEquals("senza rete aspetta", WorkInfo.State.ENQUEUED, lavoro.state)
+    checkNotNull(WorkManagerTestInitHelper.getTestDriver(dopo.app)).setAllConstraintsMet(lavoro.id)
+    dopo.telefono.aspettaChe("il giro dell'aggiornamento") { manager.getWorkInfoById(lavoro.id).get()!!.state.isFinished }
+
+    assertEquals(WorkInfo.State.SUCCEEDED, manager.getWorkInfoById(lavoro.id).get()!!.state)
+    assertTrue("un meteo nuovo", istantanea().fetchedAtMillis > chiesto)
+    val (minima, massima) = estremi()
+    println("MASSIMA E MINIMA $massima $minima")
+    val giorno = (-1 until 23).map { MeteoFinto.gradi(T0 / GIORNO * GIORNO + it * ORA) }
+    assertEquals(giorno.min(), minima!!, 1.0)
+    assertEquals(giorno.max(), massima!!, 1.0)
+    assertEquals(emptyList<String>(), dopo.inTendina())
   }
 
   /** Nei file di prima la pioggia della riga delle 11 era quella caduta dalle 10 alle 11: oggi e' quella che comincia alle 10. */

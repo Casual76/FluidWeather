@@ -7,10 +7,12 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.work.BackoffPolicy
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.Operation
 import androidx.work.OutOfQuotaPolicy
@@ -260,6 +262,44 @@ object DailySummaryWork {
   }
 }
 
+/**
+ * Un giro vero appena l'app e' aggiornata e c'e' rete. Quello che ha salvato la versione di prima puo' non bastare a questa: la
+ * 2.1.3 teneva le ore da adesso in poi, la massima e la minima vogliono la giornata intera, e il widget resterebbe a «—» finche'
+ * l'istantanea non invecchia.
+ */
+class AppUpdatedWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+
+  override suspend fun doWork(): Result {
+    val runtime = applicationContext as? CycleRuntime ?: return Result.failure()
+    val done = try {
+      runtime.ensureStorageRecovered().also { if (it) runtime.backgroundCycle.run(CycleTrigger.MANUAL) }
+    } catch (ce: CancellationException) {
+      throw ce
+    } catch (_: Exception) {
+      false
+    }
+    return when {
+      done -> Result.success()
+      runAttemptCount < MAX_RETRY_ATTEMPTS -> Result.retry()
+      // Ci pensa il giro di sempre, un po' dopo.
+      else -> Result.failure()
+    }
+  }
+
+  companion object {
+    const val UNIQUE_NAME = "fluidweather-app-updated"
+    private const val MAX_RETRY_ATTEMPTS = 3
+
+    fun enqueue(context: Context): Operation {
+      val request = OneTimeWorkRequestBuilder<AppUpdatedWorker>()
+        .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+        .build()
+      return WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(UNIQUE_NAME, ExistingWorkPolicy.REPLACE, request)
+    }
+  }
+}
+
 class DailySummaryReceiver : BroadcastReceiver() {
 
   override fun onReceive(context: Context, intent: Intent) {
@@ -277,13 +317,14 @@ class DailySummaryReceiver : BroadcastReceiver() {
   }
 }
 
-/** Gli allarmi muoiono col riavvio e si spostano con cambio d'ora o fuso; si ricontrollano anche dopo un aggiornamento app. */
+/** Gli allarmi muoiono col riavvio e si spostano con cambio d'ora o fuso; si ricontrollano anche dopo un aggiornamento app, che chiede pure il meteo. */
 class CycleBootReceiver : BroadcastReceiver() {
 
   override fun onReceive(context: Context, intent: Intent) {
     if (!isRescheduleAction(intent.action)) return
     val pending = goAsync()
     try {
+      if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) AppUpdatedWorker.enqueue(context)
       val op = DailySummaryWork.enqueueReschedule(context)
       op.result.addListener({ pending?.finish() }, Executor { it.run() })
     } catch (t: Throwable) {
