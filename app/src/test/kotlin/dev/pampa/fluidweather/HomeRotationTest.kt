@@ -42,6 +42,7 @@ import dev.pampa.fluidweather.core.model.FusedForecast
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.GeoPoint
 import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.OfficialAlertSource
 import dev.pampa.fluidweather.core.model.Place
@@ -50,6 +51,7 @@ import dev.pampa.fluidweather.core.sensor.LocationProvider
 import dev.pampa.fluidweather.core.sensor.LocationSnapshot
 import dev.pampa.fluidweather.core.weather.AlertCoverage
 import dev.pampa.fluidweather.core.weather.CapResolution
+import dev.pampa.fluidweather.core.weather.SensedHour
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.feature.home.HomeDependencies
 import dev.pampa.fluidweather.feature.home.HomeScreen
@@ -258,6 +260,7 @@ class HomeRotationTest {
   // ------------------------------------------------------------------------------------------------- le allerte
 
   private var answer = CompletableDeferred<CapResolution>()
+  private var alertsAskedTimes = 0
 
   private fun alert() = OfficialAlert(
     id = "vento", source = OfficialAlertSource.METEOALARM, event = "Orange Wind Warning", severity = "Moderate",
@@ -280,7 +283,7 @@ class HomeRotationTest {
       val slow = LocationProvider(app, request = { delay(fixMillis); LocationSnapshot(fixAt.first, fixAt.second, null, System.currentTimeMillis(), accuracyMeters = 20.0) })
       HomeDependencies::class.java.getDeclaredField("locationProvider").apply { isAccessible = true }.set(deps, slow)
     }
-    val fetch: suspend (Double, Double, Long) -> CapResolution = { _, _, _ -> answer.await() }
+    val fetch: suspend (Double, Double, Long) -> CapResolution = { _, _, _ -> alertsAskedTimes++; answer.await() }
     HomeDependencies::class.java.getDeclaredField("fetchOfficialAlerts").apply { isAccessible = true }.set(deps, fetch)
     show {
       HomeScreen(
@@ -414,35 +417,105 @@ class HomeRotationTest {
 
   @Test fun toltaLaLocalitaDaAriaIlRiepilogoDiQuiRestaAperto() = forgottenByAria(hasText(app.getString(R.string.weather_summary_ui_title)), summary)
 
-  /** Allerte viste a Bologna; con l'app in secondo piano si arriva a Milano, si riapre e il servizio non risponde. */
-  private fun movedWithAlerts(turned: Boolean) {
+  /** «La mia posizione» a Bologna, con la sua allerta. */
+  private fun alertHere() {
     snapshot(WeatherSnapshot.GPS_KEY, 44.5, 11.34)
     answer.complete(found(alert()))
     homeWithAlerts(onGps = true)
     await("la barra delle allerte") { sees(banner) }
+  }
+
+  private fun serviceIsSilent() {
+    answer = CompletableDeferred<CapResolution>().apply { complete(CapResolution(emptyList(), coverage = AlertCoverage.UNKNOWN)) }
+  }
+
+  /** L'app passa in secondo piano, succede [meanwhile], e si riapre. */
+  private fun away(meanwhile: () -> Unit) {
     compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
     pass(1_000)
-    snapshot(WeatherSnapshot.GPS_KEY, 45.46, 9.19)
-    fixAt = 45.46 to 9.19
-    answer = CompletableDeferred<CapResolution>().apply { complete(CapResolution(emptyList(), coverage = AlertCoverage.UNKNOWN)) }
-    if (turned) {
-      alive = false
-      pass(64)
-      wide = !wide
-      alive = true
-      pass(64)
-    }
+    meanwhile()
     compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-    await("a Milano l'allerta di Bologna se ne va") { !sees(banner) }
-    repeat(60) {
-      pass(64)
-      Thread.sleep(10)
-      assertFalse("e non torna", sees(banner))
+  }
+
+  private fun staysFor4Seconds(what: String, seen: Boolean) = repeat(60) {
+    pass(64)
+    Thread.sleep(10)
+    assertEquals(what, seen, sees(banner))
+  }
+
+  /** Allerte viste a Bologna; con l'app in secondo piano si arriva a Milano, si riapre e il servizio non risponde. */
+  private fun movedWithAlerts(turned: Boolean) {
+    alertHere()
+    away {
+      snapshot(WeatherSnapshot.GPS_KEY, 45.46, 9.19)
+      fixAt = 45.46 to 9.19
+      serviceIsSilent()
+      if (turned) {
+        alive = false
+        pass(64)
+        wide = !wide
+        alive = true
+        pass(64)
+      }
     }
+    await("a Milano l'allerta di Bologna se ne va") { !sees(banner) }
+    staysFor4Seconds("e non torna", seen = false)
   }
 
   @Test fun spostatiLAllertaDiPrimaNonSiVede() = movedWithAlerts(turned = false)
   @Test fun spostatiEGiratoLAllertaDiPrimaNonSiVede() = movedWithAlerts(turned = true)
+
+  /** Il ciclo ha gia' scritto Milano, la posizione non arriva: l'allerta di Bologna non aspetta lei per andarsene. */
+  @Test fun spostatiConLaPosizioneLentaLAllertaDiPrimaNonSiVede() {
+    alertHere()
+    fixMillis = 3_600_000
+    answer = CompletableDeferred()
+    away { snapshot(WeatherSnapshot.GPS_KEY, 45.46, 9.19) }
+    // Piu' tardi la posizione si arrende, e l'allerta se ne andrebbe comunque.
+    repeat(30) {
+      pass(64)
+      Thread.sleep(10)
+    }
+    assertFalse("a Milano l'allerta di Bologna", sees(banner))
+  }
+
+  /** La posizione approssimata di Android salta fra celle di 2.000 metri anche a chi sta fermo: l'allerta resta. */
+  private fun stillWithCoarseLocation(newSnapshot: Boolean) {
+    alertHere()
+    val cell = 44.5 + 2_000.0 / 111_000.0
+    fixAt = cell to 11.34
+    serviceIsSilent()
+    away { if (newSnapshot) snapshot(WeatherSnapshot.GPS_KEY, cell, 11.34) }
+    staysFor4Seconds("la barra", seen = true)
+  }
+
+  @Test fun fermiConLaPosizioneApprossimataLAllertaResta() = stillWithCoarseLocation(newSnapshot = true)
+  @Test fun fermiConLaPosizioneApprossimataEIlMeteoDiPrimaLAllertaResta() = stillWithCoarseLocation(newSnapshot = false)
+
+  /**
+   * L'istantanea sta a 1,8 km e il barometro la corregge mentre si aspetta il servizio: la Home prende le sue coordinate, ma l'allerta e'
+   * del punto dove si e' chiesto. Un chilometro e mezzo piu' in la' resta.
+   */
+  @Test fun lAllertaEDelPuntoDoveSiEChiesto() {
+    val asked = 44.5 + 1.8 / 111.195
+    snapshot(WeatherSnapshot.GPS_KEY, 44.5, 11.34)
+    fixAt = asked to 11.34
+    homeWithAlerts(onGps = true)
+    await("il servizio e' stato chiesto") { alertsAskedTimes > 0 }
+    val written = graph.applicationScope.launch(Dispatchers.IO) {
+      val now = System.currentTimeMillis()
+      graph.weatherSnapshotStore.correctRain(WeatherSnapshot.GPS_KEY, GeoPoint(asked, 11.34)) { it.copy(atMillis = now, past = listOf(SensedHour(now, 1.0, 1.0, 0.0))) }
+    }
+    await("il barometro ha scritto") { written.isCompleted }
+    pass(1_000)
+    answer.complete(found(alert()))
+    await("la barra delle allerte") { sees(banner) }
+    val next = asked + 1.5 / 111.195
+    fixAt = next to 11.34
+    serviceIsSilent()
+    away { snapshot(WeatherSnapshot.GPS_KEY, next, 11.34) }
+    staysFor4Seconds("la barra", seen = true)
+  }
 
   /** Girato con un'allerta, poi rientrata: se entro un minuto la localita' cambia nome, l'allerta rientrata non riappare. */
   @Test fun unAllertaRientrataNonRiappare() {

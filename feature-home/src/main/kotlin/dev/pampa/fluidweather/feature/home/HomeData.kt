@@ -277,19 +277,25 @@ data class HomeUiState(
     get() = WeatherZones.resolve(weatherBrief?.precipitation?.place?.zoneId, snapshotZoneId, ZoneId.systemDefault())
 }
 
-/** Un controllo non riuscito non e' «nessuna allerta»: lo si dice, e quelle gia' mostrate restano finche' valgono. */
-internal fun HomeUiState.withOfficialAlerts(found: CapResolution, nowMillis: Long): HomeUiState {
+/**
+ * Un controllo non riuscito non e' «nessuna allerta»: lo si dice, e quelle gia' mostrate restano finche' valgono. [askedAt]: dove si e'
+ * chiesto; le coordinate della Home intanto possono essere passate a quelle dell'istantanea.
+ */
+internal fun HomeUiState.withOfficialAlerts(found: CapResolution, nowMillis: Long, askedAt: GeoPoint? = homePoint(latitude, longitude)): HomeUiState {
   val unverified = found.coverage == AlertCoverage.UNKNOWN
   val alerts = if (unverified && found.active.isEmpty()) officialAlerts else found.active
   return copy(officialAlerts = alerts.filter { it.isActive(nowMillis) }, officialAlertsUnverified = unverified, officialAlertsSource = found.source,
-    officialAlertsPoint = if (unverified && found.active.isEmpty()) officialAlertsPoint else homePoint(latitude, longitude))
+    officialAlertsPoint = if (unverified && found.active.isEmpty()) officialAlertsPoint else askedAt)
 }
 
-/** La Home sta in quel punto. Le allerte trovate altrove non lo seguono: a Milano si leggerebbe quella di Bologna finche' il servizio tace. */
+/**
+ * La Home sta in quel punto. Le allerte trovate altrove non lo seguono: a Milano si leggerebbe quella di Bologna finche' il servizio tace.
+ * Tre chilometri: la posizione approssimata di Android salta da una cella all'altra di due (2,83 in diagonale) anche a chi sta fermo.
+ */
 internal fun HomeUiState.at(latitude: Double, longitude: Double): HomeUiState {
   val here = copy(latitude = latitude, longitude = longitude, hasLocation = true)
   val found = officialAlertsPoint ?: return here
-  if (haversineKm(found.latitude, found.longitude, latitude, longitude) <= SAME_PLACE_KM) return here
+  if (haversineKm(found.latitude, found.longitude, latitude, longitude) <= WeatherSnapshotRefresher.MAX_DISTANCE_KM) return here
   return here.copy(officialAlerts = emptyList(), officialAlertsUnverified = false, officialAlertsSource = null, officialAlertsPoint = null)
 }
 
@@ -500,7 +506,10 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
             phase = phase, sensorAvailable = deps.barometerAvailable,
             barometerApplies = place.isGps && deps.barometerAvailable,
             cleaning = value.cleaning, latestRawPressureHpa = value.latestRawPressureHpa,
-            verdictHistory = value.verdictHistory, readiness = value.readiness)
+            verdictHistory = value.verdictHistory, readiness = value.readiness,
+            // Quelle rimaste dopo [at] sono di qui.
+            officialAlerts = value.officialAlerts, officialAlertsUnverified = value.officialAlertsUnverified,
+            officialAlertsSource = value.officialAlertsSource, officialAlertsPoint = value.officialAlertsPoint)
           briefSnapshot = null
         }
         val snapshotCandidate = if (canRefresh && (cached == null || cached.ageMillis(now) !in -WeatherSnapshotRefresher.CLOCK_SKEW_MILLIS..cadenceMillis)) {
@@ -576,7 +585,7 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
 
         val official = homeCatching { deps.fetchOfficialAlerts(latitude, longitude, now) }.getOrNull() ?: CapResolution(emptyList())
         if (homeReadIsCurrent(deps.dataGeneration, loadGeneration)) {
-          value = value.withOfficialAlerts(official, now)
+          value = value.withOfficialAlerts(official, now, homePoint(latitude, longitude))
           if (official.coverage != AlertCoverage.UNKNOWN) deps.alertsMemory.forget(place.id)
         }
 
