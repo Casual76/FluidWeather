@@ -75,11 +75,28 @@ class ProvidersDependencies(
 @Composable
 fun ProvidersScreen(deps: ProvidersDependencies, onBack: () -> Unit) {
   val scope = rememberCoroutineScope()
-  val keys by deps.providerKeys.keys.collectAsState(initial = emptyMap())
+  // null finche' non si sa: ne' «salvata» ne' «incolla la chiave».
+  val saved by deps.providerKeys.state.collectAsState(initial = null)
+  val keys = saved?.keys.orEmpty()
+  val status = saved?.status ?: ProviderKeysStatus.Ready
   val onlyProvider by deps.fusionSettings.onlyProviderId.collectAsState(initial = null)
-  val status by deps.providerKeys.status.collectAsState(initial = ProviderKeysStatus.Ready)
   var removingProvider by remember { mutableStateOf<ProviderDescriptor?>(null) }
   var removingAll by remember { mutableStateOf(false) }
+  val unreadable = stringResource(R.string.prov_key_unreadable)
+  // Quando non si leggono, le chiavi risultano assenti: la riga non deve dire che non ce ne sono.
+  val unknown = when {
+    status == ProviderKeysStatus.Unreadable -> unreadable
+    saved == null -> ""
+    else -> null
+  }
+  val resources = LocalResources.current
+  val haptics = rememberFluidHaptics()
+  val notifications = LocalFluidNotificationHostState.current
+  fun tell(id: String, title: String, message: Int) {
+    notifications?.show(
+      FluidNotification(id = id, title = title, message = resources.getString(message), tone = FluidNotificationTone.Error),
+    )
+  }
 
   FluidScreen(title = stringResource(R.string.prov_title), onBack = onBack) {
     if (status != ProviderKeysStatus.Ready) {
@@ -102,7 +119,18 @@ fun ProvidersScreen(deps: ProvidersDependencies, onBack: () -> Unit) {
             label = descriptor.label,
             why = stringResource(descriptor.whyRes),
             saved = keys[descriptor.id] != null,
-            onSave = { key -> deps.providerKeys.set(descriptor.id, key) },
+            unknown = unknown,
+            onSave = { key ->
+              try {
+                deps.providerKeys.set(descriptor.id, key)
+              } catch (cancelled: CancellationException) {
+                throw cancelled
+              } catch (error: Exception) {
+                // Il tasto dice da solo che non e' riuscito (e vibra), ma per un secondo: qui resta scritto.
+                tell("provider-key-save-${descriptor.id}", descriptor.label, R.string.prov_key_not_saved)
+                throw error
+              }
+            },
             onRequestRemove = { removingProvider = descriptor },
           )
         }
@@ -149,9 +177,6 @@ fun ProvidersScreen(deps: ProvidersDependencies, onBack: () -> Unit) {
     }
   }
 
-  val resources = LocalResources.current
-  val haptics = rememberFluidHaptics()
-  val notifications = LocalFluidNotificationHostState.current
   val removeLabel = stringResource(R.string.common_remove)
   FluidConfirmationDialog(
     visible = removingAll,
@@ -169,14 +194,7 @@ fun ProvidersScreen(deps: ProvidersDependencies, onBack: () -> Unit) {
               throw cancelled
             } catch (error: Exception) {
               haptics.play(FluidHapticEvent.Error)
-              notifications?.show(
-                FluidNotification(
-                  id = "provider-keys-start-over",
-                  title = resources.getString(R.string.prov_keys),
-                  message = resources.getString(R.string.common_error, error.message ?: ""),
-                  tone = FluidNotificationTone.Error,
-                ),
-              )
+              tell("provider-keys-start-over", resources.getString(R.string.prov_keys), R.string.prov_keys_not_removed)
             }
           }
         },
@@ -200,14 +218,7 @@ fun ProvidersScreen(deps: ProvidersDependencies, onBack: () -> Unit) {
                 throw cancelled
               } catch (error: Exception) {
                 haptics.play(FluidHapticEvent.Error)
-                notifications?.show(
-                  FluidNotification(
-                    id = "provider-key-remove-${descriptor.id}",
-                    title = descriptor.label,
-                    message = resources.getString(R.string.common_error, error.message ?: ""),
-                    tone = FluidNotificationTone.Error,
-                  ),
-                )
+                tell("provider-key-remove-${descriptor.id}", descriptor.label, R.string.prov_key_not_removed)
               }
             }
           },
@@ -231,9 +242,9 @@ internal fun KeysTroubleGroup(
   FluidListGroup {
     when (status) {
       ProviderKeysStatus.Ready -> Unit
-      ProviderKeysStatus.Unreadable -> FluidListRow(
-        title = stringResource(R.string.prov_keys_closed_title),
-        subtitle = stringResource(R.string.prov_keys_closed_desc),
+      ProviderKeysStatus.Unreadable, ProviderKeysStatus.Unwritable -> FluidListRow(
+        title = stringResource(if (status == ProviderKeysStatus.Unreadable) R.string.prov_keys_closed_title else R.string.prov_keys_refused_title),
+        subtitle = stringResource(if (status == ProviderKeysStatus.Unreadable) R.string.prov_keys_closed_desc else R.string.prov_keys_refused_desc),
         labels = {
           FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -262,6 +273,8 @@ internal fun KeyRow(
   saved: Boolean,
   onSave: suspend (String) -> Unit,
   onRequestRemove: () -> Unit,
+  /** Che cosa scrivere nel campo quando non si sa se la chiave c'e'; null = lo dice [saved]. */
+  unknown: String? = null,
 ) {
   var input by remember { mutableStateOf("") }
   val saveRunner = rememberFluidActionRunner(preset = FluidActionPreset.Save)
@@ -277,7 +290,11 @@ internal fun KeyRow(
       FluidTextField(
         value = input,
         onValueChange = { if (!saving) input = it.trim() },
-        placeholder = if (saved) stringResource(R.string.prov_key_saved) else stringResource(R.string.prov_paste_key),
+        placeholder = when {
+          saved -> stringResource(R.string.prov_key_saved)
+          unknown != null -> unknown
+          else -> stringResource(R.string.prov_paste_key)
+        },
         // I puntini e l'occhio sono dell'engine: parte nascosto a ogni apertura e non ricorda di essere stato mostrato.
         secret = true,
         enabled = !saving,

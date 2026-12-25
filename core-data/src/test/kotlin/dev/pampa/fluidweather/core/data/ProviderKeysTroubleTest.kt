@@ -1,5 +1,9 @@
 package dev.pampa.fluidweather.core.data
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.preferencesOf
+import androidx.datastore.preferences.core.stringPreferencesKey
 import dev.antigravity.fluidengine.vault.FluidVault
 import dev.antigravity.fluidengine.vault.MemoryVaultKeystore
 import dev.antigravity.fluidengine.vault.VaultAccess
@@ -16,6 +20,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
@@ -188,6 +194,42 @@ class ProviderKeysTroubleTest {
       assertEquals(mapOf("openweathermap" to "nuova"), store.current())
     }
     phone.open { store -> assertEquals(mapOf("openweathermap" to "nuova"), store.current()) }
+  }
+
+  /** Dalla R39.5 l'engine consegna il guasto passeggero come IOException, con la causa vera dentro. */
+  @Test
+  fun `un salvataggio non riuscito si dice, e la chiave di prima resta`() = runBlocking {
+    val saved = preferencesOf(stringPreferencesKey("key_openweathermap") to "chiave-owm")
+    var readable = true
+    var writable = false
+    fun notNow() = IOException("per ora non disponibile", VaultException.Unavailable(VaultUnavailability.KeystoreError))
+    val store = ProviderKeysStore(object : ProviderKeysSource {
+      override fun open() = object : DataStore<Preferences> {
+        override val data = flow { if (readable) emit(saved) else throw notNow() }
+        override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences) =
+          if (writable) transform(saved) else throw notNow()
+      }
+      override val damaged = flowOf(false)
+      override suspend fun acknowledgeDamage() = Unit
+      override suspend fun forgetDamaged() = Unit
+      override suspend fun reset() = error("niente si butta da solo")
+    })
+
+    assertTrue(runCatching { store.set("openweathermap", "nuova") }.exceptionOrNull() is IOException)
+    store.state.first().let {
+      assertEquals(ProviderKeysStatus.Unwritable, it.status)
+      assertEquals(mapOf("openweathermap" to "chiave-owm"), it.keys)
+    }
+    writable = true
+    store.set("openweathermap", "nuova")
+    assertEquals(ProviderKeysStatus.Ready, store.status.first())
+
+    // Quando non si leggono, l'elenco vuoto arriva sempre insieme a «non si leggono»: mai come «nessuna chiave».
+    readable = false
+    store.state.first().let {
+      assertEquals(emptyMap<String, String>(), it.keys)
+      assertEquals(ProviderKeysStatus.Unreadable, it.status)
+    }
   }
 
   @Test

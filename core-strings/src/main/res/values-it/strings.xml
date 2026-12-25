@@ -913,7 +913,10 @@
   <string name="prov_constellation">I servizi meteo</string>
   <string name="prov_full_fusion">Tutti i servizi insieme</string>
   <string name="prov_full_fusion_desc">Ogni valore è la media di chi copre il punto, e conta di più chi sbaglia meno. \"Usa solo questo\" si sceglie da Precisione delle fonti.</string>
+  <string name="prov_key_not_removed">La chiave non è stata rimossa. Riprova fra poco.</string>
+  <string name="prov_key_not_saved">La chiave non è stata salvata. Quella di prima, se c\'era, è rimasta. Riprova fra poco.</string>
   <string name="prov_key_saved">Chiave salvata</string>
+  <string name="prov_key_unreadable">Adesso non si legge</string>
   <string name="prov_keys">Chiavi personali</string>
   <string name="prov_keys_closed_confirm">Rimuovere tutte le chiavi salvate?</string>
   <string name="prov_keys_closed_desc">Sono ancora nel telefono, e l\'app riprova da sola. Se non torna a posto, rimuovile e inseriscile di nuovo.</string>
@@ -922,7 +925,10 @@
   <string name="prov_keys_lost_banner">Inseriscile di nuovo in Impostazioni, Servizi e chiavi</string>
   <string name="prov_keys_lost_desc">Il file che le teneva non si legge più. Incolla di nuovo qui sotto quelle che usavi.</string>
   <string name="prov_keys_lost_title">Le chiavi salvate si sono rovinate</string>
+  <string name="prov_keys_not_removed">Le chiavi non sono state rimosse. Riprova fra poco.</string>
   <string name="prov_keys_note">Le chiavi restano nel telefono e viaggiano solo verso il servizio a cui appartengono. Con la chiave OpenWeatherMap il radar guadagna i livelli temperatura e vento. Per cambiarne una, incolla quella nuova.</string>
+  <string name="prov_keys_refused_desc">Il telefono non apre il posto dove l\'app tiene le chiavi. Quelle già salvate restano come sono. Se non torna a posto, rimuovile tutte e riprova.</string>
+  <string name="prov_keys_refused_title">Adesso non si può salvare una chiave</string>
   <string name="prov_only">Solo %1$s</string>
   <string name="prov_only_desc">Dove arriva; dove non copre, tornano gli altri.</string>
   <string name="prov_override">Un servizio solo</string>

@@ -913,7 +913,10 @@
   <string name="prov_constellation">The weather services</string>
   <string name="prov_full_fusion">All services together</string>
   <string name="prov_full_fusion_desc">Every value is the average of those covering the point, and those that get less wrong count more. \"Use only this\" is chosen from Source accuracy.</string>
+  <string name="prov_key_not_removed">The key was not removed. Try again in a moment.</string>
+  <string name="prov_key_not_saved">The key was not saved. The previous one, if any, is still there. Try again in a moment.</string>
   <string name="prov_key_saved">Key saved</string>
+  <string name="prov_key_unreadable">Can\'t be read right now</string>
   <string name="prov_keys">Personal keys</string>
   <string name="prov_keys_closed_confirm">Remove all saved keys?</string>
   <string name="prov_keys_closed_desc">They are still on the phone, and the app keeps trying. If this doesn\'t clear up, remove them and enter them again.</string>
@@ -922,7 +925,10 @@
   <string name="prov_keys_lost_banner">Enter them again in Settings, Services &amp; keys</string>
   <string name="prov_keys_lost_desc">The file that held them can no longer be read. Paste the ones you used again below.</string>
   <string name="prov_keys_lost_title">Your saved keys were damaged</string>
+  <string name="prov_keys_not_removed">The keys were not removed. Try again in a moment.</string>
   <string name="prov_keys_note">Keys stay on the phone and travel only to the service they belong to. With an OpenWeatherMap key the radar gains the temperature and wind layers. To change one, paste the new one.</string>
+  <string name="prov_keys_refused_desc">The phone can\'t open the place where the app keeps the keys. Keys already saved stay as they are. If this doesn\'t clear up, remove them all and try again.</string>
+  <string name="prov_keys_refused_title">A key can\'t be saved right now</string>
   <string name="prov_only">Only %1$s</string>
   <string name="prov_only_desc">Where it reaches; where it does not cover, the others come back.</string>
   <string name="prov_override">One service only</string>

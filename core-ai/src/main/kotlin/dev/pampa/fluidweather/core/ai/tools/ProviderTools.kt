@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.core.ai.tools
 import dev.antigravity.fluidengine.ai.tools.Schema
 import dev.antigravity.fluidengine.ai.tools.ToolText
 import dev.pampa.fluidweather.core.ai.data.PlaceResolver
+import dev.pampa.fluidweather.core.data.ProviderKeysStatus
 import dev.antigravity.fluidengine.ai.tools.Args.int
 import dev.antigravity.fluidengine.ai.tools.Args.str
 import dev.pampa.fluidweather.core.model.FusionVariables
@@ -15,6 +16,7 @@ import dev.pampa.fluidweather.core.weather.RainBoard
 import dev.pampa.fluidweather.core.weather.RainBoardReport
 import dev.pampa.fluidweather.nowcast.verdict.ModelVersions
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonObject
 
 private fun providerLabel(id: String): String = ProviderRegistry.all.firstOrNull { it.id == id }?.label ?: when (id) {
@@ -34,7 +36,8 @@ class ProvidersAvailableTool(private val resolver: PlaceResolver) : WeatherTool(
 
   override suspend fun answer(args: JsonObject, ctx: ToolContext): String {
     val place = resolver.resolveFromArgs(args, ctx.selected) ?: return ToolPhrases.PLACE_NOT_FOUND
-    val keys = ctx.sources.providerKeys.current()
+    val saved = ctx.sources.providerKeys.state.first()
+    val unreadable = saved.status == ProviderKeysStatus.Unreadable
     val snapshot = resolver.snapshot(place)
     val only = ctx.sources.fusionSettings.currentOnlyProviderId()
     return ToolText.build {
@@ -42,10 +45,11 @@ class ProvidersAvailableTool(private val resolver: PlaceResolver) : WeatherTool(
       only?.let { line("override attivo", "usa solo ${providerLabel(it)} dove e' supportato") }
       ProviderRegistry.all.forEach { descriptor ->
         val covers = descriptor.coverage.contains(place.latitude, place.longitude)
-        val keyed = !descriptor.requiresKey || keys.containsKey(descriptor.id)
+        val keyed = !descriptor.requiresKey || saved.keys.containsKey(descriptor.id)
         val fetch = snapshot?.fetches?.firstOrNull { it.providerId == descriptor.id }
         val status = when {
           !covers -> "non copre questo posto"
+          !keyed && unreadable -> "le chiavi salvate adesso non si leggono: non si sa se c'e'"
           !keyed -> "serve la chiave (non inserita)"
           fetch == null -> "non interrogato nell'ultimo giro"
           fetch.error != null -> "errore: ${fetch.error}"

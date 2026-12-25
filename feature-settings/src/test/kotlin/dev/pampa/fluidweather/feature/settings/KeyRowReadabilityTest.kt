@@ -15,6 +15,7 @@ import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.data.ProviderKeysStatus
+import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.testing.badlySpoken
 import dev.pampa.fluidweather.testing.shoot
 import dev.pampa.fluidweather.testing.unreadableTexts
@@ -55,9 +56,11 @@ class KeyRowReadabilityTest {
 
   /** 2.2.1 · Le chiavi che non si aprono e quelle rovinate, una sotto l'altra. */
   private fun troubleReads() = reads("impostazioni-chiavi-guasto") {
-    for (status in listOf(ProviderKeysStatus.Unreadable, ProviderKeysStatus.Damaged)) {
+    for (status in listOf(ProviderKeysStatus.Unreadable, ProviderKeysStatus.Unwritable, ProviderKeysStatus.Damaged)) {
       KeysTroubleGroup(status, onRetry = {}, onRemoveAll = {}, onUnderstood = {})
     }
+    KeyRow("OpenWeatherMap", "un'opinione globale in più, con la chiave dell'utente", saved = false, onSave = {}, onRequestRemove = {},
+      unknown = compose.activity.getString(R.string.prov_key_unreadable))
   }
 
   @Test fun `una chiave salvata si legge intera`() = reads()

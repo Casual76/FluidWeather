@@ -59,9 +59,18 @@ enum class ProviderKeysStatus {
   /** Ci sono, ma adesso non si aprono: di solito il servizio delle chiavi di Android non risponde per un momento. */
   Unreadable,
 
+  /** Si leggono, ma l'ultimo salvataggio non e' riuscito perche' la cassaforte non si apre. Quelle di prima restano. */
+  Unwritable,
+
   /** Il file era rovinato di certo: e' stato messo da parte e le chiavi vanno inserite di nuovo. */
   Damaged,
 }
+
+/**
+ * Le chiavi e come stanno, lette insieme: quando non si leggono [keys] e' vuota, e solo [status] dice che non vuol dire
+ * «nessuna chiave». Non e' una `data class` di proposito: il suo testo non deve portare le chiavi in un registro.
+ */
+class ProviderKeysState internal constructor(val keys: Map<String, String>, val status: ProviderKeysStatus)
 
 /**
  * Le chiavi API dell'utente (BYO-key per OpenWeatherMap / Meteosource).
@@ -116,15 +125,19 @@ class ProviderKeysStore internal constructor(
   /** providerId -> chiave. Solo le chiavi presenti e non vuote. */
   val keys: Flow<Map<String, String>> = readings.map { it.keys }
 
-  /** Che cosa dire alla persona delle sue chiavi. */
-  val status: Flow<ProviderKeysStatus> =
+  /** Per chi mostra le chiavi alla persona. */
+  val state: Flow<ProviderKeysState> =
     combine(readings, writeRefused, source.damaged) { reading, refused, damaged ->
-      when {
-        !reading.readable || refused -> ProviderKeysStatus.Unreadable
+      val status = when {
+        !reading.readable -> ProviderKeysStatus.Unreadable
+        refused -> ProviderKeysStatus.Unwritable
         damaged -> ProviderKeysStatus.Damaged
         else -> ProviderKeysStatus.Ready
       }
-    }.distinctUntilChanged()
+      ProviderKeysState(reading.keys, status)
+    }
+
+  val status: Flow<ProviderKeysStatus> = state.map { it.status }.distinctUntilChanged()
 
   /** Vero finche' la persona non sa che il file delle chiavi era rovinato. Non apre la cassaforte. */
   val damaged: Flow<Boolean> = source.damaged
@@ -184,7 +197,7 @@ class ProviderKeysStore internal constructor(
       store.edit { change(it) }
     } catch (error: Exception) {
       // Un disco pieno non e' una cassaforte che non si apre: lo dice gia' il tasto che non salva.
-      if (error is VaultException || error is CorruptionException) writeRefused.value = true
+      if (error.comesFromVault()) writeRefused.value = true
       throw error
     }
     writeRefused.value = false
@@ -329,6 +342,13 @@ internal class ProviderKeysVault(
 
 /** Un guasto della cassaforte o del disco: si riprova. Tutto il resto e' un difetto, e sale. */
 internal fun Throwable.isVaultTrouble(): Boolean = this is IOException || this is VaultException
+
+/**
+ * Vero se la colpa e' della cassaforte e non del disco. La causa si cerca anche dentro: dalla R39.5 un guasto passeggero
+ * del servizio delle chiavi esce dal DataStore come [IOException].
+ */
+internal fun Throwable.comesFromVault(): Boolean =
+  generateSequence(this) { it.cause }.take(8).any { it is VaultException || it is CorruptionException }
 
 /**
  * Vero solo se il file e' rovinato di certo: l'intestazione non e' quella della cassaforte, o il contenuto non passa il
