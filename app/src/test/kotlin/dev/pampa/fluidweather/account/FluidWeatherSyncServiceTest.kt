@@ -1824,6 +1824,81 @@ class FluidWeatherSyncServiceTest {
     assertEquals(2, calledSpaces.size)
   }
 
+  /**
+   * 2.2.1 · Primo giro di un telefono che ha gia' luoghi e Momenti: i luoghi si leggono dal cloud (vuoto), poi un altro
+   * spazio risponde «troppe richieste» e i dati del telefono non partono. La lista vuota non deve finire sopra i salvati.
+   */
+  @Test
+  fun firstRoundInterruptedBy429NeverReplacesUnsentLocalPlacesAndRoutines() = runTest {
+    for (limited in listOf(FluidWeatherSyncSpaces.ROUTINES, FluidWeatherSyncSpaces.PREFERENCES)) {
+      var now = 1_788_000_000_000L
+      val keys = AppKeyResult.Ok(1, mapOf(1 to PampaCrypto.random(32)))
+      val cloud = MemorySyncRelay(now = { now })
+      var busy = true
+      val relay = object : SyncRelay {
+        override suspend fun pull(space: SyncSpaceId, since: Long, limit: Int): SyncPullResult {
+          if (busy && space == limited) throw SyncRelayException(SyncFailure.RetryLater(60_000L))
+          return cloud.pull(space, since, limit)
+        }
+        override suspend fun push(space: SyncSpaceId, batch: SyncPushBatch) = cloud.push(space, batch)
+      }
+      val dev = TestDevice("dev_first_${limited.value}", tempRoot, relay, accountState = signedIn("acc-1"), appKeys = keys, clockMillis = { now })
+      val places = listOf(
+        Place(1L, "Firenze", "Toscana", 43.77, 11.25),
+        Place(2L, "Livorno", "Toscana", 43.55, 10.31),
+      )
+      val routines = listOf(RoutineWindow("r-sera", "Sera", setOf(DayOfWeek.FRIDAY), LocalTime.of(18, 0), LocalTime.of(20, 0)))
+      dev.gateway.places.addAll(places)
+      dev.gateway.routines.addAll(routines)
+
+      assertEquals(SyncRunOutcome.RetryableLater(60_000L, alreadyScheduled = true), dev.service.runSync())
+      assertEquals("429 su ${limited.value}: i luoghi salvati restano", places, dev.gateway.places.toList())
+      assertEquals("429 su ${limited.value}: i Momenti salvati restano", routines, dev.gateway.routines.toList())
+
+      // Passata l'attesa il giro si completa: niente perso qui, e un secondo telefono riceve tutto.
+      busy = false
+      now += 61_000L
+      assertTrue(dev.service.runSync() is SyncRunOutcome.Synced)
+      assertEquals(places.map { it.name }, dev.gateway.places.map { it.name })
+      assertEquals(routines, dev.gateway.routines.toList())
+      val peer = TestDevice("peer_first_${limited.value}", tempRoot, cloud, accountState = signedIn("acc-1"), appKeys = keys, clockMillis = { now })
+      assertTrue(peer.service.runSync() is SyncRunOutcome.Synced)
+      assertEquals(places.map { it.name }, peer.gateway.places.map { it.name })
+      assertEquals(routines, peer.gateway.routines.toList())
+    }
+  }
+
+  /** 2.2.1 · Come sopra, ma il cloud ha gia' un luogo di un altro telefono: alla fine ci sono tutti e due. */
+  @Test
+  fun firstRoundInterruptedBy429KeepsLocalPlacesAndLaterMergesTheCloudOnes() = runTest {
+    var now = 1_788_000_000_000L
+    val keys = AppKeyResult.Ok(1, mapOf(1 to PampaCrypto.random(32)))
+    val cloud = MemorySyncRelay(now = { now })
+    val peer = TestDevice("peer_first_merge", tempRoot, cloud, accountState = signedIn("acc-1"), appKeys = keys, clockMillis = { now })
+    peer.gateway.places.add(Place(1L, "Catania", "Sicilia", 37.50, 15.08))
+    assertTrue(peer.service.runSync() is SyncRunOutcome.Synced)
+
+    var busy = true
+    val relay = object : SyncRelay {
+      override suspend fun pull(space: SyncSpaceId, since: Long, limit: Int): SyncPullResult {
+        if (busy && space == FluidWeatherSyncSpaces.ROUTINES) throw SyncRelayException(SyncFailure.RetryLater(60_000L))
+        return cloud.pull(space, since, limit)
+      }
+      override suspend fun push(space: SyncSpaceId, batch: SyncPushBatch) = cloud.push(space, batch)
+    }
+    val dev = TestDevice("dev_first_merge", tempRoot, relay, accountState = signedIn("acc-1"), appKeys = keys, clockMillis = { now })
+    dev.gateway.places.add(Place(7L, "Firenze", "Toscana", 43.77, 11.25))
+
+    assertTrue(dev.service.runSync() is SyncRunOutcome.RetryableLater)
+    assertEquals(listOf("Firenze"), dev.gateway.places.map { it.name })
+
+    busy = false
+    now += 61_000L
+    assertTrue(dev.service.runSync() is SyncRunOutcome.Synced)
+    assertEquals(setOf("Firenze", "Catania"), dev.gateway.places.map { it.name }.toSet())
+    assertEquals("l'id di Firenze non cambia", 7L, dev.gateway.places.single { it.name == "Firenze" }.id)
+  }
+
   @Test
   fun syntheticPlaceIdHighWaterIsPersistedBeforeRoomExposesNewId() = runTest {
     val now = 1_788_000_000_000L

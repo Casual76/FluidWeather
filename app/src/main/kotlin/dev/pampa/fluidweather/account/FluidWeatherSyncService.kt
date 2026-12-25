@@ -1252,6 +1252,9 @@ internal class FluidWeatherSyncService(
         var observedRetryDeadlineMillis = 0L
         var retryAfterScheduledThisRound = false
         val latestReports = LinkedHashMap<SyncSpaceId, SyncSpaceReport>()
+        // Vero solo quando i dati locali di quello spazio sono davvero entrati nel registro in questo giro.
+        var placesCaptured = false
+        var routinesCaptured = false
 
         // Passi 1-4 (rete relay) incapsulati in un child async annullabile all'istante da
         // `completeAccountSwitchLocallyIfNeeded(B)` o `wipeLocalSyncStateStrict()`: uno switch A -> B
@@ -1344,6 +1347,8 @@ internal class FluidWeatherSyncService(
                   captureRoutines = canCaptureRoutines,
                   capturePrefs = canCapturePrefs,
                 ) ?: return@async SyncRunOutcome.WipedOrSwitched
+                placesCaptured = canCapturePlaces
+                routinesCaptured = canCaptureRoutines
               }
 
               // 3. Giro di sincronizzazione per gli spazi gia' inizializzati o con modifiche pendenti da inviare.
@@ -1494,8 +1499,17 @@ internal class FluidWeatherSyncService(
         // 5. Applicazione locale atomica dei soli spazi effettivamente sincronizzati e riusciti con
         //    WAL di rollback durevole catturato atomicamente in `beforeCommit`, HWM pre-Room,
         //    conferma LIVE pre/post-commit e rollback a 3 vie.
-        val placesSucceeded = latestReports[FluidWeatherSyncSpaces.PLACES]?.let { it.failure == null } == true
-        val routinesSucceeded = latestReports[FluidWeatherSyncSpaces.ROUTINES]?.let { it.failure == null } == true
+        //
+        //    Nel primo giro il cloud si legge PRIMA di mandare i dati del telefono. Se in mezzo arriva un 429 su un
+        //    altro spazio, la cattura salta: la lista letta non sa niente di quello che c'e' qui (al primo accesso e'
+        //    vuota), e applicarla cancellerebbe i luoghi e i Momenti salvati. Si aspetta il giro dopo.
+        fun neverSent(space: SyncSpaceId, captured: Boolean, hasLocal: Boolean): Boolean =
+          hasLocal && !captured && workingMeta.adoptLocalOnInitialSync && !workingMeta.isSpaceInitialized(space.value)
+
+        val placesSucceeded = latestReports[FluidWeatherSyncSpaces.PLACES]?.let { it.failure == null } == true &&
+          !neverSent(FluidWeatherSyncSpaces.PLACES, placesCaptured, initialLocal.places.isNotEmpty())
+        val routinesSucceeded = latestReports[FluidWeatherSyncSpaces.ROUTINES]?.let { it.failure == null } == true &&
+          !neverSent(FluidWeatherSyncSpaces.ROUTINES, routinesCaptured, initialLocal.routines.isNotEmpty())
         val prefsSucceeded = latestReports[FluidWeatherSyncSpaces.PREFERENCES]?.let { it.failure == null } == true
 
         var appliedLocally = false
