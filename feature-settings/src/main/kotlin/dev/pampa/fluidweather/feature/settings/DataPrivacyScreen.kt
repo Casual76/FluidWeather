@@ -87,6 +87,8 @@ class DataPrivacyDependencies(
   val sync: SyncUiController? = null,
   /** Pagina dei rapporti locali `engine-diagnostics` (zero rete); null nei test. */
   val onOpenAppDiagnostics: (() -> Unit)? = null,
+  /** Se quest'app parla con l'orologio: solo allora la pagina dice che cosa gli manda. */
+  val watch: Boolean = false,
 )
 
 /** «Consenti sempre» esiste da Android 10: prima la posizione concessa vale gia' ad app chiusa. */
@@ -239,7 +241,7 @@ fun DataPrivacyScreen(deps: DataPrivacyDependencies, onBack: () -> Unit) {
           text = stringResource(if (accountOpen) R.string.data_new_phone_note else R.string.data_new_phone_note_local),
         )
       }
-      item {
+      if (deps.watch) item {
         FluidSectionFootnote(text = stringResource(R.string.data_watch_note))
       }
       // Ondata 2c-4a · L'archivio corto delle ore passate (ieri contro oggi), attivo anche a Laboratorio spento: dichiarato.

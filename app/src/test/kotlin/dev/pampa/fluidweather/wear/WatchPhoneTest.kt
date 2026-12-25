@@ -25,6 +25,7 @@ import dev.antigravity.fluidengine.wear.sync.FluidWearEvent
 import dev.antigravity.fluidengine.wear.sync.FluidWearSync
 import dev.pampa.fluidweather.AppGraph
 import dev.pampa.fluidweather.WatchHomeEffect
+import dev.pampa.fluidweather.freshRecomposer
 import dev.pampa.fluidweather.core.cycle.GpsCycle
 import dev.pampa.fluidweather.core.cycle.PointSource
 import dev.pampa.fluidweather.core.cycle.ResolvedPoint
@@ -228,13 +229,15 @@ class WatchPhoneTest {
   @Test fun installSegueLaHomeAncheSeOnboardingFinisceInPrimoPiano() = runBlocking {
     val jobs = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val host = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+    // A parte: per finire gli serve il filo principale, che qui sotto aspetta gli altri.
+    val ui = Job()
     fun frame() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
     try {
       val phone = phone(jobs = jobs)
       val done = mutableStateOf(false)
       onRound = { download() }
       phone.install()
-      host.get().setContent { WatchHomeEffect(done.value, phone) }
+      host.get().setContent(freshRecomposer(ui)) { WatchHomeEffect(done.value, phone) }
       frame()
       assertEquals(0, sender.searches)
       done.value = true
@@ -244,6 +247,7 @@ class WatchPhoneTest {
       assertEquals(1, sender.searches)
     } finally {
       host.pause().stop().destroy()
+      ui.cancel()
       frame()
       jobs.coroutineContext.job.cancelAndJoin()
     }

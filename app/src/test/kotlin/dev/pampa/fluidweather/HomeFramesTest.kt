@@ -14,7 +14,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.snapshots.Snapshot
-import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.antigravity.fluidengine.aiui.aria.AriaPearl
@@ -60,7 +59,6 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.shadows.ShadowView
 import org.robolectric.util.ReflectionHelpers
-import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 /**
  * Quanti fotogrammi disegna la Home ferma, e chi li chiede. Senza la regola di Compose, che ha un orologio suo: qui i
@@ -144,10 +142,7 @@ class HomeFramesTest {
     home = Robolectric.buildActivity(ComponentActivity::class.java).setup()
     Choreographer.getInstance().postFrameCallback(metronome)
     // Uno nuovo: quello di Compose e' uno per tutto il processo, e resta legato al Choreographer della prima prova.
-    val ui = ReflectionHelpers.callConstructor(
-      AndroidUiDispatcher::class.java, ClassParameter.from(Choreographer::class.java, Choreographer.getInstance()),
-      ClassParameter.from(Handler::class.java, Handler(Looper.getMainLooper())),
-    )
+    val ui = freshUiDispatcher()
     val main = Clocked(ui) + ui.frameClock
     val recomposer = Recomposer(main)
     CoroutineScope(main + graph.applicationScope.coroutineContext[Job]!!).launch(start = CoroutineStart.UNDISPATCHED) { recomposer.runRecomposeAndApplyChanges() }

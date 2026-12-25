@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Application
 import dev.antigravity.fluidengine.wear.sync.FluidWearSync
 import dev.pampa.fluidweather.wear.FakeWatchTransport
+import dev.pampa.fluidweather.wear.WatchPhone
+import dev.pampa.fluidweather.wear.watchPhone
 import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorManager
@@ -771,10 +773,10 @@ class RemoteWipeAndCycleRaceTest {
   @Test
   fun `AppGraph wipe marker lifecycle, remote CACHE_WIPED durability, backoff signal, and SQLite checkpoint gate`() = runBlocking {
     val wearable = FakeWatchTransport()
-    val graph = AppGraph(app, wearable)
+    val graph = AppGraph(app, { WatchPhone(app, it, wearable) })
     wearable.onDelete = { assertEquals("Play services chiamato durante il wipe", 0L, graph.wipeGuard.generation() % 2) }
     val archive = File(app.noBackupFilesDir, FluidWearSync.DirectoryName)
-    fun seedWatch() = graph.watch.archive.bridge().inbox.confirm("prima")
+    fun seedWatch() = graph.watchPhone.archive.bridge().inbox.confirm("prima")
     seedWatch()
     val marker = File(app.noBackupFilesDir, "pampa-wipe-in-progress")
     val walFile = File(app.noBackupFilesDir, "pampa-backup-pending-rollback.json")

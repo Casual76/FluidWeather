@@ -3,6 +3,9 @@
 ext.appVersions = [
   room                : '2.8.4',
   work                : '2.11.2',
+  // Non quella dell'engine (1.1.1): li' la prima lettura corre contro la prima scrittura, e alla primissima apertura l'app puo' chiudersi.
+  // La mette ovunque build.gradle, moduli dell'engine compresi.
+  datastore           : '1.1.7',
   // MapLibre Native Android (`android-sdk-opengl`) viene ora da `engine/versions.gradle` (`engine.maplibre`, 13.7.1)
   // insieme al modulo `:engine-map`.
   // I test strumentati (MigrationTest di :core-data): runner e junit-ext di androidx.test.

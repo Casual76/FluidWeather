@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.wear
 
 import android.content.Context
 import android.os.SystemClock
+import androidx.compose.runtime.Composable
 import androidx.work.ExistingWorkPolicy
 import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.pampa.fluidweather.AppGraph
@@ -36,7 +37,7 @@ internal class WatchPhone(
   private val validToken: (StorageGuardToken) -> Boolean = graph::isStorageGuardTokenValid,
   private val manual: suspend (suspend () -> GpsCycle?) -> GpsCycle? = { graph.backgroundCycle.manualGps(it) },
   private val uptime: () -> Long = SystemClock::elapsedRealtime,
-) {
+) : PhoneWatch {
   val archive = WatchArchive(context.noBackupFilesDir)
   private val sender = transport ?: DataLayerWatchTransport(context)
   // L'assenza momentanea di nodi nasconde la riga ma non interrompe la raccolta
@@ -59,7 +60,7 @@ internal class WatchPhone(
   @Volatile private var searchedGeneration: Long? = null
   @Volatile private var failed = Failed()
 
-  fun install() {
+  override fun install() {
     scope.launch(Dispatchers.IO) {
       afterWipe()
       if (archive.known()) observer.value = WatchStatus.INSTALLED
@@ -123,7 +124,7 @@ internal class WatchPhone(
   }
 
   /** Uscire dalla Home interrompe solo l’attesa dell’Activity. */
-  internal suspend fun foreground() = startFirstContact().join()
+  override suspend fun foreground() = startFirstContact().join()
 
   private fun startFirstContact(): Job {
     val generation = archive.generation
@@ -231,7 +232,7 @@ internal class WatchPhone(
 
   /** Anche senza osservatori il ciclo aggiorna questo solo riferimento. Nessuna lettura
    * di file, composizione o chiamata al Data Layer nel percorso del ciclo. */
-  fun rememberGps(cycle: GpsCycle) = synchronized(archive) {
+  override fun rememberGps(cycle: GpsCycle) = synchronized(archive) {
     if (cycle.generation == graph.wipeGuard.generation()) keep(cycle)
   }
 
@@ -241,7 +242,7 @@ internal class WatchPhone(
   }
 
   /** Sotto DataWipeGuard solo stato locale. Non si prende il mutex di put/delete. */
-  suspend fun clear() = withContext(Dispatchers.IO) {
+  override suspend fun clear() = withContext(Dispatchers.IO) {
     synchronized(archive) {
       last = null
       located = null
@@ -252,7 +253,7 @@ internal class WatchPhone(
   }
 
   /** Chiamata ad archivio sbloccato, anche durante il recupero a freddo. */
-  fun afterWipe() {
+  override fun afterWipe() {
     if (!archive.needsWithdrawal()) return
     scope.launch(Dispatchers.IO) {
       if (!retryWithdrawal()) {
@@ -261,6 +262,8 @@ internal class WatchPhone(
       }
     }
   }
+
+  @Composable override fun SettingsRow() = WatchSettingsRow(this)
 
   suspend fun retryWithdrawal(): Boolean = publisher.retryWithdrawal()
 

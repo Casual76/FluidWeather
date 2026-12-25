@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import dev.antigravity.fluidengine.feedback.FluidFeedbackRow
@@ -71,14 +72,26 @@ private val MapTransitiveLicenses = listOf(
   ),
 )
 
-internal val AboutAllLicenses: List<FluidLicense> =
-  FluidEngineLicenses + FluidMapLicenses + MapTransitiveLicenses + FluidLicense(
-    name = "play-services-wearable",
-    author = "Google LLC",
-    licence = "Android Software Development Kit License · GPL-3.0 § 7",
-    url = "https://developer.android.com/studio/terms",
-    role = "Wear OS Data Layer.",
-  )
+/** Dalla 1.1.4 DataStore porta con se' un pezzo di Protocol Buffers, in un artefatto suo. */
+private val ProtobufLicense = FluidLicense(
+  name = "datastore-preferences-external-protobuf",
+  author = "Google Inc.",
+  licence = "BSD-3-Clause",
+  url = "https://github.com/protocolbuffers/protobuf/blob/main/LICENSE",
+  role = "Reads and writes the saved settings.",
+)
+
+private val WatchLicense = FluidLicense(
+  name = "play-services-wearable",
+  author = "Google LLC",
+  licence = "Android Software Development Kit License · GPL-3.0 § 7",
+  url = "https://developer.android.com/studio/terms",
+  role = "Wear OS Data Layer.",
+)
+
+/** [watch]: se dentro quest'APK c'e' anche il codice che parla con l'orologio. */
+internal fun aboutLicenses(watch: Boolean): List<FluidLicense> =
+  FluidEngineLicenses + FluidMapLicenses + MapTransitiveLicenses + ProtobufLicense + (if (watch) listOf(WatchLicense) else emptyList())
 
 /**
  * Informazioni e aggiornamento (fasi 15 e 18): la versione dell'app e dell'engine, il canale e
@@ -87,13 +100,14 @@ internal val AboutAllLicenses: List<FluidLicense> =
  * licenze dell'engine, la presentazione da rivedere.
  */
 @Composable
-fun AboutScreen(deps: AboutDependencies, onBack: () -> Unit) {
+fun AboutScreen(deps: AboutDependencies, onBack: () -> Unit, watch: Boolean = false) {
   val context = LocalContext.current
   val remote by deps.updates.remoteConfig.config.collectAsState(initial = EngineConfig.Fallback)
   // La pagina dei crediti nella lingua dell'app: i default dell'engine sono italiani.
   val licensesTitle = stringResource(R.string.licenses_title)
   val licensesFootnote = stringResource(R.string.licenses_footnote, EngineBuild.VERSION)
   val sourceLabel = stringResource(R.string.about_source)
+  val licences = remember(watch) { aboutLicenses(watch) }
 
   FluidScreen(
     title = stringResource(R.string.about_title),
@@ -199,7 +213,7 @@ fun AboutScreen(deps: AboutDependencies, onBack: () -> Unit) {
     fluidLicensesSection(
       title = licensesTitle,
       footnote = licensesFootnote,
-      licences = AboutAllLicenses,
+      licences = licences,
     )
   }
 }

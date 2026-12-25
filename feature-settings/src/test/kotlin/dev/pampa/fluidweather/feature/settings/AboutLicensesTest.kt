@@ -12,18 +12,24 @@ import org.junit.Test
  */
 class AboutLicensesTest {
 
+  /** La licenza di Google si scrive solo se la sua libreria e' dentro. */
   @Test fun licenzaDataLayer() {
-    val item = AboutAllLicenses.single { it.name == "play-services-wearable" }
+    assertTrue(aboutLicenses(watch = false).none { "play-services" in it.name })
+    val item = aboutLicenses(watch = true).single { it.name == "play-services-wearable" }
     assertTrue(item.licence.contains("Android Software Development Kit License"))
     assertTrue(item.licence.contains("§ 7"))
   }
 
   @Test
-  fun `AboutAllLicenses include tutte le FluidMapLicenses senza duplicati`() {
-    val names = AboutAllLicenses.map { it.name }
-    assertEquals("Nomi licenza duplicati in AboutAllLicenses: $names", names.size, names.toSet().size)
-    for (license in FluidMapLicenses) {
-      assertTrue("Manca la licenza canonica ${license.name}", license in AboutAllLicenses)
+  fun `le licenze includono tutte le FluidMapLicenses senza duplicati`() {
+    for (watch in listOf(false, true)) {
+      val licences = aboutLicenses(watch)
+      assertEquals("BSD-3-Clause", licences.single { it.name == "datastore-preferences-external-protobuf" }.licence)
+      val names = licences.map { it.name }
+      assertEquals("Nomi licenza duplicati: $names", names.size, names.toSet().size)
+      for (license in FluidMapLicenses) {
+        assertTrue("Manca la licenza canonica ${license.name}", license in licences)
+      }
     }
   }
 }

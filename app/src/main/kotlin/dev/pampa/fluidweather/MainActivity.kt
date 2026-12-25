@@ -69,7 +69,7 @@ import dev.pampa.fluidweather.feedback.FeedbackStorageBarrier
 import dev.pampa.fluidweather.navigation.FluidWeatherNavHost
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.theme.FluidWeatherTheme
-import dev.pampa.fluidweather.wear.WatchPhone
+import dev.pampa.fluidweather.wear.PhoneWatch
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -271,7 +271,7 @@ class MainActivity : ComponentActivity() {
           glassMotionLight = appearance.glassMotionLight,
         ) {
           ContinuousSamplingEffect(graph)
-          WatchHomeEffect(done, graph.watch)
+          graph.watch?.let { WatchHomeEffect(done, it) }
           // Host 4.0 alla radice: ogni `FluidScreen` delle impostazioni registra il proprio
           // fondale in `chromeController`, cosi' fogli (`FluidGlassSheet`), conferme
           // (`FluidConfirmationDialog`), menu `toolbar { }` e `FluidSelect` rifrangono dal vivo.
@@ -425,7 +425,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-internal fun WatchHomeEffect(onboardingDone: Boolean, watch: WatchPhone) {
+internal fun WatchHomeEffect(onboardingDone: Boolean, watch: PhoneWatch) {
   if (!onboardingDone) return
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   LaunchedEffect(lifecycle, watch) {

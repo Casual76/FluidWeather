@@ -27,6 +27,7 @@ import dev.pampa.fluidweather.BuildConfig
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.wear.contract.*
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -36,6 +37,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], application = Application::class)
 class WatchDataLayerTest {
   @Test fun ilManifestRiceveSoloGliEventiDelPonteELaCapabilityGiusta() {
+    assumeTrue("il servizio c'e' solo con l'orologio", System.getProperty("fluidweather.orologio").toBoolean())
     val context = ApplicationProvider.getApplicationContext<Application>()
     fun handles(action: String, path: String): Boolean {
       val intent = Intent(action, Uri.parse("wear://nodo$path")).setPackage(context.packageName)

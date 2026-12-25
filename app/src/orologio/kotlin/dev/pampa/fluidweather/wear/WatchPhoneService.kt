@@ -22,15 +22,13 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 
-internal interface WatchRuntime {
-  val graph: AppGraph
-  suspend fun ensureStorageRecovered(): Boolean
-}
+/** Il servizio e i lavori ci sono solo dove c'e' l'orologio: li' [AppGraph.watch] e' sempre questo. */
+internal val AppGraph.watchPhone: WatchPhone get() = watch as WatchPhone
 
 /** Il ponte salva e spedisce la ricevuta al ritorno da onEvent. Il giro vive oltre il servizio. */
 class WatchPhoneService : FluidWearListenerService() {
   override val role = FluidWearRole.Phone
-  private val watch get() = (application as WatchRuntime).graph.watch
+  private val watch get() = (application as WatchRuntime).graph.watchPhone
 
   // WearableListenerService smista il buffer sul proprio filo, fino alla conferma.
   private var deliveryGeneration = 0L
@@ -72,9 +70,9 @@ class WatchRefreshWorker(context: Context, params: WorkerParameters) : Coroutine
     val graph = runtime.graph
     return try {
       // KEEP può aver fuso più tiri. Anche se il primo è scaduto, rispondi all'ultimo.
-      val id = graph.watch.archive.latestRequest(System.currentTimeMillis()) ?: return Result.success()
+      val id = graph.watchPhone.archive.latestRequest(System.currentTimeMillis()) ?: return Result.success()
       if (!runtime.ensureStorageRecovered()) return Result.retry()
-      graph.watch.refresh(id)
+      graph.watchPhone.refresh(id)
       Result.success()
     } catch (_: WeatherWipeInvalidatedException) {
       Result.success()
@@ -97,7 +95,7 @@ internal fun scheduleWatchWithdrawal(context: Context, policy: ExistingWorkPolic
 class WatchWithdrawalWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
   override suspend fun doWork(): Result {
     val graph = (applicationContext as? WatchRuntime)?.graph ?: return Result.failure()
-    return if (graph.watch.retryWithdrawal()) Result.success() else Result.retry()
+    return if (graph.watchPhone.retryWithdrawal()) Result.success() else Result.retry()
   }
 }
 

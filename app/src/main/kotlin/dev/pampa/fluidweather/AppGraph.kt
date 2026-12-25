@@ -3,8 +3,8 @@ package dev.pampa.fluidweather
 import android.content.Context
 import dev.antigravity.fluidengine.account.PampaAccount
 import dev.pampa.fluidweather.feature.home.HomeAlertsMemory
-import dev.pampa.fluidweather.wear.WatchPayloadTransport
-import dev.pampa.fluidweather.wear.WatchPhone
+import dev.pampa.fluidweather.wear.PhoneWatch
+import dev.pampa.fluidweather.wear.phoneWatch
 import dev.antigravity.fluidengine.ai.bridge.assist.AiAssistPage
 import dev.antigravity.fluidengine.diagnostics.FluidDiagnostics
 import dev.antigravity.fluidengine.foundation.lab.FluidLab
@@ -148,7 +148,8 @@ import dev.pampa.fluidweather.feature.settings.UpdateDependencies
  */
 class AppGraph internal constructor(
   context: Context,
-  watchTransport: WatchPayloadTransport?,
+  /** Solo per le prove, al posto di [phoneWatch]. */
+  watchForTest: ((AppGraph) -> PhoneWatch)?,
   http: EngineHttp? = null,
   /** Solo per le prove, al posto di quella di [pampaAccountOpen]. */
   pampaAccountOpenForTest: StateFlow<Boolean>? = null,
@@ -575,9 +576,10 @@ class AppGraph internal constructor(
     context = appContext,
     texts = notificationTexts,
   )
-  internal val watch = WatchPhone(appContext, this, watchTransport)
+  /** L'orologio; null nelle build senza ([PhoneWatch]). */
+  internal val watch: PhoneWatch? = if (watchForTest != null) watchForTest(this) else phoneWatch(appContext, this)
   val backgroundCycle = BackgroundCycle(
-    rememberGps = watch::rememberGps,
+    rememberGps = { watch?.rememberGps(it) },
     locationProvider = locationProvider,
     savedLocations = savedLocationsRepository,
     refresher = snapshotRefresher,
@@ -1076,9 +1078,9 @@ class AppGraph internal constructor(
     onAccountSwitchClear = {
       runCatching { manualBurstController.cancel() }
       runCatching { calibrationController.cancel() }
-      watch.clear()
+      watch?.clear()
     },
-    afterAccountSwitchClear = { watch.afterWipe() },
+    afterAccountSwitchClear = { watch?.afterWipe() },
     manualSyncScope = applicationScope,
   )
 
@@ -1233,7 +1235,7 @@ class AppGraph internal constructor(
         )
       }
     } finally {
-      watch.afterWipe()
+      watch?.afterWipe()
     }
     if (ran) {
       nowcastUseCase.invalidateLearning()
@@ -1265,7 +1267,7 @@ class AppGraph internal constructor(
         )
       }
     } finally {
-      watch.afterWipe()
+      watch?.afterWipe()
     }
     // La cache dell'apprendimento da un'ora teneva in vita le mappe appena cancellate.
     nowcastUseCase.invalidateLearning()
@@ -1330,7 +1332,7 @@ class AppGraph internal constructor(
     runStep { surveillanceController.stop(clearSnooze = effectiveProfile) }
     runStep { manualBurstController.cancel() }
     runStep { calibrationController.cancel() }
-    runStep { watch.clear() }
+    runStep { watch?.clear() }
     runStep { weatherBriefService.clear() }
     runStep { pressureRepository.clear() }
     runStep { verificationStore.clear() }

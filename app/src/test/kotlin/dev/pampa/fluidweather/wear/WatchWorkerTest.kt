@@ -19,7 +19,7 @@ import org.robolectric.annotation.Config
 
 internal class WatchTestApplication : Application(), WatchRuntime {
   val sender = FakeWatchTransport()
-  override val graph by lazy { AppGraph(this, sender) }
+  override val graph by lazy { AppGraph(this, { WatchPhone(this, it, sender) }) }
   var recover: suspend () -> Boolean = { false }
   override suspend fun ensureStorageRecovered() = recover()
 }
@@ -30,7 +30,7 @@ class WatchWorkerTest {
   private val app = ApplicationProvider.getApplicationContext<WatchTestApplication>()
   private val now = System.currentTimeMillis()
   private val event = FluidWearEvent("id-1", "aggiorna", "", now, now + 60_000)
-  private val archive get() = app.graph.watch.archive
+  private val archive get() = app.graph.watchPhone.archive
 
   @Before fun init() {
     WorkManagerTestInitHelper.initializeTestWorkManager(app)

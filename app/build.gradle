@@ -13,6 +13,10 @@ apply from: "${rootDir}/gradle/pampa-signing.gradle"
 // (fase 18). L'updater in-app e la config remota leggono da qui; una sola fonte, mai due versioni.
 def manifestUrl = 'https://raw.githubusercontent.com/Casual76/FluidWeather/main/manifest.json'
 
+// L'orologio (D-34, interruttore in gradle.properties): `src/orologio` e' il codice che gli parla, col servizio del suo manifesto e il Data
+// Layer di Google. Spento, resta solo nelle prove, che cosi' lo controllano sempre.
+def orologio = providers.gradleProperty('fluidweather.orologio').map { it.toBoolean() }.getOrElse(false)
+
 android {
   namespace 'dev.pampa.fluidweather'
   compileSdk engine.compileSdk
@@ -22,8 +26,8 @@ android {
     minSdk engine.minSdk
     targetSdk engine.compileSdk
     testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-    versionCode 26
-    versionName '2.2.0-beta.2-local'
+    versionCode 27
+    versionName '2.2.0'
     buildConfigField 'String', 'MANIFEST_URL', "\"${manifestUrl}\""
     // La 1.1.0 promuove l'app a stable (decisione 2026-09-03): chi la installa segue stable
     // finche' non sceglie altro in Informazioni. Il canale e' compilato dentro l'APK, quindi
@@ -81,6 +85,8 @@ android {
 
   // Il controllo delle scritte (`unreadableTexts`) e' lo stesso in tutti i moduli che hanno schermate.
   sourceSets.test.java.srcDir rootProject.file('core-ui/src/sharedTest/kotlin')
+  sourceSets.main.java.srcDir(orologio ? 'src/conOrologio/kotlin' : 'src/senzaOrologio/kotlin')
+  sourceSets.named(orologio ? 'main' : 'test') { java.srcDir 'src/orologio/kotlin' }
 
   compileOptions {
     sourceCompatibility engine.javaVersion
@@ -92,18 +98,70 @@ android {
   }
 }
 
+/**
+ * Il codice dei servizi di Google dentro un APK: le sue classi (nei dex coi nomi veri: R8 qui non rinomina), i file delle librerie
+ * `play-services`, e il loro nome nel manifesto. La scritta `com.google.android.gms` da sola non conta: la portano OkHttp, che la cerca fra
+ * i fornitori di crittografia, e AndroidX per il selettore di foto. C'era anche nella 2.1.3.
+ */
+def googleServicesIn = { File apk ->
+  def found = []
+  new java.util.zip.ZipFile(apk).withCloseable { zip ->
+    zip.entries().each { entry ->
+      if (entry.name.contains('play-services')) found << entry.name
+      def name = 'com.google.android.gms'
+      // ISO-8859-1: un byte, un carattere. Nel manifesto binario le scritte possono essere a due byte.
+      def wanted = entry.name.endsWith('.dex') ? ['Lcom/google/android/gms/']
+        : entry.name == 'AndroidManifest.xml' ? [name, new String(name.getBytes('UTF-16LE'), 'ISO-8859-1')] : []
+      if (wanted) {
+        def text = zip.getInputStream(entry).withCloseable { new String(it.bytes, 'ISO-8859-1') }
+        if (wanted.any { text.contains(it) }) found << entry.name
+      }
+    }
+  }
+  return found
+}
+
 // I test del Pampa Store leggono l'artefatto di AGP della variante, inclusi i manifest delle librerie.
 androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+  if (orologio) variant.sources.manifests.addStaticManifestFile('src/orologio/AndroidManifest.xml')
   def merged = variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.MERGED_MANIFEST.INSTANCE)
   tasks.withType(Test).configureEach {
     if (name == "test${variant.name.capitalize()}UnitTest") {
       inputs.file(merged)
       systemProperty 'merged.manifest', merged.get().asFile.absolutePath
+      systemProperty 'fluidweather.orologio', orologio
     }
+  }
+
+  // Senza orologio nell'APK non deve esserci niente dei servizi di Google: ne' una classe, ne' un nome nel manifesto.
+  if (!orologio) {
+    def packages = variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK.INSTANCE)
+    def check = tasks.register("verify${variant.name.capitalize()}SenzaGoogle") {
+      group = 'verification'
+      description = "Fallisce se nell'APK ${variant.name} c'e' com.google.android.gms"
+      inputs.dir(packages)
+      doLast {
+        def apks = packages.get().asFile.listFiles().findAll { it.isFile() && it.name.endsWith('.apk') }
+        if (apks.empty) throw new GradleException("Nessun APK in ${packages.get()}")
+        apks.each { apk ->
+          def found = googleServicesIn(apk)
+          if (found) throw new GradleException("Servizi di Google in ${apk.name}: ${found}")
+          logger.lifecycle("Senza servizi di Google · ${apk.name} · ${apk.length()} byte")
+        }
+      }
+    }
+    tasks.matching { it.name == "assemble${variant.name.capitalize()}" }.configureEach { dependsOn check }
   }
 }
 
 dependencies {
+  // Solo per chi compila `src/orologio`: l'app se l'interruttore e' acceso, le prove sempre.
+  for (scope in orologio ? ['implementation'] : ['testImplementation']) {
+    add(scope, project(':wear-contract'))       // l'istantanea e le complicazioni dell'orologio
+    add(scope, project(':engine-wear-sync'))    // ricevute degli eventi del polso, anche ad app chiusa
+    add(scope, "com.google.android.gms:play-services-wearable:${engine.playServicesWearable}")
+  }
+
   debugImplementation project(':engine-widget') // Production Glance APIs for debug-only host QA.
 
   implementation project(':feature-home')
@@ -117,7 +175,6 @@ dependencies {
   implementation project(':core-ui')
   implementation project(':core-sensor')      // porta con se' core-data e core-model (api)
   implementation project(':core-weather')     // il livello provider (fase 6)
-  implementation project(':wear-contract')   // l'istantanea e le complicazioni dell'orologio
   implementation project(':core-cycle')       // ciclo in background e notifiche (fase 11)
   implementation project(':core-ai')          // assistente IA: provider, tool, orchestratore (fase 19)
 
@@ -132,8 +189,6 @@ dependencies {
   implementation project(':engine-account')   // Account Pampa: aspetto condiviso, luoghi, backup, icone, wipe
   implementation project(':engine-account-ui') // riga Account Pampa nelle Impostazioni
   implementation project(':engine-feedback')  // «Segnala un problema» leggero (F8.69)
-  implementation project(':engine-wear-sync') // Ricevute degli eventi del polso, anche ad app chiusa.
-  implementation "com.google.android.gms:play-services-wearable:${engine.playServicesWearable}"
   implementation project(':engine-sync')      // sincronizzazione multi-dispositivo E2E (Fase 7b)
   implementation project(':engine-diagnostics') // diagnostica locale (crash/exit/frame, zero rete)
 

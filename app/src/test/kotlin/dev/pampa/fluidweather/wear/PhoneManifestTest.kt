@@ -37,6 +37,14 @@ class PhoneManifestTest {
     exclude("meta-data", "com.google.android.wearable.standalone")
   }
 
+  /** L'orologio c'e' solo con l'interruttore acceso: spento, nel manifesto non resta niente di Google e l'app non ne parla. */
+  @Test fun theWatchIsThereOnlyWhenItIsSwitchedOn() {
+    val on = System.getProperty("fluidweather.orologio").toBoolean()
+    val manifest = File(requireNotNull(System.getProperty("merged.manifest"))).readText()
+    assertEquals("servizi di Google nel manifesto", on, "com.google.android.gms" in manifest)
+    assertEquals("il servizio del polso", on, WatchPhoneService::class.java.name in manifest)
+  }
+
   /** S3 · Da Android 12 `allowBackup="false"` non ferma da solo il trasferimento a un telefono nuovo. */
   @Test fun nothingLeavesThePhoneOnATransferOrABackup() {
     val manifest = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File(requireNotNull(System.getProperty("merged.manifest"))))

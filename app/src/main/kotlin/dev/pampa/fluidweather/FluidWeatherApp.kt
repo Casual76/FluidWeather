@@ -206,7 +206,7 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
       runCatching { graph.calibrationController.retryPendingEstimate() }
       // Il widget di sistema si ridisegna quando cambiano i dati, il tema o le unita'. Avviato
       // solo dopo `recoverOnStartup()` per non esporre mai dati provvisori di un restore interrotto.
-      graph.watch.install()
+      graph.watch?.install()
       installAppWidgetUpdates(
         context = this@FluidWeatherApp,
         scope = graph.applicationScope,
