@@ -471,10 +471,11 @@ class HomeRotationTest {
     fixMillis = 3_600_000
     answer = CompletableDeferred()
     away { snapshot(WeatherSnapshot.GPS_KEY, 45.46, 9.19) }
-    // Piu' tardi la posizione si arrende, e l'allerta se ne andrebbe comunque.
-    repeat(30) {
-      pass(64)
-      Thread.sleep(10)
+    // Quattro secondi della prova: dopo dieci la posizione si arrende, e l'allerta se ne andrebbe comunque. Al disco si da' tempo vero.
+    var frames = 0
+    while (sees(banner) && frames++ < 125) {
+      pass(32)
+      Thread.sleep(40)
     }
     assertFalse("a Milano l'allerta di Bologna", sees(banner))
   }

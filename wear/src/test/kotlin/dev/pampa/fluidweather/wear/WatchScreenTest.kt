@@ -291,6 +291,8 @@ class WatchScreenTest {
 
   @Test fun rainMovesWithoutRecomposingTheListAndRespectsPowerAndMotion() {
     var compositions = 0
+    // Il cielo gira sui fotogrammi di Compose, che con l'orologio automatico delle prove fermano le animazioni senza fine.
+    compose.mainClock.autoAdvance = false
     snapshot = condition(WeatherKind.HEAVY_RAIN)
     show { page ->
       SideEffect { compositions++ }

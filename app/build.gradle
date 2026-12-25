@@ -75,6 +75,8 @@ android {
 
   testOptions {
     unitTests.includeAndroidResources = true
+    // Le prove dell'app intera lasciano in memoria la loro Home fino alla fine del processo: con i 512 MB di serie non bastano per tutte.
+    unitTests.all { maxHeapSize = '2g' }
   }
 
   // Il controllo delle scritte (`unreadableTexts`) e' lo stesso in tutti i moduli che hanno schermate.
