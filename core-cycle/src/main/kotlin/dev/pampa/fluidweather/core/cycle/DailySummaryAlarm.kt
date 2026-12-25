@@ -271,8 +271,10 @@ class AppUpdatedWorker(context: Context, params: WorkerParameters) : CoroutineWo
 
   override suspend fun doWork(): Result {
     val runtime = applicationContext as? CycleRuntime ?: return Result.failure()
+    val started = System.currentTimeMillis()
     val done = try {
-      runtime.ensureStorageRecovered().also { if (it) runtime.backgroundCycle.run(CycleTrigger.MANUAL) }
+      // Un'istantanea di prima vuol dire che nessun servizio ha risposto; nessuna, che non c'e' un posto da chiedere.
+      runtime.ensureStorageRecovered() && runtime.backgroundCycle.run(CycleTrigger.MANUAL).snapshot.let { it == null || it.fetchedAtMillis >= started }
     } catch (ce: CancellationException) {
       throw ce
     } catch (_: Exception) {

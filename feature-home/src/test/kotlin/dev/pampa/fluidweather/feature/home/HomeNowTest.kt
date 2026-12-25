@@ -50,4 +50,14 @@ class HomeNowTest {
     compose.waitForIdle()
     assertEquals("dopo un aggiornamento", 5.0, shown!!, 0.0)
   }
+
+  /** Il GPS balla di qualche metro a ogni lettura, e il riepilogo del punto nuovo arriva qualche fotogramma dopo. */
+  @Test fun `un GPS che si sposta di cinque metri non toglie la temperatura attuale`() {
+    val state = downloadedNow()
+    val now = System.currentTimeMillis()
+    fun header(latitude: Double?) = state.copy(latitude = latitude).forPlace(place.id, now).headerWeather(now).temperatureC!!
+    assertEquals(5.0, header(44.490045), 0.0)
+    assertEquals("a cinque chilometri e' un altro posto", 9.0, header(44.535), 0.0)
+    assertEquals("senza un punto non si sa", 9.0, header(null), 0.0)
+  }
 }

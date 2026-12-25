@@ -350,7 +350,11 @@ internal fun HomeUiState.forPlace(placeId: Long, nowMillis: Long): HomeUiState {
   }
   val brief = weatherBrief ?: return this
   val assessment = brief.precipitation
-  if (assessment.place?.id != placeId || assessment.coordinates != homePoint(latitude, longitude)) {
+  // Il GPS balla di qualche metro a ogni lettura: finche' il riepilogo nuovo non arriva, quello di qui accanto vale ancora.
+  val here = homePoint(latitude, longitude)
+  val there = assessment.coordinates
+  val moved = here != there && (here == null || there == null || haversineKm(here.latitude, here.longitude, there.latitude, there.longitude) > 2.0)
+  if (assessment.place?.id != placeId || moved) {
     return copy(weatherBrief = null)
   }
   if (brief.current != null && WeatherGlanceSummary.current(brief, nowMillis) == null) {

@@ -421,6 +421,17 @@ class AggiornamentoTest {
     assertEquals(emptyList<String>(), dopo.inTendina())
   }
 
+  /** La rete c'e' ma nessun servizio risponde (l'albergo che chiede di entrare, un limite di frequenza): si riprova, non si da' per fatto. */
+  @Test fun `se nessun servizio risponde l'aggiornamento ci riprova`() {
+    archivio("pieno").aggiorna()
+    ReteFinta.spenta = true
+    val manager = WorkManager.getInstance(dopo.app)
+    val lavoro = manager.getWorkInfosForUniqueWork(AppUpdatedWorker.UNIQUE_NAME).get().single()
+    checkNotNull(WorkManagerTestInitHelper.getTestDriver(dopo.app)).setAllConstraintsMet(lavoro.id)
+    dopo.telefono.aspettaChe("il primo tentativo") { manager.getWorkInfoById(lavoro.id).get()!!.run { state.isFinished || (runAttemptCount > 0 && state == WorkInfo.State.ENQUEUED) } }
+    assertEquals(WorkInfo.State.ENQUEUED, manager.getWorkInfoById(lavoro.id).get()!!.state)
+  }
+
   /** Nei file di prima la pioggia della riga delle 11 era quella caduta dalle 10 alle 11: oggi e' quella che comincia alle 10. */
   @Test fun `la pioggia dell'istantanea vecchia sta nell'ora giusta`() {
     archivio("pieno").aggiorna()
