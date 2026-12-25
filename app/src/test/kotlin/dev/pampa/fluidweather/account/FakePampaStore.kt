@@ -23,6 +23,9 @@ internal object FakePampaStore {
   /** Le previsioni ricevute da [PERSON], come JSON. */
   var received: String? = null
 
+  /** Vero: lo Store c'e' e negozia, ma sull'accesso risponde «per ora non disponibile» (2.0.1 con la R39.5). */
+  var silent = false
+
   /** [accountOpen]: quello che lo Store dice dell'account a chi e' fuori; null = non dice niente, come la 1.9.1. */
   fun install(signedIn: Boolean, accountOpen: Boolean? = null) {
     val client = PampaAccountClient(
@@ -39,6 +42,7 @@ internal object FakePampaStore {
   }
 
   fun remove() {
+    silent = false
     // Il ricevitore lasciato da una prova precedente sta su un'applicazione che non c'e' piu': non si toglie, si dimentica,
     // o `configure` fallisce.
     field("stopWatchingStore").set(null, null)
@@ -47,7 +51,9 @@ internal object FakePampaStore {
 
   private fun field(name: String) = PampaAccount::class.java.getDeclaredField(name).apply { isAccessible = true }
 
-  private fun reply(method: String, signedIn: Boolean, accountOpen: Boolean?): String = when (method) {
+  private fun reply(method: String, signedIn: Boolean, accountOpen: Boolean?): String = if (silent && method != AccountProtocol.METHOD_NEGOTIATE) {
+    """{"ok":false,"reason":"unavailable"}"""
+  } else when (method) {
     AccountProtocol.METHOD_NEGOTIATE -> """{"ok":true,"capabilities":["state","places","people","backup","appKey","token"]}"""
     AccountProtocol.METHOD_STATE ->
       if (signedIn) """{"signedIn":true,"accountId":"acc-ada","displayName":"Ada","initials":"A","recovery":true}"""

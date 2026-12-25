@@ -69,6 +69,10 @@ class Ondata2bR36AccountSyncTest {
     assertEquals(tooOld, portFor(RemoteWipeSyncResult.Confirmed(tooOld)).refreshStateStrict())
     assertNull(portFor(RemoteWipeSyncResult.Inconclusive).refreshStateStrict())
     assertNull(portFor(RemoteWipeSyncResult.PendingWipe).refreshStateStrict())
+    // 2.2.1 · All'avvio le due cose restano distinte: chi non risponde non tiene chiusa l'app, un'uscita da finire si'.
+    assertEquals(StartupAnswer.None, portFor(RemoteWipeSyncResult.Inconclusive).startupAnswer())
+    assertEquals(StartupAnswer.ExitPending, portFor(RemoteWipeSyncResult.PendingWipe).startupAnswer())
+    assertEquals(StartupAnswer.Settled(signedIn), portFor(RemoteWipeSyncResult.Confirmed(signedIn)).startupAnswer())
   }
 
   @Test

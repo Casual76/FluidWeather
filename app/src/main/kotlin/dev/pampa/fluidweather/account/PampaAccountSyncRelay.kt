@@ -90,6 +90,18 @@ internal interface PampaSyncHttp {
   ): SyncHttpResponse
 }
 
+/** Che cosa dice lo Store all'avvio ([PampaSyncAccountPort.startupAnswer]). */
+internal sealed interface StartupAnswer {
+  /** Una risposta vera, e nessuna uscita da remoto in sospeso. */
+  data class Settled(val state: AccountState) : StartupAnswer
+
+  /** Un'uscita da remoto confermata non e' finita: i dati vanno tolti prima di mostrarli. */
+  data object ExitPending : StartupAnswer
+
+  /** Lo Store c'e' ma per ora non risponde. Non dice niente dei dati, e puo' durare: anche finche' la persona non lo apre. */
+  data object None : StartupAnswer
+}
+
 /** Porta verso `PampaAccount` per la sincronizzazione (`sync.data` + `KeyPurpose.APP`). */
 internal interface PampaSyncAccountPort {
   /**
@@ -97,6 +109,9 @@ internal interface PampaSyncAccountPort {
    * Store risponde `unavailable` / risposta nulla / errore IPC (mai stato stantio dalla cache!).
    */
   suspend fun refreshStateStrict(): AccountState?
+
+  /** Come [refreshStateStrict], ma «non risponde» e «c'e' un'uscita da finire» restano due cose diverse. */
+  suspend fun startupAnswer(): StartupAnswer = refreshStateStrict()?.let(StartupAnswer::Settled) ?: StartupAnswer.None
   fun currentCachedState(): AccountState
   suspend fun syncToken(): TokenResult
   suspend fun appKeys(): AppKeyResult
@@ -126,12 +141,27 @@ internal class SystemSyncAccountPort(
     syncRemoteWipeLive = { PampaAccount.syncRemoteWipe(context.applicationContext) },
   )
 
+  private suspend fun ask(liveSync: suspend () -> RemoteWipeSyncResult): StartupAnswer = try {
+    when (val res = liveSync()) {
+      is RemoteWipeSyncResult.Confirmed -> StartupAnswer.Settled(res.state)
+      RemoteWipeSyncResult.PendingWipe -> StartupAnswer.ExitPending
+      RemoteWipeSyncResult.Inconclusive -> StartupAnswer.None
+    }
+  } catch (ce: CancellationException) {
+    throw ce
+  } catch (_: Exception) {
+    StartupAnswer.None
+  }
+
+  override suspend fun startupAnswer(): StartupAnswer = syncRemoteWipeLive?.let { ask(it) } ?: super.startupAnswer()
+
   /**
    * FW-04 (R36) · R37 · FW-13: usa `PampaAccount.syncRemoteWipe(context)` quando disponibile (produzione), e apre
    * **solo** con `Confirmed(state)`. Dalla R37 l'engine conferma anche gli esiti definitivi senza Store
    * (`Confirmed(NoStore)`, `Confirmed(StoreTooOld)`): chi disinstalla Pampa Store dopo aver usato il sync apre il
    * cancello d'avvio. `PendingWipe` (anche un'uscita da remoto vista e non finita, con lo Store sparito) e
-   * `Inconclusive` (solo un guasto che passa, con lo Store presente) falliscono chiusi: si riprova.
+   * `Inconclusive` (solo un guasto che passa, con lo Store presente) falliscono chiusi: si riprova. All'avvio i due si
+   * distinguono ([startupAnswer]): con `Inconclusive` l'app aspetta poco e poi si apre (2.2.1).
    *
    * Il ripiego scritto per la R36 (leggere `Inconclusive` come `NoStore`/`StoreTooOld` quando lo stato pubblicato lo
    * diceva) e' tolto: con la R37 `Inconclusive` arriva prima che l'engine guardi l'uscita da remoto rimasta a meta'
@@ -140,19 +170,7 @@ internal class SystemSyncAccountPort(
    * Il percorso IPC esplicito resta per i test costruiti col costruttore primario.
    */
   override suspend fun refreshStateStrict(): AccountState? {
-    val liveSync = syncRemoteWipeLive
-    if (liveSync != null) {
-      return try {
-        when (val res = liveSync()) {
-          is RemoteWipeSyncResult.Confirmed -> res.state
-          RemoteWipeSyncResult.Inconclusive, RemoteWipeSyncResult.PendingWipe -> null
-        }
-      } catch (ce: CancellationException) {
-        throw ce
-      } catch (_: Exception) {
-        null
-      }
-    }
+    syncRemoteWipeLive?.let { return (ask(it) as? StartupAnswer.Settled)?.state }
     val refreshed = try {
       refreshClient()
     } catch (ce: CancellationException) {

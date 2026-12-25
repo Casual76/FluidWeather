@@ -19,11 +19,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -76,6 +78,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -251,7 +254,23 @@ class MainActivity : ComponentActivity() {
       val settings: EngineSettings? = engineSettings
       val done: Boolean? = onboardingDone
       val gate = remember(remote) { ReleaseGate.of(remote) }
-      if (settings == null || done == null || !allStorageReady) {
+      // 2.2.1 · Se dopo qualche secondo non si e' ancora aperta, l'app dice che cosa aspetta: prima restava vuota.
+      val held by produceState<StartupHeld?>(null, allStorageReady) {
+        value = null
+        if (allStorageReady) return@produceState
+        delay(STARTUP_HELD_NOTICE_MILLIS)
+        value = withContext(Dispatchers.IO) {
+          if (graph.syncService.remoteExitPendingAtStartup || graph.backupService.isFinishingRemoteExit()) StartupHeld.RemoteExit
+          else StartupHeld.Storage
+        }
+      }
+      val why = held
+      if (settings != null && !allStorageReady && why != null) {
+        FluidWeatherTheme(settings = settings, brand = accent, glassMotionLight = appearance.glassMotionLight) {
+          val context = LocalContext.current
+          StartupHeldScreen(why, onOpenStore = remember(why) { pampaStoreOpener(context) })
+        }
+      } else if (settings == null || done == null || !allStorageReady) {
         // Il primo fotogramma lascia visibile il fondo gia' dipinto sulla finestra da
         // `fluidFirstFrame()` e trattiene la Home finche' `recoverOnStartup()`, eventuali rollback
         // sync o svuotamenti per cambio account A -> B non sono completati.

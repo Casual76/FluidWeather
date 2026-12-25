@@ -63,9 +63,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -178,6 +180,9 @@ class FluidWeatherSyncServiceTest {
     var appKeys: AppKeyResult,
     var clockMillis: () -> Long,
     var liveRefreshState: (() -> AccountState?)? = null,
+    /** Che cosa dice lo Store all'avvio; di serie quello che direbbe [liveRefreshState], e «non risponde» se tace. */
+    val startupAnswer: (() -> StartupAnswer)? = null,
+    val startupAnswerLimitMillis: Long = 60L,
     val backingStoreFactory: () -> SyncStore = { InMemorySyncStore() },
     val dispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
     val syncConfig: SyncConfig = FluidWeatherSyncService.DEFAULT_SYNC_CONFIG,
@@ -201,6 +206,7 @@ class FluidWeatherSyncServiceTest {
     val accountPort = object : PampaSyncAccountPort {
       override suspend fun refreshStateStrict(): AccountState? =
         if (liveRefreshState != null) liveRefreshState!!.invoke() else accountState
+      override suspend fun startupAnswer(): StartupAnswer = this@TestDevice.startupAnswer?.invoke() ?: super.startupAnswer()
       override fun currentCachedState(): AccountState = accountState
       override suspend fun syncToken(): TokenResult {
         val sub = (accountState as? AccountState.SignedIn)?.profile?.id ?: "acc-1"
@@ -260,6 +266,7 @@ class FluidWeatherSyncServiceTest {
       dispatcher = dispatcher,
       wall = clockMillis,
       config = syncConfig,
+      startupAnswerLimitMillis = startupAnswerLimitMillis,
     )
   }
 
@@ -2885,22 +2892,81 @@ class FluidWeatherSyncServiceTest {
       clockMillis = { now },
       liveRefreshState = { storeResponse },
       gateway = sharedGw,
+      startupAnswerLimitMillis = 10_000L,
     )
     assertFalse("All'avvio a freddo su dispositivo legato ad A, accountConfirmed DEVE partire false!", coldRestart.service.storageGateState.value.accountConfirmed)
     assertTrue("I flussi pubblici devono restare bloccati (`storageProvisional = true`) prima della conferma Store", coldRestart.syncProvisionalEvents.lastOrNull() == true)
-    assertFalse("Finche' lo Store IPC non risponde, confirmStartupAccountIfBound() fallisce chiuso", coldRestart.service.confirmStartupAccountIfBound())
+    // Entro il limite si aspetta lo Store: mentre non risponde il gate resta chiuso.
+    val confirming = async(Dispatchers.Default) { coldRestart.service.confirmStartupAccountIfBound() }
+    withContext(Dispatchers.Default) { delay(100L) }
     assertFalse(coldRestart.service.storageGateState.value.accountConfirmed)
 
     // Appena lo Store risponde LIVE con Account B, confirmStartupAccountIfBound() svuota subito i dati di A
     // SENZA rete relay e apre il gate legato a B!
-    storeResponse = signedIn("acc-B")
     coldRestart.accountState = signedIn("acc-B")
-    assertTrue(coldRestart.service.confirmStartupAccountIfBound())
+    storeResponse = signedIn("acc-B")
+    assertTrue(confirming.await())
     assertTrue("I dati di Account A devono essere svuotati prima di aprire la UI a B!", sharedGw.places.isEmpty())
     assertEquals("acc-B", coldRestart.service.storageGateState.value.boundAccountId)
     assertTrue(coldRestart.service.storageGateState.value.ready)
     assertTrue(coldRestart.service.storageGateState.value.accountConfirmed)
     assertEquals(false, coldRestart.syncProvisionalEvents.lastOrNull())
+  }
+
+  /** 2.2.1 · Uno Store che c'e' ma non risponde mai: l'app si apre lo stesso, con i suoi dati e senza mandare niente. */
+  @Test
+  fun aStoreThatNeverAnswersCannotKeepTheAppClosed() = runTest {
+    val now = 1_788_000_000_000L
+    val relay = MemorySyncRelay(now = { now })
+    val keys = AppKeyResult.Ok(1, mapOf(1 to PampaCrypto.random(32)))
+    val gateway = InMemoryGateway().apply { places.add(Place(1L, "Firenze", "Toscana", 43.77, 11.25)) }
+    val store = InMemorySyncStore()
+    val before = TestDevice("dev_silent", tempRoot, relay, signedIn("acc-A"), keys, { now }, gateway = gateway, backingStoreFactory = { store })
+    assertTrue(before.service.runSync("acc-A") is SyncRunOutcome.Synced)
+
+    var live: AccountState? = null
+    var asked = 0
+    val dev = TestDevice(
+      "dev_silent", tempRoot, relay, AccountState.NoStore, keys, { now }, liveRefreshState = { asked++; live }, gateway = gateway,
+      backingStoreFactory = { store }, startupAnswerLimitMillis = 500L,
+    )
+    assertFalse(dev.service.storageGateState.value.accountConfirmed)
+    assertTrue(dev.service.confirmStartupAccountIfBound())
+    assertTrue("si e' chiesto piu' di una volta", asked >= 2)
+    assertTrue(dev.service.storageGateState.value.let { it.ready && it.accountConfirmed })
+    assertEquals("i flussi dei dati si aprono", false, dev.syncProvisionalEvents.last())
+    assertEquals(listOf("Firenze"), gateway.places.map { it.name })
+
+    // Aperta non vuol dire confermata: finche' lo Store tace non parte niente.
+    val rows = relay.rows(FluidWeatherSyncSpaces.PLACES).size
+    gateway.places.add(Place(2L, "Livorno", "Toscana", 43.55, 10.31))
+    assertEquals(SyncRunOutcome.RetryableOffline, dev.service.runSync(refreshAccount = false))
+    assertEquals(rows, relay.rows(FluidWeatherSyncSpaces.PLACES).size)
+
+    // Lo Store torna a rispondere: la sincronizzazione riparte da sola, senza perdere quello aggiunto intanto.
+    live = signedIn("acc-A")
+    dev.accountState = signedIn("acc-A")
+    assertTrue(dev.service.runSync() is SyncRunOutcome.Synced)
+    assertEquals(listOf("Firenze", "Livorno"), gateway.places.map { it.name })
+  }
+
+  /** 2.2.1 · Un'uscita da remoto gia' confermata vince: quei dati non si mostrano, per quanto duri. */
+  @Test
+  fun aConfirmedRemoteExitKeepsTheAppClosed() = runTest {
+    val now = 1_788_000_000_000L
+    val relay = MemorySyncRelay(now = { now })
+    val keys = AppKeyResult.Ok(1, mapOf(1 to PampaCrypto.random(32)))
+    val gateway = InMemoryGateway().apply { places.add(Place(1L, "Firenze", "Toscana", 43.77, 11.25)) }
+    val before = TestDevice("dev_exit", tempRoot, relay, signedIn("acc-A"), keys, { now }, gateway = gateway)
+    assertTrue(before.service.runSync("acc-A") is SyncRunOutcome.Synced)
+
+    val dev = TestDevice(
+      "dev_exit", tempRoot, relay, AccountState.SignedOut, keys, { now }, startupAnswer = { StartupAnswer.ExitPending }, gateway = gateway,
+    )
+    repeat(3) { assertFalse(dev.service.confirmStartupAccountIfBound()) }
+    assertFalse(dev.service.storageGateState.value.accountConfirmed)
+    assertTrue(dev.service.remoteExitPendingAtStartup)
+    assertEquals(true, dev.syncProvisionalEvents.last())
   }
 
   @Test

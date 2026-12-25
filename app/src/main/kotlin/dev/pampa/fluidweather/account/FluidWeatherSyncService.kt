@@ -67,9 +67,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -82,6 +84,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
 /**
@@ -184,6 +187,8 @@ internal class FluidWeatherSyncService(
   private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val wall: () -> Long = System::currentTimeMillis,
   private val config: SyncConfig = DEFAULT_SYNC_CONFIG,
+  /** Quanto si aspetta lo Store all'avvio prima di aprire l'app lo stesso ([confirmStartupAccountIfBound]). */
+  private val startupAnswerLimitMillis: Long = STARTUP_ANSWER_LIMIT_MILLIS,
 ) : SyncUiController {
 
   private class ActiveSession(
@@ -239,6 +244,20 @@ internal class FluidWeatherSyncService(
    * impedendo di esporre i dati di A mentre lo Store IPC e' in ritardo o in stato iniziale `NoStore`.
    */
   private val startupAccountConfirmed = AtomicBoolean(initialBoundAccountId == null)
+
+  /**
+   * 2.2.1 · Lo Store non ha risposto in tempo e l'app si e' aperta con i suoi dati. L'account resta da confermare: la
+   * sincronizzazione lo richiede dal vivo prima di ogni giro, e un cambio di account o un'uscita da remoto saputi dopo si
+   * eseguono come sempre.
+   */
+  private val openedWithoutAnswer = AtomicBoolean(false)
+
+  /** Vero se all'ultima domanda lo Store aveva un'uscita da remoto da finire: l'app resta chiusa, e dice perche'. */
+  @Volatile
+  var remoteExitPendingAtStartup: Boolean = false
+    private set
+
+  private fun accountGateOpen(): Boolean = startupAccountConfirmed.get() || openedWithoutAnswer.get()
 
   /**
    * Seqlock atomico della finestra provvisoria di sincronizzazione:
@@ -366,7 +385,7 @@ internal class FluidWeatherSyncService(
     }
     // Se l'ownership a freddo non e' ancora stata confermata LIVE dallo Store, mantiene attivi
     // i gate provvisori sui Flow pubblici (Room/DataStore) finche' `confirmStartupAccountIfBound()` non completa!
-    onSyncProvisionalChanged(!startupAccountConfirmed.get())
+    onSyncProvisionalChanged(!accountGateOpen())
     publishGateStateAtomic(ready = true, boundAccountId = bound)
     return true
   }
@@ -374,7 +393,7 @@ internal class FluidWeatherSyncService(
   private fun publishGateStateAtomic(
     ready: Boolean,
     boundAccountId: String?,
-    accountConfirmed: Boolean = startupAccountConfirmed.get(),
+    accountConfirmed: Boolean = accountGateOpen(),
   ) {
     if (!ready) {
       _syncStorageReady.value = false
@@ -431,14 +450,17 @@ internal class FluidWeatherSyncService(
    * - se lo store non e' legato ad alcun account -> gia' confermato (`true` lock-free);
    * - se lo Store risponde `SignedIn(B != bound)` -> esegue subito lo svuotamento locale di A e lega B;
    * - se lo Store risponde `SignedIn(A == bound)` / `SignedOut` / `NoStore` / `StoreTooOld` -> apre il gate;
-   * - se l'IPC Store e' ancora in ritardo/indisponibile (`null`) -> fallisce chiuso (`false`) mantenendo
-   *   `accountConfirmed = false` e `storageProvisional = true` cosi' i dati di A non trapelano MAI!
+   * - se c'e' un'uscita da remoto da finire -> fallisce chiuso (`false`) mantenendo `accountConfirmed = false` e
+   *   `storageProvisional = true`: quei dati non si mostrano piu';
+   * - se lo Store non risponde -> si riprova per [startupAnswerLimitMillis], poi l'app si apre con i suoi dati (2.2.1).
+   *   Fino alla 2.2.0 restava chiusa finche' lo Store non parlava: una schermata vuota, e niente barometro, avvisi e
+   *   widget, anche per sempre se lo Store aveva perso la chiave dell'accesso.
    */
   suspend fun confirmStartupAccountIfBound(): Boolean {
-    if (startupAccountConfirmed.get()) return true
+    if (accountGateOpen()) return true
     return withContext(dispatcher) {
       syncOpMutex.withLock {
-        if (startupAccountConfirmed.get()) return@withLock true
+        if (accountGateOpen()) return@withLock true
         if (!isStorageReady() || provisionalSequence() % 2L != 0L) {
           return@withLock false
         }
@@ -452,14 +474,23 @@ internal class FluidWeatherSyncService(
           startupAccountConfirmed.set(true)
           return@withLock exitSyncProvisionalWindowIfClean()
         }
-        val live = liveRefreshAccountStateOrNull() ?: run {
-          onSyncProvisionalChanged(true)
-          publishGateStateAtomic(
-            ready = !hasPendingStorageRecovery() && !isSyncProvisional(),
-            boundAccountId = bound,
-            accountConfirmed = false,
-          )
-          return@withLock false
+        val answer = askStoreAtStartup()
+        remoteExitPendingAtStartup = answer == StartupAnswer.ExitPending
+        val live = when (answer) {
+          is StartupAnswer.Settled -> answer.state
+          StartupAnswer.ExitPending -> {
+            onSyncProvisionalChanged(true)
+            publishGateStateAtomic(
+              ready = !hasPendingStorageRecovery() && !isSyncProvisional(),
+              boundAccountId = bound,
+              accountConfirmed = false,
+            )
+            return@withLock false
+          }
+          StartupAnswer.None -> {
+            openedWithoutAnswer.set(true)
+            return@withLock exitSyncProvisionalWindowIfClean()
+          }
         }
         when (live) {
           is AccountState.SignedIn -> {
@@ -485,6 +516,33 @@ internal class FluidWeatherSyncService(
           }
         }
       }
+    }
+  }
+
+  /** Chiede allo Store finche' risponde, per al piu' [startupAnswerLimitMillis]; poi [StartupAnswer.None]. */
+  private suspend fun askStoreAtStartup(): StartupAnswer {
+    suspend fun once(): StartupAnswer = try {
+      account.startupAnswer()
+    } catch (ce: CancellationException) {
+      throw ce
+    } catch (_: Exception) {
+      StartupAnswer.None
+    }
+    // In un compito a parte: una chiamata allo Store rimasta appesa non si interrompe, ma si puo' smettere di aspettarla.
+    val asking = CoroutineScope(dispatcher + SupervisorJob()).async {
+      var answer = once()
+      var pauseMillis = 200L
+      while (answer == StartupAnswer.None) {
+        delay(pauseMillis)
+        pauseMillis = (pauseMillis * 2L).coerceAtMost(1_000L)
+        answer = once()
+      }
+      answer
+    }
+    return try {
+      withTimeoutOrNull(startupAnswerLimitMillis) { asking.await() } ?: StartupAnswer.None
+    } finally {
+      asking.cancel()
     }
   }
 
@@ -1089,7 +1147,7 @@ internal class FluidWeatherSyncService(
         if (willSwitchReset) {
           exitSyncProvisionalWindowIfClean()
         } else {
-          onSyncProvisionalChanged(isSyncProvisional() || !startupAccountConfirmed.get())
+          onSyncProvisionalChanged(isSyncProvisional() || !accountGateOpen())
           publishGateStateAtomic(ready = !hasPendingStorageRecovery() && !isSyncProvisional(), boundAccountId = accountId)
         }
       }
@@ -3916,6 +3974,9 @@ internal class FluidWeatherSyncService(
      * in base64 + JSON), 10 righe restano matematicamente sotto il limite aggregato di 1 MiB del relay,
      * mentre 12 giri per sync inviano comunque fino a 120 modifiche per sessione.
      */
+    /** Una risposta normale dello Store arriva in decimi di secondo. */
+    internal const val STARTUP_ANSWER_LIMIT_MILLIS = 3_000L
+
     internal val DEFAULT_SYNC_CONFIG = SyncConfig(
       pushBatchSize = 10,
       maxPushRounds = 12,

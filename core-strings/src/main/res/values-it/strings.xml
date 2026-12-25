@@ -603,6 +603,11 @@
   <string name="hapt_system">Aptica di sistema</string>
   <string name="hapt_system_desc">Spenta nelle impostazioni di Android, qui non vibra niente lo stesso</string>
   <string name="hapt_title">Prova i feedback</string>
+  <string name="held_exit_text">L\'app sta togliendo i suoi dati da qui. Per finire le serve una risposta di Pampa Store: aprilo una volta, poi torna qui.</string>
+  <string name="held_exit_title">Questo telefono è stato scollegato dal tuo Account Pampa</string>
+  <string name="held_open_store">Apri Pampa Store</string>
+  <string name="held_storage_text">Riprova da sola ogni pochi secondi. Se lo spazio sul telefono è quasi finito, liberane un po\'.</string>
+  <string name="held_storage_title">L\'app non riesce ad aprire i suoi dati</string>
   <string name="home_age_minutes">Aggiornato %1$d min fa</string>
   <string name="home_age_hours">Aggiornato %1$d h fa</string>
   <string name="home_age_at">Ultimi dati: %1$s</string>

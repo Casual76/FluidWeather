@@ -640,6 +640,9 @@ internal class PampaBackupService(
     return raw != WIPE_MARKER_ARCHIVE
   }
 
+  /** Vero se su disco c'e' uno svuotamento chiesto da un'uscita da remoto e non ancora chiuso. Solo per dirlo alla persona. */
+  fun isFinishingRemoteExit(): Boolean = readWipeMarkerModeInsideGuard() == true
+
   /**
    * Segna durabilmente su disco (`fsync` + `ATOMIC_MOVE` + `fsync` directory padre) l'inizio di un
    * wipe dentro `DataWipeGuard` PRIMA di svuotare qualsiasi store e restituisce la modalita'

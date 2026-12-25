@@ -603,6 +603,11 @@
   <string name="hapt_system">System haptics</string>
   <string name="hapt_system_desc">Turned off in the Android settings, nothing vibrates here either</string>
   <string name="hapt_title">Feedback test</string>
+  <string name="held_exit_text">The app is removing its data from here. To finish it needs an answer from Pampa Store: open it once, then come back.</string>
+  <string name="held_exit_title">This phone was signed out of your Pampa Account</string>
+  <string name="held_open_store">Open Pampa Store</string>
+  <string name="held_storage_text">It keeps trying every few seconds. If the phone is almost out of space, free some up.</string>
+  <string name="held_storage_title">The app can\'t open its data</string>
   <string name="home_age_minutes">Updated %1$d min ago</string>
   <string name="home_age_hours">Updated %1$d h ago</string>
   <string name="home_age_at">Last data: %1$s</string>
