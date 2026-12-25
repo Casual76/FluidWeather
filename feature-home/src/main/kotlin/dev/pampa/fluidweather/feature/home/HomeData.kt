@@ -7,6 +7,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.remember
@@ -365,6 +366,25 @@ internal fun HomeUiState.headerWeather(nowMillis: Long): HomeHeaderWeather {
     current?.temperatureC ?: if (hour == null) temperatureC else hour.values[FusionVariables.TEMPERATURE]?.value,
     current?.kind ?: NextHoursRainPolicy.conditionNow(weatherBrief, if (hour == null) kind else fusedHours.kindAt(nowMillis)),
   )
+}
+
+/**
+ * L'ora della Home: scatta ogni minuto e quando arriva qualcosa di nuovo. Senza il secondo scatto quello che si e' appena
+ * scaricato sarebbe «del futuro» fino al minuto dopo, e la testata passerebbe dalla temperatura attuale a quella dell'ora.
+ */
+@Composable
+internal fun rememberHomeNow(arrived: HomeUiState): Long {
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  var minute by remember { mutableLongStateOf(System.currentTimeMillis()) }
+  LaunchedEffect(lifecycle) {
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      while (true) {
+        minute = System.currentTimeMillis()
+        delay(60_000L)
+      }
+    }
+  }
+  return remember(minute, arrived.weatherBrief, arrived.dataAtMillis) { System.currentTimeMillis() }
 }
 
 /** Quanto si aspetta al massimo un fix per un giro silenzioso: la ripresa non deve inchiodarsi. */

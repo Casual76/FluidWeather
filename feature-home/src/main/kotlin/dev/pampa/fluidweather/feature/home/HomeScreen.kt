@@ -329,15 +329,7 @@ fun HomeScreen(
 
   val home = rememberHomeState(deps, selectedPlace, active = !coveredByPage)
   val lifecycle = LocalLifecycleOwner.current.lifecycle
-  var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-  LaunchedEffect(lifecycle) {
-    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-      while (true) {
-        nowMillis = System.currentTimeMillis()
-        delay(60_000L)
-      }
-    }
-  }
+  val nowMillis = rememberHomeNow(home.state.value)
   val loaded = home.state.value.forPlace(selectedPlace.id, nowMillis)
   val state = remember(loaded, nowMillis) { loaded.atTime(nowMillis) }
   val headerWeather = state.headerWeather(nowMillis)
