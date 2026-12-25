@@ -26,7 +26,7 @@ android {
     minSdk engine.minSdk
     targetSdk engine.compileSdk
     testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-    versionCode 27
+    versionCode 28
     versionName '2.2.0'
     buildConfigField 'String', 'MANIFEST_URL', "\"${manifestUrl}\""
     // La 1.1.0 promuove l'app a stable (decisione 2026-09-03): chi la installa segue stable
