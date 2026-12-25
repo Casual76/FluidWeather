@@ -52,16 +52,16 @@ internal enum class BridgeGroup(
   override val hint: String,
   override val loadsWithCategory: Boolean = false,
 ) : AiToolGroup {
-  PLACES("luogo", "places", "cercare o elencare localita', salvate o nuove, e confrontarle fra loro"),
-  NOWCAST("nowcast", "nowcast", "il barometro del telefono: probabilita' di pioggia nelle prossime ore, pressione, tendenza, taratura"),
-  HOURLY("orario", "hourly", "il tempo di adesso, il riepilogo completo, le previsioni ora per ora, quando conviene un'attivita' all'aperto, il meteo lungo un viaggio", loadsWithCategory = true),
+  PLACES("luogo", "places", "cercare o elencare località, salvate o nuove, e confrontarle fra loro"),
+  NOWCAST("nowcast", "nowcast", "il barometro del telefono: probabilità di pioggia nelle prossime ore, pressione, tendenza, taratura"),
+  HOURLY("orario", "hourly", "il tempo di adesso, il riepilogo completo, le previsioni ora per ora, quando conviene un'attività all'aperto, il meteo lungo un viaggio", loadsWithCategory = true),
   DAILY("giornaliero", "daily", "i prossimi giorni: minime, massime, pioggia, vento, alba e tramonto"),
   PRECIP("precipitazioni", "precip", "pioggia e neve nelle prossime ore, quando inizia e finisce, le finestre asciutte, il radar", loadsWithCategory = true),
-  AIR("aria", "air", "qualita' dell'aria, inquinanti, pollini"),
+  AIR("aria", "air", "qualità dell'aria, inquinanti, pollini"),
   SKY("cielo", "sky", "sole (alba, tramonto, durata del giorno) e luna (fase, sorgere)"),
-  PROVIDERS("provider", "providers", "i servizi meteo usati, il confronto fra le loro previsioni, chi ci prende di piu' qui"),
+  PROVIDERS("provider", "providers", "i servizi meteo usati, il confronto fra le loro previsioni, chi ci prende di più qui"),
   ALERTS("allerte", "alerts", "allerte ufficiali della protezione civile e stato delle notifiche"),
-  APP("app", "app", "azioni nell'app: cambiare localita', aprire pagine, unita' di misura, salvare o togliere un posto, osservazioni, misure ravvicinate e taratura del barometro"),
+  APP("app", "app", "azioni nell'app: cambiare località, aprire pagine, unità di misura, salvare o togliere un posto, osservazioni, misure ravvicinate e taratura del barometro"),
   ;
 
   companion object {
@@ -261,7 +261,7 @@ internal class BridgedTool(
         val targetKey = resolveTargetKey(args, ctx)
         val recorded = confirmationRegistry.record(inner.name, args, token, text, targetKey)
         if (!recorded) {
-          throw IllegalStateException("C'e' ancora una conferma in sospeso da prima: completa l'operazione in FluidWeather")
+          throw IllegalStateException("C'è ancora una conferma in sospeso da prima: completa l'operazione in FluidWeather")
         }
       }
       text
@@ -284,11 +284,11 @@ internal class BridgedTool(
       val token = ctx.sessionStamp as? StorageGuardToken
         ?: return ToolOutput.error("Archivio meteo in ripristino")
       val binding = reg.consumeMatching(inner.name, args, token)
-        ?: return ToolOutput.error("Conferma scaduta o non piu' valida: ripeti la richiesta")
+        ?: return ToolOutput.error("Conferma scaduta o non più valida: ripeti la richiesta")
       val currentDescribed = inner.describe(args, ctx)
       val currentTargetKey = resolveTargetKey(args, ctx)
       if (currentDescribed != binding.describedText || currentTargetKey != binding.targetKey) {
-        return ToolOutput.error("L'elemento da confermare e' cambiato: ripeti la richiesta")
+        return ToolOutput.error("L'elemento da confermare è cambiato: ripeti la richiesta")
       }
       if (binding.targetKey != null) {
         runCtx = ctx.withExpectedTargetKey(binding.targetKey)
@@ -415,7 +415,7 @@ class WeatherToolHostProvider : AiToolHostProvider<ToolContext>() {
   override fun appLabel(): String = "Fluid Weather"
 
   override fun routerHint(): String =
-    "il meteo: com'e' adesso e nei prossimi giorni, quando piove e quando smette, il radar, il barometro del telefono, qualita' dell'aria, sole e luna, allerte della protezione civile"
+    "il meteo: com'è adesso e nei prossimi giorni, quando piove e quando smette, il radar, il barometro del telefono, qualità dell'aria, sole e luna, allerte della protezione civile"
 
   /** Le localita' salvate: sono i nomi che l'utente dice a voce. */
   override fun vocabulary(): List<String> = runCatching {
