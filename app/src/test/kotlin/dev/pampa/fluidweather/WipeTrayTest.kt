@@ -68,6 +68,9 @@ class WipeTrayTest {
 
   @Test fun signingOutForgetsTheMap() = forgetsTheMap { graph.wipeOnRemoteSignOut() }
 
+  /** «Rimuovi» accanto alla chiave. Qui il Keystore di Android non c'e' e la cassaforte non si apre: conta che la mappa vada via prima. */
+  @Test fun removingAKeyForgetsTheMap() = forgetsTheMap { runCatching { graph.providerKeysStore.set("openweathermap", null) } }
+
   /** Un file che non si cancella: l'uscita non risulta finita (l'engine la rifa' solo se il gestore lancia), e il giro dopo la finisce. */
   @Test fun aSignOutThatCannotFinishSaysSo() = runBlocking {
     val stuck = File(app.filesDir, "mbgl-offline.db")

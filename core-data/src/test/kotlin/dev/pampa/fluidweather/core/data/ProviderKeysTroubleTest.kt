@@ -9,6 +9,7 @@ import dev.antigravity.fluidengine.vault.VaultInvalidation
 import dev.antigravity.fluidengine.vault.VaultKeystore
 import dev.antigravity.fluidengine.vault.VaultUnavailability
 import java.io.File
+import java.io.IOException
 import javax.crypto.IllegalBlockSizeException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,12 +52,14 @@ class ProviderKeysTroubleTest {
     val file get() = File(vaultDir, "provider_keys/datastore/keys.preferences_pb.fv")
     val aside get() = asideDir.listFiles { f -> f.name.startsWith("keys-") }.orEmpty().toList()
 
-    fun open(block: suspend (ProviderKeysStore) -> Unit) = runBlocking {
+    fun open(forgetCopies: suspend () -> Unit = {}, block: suspend (ProviderKeysStore) -> Unit) = runBlocking {
       val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
       try {
         val vault = FluidVault.create(dir = vaultDir, keystore = keystore, clock = { 0L }, scope = scope)
         val section = vault.section(ProviderKeysStore.VAULT_SECTION, VaultAccess.Device())
-        withTimeout(20_000L) { block(ProviderKeysStore(ProviderKeysVault(section, { vaultDir }, { asideDir }, scope = scope))) }
+        withTimeout(20_000L) {
+          block(ProviderKeysStore(ProviderKeysVault(section, { vaultDir }, { asideDir }, scope = scope), forgetCopies))
+        }
       } finally {
         scope.coroutineContext[Job]!!.let { it.cancel(); it.join() }
       }
@@ -185,6 +188,29 @@ class ProviderKeysTroubleTest {
       assertEquals(mapOf("openweathermap" to "nuova"), store.current())
     }
     phone.open { store -> assertEquals(mapOf("openweathermap" to "nuova"), store.current()) }
+  }
+
+  @Test
+  fun `chi toglie una chiave toglie prima le sue copie, e se non riesce lo sa`() {
+    val phone = Phone("copie")
+    var copies = true
+    var stuck = true
+    val forgetCopies: suspend () -> Unit = { if (stuck) throw IOException("file bloccato") else copies = false }
+    phone.open { it.saveAll() }
+    phone.open(forgetCopies) { store ->
+      assertTrue(runCatching { store.set("openweathermap", null) }.exceptionOrNull() is IOException)
+      assertEquals("la chiave non se ne va lasciando la copia", saved, store.current())
+      assertEquals("la cassaforte si apre: nessun avviso", ProviderKeysStatus.Ready, store.status.first())
+
+      stuck = false
+      store.set("openweathermap", null)
+      assertFalse(copies)
+      assertEquals(saved - "openweathermap", store.current())
+
+      copies = true
+      store.startOver()
+      assertFalse("anche ripartendo da vuoto", copies)
+    }
   }
 
   @Test

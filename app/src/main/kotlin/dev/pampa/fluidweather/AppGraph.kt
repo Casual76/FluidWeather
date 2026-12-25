@@ -295,7 +295,8 @@ class AppGraph internal constructor(
   )
 
   // Il livello provider (fase 6): cache per-URL nella cacheDir.
-  val providerKeysStore = ProviderKeysStore(context)
+  // La chiave di OpenWeatherMap sta anche negli indirizzi delle tessere che la mappa tiene su disco: se ne va con lei.
+  val providerKeysStore = ProviderKeysStore(context, forgetCopies = { withContext(Dispatchers.IO) { deleteMapCacheStrict(appContext.filesDir) } })
   private val providerHttp = ProviderHttp(
     http = engineHttp,
     cache = UrlCache(File(context.cacheDir, "providers"), clock, provenClock::expiryNow),

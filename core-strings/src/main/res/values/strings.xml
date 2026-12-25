@@ -267,7 +267,7 @@
   <string name="data_delete_failed_desc">Some data is still on this phone. Try again.</string>
   <string name="data_export">Export</string>
   <string name="data_export_csv">Barometric archive as CSV</string>
-  <string name="data_export_csv_desc">One row per reading, UTC, in the Download folder: it is what the test bench replays.</string>
+  <string name="data_export_csv_desc">One row per reading, UTC, in the Download folder, with the exact location: it is what the test bench replays.</string>
   <string name="data_export_failed">Export failed: %1$s</string>
   <string name="data_export_learning">Learning archive as CSV</string>
   <string name="data_export_learning_desc">The barometer\'s verdicts with raw probabilities, factors and outcomes: what the phone learns from.</string>

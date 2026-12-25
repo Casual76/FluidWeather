@@ -267,7 +267,7 @@
   <string name="data_delete_failed_desc">Una parte dei dati è ancora su questo telefono. Riprova.</string>
   <string name="data_export">Esporta</string>
   <string name="data_export_csv">Archivio barometrico in CSV</string>
-  <string name="data_export_csv_desc">Una riga per lettura, UTC, nella cartella Download: è ciò che il banco di prova rigioca.</string>
+  <string name="data_export_csv_desc">Una riga per lettura, UTC, nella cartella Download, con la posizione esatta: è ciò che il banco di prova rigioca.</string>
   <string name="data_export_failed">Esportazione fallita: %1$s</string>
   <string name="data_export_learning">Archivio dell\'apprendimento in CSV</string>
   <string name="data_export_learning_desc">I verdetti del barometro con probabilità grezze, fattori ed esiti: ciò da cui il telefono impara.</string>

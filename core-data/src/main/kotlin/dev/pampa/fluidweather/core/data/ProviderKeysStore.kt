@@ -75,9 +75,16 @@ enum class ProviderKeysStatus {
  * riprova da soli, ma sul disco non si scrive niente: vedi [isCertainlyDamaged] per l'unico caso in cui si riparte
  * da vuoto, e [ProviderKeysVault.setAside] per dove finisce il file.
  */
-class ProviderKeysStore internal constructor(private val source: ProviderKeysSource) {
+class ProviderKeysStore internal constructor(
+  private val source: ProviderKeysSource,
+  /**
+   * Toglie le copie di una chiave fuori dalla cassaforte, prima che la chiave cambi o se ne vada. Se lancia la chiave
+   * resta, e chi l'ha chiesto vede che non e' riuscito: chi toglie una chiave si aspetta che sparisca davvero.
+   */
+  private val forgetCopies: suspend () -> Unit = {},
+) {
 
-  constructor(context: Context) : this(openVault(context))
+  constructor(context: Context, forgetCopies: suspend () -> Unit = {}) : this(openVault(context), forgetCopies)
 
   private class Reading(val keys: Map<String, String>, val readable: Boolean)
 
@@ -124,9 +131,12 @@ class ProviderKeysStore internal constructor(private val source: ProviderKeysSou
 
   suspend fun current(): Map<String, String> = keys.first()
 
-  suspend fun set(providerId: String, key: String?) = write { preferences ->
-    val preferenceKey = stringPreferencesKey("$PREFIX$providerId")
-    if (key.isNullOrBlank()) preferences -= preferenceKey else preferences[preferenceKey] = key
+  suspend fun set(providerId: String, key: String?) {
+    forgetCopies()
+    write { preferences ->
+      val preferenceKey = stringPreferencesKey("$PREFIX$providerId")
+      if (key.isNullOrBlank()) preferences -= preferenceKey else preferences[preferenceKey] = key
+    }
   }
 
   /** Riprova adesso a leggere le chiavi, senza aspettare il prossimo tentativo. */
@@ -144,6 +154,7 @@ class ProviderKeysStore internal constructor(private val source: ProviderKeysSou
    */
   suspend fun startOver() = startOverMutex.withLock {
     withContext(NonCancellable) {
+      forgetCopies()
       try {
         source.reset()
       } finally {
