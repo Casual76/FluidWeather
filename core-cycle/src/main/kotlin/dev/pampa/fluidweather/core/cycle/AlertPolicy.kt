@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.core.cycle
 
 import dev.pampa.fluidweather.core.model.AppNotification
 import dev.pampa.fluidweather.core.model.FusedHour
+import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.NotificationActionSpec
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
 import dev.pampa.fluidweather.core.model.NotificationLedger
@@ -16,6 +17,7 @@ import dev.pampa.fluidweather.core.model.RainLevels
 import dev.pampa.fluidweather.core.model.RoutineWindowAssessment
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.model.hourContaining
+import dev.pampa.fluidweather.core.model.rainLevel
 import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
 import dev.pampa.fluidweather.core.weather.RainOutlook
 import dev.pampa.fluidweather.core.weather.RainStretch
@@ -56,6 +58,8 @@ data class AlertInputs(
   val placeName: String? = null,
   /** Il fuso degli orari scritti nelle notifiche: quello del posto. Fascia silenziosa e budget restano in [zone]. */
   val placeZone: ZoneId = zone,
+  /** Le ore come le danno i modelli, senza radar e barometro: le stesse che leggeva la 2.1.3. Serve solo a [OnsetWord.HEARD]. */
+  val modelHours: List<FusedHour> = fusedHours,
 )
 
 /** Mutazione pura e confrontabile per valore su [NotificationLedger], applicata solo a consegna riuscita. */
@@ -241,8 +245,6 @@ object AlertPolicy {
   const val EVENT_DISTINCT_MILLIS: Long = 2 * 3_600_000L
   /** La 2.1.3 leggeva le ore di certi servizi con un'ora di ritardo: la pioggia puo' essere cominciata un'ora prima di quella annunciata. */
   private const val OLD_HOUR_MILLIS = 3_600_000L
-  /** Un passo della previsione breve. */
-  private const val OLD_STEP_MILLIS = 900_000L
   /** Di quanto deve slittare la fine gia' detta perche' valga la pena correggerla. */
   const val END_SHIFT_MILLIS: Long = 15 * 60_000L
 
@@ -378,8 +380,9 @@ object AlertPolicy {
 
   /**
    * La pioggia annunciata dalla 2.1.3 ([OnsetWord.HEARD]), vista col cielo di adesso. E' in corso solo se piove: se no si direbbe finita
-   * una pioggia mai arrivata, o smessa da ore. E si crede forte solo se la forte comincia all'ora annunciata, o in quella prima (la 2.1.3
-   * leggeva certe ore in ritardo, mai in anticipo): una forte che comincia dopo e' una notizia (D-27).
+   * una pioggia mai arrivata, o smessa da ore. E si crede forte solo se e' forte l'ora annunciata, o quella prima (la 2.1.3 leggeva certe
+   * ore in ritardo, mai in anticipo): una forte che comincia dopo e' una notizia (D-27). L'ora si guarda nei modelli, dove resta anche
+   * passata: l'inizio del tratto lo spostano il radar e l'orologio, e una forte gia' annunciata risuonerebbe.
    */
   private fun heardFromOldApp(inputs: AlertInputs): NotificationLedger {
     val ledger = inputs.ledger
@@ -388,7 +391,10 @@ object AlertPolicy {
     val outlook = RainOutlook.of(NextHoursTimelineModel.of(inputs.shortRangeSteps), inputs.fusedHours, now)
     if (outlook.now == RainLevel.UNKNOWN && !inputs.rainingNow) return ledger
     val falling = inputs.rainingNow || outlook.now == RainLevel.LIKELY
-    val strong = outlook.stretches.any { it.strong && it.startMillis - heard.atMillis in -OLD_HOUR_MILLIS..OLD_STEP_MILLIS }
+    val strong = inputs.modelHours.any {
+      it.timestampMillis - heard.atMillis in -OLD_HOUR_MILLIS..0 && it.rainLevel == RainLevel.LIKELY &&
+        (it.values[FusionVariables.PRECIPITATION]?.value ?: 0.0) >= RainLevels.STRONG_MM
+    }
     return ledger.copy(
       rainOpenAtMillis = ledger.rainSeenAtMillis?.takeIf { falling && now - it <= NotificationLedger.RAIN_OPEN_MILLIS },
       rainOnset = heard.copy(word = if (strong) OnsetWord.STRONG else OnsetWord.LIKELY),

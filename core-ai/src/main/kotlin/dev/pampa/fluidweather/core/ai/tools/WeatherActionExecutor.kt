@@ -3,6 +3,7 @@ package dev.pampa.fluidweather.core.ai.tools
 import dev.pampa.fluidweather.core.ai.data.AiDataSources
 import dev.pampa.fluidweather.core.data.DataWipeGuard
 import dev.pampa.fluidweather.core.model.DistanceUnit
+import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.PrecipitationUnit
 import dev.pampa.fluidweather.core.model.PressureUnit
 import dev.pampa.fluidweather.core.model.TemperatureUnit
@@ -144,6 +145,8 @@ class WeatherActionExecutor(
           expectedWipeGeneration = expectedWipeGeneration,
           validateInsideGuard = validateInsideGuard,
         )
+        // Se era quella scelta si torna su «La mia posizione», come togliendola dall'elenco dei posti.
+        if (removed && sources.selectedPlaceStore.current() == action.placeId) sources.selectedPlaceStore.select(Place.GPS_ID)
         if (removed) ActionOutcome.DONE else ActionOutcome.UNAVAILABLE
       }
       is AssistantAction.DeleteObservation -> {

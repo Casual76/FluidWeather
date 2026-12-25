@@ -69,6 +69,7 @@ import dev.pampa.fluidweather.core.weather.RainOutlook
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotRefresher
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotStore
+import dev.pampa.fluidweather.core.weather.haversineKm
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
 import dev.pampa.fluidweather.nowcast.learning.NowcastExplanation
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
@@ -156,18 +157,24 @@ class HomeDependencies(
  */
 class HomeAlertsMemory {
   private class Seen(
-    val alerts: List<OfficialAlert>, val unverified: Boolean, val source: OfficialAlertSource?, val atMillis: Long, val generation: Long,
+    val alerts: List<OfficialAlert>, val unverified: Boolean, val source: OfficialAlertSource?, val point: GeoPoint?, val atMillis: Long, val generation: Long,
   )
   private val seen = mutableMapOf<Long, Seen>()
 
   internal fun keep(placeId: Long, state: HomeUiState, nowMillis: Long, generation: Long) {
-    seen[placeId] = Seen(state.officialAlerts, state.officialAlertsUnverified, state.officialAlertsSource, nowMillis, generation)
+    seen[placeId] = Seen(state.officialAlerts, state.officialAlertsUnverified, state.officialAlertsSource, state.officialAlertsPoint, nowMillis, generation)
+  }
+
+  /** Il servizio ha risposto: quello che si era visto prima non serve piu'. */
+  internal fun forget(placeId: Long) {
+    seen -= placeId
   }
 
   internal fun recall(placeId: Long, fresh: HomeUiState, nowMillis: Long, generation: Long): HomeUiState {
     val last = seen[placeId]?.takeIf { it.generation == generation && nowMillis - it.atMillis in 0..REBIRTH_MILLIS } ?: return fresh
     return fresh.copy(
       officialAlerts = last.alerts.filter { it.isActive(nowMillis) }, officialAlertsUnverified = last.unverified, officialAlertsSource = last.source,
+      officialAlertsPoint = last.point,
     )
   }
 
@@ -247,6 +254,8 @@ data class HomeUiState(
   val officialAlertsUnverified: Boolean = false,
   /** Il servizio del paese; null se non c'e' o se il paese non si sa. */
   val officialAlertsSource: OfficialAlertSource? = null,
+  /** Dove si e' fatto il controllo che le ha trovate: vedi [at]. */
+  val officialAlertsPoint: GeoPoint? = null,
   /** Radar e barometro di qui, dall'istantanea: li applica [atTime]. */
   val rain: RainCorrection? = null,
   /** Ondata 2c-4a · Le ore passate dei giorni scorsi, dello stesso posto (dall'istantanea): ieri contro oggi, benessere. */
@@ -272,7 +281,16 @@ data class HomeUiState(
 internal fun HomeUiState.withOfficialAlerts(found: CapResolution, nowMillis: Long): HomeUiState {
   val unverified = found.coverage == AlertCoverage.UNKNOWN
   val alerts = if (unverified && found.active.isEmpty()) officialAlerts else found.active
-  return copy(officialAlerts = alerts.filter { it.isActive(nowMillis) }, officialAlertsUnverified = unverified, officialAlertsSource = found.source)
+  return copy(officialAlerts = alerts.filter { it.isActive(nowMillis) }, officialAlertsUnverified = unverified, officialAlertsSource = found.source,
+    officialAlertsPoint = if (unverified && found.active.isEmpty()) officialAlertsPoint else homePoint(latitude, longitude))
+}
+
+/** La Home sta in quel punto. Le allerte trovate altrove non lo seguono: a Milano si leggerebbe quella di Bologna finche' il servizio tace. */
+internal fun HomeUiState.at(latitude: Double, longitude: Double): HomeUiState {
+  val here = copy(latitude = latitude, longitude = longitude, hasLocation = true)
+  val found = officialAlertsPoint ?: return here
+  if (haversineKm(found.latitude, found.longitude, latitude, longitude) <= SAME_PLACE_KM) return here
+  return here.copy(officialAlerts = emptyList(), officialAlertsUnverified = false, officialAlertsSource = null, officialAlertsPoint = null)
 }
 
 /**
@@ -421,12 +439,9 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
         if (!homeReadIsCurrent(deps.dataGeneration, loadGeneration)) return@coroutineScope
         if (deps.dataGeneration() == loadGeneration) briefSnapshot = known?.copy(rain = null)
         if (known != null) {
-          value = value.copy(
-            hasLocation = true,
-            latitude = known.latitude,
-            longitude = known.longitude,
-            phase = SolarEphemeris.phaseAt(now, known.latitude, known.longitude),
-          ).applySnapshot(known, now, deps)
+          value = value.at(known.latitude, known.longitude)
+            .copy(phase = SolarEphemeris.phaseAt(now, known.latitude, known.longitude))
+            .applySnapshot(known, now, deps)
         }
 
         // 1) GPS o localita' scelta: da qui in poi il caricamento non sa la differenza.
@@ -471,7 +486,7 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
         if (presetName != null) value = value.copy(locationName = presetName)
 
         val phase = SolarEphemeris.phaseAt(now, latitude, longitude)
-        value = value.copy(phase = phase, latitude = latitude, longitude = longitude, hasLocation = true)
+        value = value.at(latitude, longitude).copy(phase = phase)
 
         // 2) Il giro di rete si rifa' solo se serve: istantanea piu' vecchia della cadenza del
         //    barometro, o presa troppo lontano da qui.
@@ -560,7 +575,10 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
         }
 
         val official = homeCatching { deps.fetchOfficialAlerts(latitude, longitude, now) }.getOrNull() ?: CapResolution(emptyList())
-        if (homeReadIsCurrent(deps.dataGeneration, loadGeneration)) value = value.withOfficialAlerts(official, now)
+        if (homeReadIsCurrent(deps.dataGeneration, loadGeneration)) {
+          value = value.withOfficialAlerts(official, now)
+          if (official.coverage != AlertCoverage.UNKNOWN) deps.alertsMemory.forget(place.id)
+        }
 
         if (presetName == null) {
           val name = homeCatching { deps.resolveLocationName(context, latitude, longitude) }.getOrNull()

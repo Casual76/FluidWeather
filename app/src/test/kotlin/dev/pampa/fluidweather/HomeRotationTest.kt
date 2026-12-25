@@ -31,11 +31,13 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.pampa.fluidweather.core.ai.tools.AssistantAction
 import dev.pampa.fluidweather.core.model.FusedForecast
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
@@ -66,6 +68,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -101,6 +104,7 @@ class HomeRotationTest {
   private var homeRequest by mutableStateOf<Long?>(null)
   private var external by mutableStateOf<String?>(null)
   private var fixMillis = 50L
+  private var fixAt = 44.5 to 11.34
 
   @Before fun start() {
     for (scheme in listOf("http", "https")) {
@@ -264,16 +268,16 @@ class HomeRotationTest {
   private fun found(vararg alerts: OfficialAlert) = CapResolution(alerts.toList(), coverage = AlertCoverage.COVERED, source = OfficialAlertSource.METEOALARM)
 
   /** La Home vera su una localita' salvata, con le allerte che dice la prova. */
-  private fun homeWithAlerts(onGps: Boolean = false) {
+  private fun homeWithAlerts(onGps: Boolean = false, alertsHereToo: Boolean = onGps) {
     if (!onGps) {
       runBlocking { graph.savedLocationsRepository.save(town) }
       graph.selectedPlaceStore.select(town.id)
       snapshot(WeatherSnapshot.keyFor(town.id), town.latitude, town.longitude)
     }
     val deps = homeDependencies(graph)
-    if (onGps) {
+    if (alertsHereToo) {
       shadowOf(app.getSystemService(LocationManager::class.java)).setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
-      val slow = LocationProvider(app, request = { delay(fixMillis); LocationSnapshot(44.5, 11.34, null, System.currentTimeMillis(), accuracyMeters = 20.0) })
+      val slow = LocationProvider(app, request = { delay(fixMillis); LocationSnapshot(fixAt.first, fixAt.second, null, System.currentTimeMillis(), accuracyMeters = 20.0) })
       HomeDependencies::class.java.getDeclaredField("locationProvider").apply { isAccessible = true }.set(deps, slow)
     }
     val fetch: suspend (Double, Double, Long) -> CapResolution = { _, _, _ -> answer.await() }
@@ -290,9 +294,9 @@ class HomeRotationTest {
   private val banner = hasTestTag("home_official_alert_banner")
   private val summary = hasTestTag("weather_summary_sheet")
 
-  private fun alertsOpened() {
+  private fun alertsOpened(alertsHereToo: Boolean = false) {
     answer.complete(found(alert()))
-    homeWithAlerts()
+    homeWithAlerts(alertsHereToo = alertsHereToo)
     await("la barra delle allerte") { sees(banner) }
     click(banner)
     assertTrue("le allerte si aprono", sees(sheet))
@@ -369,13 +373,89 @@ class HomeRotationTest {
     assertTrue("e resta", sees(sheet))
   }
 
-  /** Tolta Faenza da Aria o da un altro dispositivo, la Home torna qui: il foglio aperto non deve passare alle allerte di qui. */
+  private fun hereAgain() = await("via Faenza") { compose.onAllNodes(hasText(town.name) and hasClickAction()).fetchSemanticsNodes().isEmpty() }
+
+  /** Tolta Faenza, la Home torna qui, dove un'allerta c'e' lo stesso: il foglio aperto non deve passare alle allerte di qui. */
   @Test fun toltaLaLocalitaIlSuoFoglioSiChiude() {
-    alertsOpened()
+    snapshot(WeatherSnapshot.GPS_KEY, 44.5, 11.34)
+    alertsOpened(alertsHereToo = true)
     forgetTown()
-    await("via Faenza") { compose.onAllNodes(hasText(town.name) and hasClickAction()).fetchSemanticsNodes().isEmpty() }
-    pass(2_000)
+    hereAgain()
+    await("la barra di qui") { sees(banner) }
+    pass(3_000)
+    assertTrue("la barra di qui", sees(banner))
     assertFalse("il foglio di Faenza", sees(sheet))
+  }
+
+  /** Aria toglie la localita' aperta: la scelta torna qui davvero, e i fogli aperti dopo si ritrovano girando. */
+  private fun forgottenByAria(open: SemanticsMatcher, seen: SemanticsMatcher) {
+    snapshot(WeatherSnapshot.GPS_KEY, 44.5, 11.34)
+    answer.complete(found())
+    homeWithAlerts()
+    atTown()
+    val asked = graph.applicationScope.launch(Dispatchers.IO) {
+      graph.aiAssistant.actionExecutor.performPreConfirmed(AssistantAction.RemovePlace(town.id, town.name))
+    }
+    await("tolta") { asked.isCompleted }
+    hereAgain()
+    pass(1_500)
+    assertEquals(Place.GPS_ID, graph.selectedPlaceStore.current())
+    click(open)
+    assertTrue("il foglio si apre", sees(seen))
+    reborn()
+    pass(2_000)
+    assertTrue("il foglio di qui, rinata la Home", sees(seen))
+  }
+
+  @Test fun toltaLaLocalitaDaAriaLaTesseraDiQuiRestaAperta() {
+    wide = false
+    forgottenByAria(hasText(app.getString(R.string.widget_hourly).uppercase()), hasText(app.getString(R.string.hourly_chart_title).uppercase()))
+  }
+
+  @Test fun toltaLaLocalitaDaAriaIlRiepilogoDiQuiRestaAperto() = forgottenByAria(hasText(app.getString(R.string.weather_summary_ui_title)), summary)
+
+  /** Allerte viste a Bologna; con l'app in secondo piano si arriva a Milano, si riapre e il servizio non risponde. */
+  private fun movedWithAlerts(turned: Boolean) {
+    snapshot(WeatherSnapshot.GPS_KEY, 44.5, 11.34)
+    answer.complete(found(alert()))
+    homeWithAlerts(onGps = true)
+    await("la barra delle allerte") { sees(banner) }
+    compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+    pass(1_000)
+    snapshot(WeatherSnapshot.GPS_KEY, 45.46, 9.19)
+    fixAt = 45.46 to 9.19
+    answer = CompletableDeferred<CapResolution>().apply { complete(CapResolution(emptyList(), coverage = AlertCoverage.UNKNOWN)) }
+    if (turned) {
+      alive = false
+      pass(64)
+      wide = !wide
+      alive = true
+      pass(64)
+    }
+    compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+    await("a Milano l'allerta di Bologna se ne va") { !sees(banner) }
+    repeat(60) {
+      pass(64)
+      Thread.sleep(10)
+      assertFalse("e non torna", sees(banner))
+    }
+  }
+
+  @Test fun spostatiLAllertaDiPrimaNonSiVede() = movedWithAlerts(turned = false)
+  @Test fun spostatiEGiratoLAllertaDiPrimaNonSiVede() = movedWithAlerts(turned = true)
+
+  /** Girato con un'allerta, poi rientrata: se entro un minuto la localita' cambia nome, l'allerta rientrata non riappare. */
+  @Test fun unAllertaRientrataNonRiappare() {
+    alertsOpened()
+    answer = CompletableDeferred<CapResolution>().apply { complete(found()) }
+    turn()
+    await("finite") { !sees(banner) && !sees(sheet) }
+    answer = CompletableDeferred()
+    val name = "Faenza centro"
+    val renamed = graph.applicationScope.launch(Dispatchers.IO) { graph.savedLocationsRepository.save(town.copy(name = name)) }
+    await("rinominata") { renamed.isCompleted && compose.onAllNodes(hasText(name) and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+    pass(2_000)
+    assertFalse("l'allerta rientrata", sees(banner))
   }
 
   /** Dopo un processo ucciso in memoria non c'e' niente. Un foglio che sale mentre si fa altro e' peggio di uno che non torna. */

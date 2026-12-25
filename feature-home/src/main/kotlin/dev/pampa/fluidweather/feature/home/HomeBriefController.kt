@@ -26,11 +26,14 @@ internal fun homePoint(latitude: Double?, longitude: Double?): GeoPoint? =
   if (latitude != null && longitude != null && latitude.isFinite() && longitude.isFinite() &&
     latitude in -90.0..90.0 && longitude in -180.0..180.0) GeoPoint(latitude, longitude) else null
 
+/** Entro due chilometri si e' ancora nello stesso posto. */
+internal const val SAME_PLACE_KM = 2.0
+
 /** Only display legacy details at the requested point. Domain model validation stays in F2. */
 internal fun homeSnapshotMatches(place: Place, point: GeoPoint?, snapshot: WeatherSnapshot): Boolean =
   point != null && snapshot.placeKey == (if (place.isGps) WeatherSnapshot.GPS_KEY else WeatherSnapshot.keyFor(place.id)) &&
     homePoint(snapshot.latitude, snapshot.longitude) != null &&
-    snapshot.distanceKmTo(point.latitude, point.longitude) <= 2.0
+    snapshot.distanceKmTo(point.latitude, point.longitude) <= SAME_PLACE_KM
 
 /**
  * One structured consumer, owned by RESUMED/visible home. collectLatest at the caller cancels

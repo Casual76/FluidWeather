@@ -144,6 +144,18 @@ class OfficialAlertsHomeTest {
     assertFalse(off.officialAlertsUnverified)
   }
 
+  @Test fun leAllerteDiUnAltroPostoNonSeguonoChiSiSposta() {
+    val bologna = HomeUiState(latitude = 44.5, longitude = 11.34).withOfficialAlerts(CapResolution(listOf(lasting), coverage = AlertCoverage.COVERED), now)
+    assertEquals("a un chilometro sono le stesse", listOf(lasting), bologna.at(44.509, 11.34).officialAlerts)
+    // Il controllo dopo non riesce, e le tiene: restano quelle di Bologna.
+    val kept = bologna.at(44.509, 11.34).withOfficialAlerts(CapResolution(emptyList()), now)
+    assertEquals(listOf(lasting), kept.officialAlerts)
+    val milan = kept.at(45.46, 9.19)
+    assertTrue(milan.officialAlerts.isEmpty())
+    assertFalse("di Milano non si sa ancora niente", milan.officialAlertsUnverified)
+    assertEquals(45.46, milan.latitude!!, 0.0)
+  }
+
   @Test fun siMandaAlServizioDelPosto() {
     val italy = HomeUiState().withOfficialAlerts(CapResolution(emptyList(), source = OfficialAlertSource.METEOALARM), now)
     assertEquals("meteoalarm.org", officialAlertsSite(italy.officialAlertsSource))

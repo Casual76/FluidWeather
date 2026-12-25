@@ -2,6 +2,8 @@ package dev.pampa.fluidweather.core.cycle
 
 import dev.pampa.fluidweather.core.model.*
 import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
+import dev.pampa.fluidweather.core.weather.RainCorrection
+import dev.pampa.fluidweather.core.weather.radar.*
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.abs
@@ -74,14 +76,16 @@ class RainAfterUpdateTest {
 
   private data class Rung(val at: Long, val kind: TransitionKind, val event: Long, val text: String)
 
-  private fun new(start: NotificationLedger, from: Long, to: Long, fix: Boolean = true, every: Int = 15, hours: (Long) -> List<FusedHour>): List<Rung> {
+  private fun new(start: NotificationLedger, from: Long, to: Long, fix: Boolean = true, every: Int = 15, radar: (Long) -> RainCorrection? = { null }, hours: (Long) -> List<FusedHour>): List<Rung> {
     var ledger = if (fix) start else start.copy(rainPlaceKey = "gps")
     val said = mutableListOf<Rung>()
     var now = from
     while (now <= to) {
       val models = hours(now)
-      val steps = if (models.isEmpty()) emptyList() else NextHoursTimelineModel.fuse(now, models, null, horizonMinutes = 180)
-      val d = AlertPolicy.decide(texts = ItalianTexts, inputs = AlertInputs(now, rome, settings, ledger.forPlace("gps", now, BackgroundCycle::sameRainPlace), null, models, emptyList(), shortRangeSteps = steps))
+      val seen = radar(now)
+      val steps = if (models.isEmpty()) emptyList() else NextHoursTimelineModel.fuse(now, models, seen, horizonMinutes = 180)
+      val d = AlertPolicy.decide(texts = ItalianTexts, inputs = AlertInputs(now, rome, settings, ledger.forPlace("gps", now, BackgroundCycle::sameRainPlace), null, seen?.applyTo(models, now) ?: models, emptyList(),
+        rainingNow = seen?.radarSeesRain(now) == true, shortRangeSteps = steps, modelHours = models))
       ledger = d.baseLedger
       d.planned.forEach { plan ->
         ledger = plan.applyToLedger(ledger)
@@ -175,6 +179,50 @@ class RainAfterUpdateTest {
     for (at in listOf(65, 130)) {
       val said = new(old(noon + 5 * minute, noon + (at - 5) * minute, hours = hours), noon + at * minute, noon + 8 * hour, hours = hours)
       assertEquals("aggiornando dopo $at minuti: $said", 1, said.startAt(noon + 3 * hour))
+    }
+  }
+
+  /** Il radar, letto a ogni giro, vede arrivare la pioggia alle [arrives]. */
+  private fun radarArriving(arrives: Long) = { now: Long ->
+    val frame = now - 5 * minute
+    val raining = now >= arrives
+    val eta = ((arrives - frame) / minute).toInt()
+    RainCorrection(now, GeoPoint(43.77, 11.25)).withRadar(now, RadarReading(
+      frameTimeMillis = frame, frameAgeMin = 5, boxKm = 30, atPointDbz = if (raining) 32 else 0, nearest = NearestEcho(if (raining) 0.0 else 12.0, 270, 32), searchedKm = 30.0,
+      areaRainingPct = 20, maxDbz = 32, trend = RadarTrend.STEADY, trendDbzPer10Min = 0.0,
+      motion = Motion(30.0, 270.0, 90.0, 4, 20.0, agreement = true, atSearchEdge = false, dxPxPer10Min = 1.0, dyPxPer10Min = 0.0),
+      eta = if (raining || eta > 60) null else Eta(eta, 32, null, 60), nowcastAtPoint = emptyList(), coverage = 1.0, confidence = 0.9, notes = emptyList(),
+      geographicCoverage = GeographicCoverage.SUPPORTED, sampledAtMillis = now, manifestDownloadedAtMillis = now, tilesDownloadedAtMillis = now, coverageDownloadedAtMillis = now, complete = true))
+  }
+
+  /** Forte dalle 14 per i modelli, e cosi' l'ha annunciata la 2.1.3: il radar la vede arrivare piu' tardi, ma e' la stessa. */
+  @Test fun `una forte gia' annunciata non risuona se il radar la vede arrivare dopo`() {
+    val hours = { _: Long -> day("..LLLL......") }
+    for (late in 0..55 step 5) for (at in listOf(65, 95, 110, 125, 140, 170)) {
+      val left = old(noon + 5 * minute, noon + (at - 5) * minute, hours = hours)
+      val said = new(left, noon + at * minute, noon + 6 * hour, radar = radarArriving(noon + 2 * hour + late * minute), hours = hours)
+      assertEquals("radar +$late, aggiornando dopo $at minuti: $said", 0, said.count { it.kind == TransitionKind.ONSET })
+    }
+  }
+
+  /** Forte dalle 14, un'ora di pioviggine e poi di nuovo forte: chi aggiorna alle 14:30, o alle 15:30, sa gia' che e' forte. */
+  @Test fun `una forte gia' cominciata non risuona dopo una pausa leggera`() {
+    for (levels in listOf("..LlLL......", "..LLlLL.....")) for (at in listOf(125, 150, 165, 185, 210)) {
+      val hours = { _: Long -> day(levels) }
+      val said = new(old(noon + 5 * minute, noon + (at - 5) * minute, hours = hours), noon + at * minute, noon + 9 * hour, hours = hours)
+      assertEquals("$levels, aggiornando dopo $at minuti: $said", 0, said.count { it.kind == TransitionKind.ONSET })
+    }
+  }
+
+  /** La 2.1.3 leggeva certe ore con un'ora di ritardo: la forte delle 14 l'aveva annunciata per le 15. */
+  @Test fun `la stessa forte, annunciata un'ora dopo, non risuona`() {
+    val hours = { _: Long -> day("..LlLL......") }
+    val late = { _: Long -> day("...LlLL.....") }
+    for (at in listOf(115, 125, 150)) {
+      val left = old(noon + 5 * minute, noon + (at - 5) * minute, hours = late)
+      assertEquals(noon + 3 * hour, left.precipitationOnsetMillis)
+      val said = new(left, noon + at * minute, noon + 9 * hour, hours = hours)
+      assertEquals("aggiornando dopo $at minuti: $said", 0, said.count { it.kind == TransitionKind.ONSET })
     }
   }
 

@@ -141,6 +141,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
+import dev.pampa.fluidweather.core.weather.radar.Eta
+import dev.pampa.fluidweather.core.weather.radar.Motion
+import dev.pampa.fluidweather.core.weather.radar.NearestEcho
 
 /** C1, C2, C5, C6, C12, S7 · Il ciclo vero: di che posto parla quando la posizione c'e', manca o viene tolta, e che cosa pulisce. */
 @RunWith(RobolectricTestRunner::class)
@@ -349,6 +352,27 @@ class BackgroundPlaceTest {
     val seen = cycleOver(radar = { _, _ -> clearRadar() }).run(CycleTrigger.MANUAL)
     assertEquals(0, seen.snapshot!!.rain!!.radar!!.atPointDbz)
     assertTrue("${seen.delivered}", seen.delivered.isEmpty())
+  }
+
+  /** Chi aggiorna: la forte delle 14 l'ha gia' annunciata la 2.1.3. Il radar la vede arrivare alle 14:50, ma e' quella: non risuona. */
+  @Test fun laForteAnnunciataDallaVersioneDiPrimaNonRisuonaSeIlRadarLaSposta() = runBlocking {
+    allow(true)
+    val from = now + 2 * hour
+    forecast = { if (it in from until from + 4 * hour) Triple(90.0, 2.0, WeatherKind.RAIN) else dry }
+    now = from + 5 * 60_000L
+    ledger.update { NotificationLedger(precipitationOnsetMillis = from, lastCycleAtMillis = now - 15 * 60_000L) }
+    val arrives = from + 50 * 60_000L
+    val watching = cycleOver(radar = { _, _ ->
+      val eta = ((arrives - (now - 5 * 60_000L)) / 60_000L).toInt()
+      if (now >= arrives) clearRadar(32) else clearRadar().copy(nearest = NearestEcho(12.0, 270, 32), eta = Eta(eta, 32, null, 60),
+        motion = Motion(30.0, 270.0, 90.0, 4, 20.0, agreement = true, atSearchEdge = false, dxPxPer10Min = 1.0, dyPxPer10Min = 0.0))
+    })
+    repeat(5) {
+      lastFix.record(LastFix(43.80, 11.20, now))
+      val round = watching.run(CycleTrigger.SAMPLING_PASS)
+      assertTrue("${round.delivered}", round.delivered.isEmpty())
+      now += 15 * 60_000L
+    }
   }
 
   /** Senza rete da tre ore: il temporale fra un'ora lo dicono solo i modelli di allora, il radar non vede niente. Non si annuncia. */

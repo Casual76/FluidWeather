@@ -519,6 +519,7 @@ class BackgroundCycle(
         officialCheckedAtMillis = capResolution.downloadedAtMillis,
         placeName = point.placeName,
         placeZone = placeZone,
+        modelHours = weather?.fused?.hours.orEmpty(),
       ),
     )
     epoch?.checkCurrent()
