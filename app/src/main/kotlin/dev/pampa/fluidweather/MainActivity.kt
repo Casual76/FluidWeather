@@ -77,6 +77,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -298,6 +299,7 @@ class MainActivity : ComponentActivity() {
           val notificationHost = rememberFluidNotificationHostState()
           InAppAlertsEffect(graph, notificationHost)
           CrashNoticeEffect(graph, notificationHost)
+          DamagedKeysNoticeEffect(graph, notificationHost)
           CompositionLocalProvider(
             LocalFluidChromeController provides chromeController,
             LocalScreenBackdropSink provides publishScreenBackdrop,
@@ -474,6 +476,26 @@ private fun CrashNoticeEffect(graph: AppGraph, host: FluidNotificationHostState)
         message = text,
         tone = FluidNotificationTone.Warning,
         durationMillis = 7_000L,
+      ),
+    )
+  }
+}
+
+/** 2.2.1 · Il file delle chiavi era rovinato e adesso e' da parte: chi le aveva inserite lo deve sapere. */
+@Composable
+private fun DamagedKeysNoticeEffect(graph: AppGraph, host: FluidNotificationHostState) {
+  val title = stringResource(R.string.prov_keys_lost_title)
+  val text = stringResource(R.string.prov_keys_lost_banner)
+  LaunchedEffect(graph, host) {
+    graph.providerKeysStore.damaged.first { it }
+    if (!graph.keysNoticeShown.compareAndSet(false, true)) return@LaunchedEffect
+    host.show(
+      FluidNotification(
+        id = "provider-keys-damaged",
+        title = title,
+        message = text,
+        tone = FluidNotificationTone.Warning,
+        durationMillis = 9_000L,
       ),
     )
   }

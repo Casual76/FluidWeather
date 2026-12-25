@@ -49,6 +49,8 @@ fun SettingsScreen(
    */
   quickSettings: (@Composable () -> Unit)? = null,
   watch: (@Composable () -> Unit)? = null,
+  /** 2.2.1 · Le chiavi salvate non si aprono o si sono rovinate: la riga dei servizi lo dice. */
+  providerKeysTrouble: Boolean = false,
 ) {
   val context = LocalContext.current
   val accountOpen = LocalPampaAccountOpen.current
@@ -83,7 +85,7 @@ fun SettingsScreen(
         FluidListDivider()
         FluidListRow(
           title = stringResource(R.string.prov_title),
-          subtitle = stringResource(R.string.settings_providers_desc),
+          subtitle = stringResource(if (providerKeysTrouble) R.string.settings_providers_trouble else R.string.settings_providers_desc),
           onClick = onOpenProviders,
         )
         FluidListDivider()

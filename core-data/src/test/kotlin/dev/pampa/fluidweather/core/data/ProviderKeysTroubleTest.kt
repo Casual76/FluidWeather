@@ -1,0 +1,209 @@
+package dev.pampa.fluidweather.core.data
+
+import dev.antigravity.fluidengine.vault.FluidVault
+import dev.antigravity.fluidengine.vault.MemoryVaultKeystore
+import dev.antigravity.fluidengine.vault.VaultAccess
+import dev.antigravity.fluidengine.vault.VaultCipherOp
+import dev.antigravity.fluidengine.vault.VaultException
+import dev.antigravity.fluidengine.vault.VaultInvalidation
+import dev.antigravity.fluidengine.vault.VaultKeystore
+import dev.antigravity.fluidengine.vault.VaultUnavailability
+import java.io.File
+import javax.crypto.IllegalBlockSizeException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/** 2.2.1 · Le chiavi salvate quando la cassaforte non si apre: per un momento, per sempre, o perche' il file e' rovinato. */
+class ProviderKeysTroubleTest {
+
+  @get:Rule val temp = TemporaryFolder()
+
+  /** Il servizio delle chiavi di Android che, finche' [trouble] non e' nullo, risponde con quell'errore. */
+  private class MoodyKeystore(private val real: MemoryVaultKeystore = MemoryVaultKeystore()) : VaultKeystore by real {
+    @Volatile var trouble: (() -> VaultException)? = null
+    @Volatile var refusals = 0
+    override fun aesDecrypt(alias: String, iv: ByteArray): VaultCipherOp {
+      trouble?.let { refusals++; throw it() }
+      return real.aesDecrypt(alias, iv)
+    }
+    fun wipe() = real.wipe()
+  }
+
+  /** Un telefono: la sua cartella e il suo Keystore restano, l'app si apre e si chiude ([open]). */
+  private inner class Phone(name: String) {
+    val root: File = temp.newFolder(name)
+    val keystore = MoodyKeystore()
+    val vaultDir = File(root, "vault").apply { mkdirs() }
+    val asideDir = File(root, "da-parte")
+    val file get() = File(vaultDir, "provider_keys/datastore/keys.preferences_pb.fv")
+    val aside get() = asideDir.listFiles { f -> f.name.startsWith("keys-") }.orEmpty().toList()
+
+    fun open(block: suspend (ProviderKeysStore) -> Unit) = runBlocking {
+      val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+      try {
+        val vault = FluidVault.create(dir = vaultDir, keystore = keystore, clock = { 0L }, scope = scope)
+        val section = vault.section(ProviderKeysStore.VAULT_SECTION, VaultAccess.Device())
+        withTimeout(20_000L) { block(ProviderKeysStore(ProviderKeysVault(section, { vaultDir }, { asideDir }, scope = scope))) }
+      } finally {
+        scope.coroutineContext[Job]!!.let { it.cancel(); it.join() }
+      }
+    }
+  }
+
+  private val saved = mapOf("openweathermap" to "chiave-owm", "meteosource" to "chiave-ms")
+
+  private suspend fun ProviderKeysStore.saveAll() = saved.forEach { (id, key) -> set(id, key) }
+
+  /** Gli errori che il Keystore da' anche quando le chiavi ci sono ancora. */
+  private val passing = mapOf(
+    "chiave che sembra persa" to { VaultException.Invalidated(VaultInvalidation.KeyLost) },
+    "servizio che non risponde" to { VaultException.Unavailable(VaultUnavailability.KeystoreError) },
+    "guasto generico durante la cifratura" to {
+      VaultException.Corrupt(cause = IllegalBlockSizeException().apply { initCause(RuntimeException("servizio giu'")) })
+    },
+  )
+
+  @Test
+  fun `un guasto passeggero del servizio delle chiavi non cancella niente`() {
+    for ((name, error) in passing) {
+      val phone = Phone("guasto-" + name.filter { it.isLetter() })
+      phone.open { it.saveAll() }
+      val before = phone.file.readBytes()
+
+      phone.keystore.trouble = error
+      phone.open { store ->
+        assertEquals("$name: intanto si legge vuoto", emptyMap<String, String>(), store.current())
+        assertEquals(name, ProviderKeysStatus.Unreadable, store.status.first())
+        assertTrue("$name: si e' riprovato almeno una volta", phone.keystore.refusals >= 2)
+        // Chi incolla una chiave proprio adesso deve sapere che non e' stata salvata.
+        assertNotNull("$name: il salvataggio dice di no", runCatching { store.set("openweathermap", "altra") }.exceptionOrNull())
+      }
+      assertArrayEquals("$name: il file non e' stato toccato", before, phone.file.readBytes())
+      assertTrue("$name: niente messo da parte", phone.aside.isEmpty())
+
+      phone.keystore.trouble = null
+      phone.open { store ->
+        assertEquals("$name: passato il guasto le chiavi ci sono", saved, store.current())
+        assertEquals(ProviderKeysStatus.Ready, store.status.first())
+      }
+    }
+  }
+
+  @Test
+  fun `chi sta guardando la pagina rivede le chiavi da solo appena il guasto passa`() {
+    val phone = Phone("ritorno")
+    phone.open { it.saveAll() }
+    phone.keystore.trouble = passing.values.first()
+    phone.open { store ->
+      assertEquals(ProviderKeysStatus.Unreadable, store.status.first())
+      // Sta ascoltando, il servizio torna, e nessuno tocca niente.
+      val seen = mutableListOf<Map<String, String>>()
+      store.keys.first { keys ->
+        seen += keys
+        phone.keystore.trouble = null
+        keys.isNotEmpty()
+      }
+      assertEquals(listOf(emptyMap(), saved), seen)
+    }
+  }
+
+  @Test
+  fun `un guasto di un istante non si vede nemmeno`() {
+    val phone = Phone("istante")
+    phone.open { it.saveAll() }
+    phone.keystore.trouble = { phone.keystore.trouble = null; VaultException.Invalidated(VaultInvalidation.KeyLost) }
+    phone.open { store -> assertEquals(saved, store.current()) }
+  }
+
+  @Test
+  fun `il file rovinato di certo si mette da parte, la persona lo sa e puo' reinserire`() {
+    val phone = Phone("rovinato")
+    phone.open { it.saveAll() }
+    // Un byte del contenuto cambiato: la cifratura se ne accorge.
+    val broken = phone.file.readBytes().also { it[it.lastIndex] = (it[it.lastIndex].toInt() xor 1).toByte() }
+    phone.file.writeBytes(broken)
+
+    phone.open { store ->
+      assertEquals(emptyMap<String, String>(), store.current())
+      assertEquals(ProviderKeysStatus.Damaged, store.status.first())
+      assertArrayEquals("il file rovinato e' intero, da parte", broken, phone.aside.single().readBytes())
+      store.set("openweathermap", "chiave-nuova")
+      assertEquals(mapOf("openweathermap" to "chiave-nuova"), store.current())
+    }
+    // Lo si dice finche' la persona non risponde, anche riaprendo l'app; poi basta.
+    phone.open { store ->
+      assertEquals(ProviderKeysStatus.Damaged, store.status.first())
+      store.acknowledgeDamage()
+      assertEquals(ProviderKeysStatus.Ready, store.status.first())
+    }
+    phone.open { store ->
+      assertEquals(ProviderKeysStatus.Ready, store.status.first())
+      assertEquals(mapOf("openweathermap" to "chiave-nuova"), store.current())
+    }
+  }
+
+  @Test
+  fun `un file vuoto o di altro si mette da parte`() {
+    for ((name, content) in mapOf("vuoto" to ByteArray(0), "altro" to "non sono una cassaforte".toByteArray())) {
+      val phone = Phone("intestazione-$name")
+      phone.open { it.saveAll() }
+      phone.file.writeBytes(content)
+      phone.open { store ->
+        assertEquals(name, emptyMap<String, String>(), store.current())
+        assertEquals(name, ProviderKeysStatus.Damaged, store.status.first())
+      }
+      assertArrayEquals(name, content, phone.aside.single().readBytes())
+    }
+  }
+
+  @Test
+  fun `con la chiave persa davvero si riparte solo quando lo dice la persona`() {
+    val phone = Phone("persa")
+    phone.open { it.saveAll() }
+    phone.keystore.wipe()
+    phone.open { store ->
+      assertEquals(ProviderKeysStatus.Unreadable, store.status.first())
+      assertNotNull(runCatching { store.set("openweathermap", "nuova") }.exceptionOrNull())
+      assertTrue("il file resta finche' la persona non decide", phone.file.exists())
+
+      store.startOver()
+      assertEquals(ProviderKeysStatus.Ready, store.status.first())
+      store.set("openweathermap", "nuova")
+      assertEquals(mapOf("openweathermap" to "nuova"), store.current())
+    }
+    phone.open { store -> assertEquals(mapOf("openweathermap" to "nuova"), store.current()) }
+  }
+
+  @Test
+  fun `cancella tutti i dati toglie le chiavi anche se non si aprono, e i file da parte`() {
+    val phone = Phone("wipe")
+    phone.open { it.saveAll() }
+    phone.file.writeBytes(ByteArray(0))
+    phone.open { store ->
+      assertEquals(ProviderKeysStatus.Damaged, store.status.first())
+      store.saveAll()
+    }
+    phone.keystore.wipe()
+    phone.open { store ->
+      store.clear()
+      assertEquals(emptyMap<String, String>(), store.current())
+      assertEquals(ProviderKeysStatus.Ready, store.status.first())
+    }
+    assertTrue("nessun file da parte", phone.aside.isEmpty())
+    phone.open { store -> assertEquals(emptyMap<String, String>(), store.current()) }
+    assertFalse(File(phone.asideDir, ProviderKeysVault.NOTICE).exists())
+  }
+}

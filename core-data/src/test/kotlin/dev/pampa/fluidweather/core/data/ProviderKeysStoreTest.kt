@@ -20,6 +20,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -30,6 +31,15 @@ import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+
+/** Un DataStore gia' fatto, senza file da mettere da parte. */
+private class FixedSource(private val store: DataStore<Preferences>) : ProviderKeysSource {
+  override fun open(): DataStore<Preferences> = store
+  override val damaged: Flow<Boolean> = flowOf(false)
+  override suspend fun acknowledgeDamage() = Unit
+  override suspend fun forgetDamaged() = Unit
+  override suspend fun reset() = Unit
+}
 
 class ProviderKeysStoreTest {
 
@@ -52,7 +62,7 @@ class ProviderKeysStoreTest {
         corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
         scope = scope,
       )
-      val store = ProviderKeysStore(ds)
+      val store = ProviderKeysStore(FixedSource(ds))
 
       val secretOwm = "owm-super-secret-value-12345"
       val secretMs = "ms-another-secret-67890"
@@ -111,7 +121,7 @@ class ProviderKeysStoreTest {
         migrations = listOf(LegacyProviderKeysMigration(legacyFile) { legacyDs }),
         scope = scope,
       )
-      val store = ProviderKeysStore(migratedDs)
+      val store = ProviderKeysStore(FixedSource(migratedDs))
 
       assertEquals(mapOf("openweathermap" to legacySecret), store.current())
       assertFalse("il file legacy in chiaro deve essere rimosso dopo la migrazione", legacyFile.exists())
@@ -163,7 +173,7 @@ class ProviderKeysStoreTest {
         migrations = listOf(LegacyProviderKeysMigration(legacyFile) { flakyLegacyDs }),
         scope = scope,
       )
-      val store = ProviderKeysStore(ds)
+      val store = ProviderKeysStore(FixedSource(ds))
       val newSecret = "ms-saved-while-open-888"
       val firstEmpty = CompletableDeferred<Map<String, String>>()
       val recoveredBoth = CompletableDeferred<Map<String, String>>()

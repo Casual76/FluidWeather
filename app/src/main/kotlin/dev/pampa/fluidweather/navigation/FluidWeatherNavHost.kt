@@ -63,6 +63,7 @@ import dev.pampa.fluidweather.account.SaveSharedPlaceOutcome
 import dev.pampa.fluidweather.account.ShareForecastRequest
 import dev.pampa.fluidweather.account.rememberHomeSharedForecastsUi
 import dev.pampa.fluidweather.account.rememberHomeSharedPlaces
+import dev.pampa.fluidweather.core.data.ProviderKeysStatus
 import dev.pampa.fluidweather.core.ui.LocalPampaAccountOpen
 import dev.pampa.fluidweather.core.weather.haversineKm
 import dev.pampa.fluidweather.feature.home.HomeSharedPlacesSlot
@@ -596,6 +597,7 @@ private fun FluidWeatherRoutes(
       RadarScreen(deps = remember(graph) { graph.radarDependencies() }, onBack = { navController.popBackStack() })
     }
     composable(Routes.Settings) {
+      val keysStatus by graph.providerKeysStore.status.collectAsState(initial = ProviderKeysStatus.Ready)
       SettingsScreen(
         onBack = { navController.popBackStack() },
         onOpenRoutines = { navController.navigate(Routes.Routines) },
@@ -615,6 +617,7 @@ private fun FluidWeatherRoutes(
         // Ondata 2c-3 · Il riquadro «Pioggia» delle Impostazioni rapide (FluidQuickTileCard dell'engine).
         quickSettings = { RainQuickTileCard() },
         watch = graph.watch?.let { watch -> @Composable { watch.SettingsRow() } },
+        providerKeysTrouble = keysStatus != ProviderKeysStatus.Ready,
       )
     }
     composable(Routes.Routines) {

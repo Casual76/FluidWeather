@@ -1,6 +1,8 @@
 package dev.pampa.fluidweather.feature.settings
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,6 +48,7 @@ import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.antigravity.fluidengine.ui.tutorial.fluidTutorialAnchor
 import dev.pampa.fluidweather.core.data.FusionSettingsStore
+import dev.pampa.fluidweather.core.data.ProviderKeysStatus
 import dev.pampa.fluidweather.core.data.ProviderKeysStore
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
@@ -74,9 +77,21 @@ fun ProvidersScreen(deps: ProvidersDependencies, onBack: () -> Unit) {
   val scope = rememberCoroutineScope()
   val keys by deps.providerKeys.keys.collectAsState(initial = emptyMap())
   val onlyProvider by deps.fusionSettings.onlyProviderId.collectAsState(initial = null)
+  val status by deps.providerKeys.status.collectAsState(initial = ProviderKeysStatus.Ready)
   var removingProvider by remember { mutableStateOf<ProviderDescriptor?>(null) }
+  var removingAll by remember { mutableStateOf(false) }
 
   FluidScreen(title = stringResource(R.string.prov_title), onBack = onBack) {
+    if (status != ProviderKeysStatus.Ready) {
+      item(key = "keys-trouble") {
+        KeysTroubleGroup(
+          status = status,
+          onRetry = deps.providerKeys::retry,
+          onRemoveAll = { removingAll = true },
+          onUnderstood = { scope.launch { deps.providerKeys.acknowledgeDamage() } },
+        )
+      }
+    }
     item { FluidSectionHeader(title = stringResource(R.string.prov_keys)) }
     item {
       TutorialSlot(screen = TutorialScreen.PROVIDERS)
@@ -139,6 +154,36 @@ fun ProvidersScreen(deps: ProvidersDependencies, onBack: () -> Unit) {
   val notifications = LocalFluidNotificationHostState.current
   val removeLabel = stringResource(R.string.common_remove)
   FluidConfirmationDialog(
+    visible = removingAll,
+    onDismissRequest = { removingAll = false },
+    title = stringResource(R.string.prov_keys_closed_confirm),
+    actions = listOf(
+      FluidAlertAction(
+        label = removeLabel,
+        emphasis = FluidAlertAction.Emphasis.Destructive,
+        onClick = {
+          scope.launch {
+            try {
+              deps.providerKeys.startOver()
+            } catch (cancelled: CancellationException) {
+              throw cancelled
+            } catch (error: Exception) {
+              haptics.play(FluidHapticEvent.Error)
+              notifications?.show(
+                FluidNotification(
+                  id = "provider-keys-start-over",
+                  title = resources.getString(R.string.prov_keys),
+                  message = resources.getString(R.string.common_error, error.message ?: ""),
+                  tone = FluidNotificationTone.Error,
+                ),
+              )
+            }
+          }
+        },
+      ),
+    ),
+  )
+  FluidConfirmationDialog(
     item = removingProvider,
     onDismissRequest = { removingProvider = null },
     title = { descriptor -> resources.getString(R.string.prov_remove_key_confirm, descriptor.label) },
@@ -170,6 +215,44 @@ fun ProvidersScreen(deps: ProvidersDependencies, onBack: () -> Unit) {
       )
     },
   )
+}
+
+/**
+ * Che cosa e' successo alle chiavi salvate (2.2.1), in cima alla pagina: se adesso non si aprono si riprova da soli, e
+ * toglierle lo decide solo la persona; se il file era rovinato, vanno reinserite.
+ */
+@Composable
+internal fun KeysTroubleGroup(
+  status: ProviderKeysStatus,
+  onRetry: () -> Unit,
+  onRemoveAll: () -> Unit,
+  onUnderstood: () -> Unit,
+) {
+  FluidListGroup {
+    when (status) {
+      ProviderKeysStatus.Ready -> Unit
+      ProviderKeysStatus.Unreadable -> FluidListRow(
+        title = stringResource(R.string.prov_keys_closed_title),
+        subtitle = stringResource(R.string.prov_keys_closed_desc),
+        labels = {
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            FluidButton(text = stringResource(R.string.common_retry), style = FluidButtonStyle.Tinted, onClick = onRetry)
+            FluidButton(text = stringResource(R.string.prov_keys_closed_remove), style = FluidButtonStyle.Plain, onClick = onRemoveAll)
+          }
+        },
+      )
+      ProviderKeysStatus.Damaged -> FluidListRow(
+        title = stringResource(R.string.prov_keys_lost_title),
+        subtitle = stringResource(R.string.prov_keys_lost_desc),
+        labels = {
+          FluidButton(text = stringResource(R.string.tut_ok), style = FluidButtonStyle.Tinted, onClick = onUnderstood)
+        },
+      )
+    }
+  }
 }
 
 @Composable

@@ -915,6 +915,13 @@
   <string name="prov_full_fusion_desc">Ogni valore è la media di chi copre il punto, e conta di più chi sbaglia meno. \"Usa solo questo\" si sceglie da Precisione delle fonti.</string>
   <string name="prov_key_saved">Chiave salvata</string>
   <string name="prov_keys">Chiavi personali</string>
+  <string name="prov_keys_closed_confirm">Rimuovere tutte le chiavi salvate?</string>
+  <string name="prov_keys_closed_desc">Sono ancora nel telefono, e l\'app riprova da sola. Se non torna a posto, rimuovile e inseriscile di nuovo.</string>
+  <string name="prov_keys_closed_remove">Rimuovi le chiavi</string>
+  <string name="prov_keys_closed_title">Le chiavi salvate adesso non si aprono</string>
+  <string name="prov_keys_lost_banner">Inseriscile di nuovo in Impostazioni, Servizi e chiavi</string>
+  <string name="prov_keys_lost_desc">Il file che le teneva non si legge più. Incolla di nuovo qui sotto quelle che usavi.</string>
+  <string name="prov_keys_lost_title">Le chiavi salvate si sono rovinate</string>
   <string name="prov_keys_note">Le chiavi restano nel telefono e viaggiano solo verso il servizio a cui appartengono. Con la chiave OpenWeatherMap il radar guadagna i livelli temperatura e vento. Per cambiarne una, incolla quella nuova.</string>
   <string name="prov_only">Solo %1$s</string>
   <string name="prov_only_desc">Dove arriva; dove non copre, tornano gli altri.</string>
@@ -1033,6 +1040,7 @@
   <string name="settings_engine_desc">Taratura, quanto spesso legge, a che punto è il barometro</string>
   <string name="settings_notifications_desc">Avviso del barometro, pioggia in arrivo, allerte ufficiali, riepilogo</string>
   <string name="settings_providers_desc">I servizi meteo, le chiavi personali, usarne uno solo</string>
+  <string name="settings_providers_trouble">C\'è un problema con le chiavi salvate</string>
   <string name="settings_title">Impostazioni</string>
   <string name="settings_units_desc">Temperatura, vento, pressione, pioggia, distanze</string>
   <string name="settings_widget_desc">Anteprima dal vivo, taglie, stile e Aggiungi alla Home</string>

@@ -915,6 +915,13 @@
   <string name="prov_full_fusion_desc">Every value is the average of those covering the point, and those that get less wrong count more. \"Use only this\" is chosen from Source accuracy.</string>
   <string name="prov_key_saved">Key saved</string>
   <string name="prov_keys">Personal keys</string>
+  <string name="prov_keys_closed_confirm">Remove all saved keys?</string>
+  <string name="prov_keys_closed_desc">They are still on the phone, and the app keeps trying. If this doesn\'t clear up, remove them and enter them again.</string>
+  <string name="prov_keys_closed_remove">Remove the keys</string>
+  <string name="prov_keys_closed_title">Your saved keys can\'t be opened right now</string>
+  <string name="prov_keys_lost_banner">Enter them again in Settings, Services &amp; keys</string>
+  <string name="prov_keys_lost_desc">The file that held them can no longer be read. Paste the ones you used again below.</string>
+  <string name="prov_keys_lost_title">Your saved keys were damaged</string>
   <string name="prov_keys_note">Keys stay on the phone and travel only to the service they belong to. With an OpenWeatherMap key the radar gains the temperature and wind layers. To change one, paste the new one.</string>
   <string name="prov_only">Only %1$s</string>
   <string name="prov_only_desc">Where it reaches; where it does not cover, the others come back.</string>
@@ -1033,6 +1040,7 @@
   <string name="settings_engine_desc">Calibration, how often it reads, how far along the barometer is</string>
   <string name="settings_notifications_desc">Barometer alert, incoming rain, official alerts, summary</string>
   <string name="settings_providers_desc">The weather services, personal keys, using just one</string>
+  <string name="settings_providers_trouble">There is a problem with your saved keys</string>
   <string name="settings_title">Settings</string>
   <string name="settings_units_desc">Temperature, wind, pressure, rain, distances</string>
   <string name="settings_widget_desc">Live preview, sizes, style and Add to Home</string>

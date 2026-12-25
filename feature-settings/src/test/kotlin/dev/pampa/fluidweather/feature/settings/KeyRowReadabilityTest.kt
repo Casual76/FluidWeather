@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -13,6 +14,7 @@ import androidx.compose.ui.unit.Density
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.pampa.fluidweather.core.data.ProviderKeysStatus
 import dev.pampa.fluidweather.testing.badlySpoken
 import dev.pampa.fluidweather.testing.shoot
 import dev.pampa.fluidweather.testing.unreadableTexts
@@ -31,23 +33,39 @@ import org.robolectric.annotation.GraphicsMode
 class KeyRowReadabilityTest {
   @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-  private fun reads() {
+  private fun reads(name: String = "impostazioni-chiave", content: @Composable () -> Unit = { keyRows() }) {
     compose.setContent {
       FluidTheme(settings = EngineSettings(themeMode = ThemeMode.LIGHT, reducedMotion = true), systemBars = false) {
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, LocalConfiguration.current.fontScale)) {
           Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainer)) {
-            for (saved in listOf(true, false)) KeyRow("OpenWeatherMap", "un'opinione globale in più, con la chiave dell'utente", saved, onSave = {}, onRequestRemove = {})
+            content()
           }
         }
       }
     }
     compose.waitForIdle()
-    compose.activity.shoot("impostazioni-chiave-it-${(compose.activity.resources.configuration.fontScale * 100).toInt()}")
+    compose.activity.shoot("$name-it-${(compose.activity.resources.configuration.fontScale * 100).toInt()}")
     assertEquals("Scritte che non si leggono intere", "", (compose.unreadableTexts() + compose.badlySpoken()).joinToString("\n"))
+  }
+
+  @Composable
+  private fun keyRows() {
+    for (saved in listOf(true, false)) KeyRow("OpenWeatherMap", "un'opinione globale in più, con la chiave dell'utente", saved, onSave = {}, onRequestRemove = {})
+  }
+
+  /** 2.2.1 · Le chiavi che non si aprono e quelle rovinate, una sotto l'altra. */
+  private fun troubleReads() = reads("impostazioni-chiavi-guasto") {
+    for (status in listOf(ProviderKeysStatus.Unreadable, ProviderKeysStatus.Damaged)) {
+      KeysTroubleGroup(status, onRetry = {}, onRemoveAll = {}, onUnderstood = {})
+    }
   }
 
   @Test fun `una chiave salvata si legge intera`() = reads()
   @Test @Config(fontScale = 1.15f) fun `anche col testo appena piu' grande`() = reads()
   @Test @Config(fontScale = 1.3f) fun `anche col testo grande`() = reads()
   @Test @Config(fontScale = 2f) fun `anche col testo doppio`() = reads()
+
+  @Test fun `gli avvisi sulle chiavi si leggono interi`() = troubleReads()
+  @Test @Config(fontScale = 1.3f) fun `gli avvisi anche col testo grande`() = troubleReads()
+  @Test @Config(fontScale = 2f) fun `gli avvisi anche col testo doppio`() = troubleReads()
 }

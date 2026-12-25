@@ -1,9 +1,11 @@
 package dev.pampa.fluidweather.core.data
 
 import android.content.Context
+import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
@@ -11,19 +13,33 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.antigravity.fluidengine.vault.FluidVault
 import dev.antigravity.fluidengine.vault.VaultAccess
+import dev.antigravity.fluidengine.vault.VaultException
+import dev.antigravity.fluidengine.vault.VaultSection
 import dev.antigravity.fluidengine.vault.preferencesDataStore as vaultPreferencesDataStore
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.AEADBadTagException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Vecchio DataStore in chiaro usato fino a FluidWeather 2.1.3. Conservato unicamente per la
@@ -35,6 +51,18 @@ private val Context.legacyProviderKeysStore: DataStore<Preferences> by preferenc
   corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 
+/** Come stanno le chiavi salvate ([ProviderKeysStore.status]). */
+enum class ProviderKeysStatus {
+  /** Si leggono (o non ce n'e' nessuna). */
+  Ready,
+
+  /** Ci sono, ma adesso non si aprono: di solito il servizio delle chiavi di Android non risponde per un momento. */
+  Unreadable,
+
+  /** Il file era rovinato di certo: e' stato messo da parte e le chiavi vanno inserite di nuovo. */
+  Damaged,
+}
+
 /**
  * Le chiavi API dell'utente (BYO-key per OpenWeatherMap / Meteosource).
  *
@@ -42,63 +70,125 @@ private val Context.legacyProviderKeysStore: DataStore<Preferences> by preferenc
  * (`noBackupFilesDir/fluid-vault`, AES-256-GCM + Keystore/StrongBox): nessun segreto in chiaro
  * su disco, nessun segreto nei backup di sistema. Eventuali chiavi salvate prima dell'aggiornamento
  * nel vecchio DataStore `provider_keys` vengono migrate una tantum e rimosse dal file in chiaro.
+ *
+ * **Un guasto non cancella le chiavi (2.2.1).** Se la cassaforte non si apre, qui si legge «nessuna chiave» e si
+ * riprova da soli, ma sul disco non si scrive niente: vedi [isCertainlyDamaged] per l'unico caso in cui si riparte
+ * da vuoto, e [ProviderKeysVault.setAside] per dove finisce il file.
  */
-class ProviderKeysStore internal constructor(
-  private val store: DataStore<Preferences>,
-) {
+class ProviderKeysStore internal constructor(private val source: ProviderKeysSource) {
 
-  constructor(context: Context) : this(openVaultStore(context))
+  constructor(context: Context) : this(openVault(context))
 
+  private class Reading(val keys: Map<String, String>, val readable: Boolean)
+
+  @Volatile private var store: DataStore<Preferences> = source.open()
+  private val startOverMutex = Mutex()
   private val reloadTrigger = MutableStateFlow(0L)
   private val hadReadFailure = AtomicBoolean(false)
 
-  /** providerId -> chiave. Solo le chiavi presenti e non vuote. */
+  /** Vero se l'ultimo salvataggio non e' riuscito perche' la cassaforte non si apre. */
+  private val writeRefused = MutableStateFlow(false)
+
   @OptIn(ExperimentalCoroutinesApi::class)
-  val keys: Flow<Map<String, String>> = reloadTrigger
-    .flatMapLatest {
-      store.data
-        .onEach { hadReadFailure.set(false) }
-        // Un errore I/O durante lettura o migrazione legacy non deve far crashare ne'
-        // terminare i collector UI (RadarScreen, ProvidersScreen): emette mappa vuota e
-        // resta pronto a riagganciare `store.data` al primo salvataggio riuscito.
-        .catch { cause ->
-          if (cause is IOException) {
-            hadReadFailure.set(true)
-            emit(emptyPreferences())
-          } else {
-            throw cause
-          }
-        }
-    }
-    .map { preferences ->
-      preferences.asMap().entries
-        .mapNotNull { (key, value) ->
-          val id = key.name.removePrefix(PREFIX).takeIf { key.name.startsWith(PREFIX) }
-          val secret = value as? String
-          if (id != null && !secret.isNullOrBlank()) id to secret else null
-        }
-        .toMap()
-    }
+  private val readings: Flow<Reading> = reloadTrigger.flatMapLatest {
+    store.data
+      .map { Reading(it.savedKeys(), readable = true) }
+      .onEach { hadReadFailure.set(false) }
+      // Un errore di lettura o della migrazione non deve far crashare ne' terminare chi ascolta (RadarScreen,
+      // ProvidersScreen): legge «nessuna chiave» e si riprova. Il primo tentativo e' subito e in silenzio: un guasto
+      // di un istante non si vede nemmeno.
+      .retryWhen { cause, attempt ->
+        if (!cause.isVaultTrouble()) return@retryWhen false
+        hadReadFailure.set(true)
+        if (attempt > 0) emit(Reading(emptyMap(), readable = false))
+        delay(retryDelayMillis(attempt))
+        true
+      }
+  }
+
+  /** providerId -> chiave. Solo le chiavi presenti e non vuote. */
+  val keys: Flow<Map<String, String>> = readings.map { it.keys }
+
+  /** Che cosa dire alla persona delle sue chiavi. */
+  val status: Flow<ProviderKeysStatus> =
+    combine(readings, writeRefused, source.damaged) { reading, refused, damaged ->
+      when {
+        !reading.readable || refused -> ProviderKeysStatus.Unreadable
+        damaged -> ProviderKeysStatus.Damaged
+        else -> ProviderKeysStatus.Ready
+      }
+    }.distinctUntilChanged()
+
+  /** Vero finche' la persona non sa che il file delle chiavi era rovinato. Non apre la cassaforte. */
+  val damaged: Flow<Boolean> = source.damaged
 
   suspend fun current(): Map<String, String> = keys.first()
 
-  suspend fun set(providerId: String, key: String?) {
-    store.edit { preferences ->
-      val preferenceKey = stringPreferencesKey("$PREFIX$providerId")
-      if (key.isNullOrBlank()) preferences -= preferenceKey else preferences[preferenceKey] = key
-    }
-    if (hadReadFailure.compareAndSet(true, false)) {
-      reloadTrigger.update { it + 1L }
+  suspend fun set(providerId: String, key: String?) = write { preferences ->
+    val preferenceKey = stringPreferencesKey("$PREFIX$providerId")
+    if (key.isNullOrBlank()) preferences -= preferenceKey else preferences[preferenceKey] = key
+  }
+
+  /** Riprova adesso a leggere le chiavi, senza aspettare il prossimo tentativo. */
+  fun retry() {
+    writeRefused.value = false
+    reloadTrigger.update { it + 1L }
+  }
+
+  /** La persona ha letto che il file era rovinato: non glielo si dice piu'. */
+  suspend fun acknowledgeDamage() = source.acknowledgeDamage()
+
+  /**
+   * Butta le chiavi salvate e la chiave della cassaforte che non si apre piu', e riparte da vuoto. E' una scelta della
+   * persona (o del wipe): mai da soli.
+   */
+  suspend fun startOver() = startOverMutex.withLock {
+    withContext(NonCancellable) {
+      try {
+        source.reset()
+      } finally {
+        // Anche se la pulizia si ferma a meta', i vecchi DataStore sono gia' chiusi: serve comunque quello nuovo.
+        store = source.open()
+        retry()
+      }
     }
   }
 
   /** Cancella tutte le chiavi API salvate nel vault (usato su uscita da remoto / wipe account). */
   suspend fun clear() {
-    store.edit { it.clear() }
+    try {
+      write { it.clear() }
+    } catch (error: Exception) {
+      if (!error.isVaultTrouble()) throw error
+      // Non si aprono, ma si devono cancellare lo stesso. Il secondo giro svuota anche il vecchio file in chiaro, se la
+      // migrazione non era mai riuscita.
+      startOver()
+      write { it.clear() }
+    }
+    source.forgetDamaged()
+  }
+
+  private suspend fun write(change: (MutablePreferences) -> Unit) {
+    try {
+      store.edit { change(it) }
+    } catch (error: Exception) {
+      // Un disco pieno non e' una cassaforte che non si apre: lo dice gia' il tasto che non salva.
+      if (error is VaultException || error is CorruptionException) writeRefused.value = true
+      throw error
+    }
+    writeRefused.value = false
     if (hadReadFailure.compareAndSet(true, false)) {
       reloadTrigger.update { it + 1L }
     }
   }
+
+  private fun Preferences.savedKeys(): Map<String, String> = asMap().entries
+    .mapNotNull { (key, value) ->
+      val id = key.name.removePrefix(PREFIX).takeIf { key.name.startsWith(PREFIX) }
+      val secret = value as? String
+      if (id != null && !secret.isNullOrBlank()) id to secret else null
+    }
+    .toMap()
 
   internal companion object {
     const val PREFIX = "key_"
@@ -106,12 +196,24 @@ class ProviderKeysStore internal constructor(
     const val VAULT_FILE = "keys"
     const val LEGACY_FILE_NAME = "provider_keys.preferences_pb"
 
-    private fun openVaultStore(context: Context): DataStore<Preferences> {
+    /** Dove finiscono i file rovinati: fuori dalla cassaforte, che [VaultSection.reset] svuota, e fuori dal backup. */
+    const val ASIDE_DIR = "provider_keys_da_parte"
+
+    /** Quanto si aspetta prima di riprovare a leggere: subito, poi sempre piu' di rado. */
+    fun retryDelayMillis(attempt: Long): Long = when (attempt) {
+      0L -> 150L
+      1L -> 2_000L
+      2L -> 5_000L
+      3L -> 15_000L
+      else -> 60_000L
+    }
+
+    private fun openVault(context: Context): ProviderKeysVault {
       val appContext = context.applicationContext
-      val section = FluidVault.get(appContext).section(VAULT_SECTION, VaultAccess.Device())
-      return section.vaultPreferencesDataStore(
-        fileName = VAULT_FILE,
-        corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+      return ProviderKeysVault(
+        section = FluidVault.get(appContext).section(VAULT_SECTION, VaultAccess.Device()),
+        vaultDir = { File(appContext.noBackupFilesDir, "fluid-vault/${FluidVault.DefaultSection}") },
+        asideDir = { File(appContext.noBackupFilesDir, ASIDE_DIR) },
         migrations = listOf(
           LegacyProviderKeysMigration(
             legacyFile = File(appContext.filesDir, "datastore/$LEGACY_FILE_NAME"),
@@ -121,6 +223,112 @@ class ProviderKeysStore internal constructor(
       )
     }
   }
+}
+
+/** Da dove vengono le chiavi: la cassaforte ([ProviderKeysVault]), o un DataStore qualsiasi nelle prove. */
+internal interface ProviderKeysSource {
+  /** Il DataStore di adesso. Dopo [reset] ne da' uno nuovo, vuoto. */
+  fun open(): DataStore<Preferences>
+
+  /** Vero se un file rovinato e' stato messo da parte e la persona non l'ha ancora saputo. */
+  val damaged: Flow<Boolean>
+
+  suspend fun acknowledgeDamage()
+
+  /** Cancella i file messi da parte. */
+  suspend fun forgetDamaged()
+
+  suspend fun reset()
+}
+
+/**
+ * Le chiavi nella cassaforte dell'engine. Il gestore dei guasti di DataStore, di serie, scrive subito il valore vuoto
+ * sopra il file che non si legge: qui lo fa solo se il file e' rovinato di certo, e solo dopo averlo messo da parte.
+ */
+internal class ProviderKeysVault(
+  private val section: VaultSection,
+  private val vaultDir: () -> File,
+  private val asideDir: () -> File,
+  private val migrations: List<DataMigration<Preferences>> = emptyList(),
+  private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
+  private val wall: () -> Long = System::currentTimeMillis,
+) : ProviderKeysSource {
+
+  private val noticeChanged = MutableStateFlow(0L)
+  private val notice: File get() = File(asideDir(), NOTICE)
+
+  override val damaged: Flow<Boolean> =
+    noticeChanged.map { notice.exists() }.flowOn(Dispatchers.IO).distinctUntilChanged()
+
+  override fun open(): DataStore<Preferences> = section.vaultPreferencesDataStore(
+    fileName = ProviderKeysStore.VAULT_FILE,
+    corruptionHandler = ReplaceFileCorruptionHandler { error ->
+      // Rilanciare lascia il file com'e': la prossima lettura riprova.
+      if (!error.isCertainlyDamaged()) throw error
+      setAside()
+      emptyPreferences()
+    },
+    migrations = migrations,
+    scope = scope,
+  )
+
+  /** Sposta il file rovinato fuori dalla cassaforte, ancora cifrato, e lascia scritto che la persona lo deve sapere. */
+  private fun setAside() {
+    val file = File(vaultDir(), "${section.name}/datastore/${ProviderKeysStore.VAULT_FILE}.preferences_pb.fv")
+    if (!file.exists()) throw IOException("il file delle chiavi non e' dove dovrebbe: non si tocca niente")
+    val dir = asideDir()
+    if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw IOException("la cartella da parte non si crea")
+    val alreadyTold = !notice.createNewFile()
+    if (!file.renameTo(File(dir, "$ASIDE_PREFIX${wall()}.fv"))) {
+      if (!alreadyTold) notice.delete()
+      throw IOException("il file delle chiavi non si sposta: resta dov'e'")
+    }
+    asideFiles().sortedByDescending { it.name }.drop(KEPT).forEach { it.delete() }
+    noticeChanged.update { it + 1L }
+  }
+
+  override suspend fun acknowledgeDamage() = withContext(Dispatchers.IO) {
+    notice.delete()
+    noticeChanged.update { it + 1L }
+  }
+
+  override suspend fun forgetDamaged() = withContext(Dispatchers.IO) {
+    (asideFiles() + notice).forEach { file ->
+      if (file.exists() && !file.delete()) throw IOException("un file messo da parte non si cancella")
+    }
+    noticeChanged.update { it + 1L }
+  }
+
+  override suspend fun reset() {
+    section.reset()
+    forgetDamaged()
+  }
+
+  private fun asideFiles(): List<File> =
+    asideDir().listFiles { file -> file.name.startsWith(ASIDE_PREFIX) }.orEmpty().toList()
+
+  internal companion object {
+    const val NOTICE = "da-dire"
+    const val ASIDE_PREFIX = "keys-"
+
+    /** Quanti file rovinati si tengono. */
+    const val KEPT = 3
+  }
+}
+
+/** Un guasto della cassaforte o del disco: si riprova. Tutto il resto e' un difetto, e sale. */
+internal fun Throwable.isVaultTrouble(): Boolean = this is IOException || this is VaultException
+
+/**
+ * Vero solo se il file e' rovinato di certo: l'intestazione non e' quella della cassaforte, o il contenuto non passa il
+ * controllo della cifratura. Una chiave che «non c'e'» ([VaultException.Invalidated]) non lo e': il servizio delle chiavi
+ * di Android risponde cosi' anche quando non sta bene lui. Nemmeno un [VaultException.Corrupt] nato da un altro errore,
+ * che il Keystore usa anche per i suoi guasti. Nel dubbio non si scrive.
+ */
+internal fun CorruptionException.isCertainlyDamaged(): Boolean = when (val why = cause) {
+  null -> true
+  is VaultException.Corrupt -> why.cause == null || why.cause is AEADBadTagException
+  else -> false
 }
 
 /**

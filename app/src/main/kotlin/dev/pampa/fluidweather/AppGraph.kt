@@ -237,6 +237,9 @@ class AppGraph internal constructor(
   /** Il banner della caduta si mostra una volta per avvio, non a ogni ricomposizione. */
   val crashNoticeShown = java.util.concurrent.atomic.AtomicBoolean(false)
 
+  /** Lo stesso per l'avviso delle chiavi rovinate: una volta per avvio, finche' la persona non risponde nella pagina. */
+  val keysNoticeShown = java.util.concurrent.atomic.AtomicBoolean(false)
+
   /** Cosa e' gia' stato spiegato (fase 21), e il controllore che la UI osserva. */
   val tutorialStore = TutorialStore(context)
   val tutorialController = TutorialController(
