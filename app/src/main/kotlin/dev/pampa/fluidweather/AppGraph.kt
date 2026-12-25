@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather
 
 import android.content.Context
+import dev.antigravity.fluidengine.account.PampaAccount
 import dev.pampa.fluidweather.feature.home.HomeAlertsMemory
 import dev.pampa.fluidweather.wear.WatchPayloadTransport
 import dev.pampa.fluidweather.wear.WatchPhone
@@ -160,11 +161,11 @@ class AppGraph internal constructor(
 
   /**
    * L'unico posto da cui si legge se l'app puo' parlare di Account Pampa: la interfaccia lo riceve da
-   * `LocalPampaAccountOpen`. Falso solo quando l'account e' chiuso al pubblico e nessuno e' entrato; vero se e' aperto, se la
-   * persona e' gia' dentro o se Pampa Store e' vecchio e non dice niente. La regola e' dell'engine: con la R39.4 al posto di
-   * `MutableStateFlow(true)` va il suo osservabile di `PampaAccount` (su [appContext]). Fino ad allora vale sempre vero.
+   * `LocalPampaAccountOpen`. Falso quando l'account e' chiuso al pubblico e nessuno e' entrato, e per chi e' fuori anche finche'
+   * Pampa Store non risponde, a ogni avvio; vero se la persona e' dentro, se l'account e' aperto, se lo Store non c'e' o e' vecchio
+   * e non dice niente. La regola e' dell'engine, e cambia ad app aperta.
    */
-  val pampaAccountOpen: StateFlow<Boolean> by lazy { pampaAccountOpenForTest ?: MutableStateFlow(true) }
+  val pampaAccountOpen: StateFlow<Boolean> by lazy { pampaAccountOpenForTest ?: PampaAccount.accountVisible(appContext) }
 
   /** Vive quanto il processo: quello che parte qui non ha nessuno da cui essere cancellato. */
   val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

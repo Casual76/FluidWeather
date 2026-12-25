@@ -23,12 +23,18 @@ internal object FakePampaStore {
   /** Le previsioni ricevute da [PERSON], come JSON. */
   var received: String? = null
 
-  fun install(signedIn: Boolean) {
+  /** [accountOpen]: quello che lo Store dice dell'account a chi e' fuori; null = non dice niente, come la 1.9.1. */
+  fun install(signedIn: Boolean, accountOpen: Boolean? = null) {
     val client = PampaAccountClient(
       locate = { StoreHost("dev.pampa.store.finto", "dev.pampa.store.finto.account", "9.9.9") },
-      transport = AccountTransport { _, method, _ -> CallResult.Ok(Json.parseToJsonElement(reply(method, signedIn)).jsonObject) },
+      transport = AccountTransport { _, method, _ -> CallResult.Ok(Json.parseToJsonElement(reply(method, signedIn, accountOpen)).jsonObject) },
     )
     field("client").set(null, client)
+    // `PampaAccount` lo collega quando il cliente lo crea lui: `accountVisible` e la riga dell'account leggono da qui.
+    val show = PampaAccount::class.java.getDeclaredMethod("showAccount", Boolean::class.java).apply { isAccessible = true }
+    val listener: (Boolean) -> Unit = { show.invoke(PampaAccount, it) }
+    PampaAccountClient::class.java.getDeclaredField("onAccountVisible").apply { isAccessible = true }.set(client, listener)
+    listener(client.accountVisible.value)
     runBlocking { client.refresh() }
   }
 
@@ -41,10 +47,11 @@ internal object FakePampaStore {
 
   private fun field(name: String) = PampaAccount::class.java.getDeclaredField(name).apply { isAccessible = true }
 
-  private fun reply(method: String, signedIn: Boolean): String = when (method) {
+  private fun reply(method: String, signedIn: Boolean, accountOpen: Boolean?): String = when (method) {
     AccountProtocol.METHOD_NEGOTIATE -> """{"ok":true,"capabilities":["state","places","people","backup","appKey","token"]}"""
     AccountProtocol.METHOD_STATE ->
-      if (signedIn) """{"signedIn":true,"accountId":"acc-ada","displayName":"Ada","initials":"A","recovery":true}""" else """{"signedIn":false}"""
+      if (signedIn) """{"signedIn":true,"accountId":"acc-ada","displayName":"Ada","initials":"A","recovery":true}"""
+      else if (accountOpen == null) """{"signedIn":false}""" else """{"signedIn":false,"${AccountProtocol.KEY_ACCOUNT_OPEN}":$accountOpen}"""
     AccountProtocol.METHOD_PLACES_LIST ->
       if (signedIn) {
         """{"ok":true,"canWrite":true,"places":[{"id":"casa","name":"$PLACE","kind":"home","lat":45.46,"lon":9.19}]}"""

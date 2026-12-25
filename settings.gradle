@@ -64,6 +64,9 @@ if (engineDir.exists()) {
    'engine-ai-ui',
    'engine-account',
    'engine-account-ui',
+   // Dalla R39.4 le vogliono le prove di engine-account-ui: senza, il progetto non si configura. Non entrano nell'APK.
+   'engine-account-testing',
+   'engine-account-sync',
    'engine-feedback',
    'engine-map',
    'engine-sync',

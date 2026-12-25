@@ -435,6 +435,35 @@ class PampaAccountClosedTest {
     await("la sincronizzazione") { shown(string(R.string.data_sync_section)) && shown(string(R.string.data_backup_section)) }
   }
 
+  /** Quello che dice Pampa Store, senza passare da un valore messo dalla prova: chiuso, riaperto, e chiuso con qualcuno dentro. */
+  @Test fun `dallo Store vero, l'app segue quello che dice`() {
+    graph.applicationScope.cancel()
+    graph = AppGraph(app)
+    fun store(signedIn: Boolean, accountOpen: Boolean?) {
+      FakePampaStore.install(signedIn, accountOpen)
+      Snapshot.sendApplyNotifications()
+      advance(800)
+    }
+    store(signedIn = false, accountOpen = false)
+    navHost(AppRequest(AppDestination.Screen(AppScreen.SETTINGS), 1L))
+    await("le impostazioni") { shown(string(R.string.routines_title)) }
+    nothingSaid("impostazioni")
+    store(signedIn = false, accountOpen = true)
+    await("riaperto, la riga dell'account") { shown("Accedi con Pampa Store") }
+    store(signedIn = false, accountOpen = false)
+    // Qui la riga la toglie l'engine da se': il resto lo toglie l'app.
+    click(hasText(string(R.string.data_title)))
+    await("i dati") { shown(string(R.string.data_export)) }
+    nothingSaid("dati")
+    val sections = { shown(string(R.string.data_sync_section)) && shown(string(R.string.data_backup_section)) }
+    store(signedIn = false, accountOpen = null)
+    await("uno Store di prima non dice niente: tutto come sempre", sections)
+    store(signedIn = false, accountOpen = false)
+    nothingSaid("dati, richiuso")
+    store(signedIn = true, accountOpen = false)
+    await("chi e' dentro vede tutto anche da chiuso", sections)
+  }
+
   private fun places() {
     click(hasText(string(R.string.place_my_location)))
     advance(1_600)
