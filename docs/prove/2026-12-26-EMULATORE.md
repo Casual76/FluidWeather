@@ -19,7 +19,7 @@ cominciare `pm list packages dev.pampa.fluidweather` deve essere vuoto.
 | A2 | `adb install -r` della 2.2.1, poi aprire toccando l'icona, cronometrando. | `Success`, `firstInstallTime` uguale. Home in pochi secondi, località al suo posto. **La finestra delle novità non esce.** |
 | A3 | Servizi e chiavi. | Le due chiavi risultano «Salvata», scritta intera, con «Rimuovi» accanto. Nessun avviso in cima alla pagina. |
 | A4 | Togliere la chiave OpenWeatherMap con «Rimuovi» e confermare. Riaprire il radar. | La chiave non c'è più. Il radar si apre e ridisegna la mappa. |
-| A5 | **Impostazioni, Dati e privacy, Cancella tutti i dati.** Riaprire il radar, poi Servizi e chiavi. | L'app non si chiude da sola. Nessuna chiave salvata. Il radar funziona. |
+| A5 | **Impostazioni, Dati e privacy, Cancella tutti i dati.** Riaprire il radar, poi Servizi e chiavi. | L'app non si chiude da sola. Il radar funziona. La chiave `FINTA-due` c'è ancora: questo tasto lascia le impostazioni, chiavi comprese, ed è voluto. |
 | A6 | `logcat -d` solo dell'app, mai `-c`: cercare `FINTA-` e `FATAL`. | Nessuna riga con `FINTA-`. Nessun arresto. |
 | A7 | `adb uninstall dev.pampa.fluidweather`. | `pm list packages -u` non la trova più. |
 
