@@ -70,7 +70,7 @@ object DailySummaryAlarm {
     val now = Instant.ofEpochMilli(nowMillis).atZone(zone)
     val time = LocalTime.of(hour.coerceIn(0, 23), minute.coerceIn(0, 59))
     var candidate = now.toLocalDate().atTime(time).atZone(zone)
-    if (!candidate.isAfter(now)) candidate = candidate.plusDays(1)
+    if (!candidate.isAfter(now)) candidate = now.toLocalDate().plusDays(1).atTime(time).atZone(zone)
     return candidate.toInstant().toEpochMilli()
   }
 
