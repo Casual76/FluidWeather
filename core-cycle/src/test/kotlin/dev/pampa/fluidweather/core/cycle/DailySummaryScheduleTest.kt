@@ -32,6 +32,14 @@ class DailySummaryScheduleTest {
     assertNull(due(at + 17 * hour))
   }
 
+  @Test fun colPermessoTornatoSiAspettaSoloSeLaFasciaFinisceInTempo() {
+    val quiet = choice.copy(settings = choice.settings.copy(quietHoursEnabled = true, quietStartHour = 7, quietEndHour = 9))
+    assertEquals(hour, DailySummaryAlarm.retryDelay(quiet, at, at + hour / 2, zone))
+    assertEquals(0L, DailySummaryAlarm.retryDelay(quiet, at, at + 2 * hour, zone))
+    val late = quiet.copy(settings = quiet.settings.copy(quietEndHour = 12))
+    assertNull(DailySummaryAlarm.retryDelay(late, at, at + hour / 2, zone))
+  }
+
   @Test fun iRitentiScadonoAlCambioDiOraOFusoAncheAParitaDiScarto() {
     val slot = SummarySlot(at, zone.id)
     assertTrue(slot.matches(choice, null, at + hour, zone))

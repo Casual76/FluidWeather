@@ -96,7 +96,8 @@ import org.robolectric.shadows.ShadowSystemClock
 
 /** Il lavoro del riepilogo sul grafo vero: di tutta l'app gli serve solo questo. */
 internal class SummaryApplication : Application(), CycleRuntime {
-  val graph by lazy { AppGraph(this) }
+  var phone = System.currentTimeMillis()
+  val graph by lazy { AppGraph(this, null, clock = { phone }) }
   override val backgroundCycle get() = graph.backgroundCycle
   override suspend fun rescheduleDailySummary(recoverToday: Boolean) = Unit
 }
@@ -158,6 +159,62 @@ class DataWiringTest {
     assertEquals(at + 90 * 60_000L, DailySummaryAlarm.dueToday(store.summaryChoice(), null, phone, zone))
     store.setSummaryTime(8, 0)
     assertNull(DailySummaryAlarm.dueToday(store.summaryChoice(), null, phone, zone))
+  }
+
+  @Test @Config(application = SummaryApplication::class)
+  fun unLavoroVecchioOBloccatoNonFaGirareIlMeteo() = runBlocking {
+    val app = ApplicationProvider.getApplicationContext<SummaryApplication>()
+    graph = app.graph
+    val zone = ZoneId.systemDefault()
+    val local = Instant.ofEpochMilli(now).atZone(zone).withSecond(0).withNano(0)
+    val at = local.toLocalDateTime().atZone(zone).toInstant().toEpochMilli()
+    app.phone = at - 60_000L
+    graph.notificationSettingsStore.replace(NotificationSettings(dailySummary = true, summaryHour = local.hour, summaryMinute = local.minute))
+    graph.notificationLedgerStore.update { NotificationLedger() }
+    app.phone = now
+    suspend fun wake(time: Long, zoneId: String) = TestListenableWorkerBuilder<DailySummaryWorker>(app)
+      .setInputData(androidx.work.workDataOf("scheduled_at_millis" to time, "zone" to zoneId))
+      .setRunAttemptCount(1)
+      .build().doWork()
+
+    shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    assertEquals(ListenableWorker.Result.success(), wake(at - 60_000L, zone.id))
+    assertEquals(ListenableWorker.Result.success(), wake(at, "altro"))
+    assertNull(graph.notificationLedgerStore.current().summaryBlockedAtMillis)
+    assertEquals(ListenableWorker.Result.success(), wake(at, zone.id))
+    val waiting = graph.notificationLedgerStore.current()
+    assertEquals(at, waiting.summaryBlockedAtMillis)
+    assertNull(waiting.lastCycleAtMillis)
+    assertNull(waiting.summaryEpochDay)
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    // Manca ancora la posizione: adesso ha senso riprovare.
+    assertEquals(ListenableWorker.Result.retry(), wake(at, zone.id))
+    assertNotNull(graph.notificationLedgerStore.current().lastCycleAtMillis)
+  }
+
+  @Test fun ilPermessoTornatoInFasciaAccodaUnSoloRecupero() = runBlocking {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    WorkManagerTestInitHelper.initializeTestWorkManager(app)
+    val zone = ZoneId.systemDefault()
+    val at = java.time.LocalDate.of(2026, 6, 15).atTime(7, 30).atZone(zone).toInstant().toEpochMilli()
+    var phone = at - hour
+    graph = withBarometer { phone }
+    graph.notificationSettingsStore.replace(NotificationSettings(
+      dailySummary = true, quietHoursEnabled = true, quietStartHour = 7, quietEndHour = 9,
+    ))
+    graph.notificationLedgerStore.update { NotificationLedger(summaryBlockedAtMillis = at) }
+    phone = at + hour / 2
+    fun queued() = WorkManager.getInstance(app).getWorkInfosByTag(DailySummaryWorker::class.java.name).get()
+      .filter { !it.state.isFinished }
+    shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    graph.rescheduleDailySummary()
+    assertTrue(queued().isEmpty())
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    graph.retryBlockedSummary()
+    val id = queued().single().id
+    graph.rescheduleDailySummary()
+    graph.retryBlockedSummary()
+    assertEquals(id, queued().single().id)
   }
 
   @Test @Config(application = SummaryApplication::class)

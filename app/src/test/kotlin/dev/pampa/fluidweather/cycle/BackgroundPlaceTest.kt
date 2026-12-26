@@ -646,6 +646,22 @@ class BackgroundPlaceTest {
 
   private fun List<AppNotification>.summaries() = filter { it.channel == NotificationChannelKind.DAILY_SUMMARY }
 
+  @Test fun riepilogoProntoMaRespintoDaAndroid() = runBlocking {
+    saved("A", "UTC")
+    visibility.set(false)
+    settings.replace(NotificationSettings(precipitation = false, dailySummary = true))
+    shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    val refused = cycle.run(CycleTrigger.DAILY_SUMMARY)
+    assertTrue(refused.summaryMissing)
+    assertTrue(refused.summaryBlocked)
+    assertNull(ledger.current().summaryEpochDay)
+    assertEquals(now, ledger.current().summaryBlockedAtMillis)
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    assertEquals(1, cycle.run(CycleTrigger.DAILY_SUMMARY, retry = true).delivered.summaries().size)
+    assertNull(ledger.current().summaryBlockedAtMillis)
+    assertTrue(cycle.run(CycleTrigger.DAILY_SUMMARY, retry = true).delivered.summaries().isEmpty())
+  }
+
   @Test fun seAllOraDelRiepilogoMancaLaReteEsceAppenaTorna() = runBlocking {
     saved("Roma", "Europe/Rome")
     settings.replace(NotificationSettings(precipitation = false, dailySummary = true))

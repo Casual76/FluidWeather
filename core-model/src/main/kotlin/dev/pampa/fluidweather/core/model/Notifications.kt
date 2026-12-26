@@ -109,6 +109,8 @@ data class NotificationLedger(
   val officialAlertIds: List<String> = emptyList(),
   /** Il giorno (epoch day locale) dell'ultimo riepilogo inviato. */
   val summaryEpochDay: Long? = null,
+  /** Scatto che Android ha respinto: si aspetta il permesso, senza risvegliare il telefono. */
+  val summaryBlockedAtMillis: Long? = null,
   /** L'ultimo ciclo in background: quando e cosa ha fatto, per la diagnostica. */
   val lastCycleAtMillis: Long? = null,
   val lastCycleNote: String? = null,

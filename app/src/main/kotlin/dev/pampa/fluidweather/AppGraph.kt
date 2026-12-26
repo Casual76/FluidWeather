@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather
 
 import android.content.Context
+import androidx.work.await
 import dev.antigravity.fluidengine.account.PampaAccount
 import dev.pampa.fluidweather.feature.home.HomeAlertsMemory
 import dev.pampa.fluidweather.wear.PhoneWatch
@@ -55,6 +56,7 @@ import dev.pampa.fluidweather.core.data.LearningStore
 import dev.pampa.fluidweather.core.data.LocalClimatologyStore
 import dev.pampa.fluidweather.core.data.NotificationLedgerStore
 import dev.pampa.fluidweather.core.data.NotificationSettingsStore
+import dev.pampa.fluidweather.core.data.SummaryChoice
 import dev.pampa.fluidweather.core.data.NowcastHistoryStore
 import dev.pampa.fluidweather.core.data.OnboardingStore
 import dev.pampa.fluidweather.core.data.TutorialStore
@@ -1465,10 +1467,24 @@ class AppGraph internal constructor(
     val now = clock()
     val zone = java.time.ZoneId.systemDefault()
     DailySummaryAlarm.schedule(appContext, settings.summaryHour, settings.summaryMinute, zone, now)
-    if (recoverToday) {
-      val sentDay = notificationLedgerStore.current().summaryEpochDay
-      val due = DailySummaryAlarm.dueToday(choice, sentDay, now, zone) ?: return@withLock
-      DailySummaryWork.enqueueRun(appContext, due, zone.id)
+    if (recoverToday) recoverSummary(choice, now, zone, onlyBlocked = false)
+  }
+
+  /** Anche quando il permesso torna dalla finestra di Android senza riavviare il processo. */
+  suspend fun retryBlockedSummary() = summarySchedule.withLock {
+    recoverSummary(notificationSettingsStore.summaryChoice(), clock(), java.time.ZoneId.systemDefault(), onlyBlocked = true)
+  }
+
+  private suspend fun recoverSummary(choice: SummaryChoice, now: Long, zone: java.time.ZoneId, onlyBlocked: Boolean) {
+    if (!choice.settings.dailySummary) return
+    val ledger = notificationLedgerStore.current()
+    val due = DailySummaryAlarm.dueToday(choice, ledger.summaryEpochDay, now, zone) ?: return
+    if (ledger.summaryBlockedAtMillis == due) {
+      if (!systemNotifier.canPostSummary()) return
+      val delay = DailySummaryAlarm.retryDelay(choice, due, now, zone) ?: return
+      DailySummaryWork.enqueueRun(appContext, due, zone.id, delay, resumed = true).await()
+    } else if (!onlyBlocked) {
+      DailySummaryWork.enqueueRun(appContext, due, zone.id).await()
     }
   }
 

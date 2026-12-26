@@ -103,6 +103,8 @@ class WeatherNotifyContractTest {
 
   @Test
   fun cycleBootReceiverMatchesAllRescheduleBroadcasts() {
+    assertTrue(CycleBootReceiver.isRescheduleAction(android.app.NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED))
+    assertTrue(CycleBootReceiver.isRescheduleAction(android.app.NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED))
     assertTrue(CycleBootReceiver.isRescheduleAction(Intent.ACTION_BOOT_COMPLETED))
     assertTrue(CycleBootReceiver.isRescheduleAction(Intent.ACTION_TIME_CHANGED))
     assertTrue(CycleBootReceiver.isRescheduleAction(Intent.ACTION_TIMEZONE_CHANGED))

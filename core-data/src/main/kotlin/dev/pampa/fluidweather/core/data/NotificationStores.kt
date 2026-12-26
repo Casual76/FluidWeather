@@ -342,6 +342,7 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
         rainOnset = this[Keys.RainOnset].toOnset(),
         officialAlertIds = this[Keys.OfficialIds]?.split('\n')?.filter { it.isNotBlank() } ?: emptyList(),
         summaryEpochDay = this[Keys.SummaryDay],
+        summaryBlockedAtMillis = this[Keys.SummaryBlockedAt],
         lastCycleAtMillis = this[Keys.CycleAt],
         lastCycleNote = this[Keys.CycleNote],
         lastCyclePlaceKey = this[Keys.CyclePlaceKey],
@@ -401,6 +402,7 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
         }
       this[Keys.OfficialUnverified] = ledger.officialAlertsUnverified
       set(Keys.SummaryDay, ledger.summaryEpochDay)
+      set(Keys.SummaryBlockedAt, ledger.summaryBlockedAtMillis)
       set(Keys.CycleAt, ledger.lastCycleAtMillis)
       set(Keys.CycleNote, ledger.lastCycleNote)
       set(Keys.CyclePlaceKey, ledger.lastCyclePlaceKey)
@@ -445,6 +447,7 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
     val OfficialIds = stringPreferencesKey("ledger_official_ids")
     val OfficialLineages = stringPreferencesKey("ledger_official_lineages")
     val OfficialUnverified = booleanPreferencesKey("ledger_official_unverified")
+    val SummaryBlockedAt = longPreferencesKey("ledger_summary_blocked_at")
     val SummaryDay = longPreferencesKey("ledger_summary_day")
     val CycleAt = longPreferencesKey("ledger_cycle_at")
     val CycleNote = stringPreferencesKey("ledger_cycle_note")

@@ -202,6 +202,13 @@ class SystemNotifier(private val context: Context, private val clock: () -> Long
     return true
   }
 
+  fun canPostSummary(): Boolean {
+    if (!canPost()) return false
+    val channel = context.getSystemService(NotificationManager::class.java)
+      ?.getNotificationChannel(NotificationChannelKind.DAILY_SUMMARY.id)
+    return channel?.importance != NotificationManager.IMPORTANCE_NONE
+  }
+
   /** Vero se consegnata; falso se Android o il canale non ce lo lasciano fare. */
   fun post(notification: AppNotification): Boolean {
     if (!canPost() || notification.title.isBlank()) return false

@@ -107,6 +107,8 @@ enum class CycleTrigger { SAMPLING_PASS, SURVEILLANCE_TICK, DAILY_SUMMARY, MANUA
 class InAppAlertBus {
   private val presenter = AtomicReference<((AppNotification) -> Deferred<Boolean>)?>(null)
 
+  internal val ready: Boolean get() = presenter.get() != null
+
   /** L'attesa appartiene alla schermata: se esce prima del primo fotogramma, resta la tendina. */
   suspend fun listen(show: suspend (AppNotification) -> Boolean): Nothing = supervisorScope {
     val present: (AppNotification) -> Deferred<Boolean> = { alert -> async { show(alert) } }
@@ -204,8 +206,9 @@ data class CycleOutcome(
   val verdict: NowcastVerdict?,
   val delivered: List<AppNotification>,
   val gps: GpsCycle? = null,
-  /** Vero se era l'ora del riepilogo, oggi non e' ancora uscito e mancavano i dati per scriverlo: conviene riprovare. */
+  /** Il riepilogo di oggi manca ancora: senza dati si ritenta, senza permesso si aspetta Android. */
   val summaryMissing: Boolean = false,
+  val summaryBlocked: Boolean = false,
 )
 
 /**
@@ -306,12 +309,34 @@ class BackgroundCycle(
   }
 
   /** Ricontrolla dopo la coda del ciclo e, se il giro va in rete, subito prima della consegna. */
-  internal suspend fun runScheduledSummary(slot: SummarySlot, retry: Boolean): Boolean = mutex.withLock {
+  internal suspend fun runScheduledSummary(slot: SummarySlot, retry: Boolean, defer: suspend (Long) -> Unit): Boolean = mutex.withLock {
     val scheduled = slot.takeIf { it.atMillis > 0L }
-    if (scheduled != null && !scheduled.matches(notificationSettings.summaryChoice(), ledgerStore.current().summaryEpochDay, clock(), zone())) {
+    val generation = wipeGuard?.snapshotGeneration()
+    val choice = notificationSettings.summaryChoice()
+    if (!choice.settings.dailySummary) return@withLock false
+    val ledger = ledgerStore.current()
+    val now = clock()
+    val zone = zone()
+    if (scheduled != null && !scheduled.matches(choice, ledger.summaryEpochDay, now, zone)) return@withLock false
+    val blocked = scheduled != null && scheduled.atMillis == ledger.summaryBlockedAtMillis
+    val again = retry || blocked
+    val bannerReady = appVisibility.inForeground.value && inAppAlerts.ready
+    if (scheduled != null && (blocked || !bannerReady) && !notifier.canPostSummary()) {
+      if (!blocked) {
+        suspend fun remember() = ledgerStore.update { it.copy(summaryBlockedAtMillis = scheduled.atMillis) }
+        if (wipeGuard == null || generation == null) remember() else wipeGuard.writeIfUnchanged(generation) { remember() }
+      }
       return@withLock false
     }
-    runLocked(CycleTrigger.DAILY_SUMMARY, gpsOnly = false, retry = retry, slot = scheduled).summaryMissing
+    if (scheduled != null && again) {
+      val delay = DailySummaryAlarm.retryDelay(choice, scheduled.atMillis, now, zone) ?: return@withLock false
+      if (delay > 0L) {
+        defer(delay)
+        return@withLock false
+      }
+    }
+    val result = runLocked(CycleTrigger.DAILY_SUMMARY, gpsOnly = false, retry = again, slot = scheduled)
+    result.summaryMissing && !result.summaryBlocked
   }
 
   /** Durante l'attesa può essere finito proprio il giro che serviva al polso. */
@@ -616,6 +641,7 @@ class BackgroundCycle(
 
     // 5) Il riepilogo, quando e' la sua ora e non e' gia' uscito oggi.
     var summaryMissing = false
+    var summaryBlocked = false
     if (trigger == CycleTrigger.DAILY_SUMMARY && settings.dailySummary) {
       val today = Instant.ofEpochMilli(now).atZone(zone()).toLocalDate().toEpochDay()
       if (nextLedger.summaryEpochDay != today) {
@@ -651,8 +677,23 @@ class BackgroundCycle(
         if (summary != null && !disturbs) {
           val enriched = enrichDailySummaryWithAria(summary, now, morningAriaEnricher)
           suspend fun postSummary(): Boolean {
-            if (slot != null && !slot.matches(notificationSettings.summaryChoice(), nextLedger.summaryEpochDay, clock(), zone())) return false
-            return deliver(enriched)
+            if (slot != null) {
+              val choice = notificationSettings.summaryChoice()
+              val at = clock()
+              val local = zone()
+              if (!slot.matches(choice, nextLedger.summaryEpochDay, at, local)) return false
+              if (retry && choice.settings.isQuietHour(Instant.ofEpochMilli(at).atZone(local).hour)) {
+                summaryMissing = true
+                return false
+              }
+            }
+            val delivered = deliver(enriched)
+            if (!delivered) {
+              summaryMissing = true
+              summaryBlocked = true
+              nextLedger = nextLedger.copy(summaryBlockedAtMillis = slot?.atMillis ?: now)
+            }
+            return delivered
           }
           val posted = if (epoch != null) epoch.write { postSummary() } else postSummary()
           if (posted) {
@@ -660,6 +701,7 @@ class BackgroundCycle(
             val todayMax = summaryHours.todayRange(now, placeZone, snapshot?.context?.current).second
             nextLedger = nextLedger.copy(
               summaryEpochDay = today,
+              summaryBlockedAtMillis = null,
               lastSummaryMaxTempC = todayMax ?: nextLedger.lastSummaryMaxTempC,
               lastSummaryMaxTempDay = if (todayMax != null) today else nextLedger.lastSummaryMaxTempDay,
               lastSummaryPlaceKey = if (todayMax != null) placeKey else nextLedger.lastSummaryPlaceKey,
@@ -682,7 +724,7 @@ class BackgroundCycle(
     val gps = if (here) {
       GpsCycle(epoch?.observed, point, context?.locality, nowcast, capResolution, cadenceMillis, now)
     } else GpsCycle(epoch?.observed)
-    val outcome = CycleOutcome(note, weather, verdict, delivered, gps, summaryMissing)
+    val outcome = CycleOutcome(note, weather, verdict, delivered, gps, summaryMissing, summaryBlocked)
     // Il «Posticipa» lo scrive l'utente dalla notifica, anche mentre questo giro e' in corso, e la data della pulizia puo'
     // scriverla l'apertura dell'app: qui non cambiano, quindi valgono quelli sul disco adesso, non quelli di inizio giro.
     val writeLedger: (NotificationLedger) -> NotificationLedger = { onDisk ->

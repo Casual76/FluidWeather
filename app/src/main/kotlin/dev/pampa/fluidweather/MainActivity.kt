@@ -530,6 +530,7 @@ private fun InAppAlertsEffect(graph: AppGraph, host: FluidNotificationHostState)
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   LaunchedEffect(graph, host, lifecycle) {
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      launch { runCatching { graph.retryBlockedSummary() } }
       graph.inAppAlerts.listen { alert ->
         val banner = FluidNotification(
           id = "${alert.channel.id}-${alert.id}-${System.currentTimeMillis()}",
