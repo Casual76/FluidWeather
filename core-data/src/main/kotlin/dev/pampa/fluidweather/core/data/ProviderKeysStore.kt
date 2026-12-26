@@ -201,9 +201,13 @@ class ProviderKeysStore internal constructor(
       write { it.clear() }
     } catch (error: Exception) {
       if (!error.isVaultTrouble()) throw error
-      // Non si aprono, ma si devono cancellare lo stesso. Il secondo giro svuota anche il vecchio file in chiaro, se la
-      // migrazione non era mai riuscita.
-      resetSource()
+      // Non si aprono, ma si devono cancellare lo stesso. Se intanto si sono riaperte la cassaforte non butta niente e lo dice
+      // (engine 4.0.1): allora basta svuotarla. Il secondo giro svuota anche il vecchio file in chiaro, se la migrazione non
+      // era mai riuscita.
+      try {
+        resetSource()
+      } catch (_: VaultException.Unavailable) {
+      }
       write { it.clear() }
     }
     source.forgetDamaged()
@@ -343,9 +347,8 @@ internal class ProviderKeysVault(
   }
 
   /**
-   * Prima i file da parte, che non servono piu'; poi la cassaforte, che comincia dalla chiave di Android e se quella non va
-   * via non tocca altro: fin qui, se si ferma, le chiavi ci sono ancora. Per ultimo il vecchio file in chiaro, che puo'
-   * essere l'unico ad averle.
+   * Prima i file da parte, che non servono piu'; poi la cassaforte, che lancia se il disco non toglie i suoi file, o se la
+   * chiave che non apriva adesso risponde. Per ultimo il vecchio file in chiaro, che puo' essere l'unico ad avere le chiavi.
    */
   override suspend fun reset() {
     forgetDamaged()

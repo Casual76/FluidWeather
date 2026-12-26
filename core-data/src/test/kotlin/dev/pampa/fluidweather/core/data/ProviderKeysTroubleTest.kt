@@ -359,18 +359,76 @@ class ProviderKeysTroubleTest {
   }
 
   @Test
-  fun `se Android non cancella la chiave della cassaforte il vecchio file resta`() {
-    val phone = Phone("android-rifiuta")
+  fun `se il disco non toglie i file della cassaforte il vecchio file resta`() {
+    val phone = Phone("disco-rifiuta")
     // La cassaforte e' nata ma le chiavi non ci sono ancora entrate: stanno solo nel file della 2.1.3.
     phone.open { it.saveAll() }
     assertTrue(phone.file.delete())
     phone.writeLegacy("vecchia")
     phone.keystore.trouble = passing.values.first()
+    val stuck = File(phone.vaultDir, "provider_keys/bloccata").apply { assertTrue(File(this, "dentro").mkdirs()) }
+    assertTrue(stuck.setWritable(false))
+    try {
+      phone.open { store -> assertTrue(runCatching { store.startOver() }.isFailure) }
+    } finally {
+      stuck.setWritable(true)
+    }
+    phone.keystore.trouble = null
+    phone.open { store -> assertEquals(mapOf("openweathermap" to "vecchia"), store.current()) }
+  }
+
+  @Test
+  fun `se Android non cancella la sua chiave le chiavi salvate se ne vanno lo stesso`() {
+    val phone = Phone("android-rifiuta")
+    phone.open { it.saveAll() }
+    phone.writeLegacy("vecchia")
+    phone.keystore.trouble = passing.values.first()
     phone.keystore.keepsAliases = true
-    phone.open { store -> assertTrue(runCatching { store.startOver() }.isFailure) }
+    phone.open { store -> store.startOver() }
+    assertFalse(phone.legacy.exists())
     phone.keystore.trouble = null
     phone.keystore.keepsAliases = false
-    phone.open { store -> assertEquals(mapOf("openweathermap" to "vecchia"), store.current()) }
+    phone.open { store -> assertEquals(emptyMap<String, String>(), store.current()) }
+  }
+
+  /** Il servizio delle chiavi torna a rispondere proprio quando si comincia a togliere tutto. */
+  private fun comesBack(phone: Phone): (ProviderKeysSource) -> ProviderKeysSource = { source ->
+    object : ProviderKeysSource by source {
+      override suspend fun reset() {
+        phone.keystore.trouble = null
+        source.reset()
+      }
+    }
+  }
+
+  @Test
+  fun `cancella tutti i dati toglie le chiavi anche se la cassaforte si riapre a meta'`() {
+    for ((name, error) in passing) {
+      val phone = Phone("torna ${passing.keys.indexOf(name)}")
+      phone.open { it.saveAll() }
+      phone.keystore.trouble = error
+      phone.open(around = comesBack(phone)) { store ->
+        assertEquals(name, ProviderKeysStatus.Unreadable, store.status.first())
+        store.clear()
+        assertEquals(name, emptyMap<String, String>(), store.current())
+      }
+      phone.open { store -> assertEquals(name, emptyMap<String, String>(), store.current()) }
+    }
+  }
+
+  @Test
+  fun `chi toglie tutte le chiavi mentre si riaprono le ritrova, e lo sa`() {
+    val phone = Phone("ritrovate")
+    phone.open { it.saveAll() }
+    phone.keystore.trouble = passing.values.first()
+    phone.open(around = comesBack(phone)) { store ->
+      assertEquals(ProviderKeysStatus.Unreadable, store.status.first())
+      assertTrue(runCatching { store.startOver() }.exceptionOrNull() is VaultException.Unavailable)
+      store.awaits(ProviderKeysStatus.Ready)
+      assertEquals(saved, store.current())
+      store.startOver()
+      assertEquals(emptyMap<String, String>(), store.current())
+    }
   }
 
   @Test
