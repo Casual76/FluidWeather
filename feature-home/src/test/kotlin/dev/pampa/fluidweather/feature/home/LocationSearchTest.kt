@@ -56,6 +56,18 @@ class LocationSearchTest {
   private fun text(id: Int) = RuntimeEnvironment.getApplication().getString(id)
   private fun reads(id: Int) = compose.onAllNodesWithText(text(id)).fetchSemanticsNodes().isNotEmpty()
 
+  @Test fun cambiandoTestoIPrimiRisultatiSparisconoSubito() {
+    scene()
+    answer = { listOf(Place(1L, "Primo", "Zona A", 0.0, 0.0)) }
+    type("Pri")
+    compose.onNodeWithText("Zona A").assertIsDisplayed()
+    compose.onNode(hasSetTextAction()).performTextReplacement("Alt")
+    compose.mainClock.advanceTimeBy(64)
+    compose.waitForIdle()
+    assertEquals(listOf("Pri"), asked)
+    compose.onNodeWithText("Zona A").assertDoesNotExist()
+  }
+
   @Test fun `un nome che non esiste lo dice, e non offre di riprovare`() {
     scene()
     type("Xyzzy")
