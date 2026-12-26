@@ -198,6 +198,7 @@ internal fun LocationPaneContent(
           place = place,
           selected = place.id == selectedId,
           isPampaPlace = inPampa,
+          hasNamesake = places.any { !it.isGps && it.id != place.id && it.name.equals(place.name, ignoreCase = true) },
           onShareToPampa = if (!place.isGps && !inPampa && canShareToPampa) {
             { sharedPlaces.onShareToPampa?.invoke(place) }
           } else {
@@ -291,9 +292,11 @@ private fun PlaceRow(
   onRemove: (() -> Unit)?,
   onClick: () -> Unit,
   isPampaPlace: Boolean = false,
+  hasNamesake: Boolean = false,
   onShareToPampa: (() -> Unit)? = null,
 ) {
   val onSurface = MaterialTheme.colorScheme.onSurface
+  val actionName = place.region?.takeIf { hasNamesake && it.isNotBlank() }?.let { "${place.name}, $it" } ?: place.name
   val hasTrailingAction = onRemove != null || onShareToPampa != null
   Column {
     Row(
@@ -354,7 +357,7 @@ private fun PlaceRow(
         ) {
           FluidIcon(
             FluidIcons.CloudUpload,
-            contentDescription = stringResource(R.string.loc_pampa_save_action),
+            contentDescription = stringResource(R.string.loc_pampa_save_action, actionName),
             tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
             size = 18.dp,
           )
@@ -369,7 +372,7 @@ private fun PlaceRow(
         ) {
           FluidIcon(
             FluidIcons.Close,
-            contentDescription = stringResource(R.string.common_remove),
+            contentDescription = stringResource(R.string.loc_remove_action, actionName),
             tint = onSurface.copy(alpha = 0.6f),
             size = 18.dp,
           )

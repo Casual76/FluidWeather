@@ -9,7 +9,7 @@
   <string name="loc_pampa_kind_school">School</string>
   <string name="loc_pampa_kind_other">Shared place</string>
   <string name="loc_pampa_badge">Pampa</string>
-  <string name="loc_pampa_save_action">Save to Pampa places</string>
+  <string name="loc_pampa_save_action">Save %1$s to Pampa places</string>
   <string name="loc_pampa_saved_notice">Saved to Pampa places</string>
 
   <!-- Protected backup (Data & privacy + Onboarding) -->

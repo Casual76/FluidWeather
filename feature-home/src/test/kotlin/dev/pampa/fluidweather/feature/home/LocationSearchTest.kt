@@ -36,13 +36,16 @@ class LocationSearchTest {
   private val asked = mutableListOf<String>()
   private var answer: suspend () -> List<Place> = { emptyList() }
 
-  private fun scene() {
+  private fun scene(
+    places: List<Place> = listOf(Place.gps()),
+    sharedPlaces: HomeSharedPlacesSlot = HomeSharedPlacesSlot(),
+  ) {
     compose.mainClock.autoAdvance = false
     compose.setContent {
       FluidTheme(settings = EngineSettings(), systemBars = false) {
         LocationPaneContent(
-          places = listOf(Place.gps()), selectedId = Place.GPS_ID, search = { asked += it; answer() },
-          sharedPlaces = HomeSharedPlacesSlot(), onDismiss = {}, onSelect = {}, onSaveAndSelect = { _, _ -> }, onRemove = {},
+          places = places, selectedId = Place.GPS_ID, search = { asked += it; answer() },
+          sharedPlaces = sharedPlaces, onDismiss = {}, onSelect = {}, onSaveAndSelect = { _, _ -> }, onRemove = {},
         )
       }
     }
@@ -76,6 +79,22 @@ class LocationSearchTest {
     compose.onNodeWithContentDescription("Ricerca in corso").assertDoesNotExist()
     type("P")
     compose.onNodeWithContentDescription("1 risultato").assertDoesNotExist()
+  }
+
+  @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-xhdpi")
+  fun iComandiDiconoIlPostoEPerGliOmonimiAncheLaRegione() {
+    scene(
+      places = listOf(
+        Place(1L, "Primo", "Zona A", 0.0, 0.0),
+        Place(2L, "Doppio", "Zona B", 0.0, 0.0),
+        Place(3L, "Doppio", "Zona C", 0.0, 0.0),
+      ),
+      sharedPlaces = HomeSharedPlacesSlot(canWrite = true, onShareToPampa = {}),
+    )
+    for (name in listOf("Primo", "Doppio, Zona B", "Doppio, Zona C")) {
+      compose.onNodeWithContentDescription("Rimuovi $name").assertIsDisplayed()
+      compose.onNodeWithContentDescription("Salva $name in Luoghi Pampa").assertIsDisplayed()
+    }
   }
 
   @Test fun cambiandoTestoIPrimiRisultatiSparisconoSubito() {

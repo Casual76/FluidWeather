@@ -671,6 +671,7 @@
     <item quantity="one">%1$d result</item>
     <item quantity="other">%1$d results</item>
   </plurals>
+  <string name="loc_remove_action">Remove %1$s</string>
   <string name="loc_results">Results</string>
   <string name="loc_remove_failed">Could not remove this place</string>
   <string name="loc_saved">Your places</string>
