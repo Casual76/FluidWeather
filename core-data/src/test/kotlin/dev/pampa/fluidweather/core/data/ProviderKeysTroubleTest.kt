@@ -52,6 +52,13 @@ class ProviderKeysTroubleTest {
       return real.aesDecrypt(alias, iv)
     }
     fun wipe() = real.wipe()
+
+    /** Finche' e' vero Android non cancella le chiavi sue. */
+    @Volatile var keepsAliases = false
+    override fun delete(alias: String) {
+      if (keepsAliases) throw VaultException.Unavailable(VaultUnavailability.KeystoreError)
+      real.delete(alias)
+    }
   }
 
   /** Un telefono: la sua cartella e il suo Keystore restano, l'app si apre e si chiude ([open]). */
@@ -76,7 +83,11 @@ class ProviderKeysTroubleTest {
     }
     val aside get() = asideDir.listFiles { f -> f.name.startsWith("keys-") }.orEmpty().toList()
 
-    fun open(forgetCopies: suspend () -> Unit = {}, block: suspend (ProviderKeysStore) -> Unit) = runBlocking {
+    fun open(
+      forgetCopies: suspend () -> Unit = {},
+      around: (ProviderKeysSource) -> ProviderKeysSource = { it },
+      block: suspend (ProviderKeysStore) -> Unit,
+    ) = runBlocking {
       val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
       try {
         val vault = FluidVault.create(dir = vaultDir, keystore = keystore, clock = { 0L }, scope = scope)
@@ -86,7 +97,7 @@ class ProviderKeysTroubleTest {
         withTimeout(20_000L) {
           val migration = LegacyProviderKeysMigration(legacy) { oldStore }
           val source = ProviderKeysVault(section, { vaultDir }, { asideDir }, listOf(migration), listOf(legacy), scope)
-          block(ProviderKeysStore(source, forgetCopies))
+          block(ProviderKeysStore(around(source), forgetCopies))
         }
       } finally {
         scope.coroutineContext[Job]!!.let { it.cancel(); it.join() }
@@ -325,6 +336,51 @@ class ProviderKeysTroubleTest {
     phone.open { store -> assertTrue(runCatching { store.startOver() }.exceptionOrNull() is IOException) }
     phone.keystore.trouble = null
     phone.open { store -> assertEquals(mapOf("openweathermap" to "vecchia"), store.current()) }
+  }
+
+  @Test
+  fun `se Android non cancella la chiave della cassaforte il vecchio file resta`() {
+    val phone = Phone("android-rifiuta")
+    // La cassaforte e' nata ma le chiavi non ci sono ancora entrate: stanno solo nel file della 2.1.3.
+    phone.open { it.saveAll() }
+    assertTrue(phone.file.delete())
+    phone.writeLegacy("vecchia")
+    phone.keystore.trouble = passing.values.first()
+    phone.keystore.keepsAliases = true
+    phone.open { store -> assertTrue(runCatching { store.startOver() }.isFailure) }
+    phone.keystore.trouble = null
+    phone.keystore.keepsAliases = false
+    phone.open { store -> assertEquals(mapOf("openweathermap" to "vecchia"), store.current()) }
+  }
+
+  @Test
+  fun `un salvataggio partito mentre lo svuotamento finisce non rimette la chiave`() {
+    val phone = Phone("in-coda")
+    phone.open { it.saveAll() }
+    val cleared = CompletableDeferred<Unit>()
+    val go = CompletableDeferred<Unit>()
+    val slowEnd = { real: ProviderKeysSource ->
+      object : ProviderKeysSource by real {
+        override suspend fun forgetDamaged() {
+          cleared.complete(Unit)
+          go.await()
+          real.forgetDamaged()
+        }
+      }
+    }
+    phone.open(around = slowEnd) { store ->
+      coroutineScope {
+        val wiping = async { store.clear() }
+        cleared.await()
+        // Le chiavi sono gia' vuote, lo svuotamento non ha ancora finito.
+        assertTrue(runCatching { store.set("openweathermap", "tardi") }.exceptionOrNull() is IOException)
+        go.complete(Unit)
+        wiping.await()
+      }
+      assertEquals(emptyMap<String, String>(), store.current())
+      store.set("openweathermap", "nuova")
+      assertEquals("dopo si salva di nuovo", mapOf("openweathermap" to "nuova"), store.current())
+    }
   }
 
   @Test

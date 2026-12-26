@@ -100,11 +100,11 @@ class ProviderKeysStore internal constructor(
   private class Reading(val keys: Map<String, String>, val readable: Boolean)
 
   @Volatile private var store: DataStore<Preferences> = source.open()
-  private val startOverMutex = Mutex()
+  private val wipeMutex = Mutex()
   private val reloadTrigger = MutableStateFlow(0L)
   private val hadReadFailure = AtomicBoolean(false)
 
-  /** Cresce a ogni svuotamento: un salvataggio partito prima non deve rimettere la chiave dopo. */
+  /** Cresce quando uno svuotamento comincia e quando finisce: dispari vuol dire in corso. Vedi [set]. */
   private val wipes = AtomicLong(0L)
 
   /** Vero se l'ultimo salvataggio non e' riuscito perche' la cassaforte non si apre. */
@@ -153,7 +153,8 @@ class ProviderKeysStore internal constructor(
     val before = wipes.get()
     forgetCopies()
     write { preferences ->
-      if (wipes.get() != before) throw IOException("le chiavi sono state cancellate nel frattempo")
+      // Un salvataggio partito prima di uno svuotamento, o durante, non deve rimettere la chiave dopo.
+      if (before % 2 != 0L || wipes.get() != before) throw IOException("le chiavi sono state cancellate nel frattempo")
       val preferenceKey = stringPreferencesKey("$PREFIX$providerId")
       if (key.isNullOrBlank()) preferences -= preferenceKey else preferences[preferenceKey] = key
     }
@@ -172,33 +173,37 @@ class ProviderKeysStore internal constructor(
    * Butta le chiavi salvate e la chiave della cassaforte che non si apre piu', e riparte da vuoto. E' una scelta della
    * persona (o del wipe): mai da soli.
    */
-  suspend fun startOver() = startOverMutex.withLock {
-    withContext(NonCancellable) {
-      forgetCopies()
-      try {
-        source.reset()
-      } finally {
-        // Anche se la pulizia si ferma a meta', i vecchi DataStore sono gia' chiusi: serve comunque quello nuovo.
-        wipes.incrementAndGet()
-        store = source.open()
-        retry()
-      }
+  suspend fun startOver() = wiping { resetSource() }
+
+  private suspend fun resetSource() = withContext(NonCancellable) {
+    forgetCopies()
+    try {
+      source.reset()
+    } finally {
+      // Anche se la pulizia si ferma a meta', i vecchi DataStore sono gia' chiusi: serve comunque quello nuovo.
+      store = source.open()
+      retry()
+    }
+  }
+
+  private suspend fun wiping(block: suspend () -> Unit) = wipeMutex.withLock {
+    wipes.incrementAndGet()
+    try {
+      block()
+    } finally {
+      wipes.incrementAndGet()
     }
   }
 
   /** Cancella tutte le chiavi API salvate nel vault (usato su uscita da remoto / wipe account). */
-  suspend fun clear() {
+  suspend fun clear() = wiping {
     try {
-      // Il conto cresce dentro la scrittura: chi e' in attesa di salvare viene prima, e si cancella, o dopo, e lo vede.
-      write { preferences ->
-        wipes.incrementAndGet()
-        preferences.clear()
-      }
+      write { it.clear() }
     } catch (error: Exception) {
       if (!error.isVaultTrouble()) throw error
       // Non si aprono, ma si devono cancellare lo stesso. Il secondo giro svuota anche il vecchio file in chiaro, se la
       // migrazione non era mai riuscita.
-      startOver()
+      resetSource()
       write { it.clear() }
     }
     source.forgetDamaged()
@@ -338,13 +343,14 @@ internal class ProviderKeysVault(
   }
 
   /**
-   * Prima cio' che puo' non riuscire, e i file che contengono le chiavi per ultimi: se si ferma, le chiavi ci sono ancora,
-   * anche quelle che stanno solo nel vecchio file in chiaro.
+   * Se si ferma a meta', le chiavi ci sono ancora: prima i file da parte, che non servono piu', poi la cassaforte, che
+   * comincia dalla chiave di Android e se quella non va via non tocca altro, e per ultimo il vecchio file in chiaro, che
+   * puo' essere l'unico ad averle.
    */
   override suspend fun reset() {
     forgetDamaged()
-    withContext(Dispatchers.IO) { legacyFiles.forEach(::deleteStrict) }
     section.reset()
+    withContext(Dispatchers.IO) { legacyFiles.forEach(::deleteStrict) }
   }
 
   private fun deleteStrict(file: File) {
