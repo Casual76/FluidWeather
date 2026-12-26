@@ -174,6 +174,8 @@ data class CycleOutcome(
   val snapshot: WeatherSnapshot?,
   val verdict: NowcastVerdict?,
   val delivered: List<AppNotification>,
+  /** Anche una localita' salvata senza GPS e senza meteo e' un posto per cui riprovare. */
+  val hasPlace: Boolean,
   val gps: GpsCycle? = null,
   /** Vero se era l'ora del riepilogo, oggi non e' ancora uscito e mancavano i dati per scriverlo: conviene riprovare. */
   val summaryMissing: Boolean = false,
@@ -295,7 +297,7 @@ class BackgroundCycle(
         outcome
       }
     } catch (_: WeatherWipeInvalidatedException) {
-      CycleOutcome(texts.cycleNoPosition(), null, null, emptyList())
+      CycleOutcome(texts.cycleNoPosition(), null, null, emptyList(), hasPlace = false)
     }
 
   private suspend fun runInEpoch(trigger: CycleTrigger, epoch: WeatherWipeEpoch?, gpsOnly: Boolean, retry: Boolean): CycleOutcome {
@@ -307,7 +309,7 @@ class BackgroundCycle(
       val summaryMissing = trigger == CycleTrigger.DAILY_SUMMARY && notificationSettings.current().dailySummary &&
         ledgerStore.current().summaryEpochDay != Instant.ofEpochMilli(now).atZone(zone()).toLocalDate().toEpochDay()
       val outcome = CycleOutcome(
-        texts.cycleNoPosition(), null, null, emptyList(), GpsCycle(epoch?.observed), summaryMissing = summaryMissing,
+        texts.cycleNoPosition(), null, null, emptyList(), hasPlace = false, gps = GpsCycle(epoch?.observed), summaryMissing = summaryMissing,
       )
       // Il polso chiede solo «qui»: se manca, non vuol dire che manchino le localita' salvate.
       if (!gpsOnly) record(now, outcome, epoch)
@@ -630,7 +632,7 @@ class BackgroundCycle(
     val gps = if (here) {
       GpsCycle(epoch?.observed, point, context?.locality, nowcast, capResolution, cadenceMillis, now)
     } else GpsCycle(epoch?.observed)
-    val outcome = CycleOutcome(note, weather, verdict, delivered, gps, summaryMissing)
+    val outcome = CycleOutcome(note, weather, verdict, delivered, hasPlace = true, gps = gps, summaryMissing = summaryMissing)
     // Il «Posticipa» lo scrive l'utente dalla notifica, anche mentre questo giro e' in corso, e la data della pulizia puo'
     // scriverla l'apertura dell'app: qui non cambiano, quindi valgono quelli sul disco adesso, non quelli di inizio giro.
     val writeLedger: (NotificationLedger) -> NotificationLedger = { onDisk ->
