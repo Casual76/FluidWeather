@@ -272,16 +272,18 @@ class RainFollowController(
   }
 
   private fun restoreLocked() {
-    if (restored) return
-    restored = true
-    startedAtMillis = runCatching { memory.load() }.getOrNull()
-    // «Smetti di seguire» a processo morto toglie la notifica senza richiamare l'app.
-    if (startedAtMillis != null && runCatching { inTray() }.getOrNull() == false) {
+    if (!restored) {
+      restored = true
+      startedAtMillis = runCatching { memory.load() }.getOrNull()
+      inherited = startedAtMillis != null
+    }
+    // Finche' la notifica e' quella del processo di prima, «Smetti di seguire» la toglie senza richiamare l'app.
+    if (inherited && runCatching { inTray() }.getOrNull() == false) {
       startedAtMillis = null
+      inherited = false
       memory.save(null)
     }
-    inherited = startedAtMillis != null
-    _following.value = inherited
+    _following.value = startedAtMillis != null
   }
 
   private fun removeLive() {

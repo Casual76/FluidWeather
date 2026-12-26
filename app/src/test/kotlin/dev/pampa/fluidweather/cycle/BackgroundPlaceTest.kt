@@ -1010,7 +1010,7 @@ class BackgroundPlaceTest {
     assertEquals(listOf(5 * 60_000L), endsIn())
     org.robolectric.shadows.ShadowSystemClock.advanceBy(minutes(6))
     arm()
-    assertEquals(listOf(5 * 60_000L), endsIn())
+    assertEquals("in ritardo: parte subito, non fra altri cinque minuti", listOf(-60_000L), endsIn())
   }
 
   @Test fun laPassataDopoNonDipendeDallOraDelTelefono() {

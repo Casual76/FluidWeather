@@ -38,6 +38,16 @@ object NotificationActionKeys {
   const val FEEDBACK_USEFUL = "fw:feedback_useful"
   const val FEEDBACK_TOO_FREQUENT = "fw:feedback_too_frequent"
   const val FOLLOW_RAIN = "fw:follow_rain"
+
+  private const val PLACE = "?placeId="
+
+  /** Il tasto non passa dall'indirizzo della notifica: il posto di cui parla se lo porta nella chiave. */
+  fun withPlaceOf(key: String, open: String): String =
+    if (key == OPEN_RADAR && PLACE in open) key + PLACE + open.substringAfter(PLACE) else key
+
+  fun placeIn(key: String): Long? = key.substringAfter(PLACE, "").let { if (it == "gps") Place.GPS_ID else it.toLongOrNull() }
+
+  fun bare(key: String): String = key.substringBefore(PLACE)
 }
 
 /**
@@ -154,15 +164,16 @@ object WeatherNotifyChannels {
   /** Converte una [AppNotification] nel modello dati di `engine-notify`. */
   fun toMessage(notification: AppNotification): FluidNotifyMessage {
     val body = notification.bigText?.takeIf { it.isNotBlank() } ?: notification.text
+    val open = notification.openDeepLink ?: deepLinkFor(notification.channel)
     return FluidNotifyMessage(
       id = messageId(notification.id),
       channel = notification.channel.id,
       title = notification.title,
       text = body,
       thread = threadFor(notification.channel),
-      open = notification.openDeepLink ?: deepLinkFor(notification.channel),
+      open = open,
       actions = notification.actions.take(3).map { action ->
-        FluidNotifyAction(label = action.label, key = action.key, opensApp = action.opensApp)
+        FluidNotifyAction(label = action.label, key = NotificationActionKeys.withPlaceOf(action.key, open), opensApp = action.opensApp)
       },
       urgent = true,
       sensitive = notification.sensitive,

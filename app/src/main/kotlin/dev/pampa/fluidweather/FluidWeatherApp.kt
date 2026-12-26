@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather
 
 import android.app.Application
+import dev.pampa.fluidweather.core.ui.WidgetPlaceTarget
 import dev.pampa.fluidweather.wear.WatchRuntime
 import android.content.ComponentName
 import dev.antigravity.fluidengine.account.AccountProtocol
@@ -275,9 +276,16 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
       is FluidNotifyEvent.LiveDismissed -> graph.rainFollowController.onUnfollowedOrDismissed(event.liveId)
       is FluidNotifyEvent.Action -> {
         val messageId = event.messageId
-        when (event.key) {
+        when (NotificationActionKeys.bare(event.key)) {
           NotificationActionKeys.OPEN_RADAR -> {
             runCatching { FluidNotify.get(this).cancel(messageId) }
+            // Il radar guarda il posto scelto: quello dell'avviso, o «qui» se intanto e' stato tolto.
+            NotificationActionKeys.placeIn(event.key)?.let { placeId ->
+              graph.applicationScope.launch {
+                val places = runCatching { graph.savedLocationsRepository.listAll() }.getOrNull() ?: return@launch
+                WidgetPlaceTarget.resolve(placeId, places)?.let(graph.selectedPlaceStore::select)
+              }
+            }
             runCatching {
               val intent = android.content.Intent(
                 android.content.Intent.ACTION_VIEW,

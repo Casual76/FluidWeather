@@ -74,6 +74,7 @@ import dev.pampa.fluidweather.core.weather.AlertCoverage
 import dev.pampa.fluidweather.core.weather.CapResolution
 import dev.pampa.fluidweather.lab.WeatherLabPages
 import dev.pampa.fluidweather.nowcast.verdict.ModelVersions
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.pampa.fluidweather.core.ai.AriaPageBuilder
@@ -671,7 +672,8 @@ private fun FluidWeatherRoutes(
           ledgerStore = graph.notificationLedgerStore,
           notifier = graph.systemNotifier,
           onSettingsChanged = { graph.rescheduleDailySummary() },
-          runCycleNow = { graph.backgroundCycle.run(CycleTrigger.MANUAL).note },
+          // Nell'ambito dell'app: chi esce dalla pagina a meta' giro interromperebbe la nota di cio' che e' gia' stato avvisato.
+          runCycleNow = { graph.applicationScope.async { graph.backgroundCycle.run(CycleTrigger.MANUAL).note }.await() },
         )
       }
       NotificationsSettingsScreen(

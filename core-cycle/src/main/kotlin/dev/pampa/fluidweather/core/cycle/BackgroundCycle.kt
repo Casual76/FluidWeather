@@ -364,6 +364,8 @@ class BackgroundCycle(
   private suspend fun runInEpoch(trigger: CycleTrigger, epoch: WeatherWipeEpoch?, gpsOnly: Boolean, retry: Boolean, slot: SummarySlot?): CycleOutcome {
     val now = clock()
     epoch?.checkCurrent()
+    // Anche senza un posto: una sessione scaduta toglie la sua notifica solo se qualcuno la guarda.
+    rainFollowController?.isFollowing()
     val point = resolvePoint(now, epoch, gpsOnly, asked = trigger == CycleTrigger.MANUAL)
     epoch?.checkCurrent()
     if (point == null) {

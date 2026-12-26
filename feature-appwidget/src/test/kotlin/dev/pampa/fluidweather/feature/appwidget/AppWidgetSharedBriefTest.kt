@@ -32,6 +32,13 @@ class AppWidgetSharedBriefTest {
     assertFalse(model(brief(PrecipitationState.DRY, WeatherEvidenceType.RADAR_ESTIMATE)).isEmpty)
   }
 
+  @Test fun conLeSoleOrePassateIlWidgetEVuoto() {
+    val old = now - 30 * 3_600_000L
+    val hours = (0..3).map { FusedHour(old + it * 3_600_000L, mapOf(FusionVariables.TEMPERATURE to FusedValue(12.0, emptyList())), null) }
+    val snapshot = WeatherSnapshot("place-12", point.latitude, point.longitude, old, emptyList(), FusedForecast(hours, emptyMap()), null)
+    assertTrue(AppWidgetModelBuilder.of(snapshot, place.name, null, now, AppWidgetTier.LARGE, ZoneId.of("Europe/Rome")).isEmpty)
+  }
+
   @Test fun `shared known states and qualifications survive widget presentation`() {
     val cases = listOf(
       brief(PrecipitationState.WET), brief(PrecipitationState.DRY),

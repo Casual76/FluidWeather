@@ -161,8 +161,9 @@ object MaximaAlarm {
     val now = SystemClock.elapsedRealtime()
     val period = minutes * 60_000L
     val saved = prefs.getLong(DEADLINE, 0L)
-    // Riarmiamo anche a parita' di scadenza: dopo un aggiornamento la sveglia puo' non esserci piu'.
-    val reuse = !reset && prefs.getInt(BOOT, -1) == boot && saved > now && saved <= now + period
+    // Riarmiamo anche a parita' di scadenza: dopo un aggiornamento la sveglia puo' non esserci piu'. Se e' gia' passata, la
+    // passata e' in ritardo e parte subito.
+    val reuse = !reset && prefs.getInt(BOOT, -1) == boot && saved > 0L && saved <= now + period
     val trigger = if (reuse) saved else now + period
     alarmManager.setExactAndAllowWhileIdle(
       // Dal tempo passato, non dall'ora: rimessa indietro l'ora, la passata dopo sarebbe «fra un anno».

@@ -434,8 +434,24 @@ class Ondata2bNotificationsAndBatteryTest {
     val unknown = controller { error("servizio indisponibile") }
     assertTrue(unknown.isFollowing())
     assertTrue(unknown.isFollowing())
-    assertEquals(3, checks)
     assertEquals(noon, stored)
+
+    // «Smetti» premuto dopo un giro che non ha ridisegnato la notifica del processo di prima.
+    var shown = true
+    val later = controller { shown }
+    assertTrue(later.isFollowing())
+    shown = false
+    assertFalse(later.isFollowing())
+    assertEquals(null, stored)
+
+    // Ripubblicata da questo processo, l'engine la conosce: la tendina non si guarda piu'.
+    stored = noon
+    shown = true
+    val taken = controller { shown }
+    taken.updateIfFollowing(RainFollowSnapshot(RainFollowStage.RAINING, 10, 0.5f))
+    checks = 0
+    assertTrue(taken.isFollowing())
+    assertEquals(0, checks)
   }
 
   @Test
