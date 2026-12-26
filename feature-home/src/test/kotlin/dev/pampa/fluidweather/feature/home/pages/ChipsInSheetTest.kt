@@ -27,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
@@ -96,7 +97,8 @@ class ChipsInSheetTest {
               val ownGlass = LocalFluidCanvasIsGlass.current && sheet != null && sheet !== backdrop
               SideEffect { onSheet = ownGlass }
               // Il cambio di colore chiede un nuovo disegno e permette di riconoscerlo nella fotografia.
-              Spacer(Modifier.size(8.dp).testTag("segno").drawBehind { drawRect(mark) })
+              // Disegnato per ultimo, il segno non prende l'ombra dei chip della prima fila.
+              Spacer(Modifier.size(8.dp).testTag("segno").zIndex(1f).drawBehind { drawRect(mark) })
               page()
             }
             FluidGlassModalHost(state = host, backdrop = backdrop)
