@@ -1486,7 +1486,7 @@
   <string name="radar_confidence_low">low</string>
   <string name="radar_probe_outside_coverage">Outside radar coverage</string>
   <string name="radar_probe_unavailable">Radar sample unavailable</string>
-  <string name="radar_intensity_a11y">Precipitation intensity across timeline</string>
+  <string name="radar_intensity_a11y">%1$s rain</string>
   <string name="chip_umbrella_from">Umbrella from %1$s</string>
   <string name="chip_rain_now">Raining now</string>
   <string name="chip_rain_possible">Rain possible</string>

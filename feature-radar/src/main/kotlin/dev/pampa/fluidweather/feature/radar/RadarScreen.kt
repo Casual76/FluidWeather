@@ -413,6 +413,10 @@ private val RadarTimelineLabelWidth = 112.dp
 /** Fin qui l'etichetta del tempo sta accanto alla barra («non disponibile» intera); oltre, sopra. */
 private const val RadarTimelineOneRowFontScale = 1.2f
 
+// Le stesse soglie per i colori delle barre e le parole del cursore.
+private const val ModerateIntensity = 0.45f
+private const val HeavyIntensity = 0.72f
+
 /** Quanto puo' essere largo il nome di un posto sulla mappa; un po' di piu' col testo grande, per non spezzare le parole. */
 private val RadarPinNameWidth = 176.dp
 private const val RainViewerUrl = "https://www.rainviewer.com/"
@@ -1630,11 +1634,27 @@ private fun RadarTimelineBar(
   val loadingLabel = stringResource(R.string.radar_loading)
   val current = labels.getOrNull(index.coerceIn(0, (count - 1).coerceAtLeast(0)))
   val unavailableSpoken = current?.let { stringResource(R.string.radar_frame_unavailable, it.first) }
+  val resources = LocalContext.current.resources
   fun spoken(value: Int): String {
     val (time, waiting) = labels.getOrNull(value) ?: return loadingLabel
     // Il fotogramma in vista rotto si dice «non disponibile», come l'etichetta; uno che arriva, «in caricamento».
     if (value == index && unavailable && unavailableSpoken != null) return unavailableSpoken
-    return if (availableFrames != null && value !in availableFrames) waiting else time
+    val frame = if (availableFrames != null && value !in availableFrames) waiting else time
+    if (frameIntensities.size != count) return frame
+    val level = frameIntensities[value]
+    val intensity = when {
+      level == null || !level.isFinite() -> resources.getString(R.string.radar_probe_unavailable)
+      level <= 0f -> resources.getString(R.string.radar_probe_dry)
+      else -> {
+        val word = when {
+          level >= HeavyIntensity -> R.string.radar_legend_heavy
+          level >= ModerateIntensity -> R.string.radar_legend_moderate
+          else -> R.string.radar_legend_light
+        }
+        resources.getString(R.string.radar_intensity_a11y, resources.getString(word))
+      }
+    }
+    return "$frame · $intensity"
   }
   val loadingShort = stringResource(R.string.radar_frame_loading_short)
   val unavailableShort = stringResource(R.string.radar_frame_unavailable_short)
@@ -1821,10 +1841,10 @@ private fun RadarIntensityMiniChart(
   activeIndex: Int,
   modifier: Modifier = Modifier,
 ) {
-  val description = stringResource(R.string.radar_intensity_a11y)
   val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
   val unknownTick = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-  Canvas(modifier.semantics { contentDescription = description }) {
+  // La lettura della barra scelta e' gia' sul cursore.
+  Canvas(modifier) {
     if (intensities.isEmpty() || size.width <= 0f || size.height <= 0f) return@Canvas
     val gap = 2.dp.toPx()
     val barWidth = ((size.width - gap * (intensities.size - 1)) / intensities.size).coerceAtLeast(2.dp.toPx())
@@ -1846,8 +1866,8 @@ private fun RadarIntensityMiniChart(
       val barHeight = if (level > 0f) (size.height * level).coerceAtLeast(3.dp.toPx()) else 2.dp.toPx()
       val baseColor = when {
         level <= 0f -> muted
-        level >= 0.72f -> WeatherColors.Danger
-        level >= 0.45f -> WeatherColors.Warning
+        level >= HeavyIntensity -> WeatherColors.Danger
+        level >= ModerateIntensity -> WeatherColors.Warning
         else -> WeatherColors.Rain
       }
       val alpha = if (idx == activeIndex) 1f else if (level > 0f) 0.55f else 0.7f

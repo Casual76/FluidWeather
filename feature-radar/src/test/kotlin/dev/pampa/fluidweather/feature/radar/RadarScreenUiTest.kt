@@ -854,6 +854,40 @@ class RadarScreenUiTest {
   }
 
   @Test
+  fun ilCursoreDiceIntensitaAsciuttoEDatoMancanteDelFotogrammaScelto() {
+    val place = Place(1L, "Primo", null, 0.0, 0.0)
+    mountRadar(FakeRadarMapRenderer(), makeDataSource(
+      places = MutableStateFlow(listOf(place)), selectedId = MutableStateFlow(place.id),
+      timelineProfile = listOf(0f, null, 0.5f, 0.8f),
+    ))
+    val cursor = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+    fun heard(frame: Int, expected: String) {
+      cursor.performSemanticsAction(SemanticsActions.SetProgress) { it(frame.toFloat()) }
+      settle(1_000L)
+      val description = cursor.fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+      assertTrue(description, description.endsWith(expected))
+    }
+    heard(0, string(R.string.radar_probe_dry))
+    heard(1, string(R.string.radar_probe_unavailable))
+    heard(2, string(R.string.radar_intensity_a11y, string(R.string.radar_legend_moderate)))
+    heard(3, string(R.string.radar_intensity_a11y, string(R.string.radar_legend_heavy)))
+    assertTrue(cursor.fetchSemanticsNode().config[SemanticsProperties.StateDescription].contains(string(R.string.radar_now)))
+  }
+
+  @Test
+  fun seNonPioveMaiIlCursoreLoDiceAncheSenzaMiniGrafico() {
+    val place = Place(1L, "Primo", null, 0.0, 0.0)
+    mountRadar(FakeRadarMapRenderer(), makeDataSource(
+      places = MutableStateFlow(listOf(place)), selectedId = MutableStateFlow(place.id),
+      timelineProfile = List(4) { 0f },
+    ))
+    compose.onNodeWithTag(RadarTags.IntensityChart).assertDoesNotExist()
+    val cursor = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+    val description = cursor.fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+    assertTrue(description, description.contains(string(R.string.radar_probe_dry)))
+  }
+
+  @Test
   fun longPressProbePinRainBadgeIntensityChartAndSmoothTransitionWork() {
     val renderer = FakeRadarMapRenderer()
     val firenze = Place(id = 10L, name = "Firenze", region = "Toscana", latitude = 43.77, longitude = 11.25)

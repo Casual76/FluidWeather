@@ -1486,7 +1486,7 @@
   <string name="radar_confidence_low">bassa</string>
   <string name="radar_probe_outside_coverage">Fuori dalla copertura radar</string>
   <string name="radar_probe_unavailable">Lettura radar non disponibile</string>
-  <string name="radar_intensity_a11y">Intensità precipitazioni lungo la linea del tempo</string>
+  <string name="radar_intensity_a11y">Pioggia %1$s</string>
   <string name="chip_umbrella_from">Ombrello dalle %1$s</string>
   <string name="chip_rain_now">Piove adesso</string>
   <string name="chip_rain_possible">Pioggia possibile</string>
