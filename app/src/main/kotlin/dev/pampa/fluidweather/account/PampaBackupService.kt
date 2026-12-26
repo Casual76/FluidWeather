@@ -34,6 +34,7 @@ import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -378,7 +379,9 @@ internal class PampaBackupService(
   private val ensureSharedStoreOwnerForRestore: (suspend (String) -> Boolean)? = null,
   /** Verifica lock-free/foglia che lo store condiviso sia pulitamente legato all'account atteso. */
   private val isSharedPersonalStoreOwnedBy: (String) -> Boolean = { true },
-  private val storeAnswerLimitMillis: Long = FluidWeatherSyncService.STARTUP_ANSWER_LIMIT_MILLIS,
+  // Col segno di profilo i dati sono gia' stati tolti. Si puo' aspettare uno Store lento.
+  private val storeAnswerLimitMillis: Long = 30_000L,
+  private val storeAnswerDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val recoverBeforeRestore: suspend (String) -> FluidWeatherBackupSource.PreparedRestore? = { null },
 ) : BackupUiController {
 
@@ -694,8 +697,8 @@ internal class PampaBackupService(
           _startupRecoveryReady.value = false
           completer(false, null)
           if (markerModeBefore) {
-            val stableGen = withContext(Dispatchers.IO) {
-              awaitStoreAnswer<Long?>(Dispatchers.IO, storeAnswerLimitMillis) {
+            val stableGen = withContext(storeAnswerDispatcher) {
+              awaitStoreAnswer<Long?>(storeAnswerDispatcher, storeAnswerLimitMillis) {
                 // Se la prima risposta ha eseguito onWiped, serve una seconda conferma stabile.
                 repeat(2) {
                   currentCoroutineContext().ensureActive()
