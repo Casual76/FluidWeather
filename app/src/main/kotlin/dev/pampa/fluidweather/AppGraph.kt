@@ -131,8 +131,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import dev.pampa.fluidweather.core.cycle.ResourceNotificationTexts
-import dev.pampa.fluidweather.core.data.UnitsStore
 import dev.pampa.fluidweather.core.data.RoutineWindowStore
+import dev.pampa.fluidweather.core.data.UnitsStore
+import dev.pampa.fluidweather.core.data.UnreadablePreferenceException
+import dev.pampa.fluidweather.core.model.RoutineWindow
 import dev.pampa.fluidweather.strings.UnitFormatter
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
@@ -836,6 +838,18 @@ class AppGraph internal constructor(
         )
       }
 
+      override suspend fun recoverRecreatedFiles(
+        preferences: FluidWeatherBackupSource.DecodedPreferences?,
+        mergeRoutines: (List<RoutineWindow>) -> List<RoutineWindow>,
+      ) {
+        routineWindowStore.recoverIfNeeded(mergeRoutines)
+        unitsStore.recoverIfNeeded(preferences?.units)
+        notificationSettingsStore.recoverIfNeeded(preferences?.notifications)
+        appearanceSettingsStore.recoverIfNeeded(preferences?.appearance, preferences?.layout)
+        samplingSettingsStore.recoverIfNeeded(preferences?.sampling, preferences?.fusionOnlyProviderId)
+        aiAssistant.preferences.recoverIfNeeded(preferences?.ariaIncludePage)
+      }
+
       override suspend fun readRoutines() = routineWindowStore.currentForSync()
       override suspend fun replaceRoutines(routines: List<dev.pampa.fluidweather.core.model.RoutineWindow>) =
         routineWindowStore.replaceAll(routines)
@@ -868,7 +882,7 @@ class AppGraph internal constructor(
         samplingSettingsStore.replace(settings)
 
       override suspend fun readFusionOnlyProviderId() = fusionSettingsStore.currentOnlyProviderIdForSync()?.let {
-        FluidWeatherBackupSource.sanitizeProviderId(it) ?: throw IOException("Fonte non riconosciuta")
+        FluidWeatherBackupSource.sanitizeProviderId(it) ?: throw UnreadablePreferenceException("Fonte non riconosciuta")
       }
       override suspend fun replaceFusionOnlyProviderId(providerId: String?) =
         fusionSettingsStore.setOnlyProvider(providerId)
@@ -1075,6 +1089,7 @@ class AppGraph internal constructor(
       syncService.isOwnedByAccountCleanly(accountId)
     },
     storageStateVersion = { syncService.storageStateVersion() },
+    recoverBeforeRestore = { accountId -> syncService.recoverBeforeRestore(accountId) },
   )
 
   /** Client live multi-dispositivo `engine-sync` (`KeyPurpose.APP` + `/v1/sync/{collection}`). */

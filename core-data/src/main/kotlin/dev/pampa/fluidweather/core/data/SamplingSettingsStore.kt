@@ -27,6 +27,8 @@ internal val Context.fluidWeatherStore: DataStore<Preferences> by preferencesDat
   corruptionHandler = syncCorruptionHandler,
 )
 
+private val OnlyProvider = stringPreferencesKey("fusion_only_provider")
+
 data class SamplingSettings(
   /** BILANCIATA finche' l'onboarding (fase 15) non fa scegliere esplicitamente. */
   val mode: SamplingMode = SamplingMode.BILANCIATA,
@@ -63,9 +65,22 @@ class SamplingSettingsStore(
   suspend fun replace(settings: SamplingSettings) {
     context.fluidWeatherStore.edit {
       it.remove(recoveredFromCorruption)
-      it[Keys.Mode] = settings.mode.name
-      it[Keys.ContinuousWhileOpen] = settings.continuousWhileOpen
+      write(SettingsWriter(it), settings)
     }
+  }
+
+  suspend fun recoverIfNeeded(settings: SamplingSettings?, providerId: String?) {
+    context.fluidWeatherStore.recoverFileIfNeeded { prefs ->
+      if (settings == null) return@recoverFileIfNeeded
+      val writer = SettingsWriter(prefs, onlyMissing = true)
+      write(writer, settings)
+      writer[OnlyProvider] = providerId
+    }
+  }
+
+  private fun write(writer: SettingsWriter, settings: SamplingSettings) {
+    writer[Keys.Mode] = settings.mode.name
+    writer[Keys.ContinuousWhileOpen] = settings.continuousWhileOpen
   }
 
   /** Rollback CAS atomico per-campo in una sola transazione `DataStore.edit`. */
@@ -210,10 +225,6 @@ class FusionSettingsStore internal constructor(
       )
     }
     return outcome!!
-  }
-
-  private companion object {
-    val OnlyProvider = stringPreferencesKey("fusion_only_provider")
   }
 }
 

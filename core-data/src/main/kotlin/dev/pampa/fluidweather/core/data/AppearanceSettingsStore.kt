@@ -20,6 +20,8 @@ private val Context.appearanceStore: DataStore<Preferences> by preferencesDataSt
   corruptionHandler = syncCorruptionHandler,
 )
 
+private val HomeOrder = stringPreferencesKey("home_widget_order")
+
 /** La persistenza delle scelte d'aspetto; il modello e la politica vivono in core-model. */
 class AppearanceSettingsStore(
   private val context: Context,
@@ -67,12 +69,25 @@ class AppearanceSettingsStore(
   suspend fun replace(settings: AppearanceSettings) {
     context.appearanceStore.edit {
       it.remove(recoveredFromCorruption)
-      it[Keys.AutoGlass] = settings.autoGlass
-      it[Keys.ManualLevel] = settings.manualLevel.name
-      it[Keys.ReduceOnPowerSave] = settings.reduceOnPowerSave
-      it[Keys.GlassMotionLight] = settings.glassMotionLight
-      it[Keys.WidgetStyle] = settings.widgetStyle.name
+      write(SettingsWriter(it), settings)
     }
+  }
+
+  suspend fun recoverIfNeeded(settings: AppearanceSettings?, layout: List<String>?) {
+    context.appearanceStore.recoverFileIfNeeded { prefs ->
+      if (settings == null) return@recoverFileIfNeeded
+      val writer = SettingsWriter(prefs, onlyMissing = true)
+      write(writer, settings)
+      layout?.let { writer[HomeOrder] = it.joinToString(",") }
+    }
+  }
+
+  private fun write(writer: SettingsWriter, settings: AppearanceSettings) {
+    writer[Keys.AutoGlass] = settings.autoGlass
+    writer[Keys.ManualLevel] = settings.manualLevel.name
+    writer[Keys.ReduceOnPowerSave] = settings.reduceOnPowerSave
+    writer[Keys.GlassMotionLight] = settings.glassMotionLight
+    writer[Keys.WidgetStyle] = settings.widgetStyle.name
   }
 
   /** Rollback CAS atomico per-campo in una sola transazione `DataStore.edit`. */
@@ -168,7 +183,7 @@ class HomeLayoutStore(
 ) {
 
   private fun decodeOrder(preferences: Preferences): List<String> =
-    preferences[Keys.Order]?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
+    preferences[HomeOrder]?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
 
   private val rawOrder: Flow<List<String>> = context.appearanceStore.data.map(::decodeOrder)
 
@@ -177,19 +192,19 @@ class HomeLayoutStore(
   suspend fun current(): List<String> = rawOrder.first()
 
   suspend fun currentForSync(): List<String> = context.appearanceStore.readForSync { prefs ->
-    decodeOrder(prefs).also { prefs.checkSaved(Keys.Order, it.joinToString(",")) }
+    decodeOrder(prefs).also { prefs.checkSaved(HomeOrder, it.joinToString(",")) }
   }
 
   suspend fun setOrder(ids: List<String>) {
-    context.appearanceStore.edit { it[Keys.Order] = ids.joinToString(",") }
+    context.appearanceStore.edit { it[HomeOrder] = ids.joinToString(",") }
   }
 
   /** Rollback CAS atomico dell'ordine griglia in una sola transazione `DataStore.edit`. */
   suspend fun rollback(expected: List<String>, previous: List<String>) {
     context.appearanceStore.edit { prefs ->
-      val current = prefs[Keys.Order]?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
+      val current = prefs[HomeOrder]?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
       if (current == expected) {
-        prefs[Keys.Order] = previous.joinToString(",")
+        prefs[HomeOrder] = previous.joinToString(",")
       }
     }
   }
@@ -204,7 +219,7 @@ class HomeLayoutStore(
   ): SyncMergeOutcome<List<String>> {
     var outcome: SyncMergeOutcome<List<String>>? = null
     context.appearanceStore.edit { prefs ->
-      val live = prefs[Keys.Order]?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
+      val live = prefs[HomeOrder]?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
       val hadConcurrent = live != captured
       val merged = when {
         hadConcurrent -> live
@@ -214,7 +229,7 @@ class HomeLayoutStore(
       val changed = merged != live
       if (changed) {
         beforeCommit(live, merged)
-        prefs[Keys.Order] = merged.joinToString(",")
+        prefs[HomeOrder] = merged.joinToString(",")
       }
       outcome = SyncMergeOutcome(
         applied = changed,
@@ -224,9 +239,5 @@ class HomeLayoutStore(
       )
     }
     return outcome!!
-  }
-
-  private object Keys {
-    val Order = stringPreferencesKey("home_widget_order")
   }
 }

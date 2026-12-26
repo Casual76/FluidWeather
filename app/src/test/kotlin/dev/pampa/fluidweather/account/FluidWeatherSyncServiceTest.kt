@@ -98,7 +98,7 @@ class FluidWeatherSyncServiceTest {
     tempRoot.deleteRecursively()
   }
 
-  private open class InMemoryGateway : FluidWeatherBackupGateway {
+  internal open class InMemoryGateway : FluidWeatherBackupGateway {
     var places: MutableList<Place> = mutableListOf()
     var routines: MutableList<RoutineWindow> = mutableListOf()
     var observations: MutableList<Observation> = mutableListOf()
@@ -174,7 +174,7 @@ class FluidWeatherSyncServiceTest {
     }
   }
 
-  private class TestDevice(
+  internal class TestDevice(
     name: String,
     stateDir: File,
     val relay: SyncRelay,
@@ -190,6 +190,7 @@ class FluidWeatherSyncServiceTest {
     val syncConfig: SyncConfig = FluidWeatherSyncService.DEFAULT_SYNC_CONFIG,
     val gateway: InMemoryGateway = InMemoryGateway(),
     val manualSyncScope: kotlinx.coroutines.CoroutineScope? = null,
+    localGateway: FluidWeatherBackupGateway = gateway,
   ) {
     val wipeGuard = DataWipeGuard()
     val storageReady = AtomicBoolean(true)
@@ -222,7 +223,7 @@ class FluidWeatherSyncServiceTest {
     val service = FluidWeatherSyncService(
       onAccountSwitchClear = { archive.clear() },
       afterAccountSwitchClear = { watchPublisher.retryWithdrawal() },
-      gateway = gateway,
+      gateway = localGateway,
       account = accountPort,
       syncStore = syncStore,
       wipeGuard = wipeGuard,

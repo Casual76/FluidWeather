@@ -28,8 +28,10 @@ import dev.antigravity.fluidengine.sync.SyncSpaceId
 import dev.antigravity.fluidengine.sync.SyncSpaceReport
 import dev.antigravity.fluidengine.sync.toSyncStatus
 import dev.pampa.fluidweather.core.data.DataWipeGuard
+import dev.pampa.fluidweather.core.data.RoutineWindowStore
 import dev.pampa.fluidweather.core.data.SamplingSettings
 import dev.pampa.fluidweather.core.data.SelectedPlaceStore
+import dev.pampa.fluidweather.core.data.UnreadablePreferenceException
 import dev.pampa.fluidweather.core.data.WipeDomain
 import dev.pampa.fluidweather.core.data.WipeState
 import dev.pampa.fluidweather.core.model.AppearanceSettings
@@ -1296,10 +1298,15 @@ internal class FluidWeatherSyncService(
         routinesSpace.load()
         prefsSpace.load()
 
-        val initialLocal = readLocalSnapshotOrNull(observedWipeState, roundGuard)
-          ?: return@withLock SyncRunOutcome.WipedOrSwitched
-
         var workingMeta = effectiveStartMeta
+        val initialLocal = wipeGuard.withWipeState { currentState ->
+          if (currentState.archive != observedWipeState.archive || !isStorageAndGenValid(roundGuard)) {
+            return@withWipeState null
+          }
+          workingMeta = recoverRecreatedFiles(roundGuard.boundGen, effectiveStartMeta)
+          readLocalSnapshotOrNull(roundGuard)
+        } ?: return@withLock SyncRunOutcome.WipedOrSwitched
+
         var totalPushed = 0
         var totalPulled = 0
         var observedRetryLater = false
@@ -2141,17 +2148,66 @@ internal class FluidWeatherSyncService(
     val prefs: SyncedPrefsSnapshot,
   )
 
-  /**
-   * Legge la fotografia iniziale degli store locali DENTRO `DataWipeGuard` verificando
-   * `isStorageAndGenValid()` (zero chiamate a `PampaAccount` sotto `DataWipeGuard`) PRIMA di
-   * leggere una sola riga Room/DataStore.
-   */
-  private suspend fun readLocalSnapshotOrNull(
-    observedWipeState: WipeState,
-    round: RoundGuard,
-  ): LocalDomainSnapshot? = wipeGuard.withWipeState { currentState ->
-    if (currentState.archive != observedWipeState.archive) return@withWipeState null
-    if (!isStorageAndGenValid(round)) return@withWipeState null
+  // Il backup ha gia' verificato il proprietario sotto DataWipeGuard. Se il ripristino
+  // fallisce, anche la fotografia per tornare indietro deve contenere i dati recuperati.
+  suspend fun recoverBeforeRestore(accountId: String): FluidWeatherBackupSource.PreparedRestore? {
+    val generation = syncStore.currentGeneration()
+    val meta = syncStore.readMetadata(generation, accountId) ?: return null
+    if (meta.pendingLocalClearForSwitch) return null
+    return try {
+      recoverRecreatedFiles(generation, meta)
+      FluidWeatherBackupSource.PreparedRestore(
+        places = null,
+        observations = null,
+        routines = meta.savedRoutines(),
+        preferences = meta.savedPreferences(),
+      )
+    } catch (_: UnreadablePreferenceException) {
+      null
+    }
+  }
+
+  private fun SyncBridgeMetadata.savedRoutines(): List<RoutineWindow> = lastRoutines.entries
+    .sortedWith(compareBy({ it.value.sortOrder }, { it.key }))
+    .map { toRoutineWindowOrNull(it.value) ?: throw UnreadablePreferenceException("Copia dei Momenti illeggibile") }
+
+  private fun SyncBridgeMetadata.savedPreferences() = lastPrefs?.let {
+    FluidWeatherBackupSource.DecodedPreferences(
+      units = toUnitOverrides(it),
+      notifications = toNotificationSettings(it),
+      layout = it.homeLayoutOrder,
+      appearance = toAppearanceSettings(it),
+      sampling = toSamplingSettings(it),
+      fusionOnlyProviderId = it.fusionOnlyProviderId,
+      ariaIncludePage = it.ariaIncludePageByDefault,
+    )
+  }
+
+  private suspend fun recoverRecreatedFiles(boundGen: Long, meta: SyncBridgeMetadata): SyncBridgeMetadata {
+    var recoveredMeta = meta
+    gateway.recoverRecreatedFiles(meta.savedPreferences()) { current ->
+      val saved = meta.savedRoutines()
+      val restored = RoutineWindowStore.mergePreservingSnapshotOrder(
+        snapshot = saved,
+        writtenById = emptyMap(),
+        currentById = current.associateBy { it.id },
+        concurrentKept = current,
+      )
+      // Come durante il pull, proteggi anche dopo un riavvio le righe che non entrano nel file.
+      val restoredIds = restored.mapTo(HashSet()) { it.id }
+      if (saved.any { it.id !in restoredIds }) {
+        recoveredMeta = syncStore.updateMetadata(boundGen, meta.accountId) {
+          it.copy(routinesApplyInProgress = true)
+        } ?: throw SyncStoreInvalidatedException()
+      }
+      restored
+    }
+    return recoveredMeta
+  }
+
+  /** Lettura sotto DataWipeGuard, senza chiamate a PampaAccount. */
+  private suspend fun readLocalSnapshotOrNull(round: RoundGuard): LocalDomainSnapshot? {
+    if (!isStorageAndGenValid(round)) return null
     val places = gateway.readPlaces().filterNot { it.isGps }
     // Saltare una riga qui equivale a cancellarla sul relay.
     if (places.any { it.name.isBlank() || it.latitude !in -90.0..90.0 || it.longitude !in -180.0..180.0 }) {
@@ -2160,8 +2216,8 @@ internal class FluidWeatherSyncService(
     val selectionSnapshot = gateway.readSelectionSnapshot()
     val routines = gateway.readRoutines()
     val prefs = readLocalPrefs()
-    if (!isStorageAndGenValid(round)) return@withWipeState null
-    LocalDomainSnapshot(
+    if (!isStorageAndGenValid(round)) return null
+    return LocalDomainSnapshot(
       places = places,
       selectionSnapshot = selectionSnapshot,
       routines = routines,

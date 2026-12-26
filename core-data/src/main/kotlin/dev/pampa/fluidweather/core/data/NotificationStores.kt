@@ -93,19 +93,31 @@ class NotificationSettingsStore(
   suspend fun replace(settings: NotificationSettings) {
     context.notificationStore.edit {
       it.remove(recoveredFromCorruption)
-      it[Keys.NowcastAlert] = settings.nowcastAlert
-      it[Keys.Precipitation] = settings.precipitation
-      it[Keys.OfficialAlerts] = settings.officialAlerts
-      it[Keys.DailySummary] = settings.dailySummary
-      it[Keys.SummaryHour] = settings.summaryHour.coerceIn(0, 23)
-      it[Keys.SummaryMinute] = settings.summaryMinute.coerceIn(0, 59)
-      it[Keys.QuietHoursEnabled] = settings.quietHoursEnabled
-      it[Keys.QuietStartHour] = settings.quietStartHour.coerceIn(0, 23)
-      it[Keys.QuietEndHour] = settings.quietEndHour.coerceIn(0, 23)
-      it[Keys.DailyOrdinaryBudget] = settings.dailyOrdinaryBudget.coerceIn(0, 10)
-      it[Keys.RoutineMoments] = settings.routineMoments
+      write(SettingsWriter(it), settings)
       it[Keys.TooFrequentBias] = settings.tooFrequentBias.coerceIn(0, NotificationSettings.MAX_TOO_FREQUENT_BIAS)
     }
+  }
+
+  suspend fun recoverIfNeeded(settings: NotificationSettings?) {
+    context.notificationStore.recoverFileIfNeeded { prefs ->
+      if (settings == null) return@recoverFileIfNeeded
+      val writer = SettingsWriter(prefs, onlyMissing = true)
+      write(writer, settings)
+    }
+  }
+
+  private fun write(writer: SettingsWriter, settings: NotificationSettings) {
+    writer[Keys.NowcastAlert] = settings.nowcastAlert
+    writer[Keys.Precipitation] = settings.precipitation
+    writer[Keys.OfficialAlerts] = settings.officialAlerts
+    writer[Keys.DailySummary] = settings.dailySummary
+    writer[Keys.SummaryHour] = settings.summaryHour.coerceIn(0, 23)
+    writer[Keys.SummaryMinute] = settings.summaryMinute.coerceIn(0, 59)
+    writer[Keys.QuietHoursEnabled] = settings.quietHoursEnabled
+    writer[Keys.QuietStartHour] = settings.quietStartHour.coerceIn(0, 23)
+    writer[Keys.QuietEndHour] = settings.quietEndHour.coerceIn(0, 23)
+    writer[Keys.DailyOrdinaryBudget] = settings.dailyOrdinaryBudget.coerceIn(0, 10)
+    writer[Keys.RoutineMoments] = settings.routineMoments
   }
 
   /** Rollback CAS atomico per-campo in una sola transazione `DataStore.edit`. */

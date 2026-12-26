@@ -46,8 +46,19 @@ class RoutineWindowStore internal constructor(
 
   suspend fun currentForSync(): List<RoutineWindow> = store.readForSync(::decodeStrict)
 
-  private fun decodeStrict(prefs: Preferences): List<RoutineWindow> =
-    RoutineWindowCodec.decode(prefs[KEY]) ?: throw IOException("Momenti illeggibili")
+  private fun decodeStrict(prefs: Preferences): List<RoutineWindow> = try {
+    RoutineWindowCodec.decode(prefs[KEY]) ?: throw UnreadablePreferenceException("Momenti illeggibili")
+  } catch (error: ClassCastException) {
+    throw UnreadablePreferenceException("Tipo dei Momenti non valido", error)
+  }
+
+  suspend fun recoverIfNeeded(merge: (List<RoutineWindow>) -> List<RoutineWindow>) {
+    store.recoverFileIfNeeded { prefs ->
+      val current = decodeStrict(prefs)
+      val restored = merge(current)
+      if (restored != current) prefs[KEY] = RoutineWindowCodec.encode(restored)
+    }
+  }
 
   suspend fun upsert(window: RoutineWindow) = update { old ->
     if (old.any { it.id == window.id }) old.map { if (it.id == window.id) window else it }

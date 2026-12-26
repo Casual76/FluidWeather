@@ -379,6 +379,7 @@ internal class PampaBackupService(
   /** Verifica lock-free/foglia che lo store condiviso sia pulitamente legato all'account atteso. */
   private val isSharedPersonalStoreOwnedBy: (String) -> Boolean = { true },
   private val storeAnswerLimitMillis: Long = FluidWeatherSyncService.STARTUP_ANSWER_LIMIT_MILLIS,
+  private val recoverBeforeRestore: suspend (String) -> FluidWeatherBackupSource.PreparedRestore? = { null },
 ) : BackupUiController {
 
   private val fingerprintFile: File get() = File(stateDir, FINGERPRINT_FILE)
@@ -1242,8 +1243,12 @@ internal class PampaBackupService(
         val commitResult = wipeGuard.writeIfUnchanged(observedWipeGen) {
           try {
             assertCachedSessionStill(expectedAccountId)
+            val lastSynced = if (prepared.routines != null || prepared.preferences != null) {
+              recoverBeforeRestore(expectedAccountId)
+            } else null
             val rollbackSnapshot = source.applyPreparedRestore(
               prepared = prepared,
+              lastSynced = lastSynced,
               persistWal = { walSnapshot, walDomains ->
                 writeWalStrict(walSnapshot, prepared, walDomains)
               },

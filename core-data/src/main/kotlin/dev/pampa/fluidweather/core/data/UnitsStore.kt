@@ -110,15 +110,24 @@ class UnitsStore(
   suspend fun replaceOverrides(overrides: UnitOverrides) {
     context.unitsStore.edit {
       it.remove(recoveredFromCorruption)
-      fun write(key: Preferences.Key<String>, value: String?) {
-        if (value == null) it -= key else it[key] = value
-      }
-      write(Keys.Temperature, overrides.temperature?.name)
-      write(Keys.Wind, overrides.wind?.name)
-      write(Keys.Pressure, overrides.pressure?.name)
-      write(Keys.Precipitation, overrides.precipitation?.name)
-      write(Keys.Distance, overrides.distance?.name)
+      write(SettingsWriter(it), overrides)
     }
+  }
+
+  suspend fun recoverIfNeeded(overrides: UnitOverrides?) {
+    context.unitsStore.recoverFileIfNeeded { prefs ->
+      if (overrides == null) return@recoverFileIfNeeded
+      val writer = SettingsWriter(prefs, onlyMissing = true)
+      write(writer, overrides)
+    }
+  }
+
+  private fun write(writer: SettingsWriter, overrides: UnitOverrides) {
+    writer[Keys.Temperature] = overrides.temperature?.name
+    writer[Keys.Wind] = overrides.wind?.name
+    writer[Keys.Pressure] = overrides.pressure?.name
+    writer[Keys.Precipitation] = overrides.precipitation?.name
+    writer[Keys.Distance] = overrides.distance?.name
   }
 
   /**
