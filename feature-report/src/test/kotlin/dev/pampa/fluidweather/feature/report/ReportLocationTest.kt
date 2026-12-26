@@ -20,6 +20,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
@@ -85,10 +86,10 @@ class ReportLocationTest {
     shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
   }
 
-  private fun fix(ageMillis: Long) = Location(LocationManager.GPS_PROVIDER).apply {
+  private fun fix(ageMillis: Long, now: Long = System.currentTimeMillis()) = Location(LocationManager.GPS_PROVIDER).apply {
     latitude = 43.8
     longitude = 11.2
-    time = System.currentTimeMillis() - ageMillis
+    time = now - ageMillis
   }
 
   private fun shown(id: Int) = compose.onAllNodesWithText(app.getString(id), substring = true).fetchSemanticsNodes().isNotEmpty()
@@ -119,14 +120,17 @@ class ReportLocationTest {
     advance(500)
   }
 
+  // In queste due prove System.currentTimeMillis() nell'app segue l'orologio di Robolectric,
+  // nel corpo della prova quello del computer. Diamo anche ai fix l'ora del telefono.
   @Config(instrumentedPackages = ["dev.pampa.fluidweather"])
   @Test fun unaPosizioneScadutaColFoglioApertoSiRilegge() {
     SystemClock.setCurrentTimeMillis(1_800_000_000_000L)
     submit(send = false)
-    shadowOf(manager).simulateLocation(fix(0))
+    shadowOf(manager).simulateLocation(fix(0, SystemClock.uptimeMillis()))
     advance(500)
-    SystemClock.setCurrentTimeMillis(System.currentTimeMillis() + 3_600_000L)
-    val moved = fix(0).apply { latitude = 0.1 }
+    compose.onNodeWithText(app.getString(R.string.report_phone_position, ""), substring = true).assertExists()
+    SystemClock.setCurrentTimeMillis(SystemClock.uptimeMillis() + 3_600_000L)
+    val moved = fix(0, SystemClock.uptimeMillis()).apply { latitude = 0.1 }
     shadowOf(manager).setLastKnownLocation(LocationManager.GPS_PROVIDER, moved)
     sendRain()
     shadowOf(manager).simulateLocation(moved)
@@ -141,20 +145,20 @@ class ReportLocationTest {
     var calls = 0
     val provider = LocationProvider(app, request = { name ->
       if (name != LocationManager.GPS_PROVIDER) null
-      else if (++calls == 1) LocationSnapshot(0.0, 0.0, null, System.currentTimeMillis())
+      else if (++calls == 1) LocationSnapshot(0.0, 0.0, null, SystemClock.uptimeMillis())
       else next.await()
     })
     submit(locating = false, provider = provider)
     advance(3_000)
     assertEquals(1, calls)
-    SystemClock.setCurrentTimeMillis(System.currentTimeMillis() + 3_600_000L)
+    SystemClock.setCurrentTimeMillis(SystemClock.uptimeMillis() + 3_600_000L)
     compose.onNodeWithTag(GlassActionTags.Primary).performSemanticsAction(SemanticsActions.OnClick)
     advance(1_000)
     assertTrue(shown(R.string.report_locating))
     sendRain()
     assertEquals(2, calls)
     assertEquals(1, rows.value.size)
-    next.complete(LocationSnapshot(0.1, 0.0, null, System.currentTimeMillis()))
+    next.complete(LocationSnapshot(0.1, 0.0, null, SystemClock.uptimeMillis()))
     advance(3_000)
     assertEquals(2, calls)
     assertEquals(0.1, rows.value.last().latitude!!, 1e-6)
