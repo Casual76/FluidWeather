@@ -343,9 +343,9 @@ internal class ProviderKeysVault(
   }
 
   /**
-   * Se si ferma a meta', le chiavi ci sono ancora: prima i file da parte, che non servono piu', poi la cassaforte, che
-   * comincia dalla chiave di Android e se quella non va via non tocca altro, e per ultimo il vecchio file in chiaro, che
-   * puo' essere l'unico ad averle.
+   * Prima i file da parte, che non servono piu'; poi la cassaforte, che comincia dalla chiave di Android e se quella non va
+   * via non tocca altro: fin qui, se si ferma, le chiavi ci sono ancora. Per ultimo il vecchio file in chiaro, che puo'
+   * essere l'unico ad averle.
    */
   override suspend fun reset() {
     forgetDamaged()
