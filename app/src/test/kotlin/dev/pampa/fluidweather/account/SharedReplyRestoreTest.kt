@@ -47,9 +47,9 @@ class SharedReplyRestoreTest {
   @Before fun start() {
     Locale.setDefault(Locale.ITALY)
     val now = System.currentTimeMillis()
-    val payload = """{\"v\":1,\"type\":\"forecast\",\"place\":\"Roma\",\"at\":$now,\"tempC\":12.0}"""
+    val payload = """{\"v\":1,\"type\":\"forecast\",\"place\":\"Borgo Prova\",\"at\":$now,\"tempC\":12.0}"""
     FakePampaStore.received =
-      """{"id":"i1","from":{"id":"marta","kind":"person","name":"${FakePampaStore.PERSON}"},"kind":"copy","title":"Roma","payload":"$payload","at":$now}"""
+      """{"id":"i1","from":{"id":"marta","kind":"person","name":"${FakePampaStore.PERSON}"},"kind":"copy","title":"Borgo Prova","payload":"$payload","at":$now}"""
     FakePampaStore.install(signedIn = true)
   }
 
@@ -78,6 +78,7 @@ class SharedReplyRestoreTest {
         }
       }
     }
+    compose.onNode(hasText("Borgo Prova") and hasClickAction()).performClick()
     compose.onNodeWithContentDescription("Da ${FakePampaStore.PERSON}").performClick()
     compose.onNode(hasText("Rispondi") and hasClickAction()).performClick()
     compose.onNode(hasSetTextAction()).performTextReplacement("Porto io l'ombrello")
