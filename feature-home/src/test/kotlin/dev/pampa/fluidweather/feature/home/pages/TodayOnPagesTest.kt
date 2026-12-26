@@ -5,6 +5,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertTextContains
@@ -21,6 +26,8 @@ import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.model.*
 import dev.pampa.fluidweather.core.ui.HomeWidget
 import dev.pampa.fluidweather.feature.home.HomeUiState
+import dev.pampa.fluidweather.feature.home.LocalDailyDay
+import dev.pampa.fluidweather.feature.home.rememberDetailDay
 import dev.pampa.fluidweather.feature.home.WidgetTileContent
 import java.time.Instant
 import java.time.ZoneId
@@ -75,6 +82,31 @@ class TodayOnPagesTest {
     show { WidgetTileContent(HomeWidget.HOURLY, state) }
     compose.onAllNodesWithText("33%").assertCountEquals(1)
     compose.onAllNodesWithText("77%").assertCountEquals(0)
+  }
+
+  @Test fun ilGiornoApertoRestaDopoUnaRotazioneAncheSeLeOreArrivanoDopo() {
+    var visible by mutableStateOf(true)
+    var data by mutableStateOf(state)
+    var place by mutableStateOf(7L)
+    show {
+      val saved = rememberSaveableStateHolder()
+      if (visible) saved.SaveableStateProvider("activity") {
+        CompositionLocalProvider(LocalDailyDay provides rememberDetailDay(place)) { DailyPage(data) }
+      }
+    }
+    compose.onNodeWithText("pioggia 77%", substring = true).performClick()
+    compose.mainClock.advanceTimeBy(1_000L)
+    visible = false
+    compose.waitForIdle()
+    data = HomeUiState()
+    visible = true
+    compose.waitForIdle()
+    data = state
+    compose.mainClock.advanceTimeBy(1_000L)
+    compose.onAllNodesWithText("33%").assertCountEquals(1)
+    place = 8L
+    compose.mainClock.advanceTimeBy(1_000L)
+    compose.onAllNodesWithText("33%").assertCountEquals(0)
   }
 
   @Test

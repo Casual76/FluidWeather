@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -128,6 +129,38 @@ class HomeCoherenceTest {
     known = false
     compose.waitForIdle()
     compose.onNodeWithText(text(R.string.tile_pressure_sea_unsure)).assertExists()
+  }
+
+  @Test fun laLunaRitrovaLaDataAncheDopoMezzanotteSoloNelloStessoPosto() {
+    var visible by mutableStateOf(true)
+    var now by mutableStateOf(HomeScenes.now)
+    var place by mutableStateOf(7L)
+    show {
+      val saved = rememberSaveableStateHolder()
+      if (visible) saved.SaveableStateProvider("activity") {
+        CompositionLocalProvider(LocalHomeNow provides now, LocalMoonDay provides rememberDetailDay(place)) {
+          Column { MoonPage(HomeScenes.state) }
+        }
+      }
+    }
+    val scrubber = SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress)
+    fun offset() = compose.onNode(scrubber).fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+    fun turn() {
+      visible = false
+      compose.waitForIdle()
+      visible = true
+      compose.waitForIdle()
+    }
+    compose.onNode(scrubber).performSemanticsAction(SemanticsActions.SetProgress) { it(7f) }
+    compose.waitForIdle()
+    turn()
+    assertEquals(7f, offset())
+    now += 24 * 3_600_000L
+    turn()
+    assertEquals(6f, offset())
+    place = 8L
+    compose.waitForIdle()
+    assertEquals(0f, offset())
   }
 
   @Test fun `il giorno della Luna si sceglie con TalkBack e, da destra a sinistra, col verso della scrittura`() {

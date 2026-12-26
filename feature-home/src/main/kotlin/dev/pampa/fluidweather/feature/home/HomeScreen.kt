@@ -75,6 +75,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.State
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -550,6 +551,8 @@ private fun HomeShell(
   val labModel = rememberHomeLabModel(state, deps, labPages)
   val labSheetOpen = detail.labSheet != null
   val selectedWidget: HomeWidget? = detail.sheet
+  val moonDay = rememberDetailDay(chosenPlaceId)
+  val dailyDay = rememberDetailDay(chosenPlaceId)
   // I fogli che si aprono con un tocco restano aperti quando l'Activity rinasce (il tablet che gira), come quelli delle tessere.
   // Prima di aver letto le localita' la Home sta sul GPS, che ha le sue allerte: fin li' il foglio aspetta.
   var alertsAsked by rememberSaveable(chosenPlaceId, saver = savedFor(chosenPlaceId, false)) { mutableStateOf(false) }
@@ -661,6 +664,8 @@ private fun HomeShell(
       LocalFluidGlassQuality provides glassQuality,
       LocalFluidGlassModalHostState provides modalHost,
       LocalHomeNow provides nowMillis,
+      LocalMoonDay provides moonDay,
+      LocalDailyDay provides dailyDay,
     ) {
       val morphMenu = rememberFluidMorphMenuState()
       // Ondata 2c-3 · La Home di oggi: sul telefono a tutta finestra come sempre, sul tablet nel pannello di sinistra.
@@ -1454,6 +1459,14 @@ private val HeaderGap = 12.dp
 
 /** Quanto si aspettano le allerte per rimettere il loro foglio dov'era. */
 private const val AlertsReturnMillis = 1_500L
+
+// Il giorno di calendario resta lo stesso anche se girando il tablet il foglio diventa il pannello di destra.
+internal val LocalMoonDay = compositionLocalOf<MutableState<Long?>?> { null }
+internal val LocalDailyDay = compositionLocalOf<MutableState<Long?>?> { null }
+
+@Composable
+internal fun rememberDetailDay(placeId: Long): MutableState<Long?> =
+  rememberSaveable(placeId, saver = savedFor<Long?>(placeId, null)) { mutableStateOf<Long?>(null) }
 
 /**
  * Salva uno stato insieme al posto a cui si riferisce. Dopo un processo ucciso la Home riparte da «La mia posizione»: il foglio di

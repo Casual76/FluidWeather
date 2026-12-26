@@ -21,7 +21,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,12 +46,16 @@ import dev.antigravity.fluidengine.ui.fluid.icons.FluidIcons
 import dev.antigravity.fluidengine.ui.fluid.icons.WbSunny
 import dev.pampa.fluidweather.core.model.DailyAggregate
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.overlapping
 import dev.pampa.fluidweather.core.ui.SideOrBelow
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.feature.home.DayRangeBar
 import dev.pampa.fluidweather.feature.home.HomeUiState
+import dev.pampa.fluidweather.feature.home.LocalDailyDay
+import dev.pampa.fluidweather.feature.home.LocalHomeNow
+import dev.pampa.fluidweather.feature.home.rememberDetailDay
 import dev.pampa.fluidweather.feature.home.WeatherKindIcon
 import dev.pampa.fluidweather.feature.home.dayDegrees
 import dev.pampa.fluidweather.feature.home.isNightAt
@@ -61,7 +64,6 @@ import dev.pampa.fluidweather.strings.TimeFormats
 import dev.pampa.fluidweather.strings.keepUnits
 import dev.pampa.fluidweather.strings.labelRes
 import java.time.Instant
-import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -74,7 +76,8 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DailyPage(state: HomeUiState) {
-  val now = System.currentTimeMillis()
+  var expanded by (LocalDailyDay.current ?: rememberDetailDay(state.weatherBrief?.precipitation?.place?.id ?: Place.GPS_ID))
+  val now = LocalHomeNow.current ?: System.currentTimeMillis()
   val zone = celestialZone(state)
   val today = remember(now / 60_000L, zone) { Instant.ofEpochMilli(now).atZone(zone).toLocalDate() }
   // L'aggregato condiviso (fase 19): la stessa aritmetica della home la legge anche l'assistente.
@@ -87,7 +90,6 @@ internal fun DailyPage(state: HomeUiState) {
   }
   val periodMin = days.mapNotNull { it.minC }.minOrNull()
   val periodMax = days.mapNotNull { it.maxC }.maxOrNull()
-  var expanded by remember { mutableStateOf<LocalDate?>(null) }
   val units = rememberUnitFormatter()
   val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
   val locale = Locale.getDefault()
@@ -106,7 +108,7 @@ internal fun DailyPage(state: HomeUiState) {
     val popMax = day.precipitationProbabilityMaxPercent
     val mm = day.precipitationMm
     val windMax = day.windMaxKmh
-    val isExpanded = expanded == date
+    val isExpanded = expanded == date.toEpochDay()
     val rowStateDesc = stringResource(if (isExpanded) R.string.quality_expanded else R.string.quality_collapsed)
 
     Column(
@@ -114,7 +116,7 @@ internal fun DailyPage(state: HomeUiState) {
         .fillMaxWidth()
         .semantics { stateDescription = rowStateDesc }
         .fluidPressable(
-          onClick = { expanded = if (isExpanded) null else date },
+          onClick = { expanded = if (isExpanded) null else date.toEpochDay() },
           pressedScale = 0.99f,
           role = Role.Button,
           grip = FluidPressGrip.YieldsToScroll,
