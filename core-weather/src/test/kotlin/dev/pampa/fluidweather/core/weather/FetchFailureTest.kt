@@ -65,6 +65,25 @@ class FetchFailureTest {
   }
 
   @Test
+  fun responseFragmentsAndBareParametersNeverReachDiagnostics() {
+    for (detail in listOf(
+      """JSON input: {"latitude":0.0,"longitude":0.0}""",
+      "JSON input:\n[1, 2, 3]",
+      """{"altro":"prova","latitude":0.0}""",
+      "api_key=prova con spazi\ne a capo",
+      "\"longitude\":0.0",
+      """'LATITUDE' : 0.0""",
+      "lon: 0.0",
+      "API_KEY : prova timeout",
+    )) {
+      assertEquals("Formato inatteso", failureTextOf(IllegalStateException("Formato inatteso: $detail")))
+    }
+    assertEquals("IOException", withoutRequest("IOException: api_key=prova"))
+    val host = "Unable to resolve host \"api.open-meteo.com\""
+    assertEquals("rete: $host", failureTextOf(UnknownHostException(host)))
+  }
+
+  @Test
   fun `un errore senza messaggio non diventa una riga vuota`() {
     // Capita: `NullPointerException()` nudo. Meglio il nome della classe che niente.
     assertEquals("NullPointerException", failureTextOf(NullPointerException()))

@@ -33,18 +33,19 @@ fun failureKindOf(error: Throwable): FetchFailureKind = when (error) {
 }
 
 private val requestStart = Regex(
-  """(?i)https?://|https?%3a%2f%2f|/points/|\?[\w.-]+=|\b(?:appid|key|lat(?:itude)?|lon(?:gitude)?)\s*=""",
+  """(?i)(https?://|https?%3a%2f%2f|/points/|\?[\w.-]+=)|\bJSON\s+input\s*:|\{\s*["']|""" +
+    """["']?\b(?:appid|api[_-]?key|key|lat(?:itude)?|lon(?:gitude)?)["']?\s*[:=]""",
 )
 private val knownReason = Regex(
   """(?i)(?<=\s)(?:HTTP(?:/\d(?:\.\d)?)? [1-5]\d\d|(?:read |connect )?timed out|timeout|connection refused|connection reset)\b""",
 )
 
-// Una chiave incollata puo' contenere anche spazi, virgolette e a capo. Dopo l'inizio
-// dell'indirizzo si tiene solo un motivo riconoscibile, mai testo libero.
+// Solo dopo un indirizzo si cerca ancora il motivo. Una risposta JSON o una chiave
+// possono contenere anche parole come «timeout».
 internal fun withoutRequest(message: String): String {
-  val start = requestStart.find(message)?.range?.first ?: return message
-  val before = message.substring(0, start).trimEnd().removeSuffix(":").trimEnd()
-  val reason = knownReason.find(message, start)?.value
+  val match = requestStart.find(message) ?: return message
+  val before = message.substring(0, match.range.first).trimEnd().removeSuffix(":").trimEnd()
+  val reason = if (match.groups[1] != null) knownReason.find(message, match.range.first)?.value else null
   return listOfNotNull(before.takeIf { it.isNotBlank() }, reason).joinToString(" ")
 }
 

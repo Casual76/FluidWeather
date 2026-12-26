@@ -82,6 +82,12 @@ class SnapshotAndAlertsTest {
     val decoded = WeatherSnapshotCodec.decode(old)!!
     assertEquals("rete: timeout", decoded.fetches.last().error)
     assertFalse("key=prova" in WeatherSnapshotCodec.encode(decoded))
+
+    val response = snapshot().copy(
+      fetches = listOf(ProviderFetchSummary("nws", 0, """Formato inatteso. JSON input: {"longitude":0.0}""")),
+    )
+    val cleaned = WeatherSnapshotCodec.decode(WeatherSnapshotCodec.encode(response))!!
+    assertEquals("Formato inatteso.", cleaned.fetches.single().error)
   }
 
   @Test
