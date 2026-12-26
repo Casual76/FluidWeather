@@ -100,7 +100,8 @@ fun HomeRainOverview(
   val limits = (brief?.precipitation?.limits.orEmpty() + brief?.precipitation?.evidence.orEmpty().flatMap { it.limits }).toSet()
   val evidence = (brief?.precipitation?.evidence.orEmpty() + current?.evidence.orEmpty() +
     brief?.timeline.orEmpty().flatMap { it.evidence }).distinct()
-  var sourcesExpanded by (expandedSources ?: rememberSaveable(locationName) { mutableStateOf(false) })
+  val sources: MutableState<Boolean> = expandedSources ?: rememberSaveable(locationName) { mutableStateOf(false) }
+  var sourcesExpanded by sources
   val headlineText = stringResource(if (forecastLeads) when (forecast.kind) {
     RainForecastKind.DRY -> if (forecast.hasGaps) R.string.rain_quality_forecast_partial_dry else R.string.rain_quality_forecast_dry
     RainForecastKind.WET -> R.string.glance_rain_forecast_wet
