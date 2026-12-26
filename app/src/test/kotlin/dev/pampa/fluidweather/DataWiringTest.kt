@@ -149,6 +149,23 @@ class DataWiringTest {
     assertEquals(ListenableWorker.Result.success(), worker.doWork())
   }
 
+  @Test @Config(application = FluidWeatherApp::class)
+  fun allAvvioIlFondoDaSoloAspettaAlMassimoDueSecondi() {
+    val app = ApplicationProvider.getApplicationContext<FluidWeatherApp>()
+    graph = app.graph
+    WorkManagerTestInitHelper.initializeTestWorkManager(app)
+    // Prima di attaccare Compose alla finestra nessuna pagina puo' essere pronta.
+    val activity = Robolectric.buildActivity(MainActivity::class.java).create()
+    try {
+      val observer = activity.get().window.decorView.viewTreeObserver
+      assertTrue("il primo disegno va rimandato", observer.dispatchOnPreDraw())
+      ShadowSystemClock.advanceBy(Duration.ofSeconds(2))
+      assertFalse("a tempo scaduto si vede quello che c'e'", observer.dispatchOnPreDraw())
+    } finally {
+      activity.destroy()
+    }
+  }
+
   /** Senza barometro il ciclo in background puo' non passare mai: chi apre l'app pulisce comunque. */
   @Test @Config(application = FluidWeatherApp::class)
   fun aprireLAppPulisceGliArchivi() {

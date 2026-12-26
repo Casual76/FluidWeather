@@ -4,6 +4,9 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -85,6 +88,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+/** Da Android 12 l'icona di sistema resta fino al primo disegno. Prima ci sarebbe solo uno sfondo. */
+internal fun View.keepSystemSplash(startedAt: Long, contentReady: () -> Boolean) {
+  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+  viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+    override fun onPreDraw(): Boolean {
+      if (!contentReady() && SystemClock.elapsedRealtime() - startedAt < 2_000L) return false
+      viewTreeObserver.removeOnPreDrawListener(this)
+      return true
+    }
+  })
+}
+
 class MainActivity : ComponentActivity() {
 
   private val graph: AppGraph get() = (application as FluidWeatherApp).graph
@@ -129,6 +144,7 @@ class MainActivity : ComponentActivity() {
   private var unregisterWipeHook: (() -> Unit)? = null
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    val startedAt = SystemClock.elapsedRealtime()
     super.onCreate(savedInstanceState)
     remoteWipeUiTrigger.longValue = graph.remoteWipeEpoch.value
     unregisterWipeHook = graph.registerRemoteWipeUiHook {
@@ -178,6 +194,8 @@ class MainActivity : ComponentActivity() {
       }
     }
     fluidFirstFrame()
+    var contentReady = false
+    window.decorView.keepSystemSplash(startedAt) { contentReady }
     if (AppDeepLink.shouldConsumeLaunchIntent(savedInstanceState == null, intent?.flags ?: 0)) {
       FluidNotify.get(this).handleIntent(intent)
       openRequest.value = requestOf(intent)
@@ -271,10 +289,9 @@ class MainActivity : ComponentActivity() {
           StartupHeldScreen(why, onOpenStore = remember(why) { pampaStoreOpener(context) })
         }
       } else if (settings == null || done == null || !allStorageReady) {
-        // Il primo fotogramma lascia visibile il fondo gia' dipinto sulla finestra da
-        // `fluidFirstFrame()` e trattiene la Home finche' `recoverOnStartup()`, eventuali rollback
-        // sync o svuotamenti per cambio account A -> B non sono completati.
+        // Scaduto il tempo resta il fondo di fluidFirstFrame(), senza aprire dati ancora da confermare.
         Box(Modifier.fillMaxSize())
+        return@setContent
       } else if (gate != null) {
         // Il manifest ha detto di fermarsi (fase 18): niente home, solo la frase e l'aggiornamento.
         FluidWeatherTheme(
@@ -403,6 +420,8 @@ class MainActivity : ComponentActivity() {
           }
         }
       }
+      // Basta la prima pagina composta, anche un avviso o la presentazione. Il meteo puo' arrivare dopo.
+      SideEffect { contentReady = true }
     }
   }
 
