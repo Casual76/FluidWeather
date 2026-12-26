@@ -1,9 +1,14 @@
 package dev.pampa.fluidweather.feature.home
 
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
@@ -12,6 +17,7 @@ import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.strings.R
 import java.net.UnknownHostException
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -28,7 +34,7 @@ class LocationSearchTest {
   @get:Rule val compose = createComposeRule()
 
   private val asked = mutableListOf<String>()
-  private var answer: () -> List<Place> = { emptyList() }
+  private var answer: suspend () -> List<Place> = { emptyList() }
 
   private fun scene() {
     compose.mainClock.autoAdvance = false
@@ -55,6 +61,22 @@ class LocationSearchTest {
 
   private fun text(id: Int) = RuntimeEnvironment.getApplication().getString(id)
   private fun reads(id: Int) = compose.onAllNodesWithText(text(id)).fetchSemanticsNodes().isNotEmpty()
+
+  @Test @Config(qualifiers = "it-rIT-w360dp-h800dp-xhdpi")
+  fun annunciaLaRicercaEPoiQuantiRisultatiSonoArrivati() {
+    val reply = CompletableDeferred<List<Place>>()
+    answer = { reply.await() }
+    scene()
+    type("Pri")
+    val polite = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+    compose.onNodeWithContentDescription("Ricerca in corso").assert(polite)
+    reply.complete(listOf(Place(1L, "Primo", null, 0.0, 0.0)))
+    settle()
+    compose.onNodeWithContentDescription("1 risultato").assert(polite)
+    compose.onNodeWithContentDescription("Ricerca in corso").assertDoesNotExist()
+    type("P")
+    compose.onNodeWithContentDescription("1 risultato").assertDoesNotExist()
+  }
 
   @Test fun cambiandoTestoIPrimiRisultatiSparisconoSubito() {
     scene()

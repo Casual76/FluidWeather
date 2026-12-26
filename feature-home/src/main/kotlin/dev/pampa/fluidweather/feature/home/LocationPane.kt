@@ -28,7 +28,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -157,7 +159,18 @@ internal fun LocationPaneContent(
         .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 6.dp),
     )
 
-    LazyColumn(Modifier.heightIn(max = 340.dp)) {
+    // L'intestazione puo' essere fuori vista se si e' scorso fra le salvate.
+    val announcement = when {
+      searching -> stringResource(R.string.loc_searching_a11y)
+      results.isNotEmpty() -> pluralStringResource(R.plurals.loc_results_a11y, results.size, results.size)
+      else -> null
+    }
+    LazyColumn(Modifier.heightIn(max = 340.dp).semantics {
+      if (announcement != null) {
+        liveRegion = LiveRegionMode.Polite
+        contentDescription = announcement
+      }
+    }) {
       if (results.isNotEmpty() || searching) {
         item { PaneLabel(if (searching) stringResource(R.string.loc_searching) else stringResource(R.string.loc_results)) }
         items(results, key = { "r${it.id}" }) { place ->

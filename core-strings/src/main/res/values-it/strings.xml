@@ -666,6 +666,11 @@
   <string name="level_alert">Allerta</string>
   <string name="level_quiet">Quiete</string>
   <string name="level_watch">Sorveglianza</string>
+  <string name="loc_searching_a11y">Ricerca in corso</string>
+  <plurals name="loc_results_a11y">
+    <item quantity="one">%1$d risultato</item>
+    <item quantity="other">%1$d risultati</item>
+  </plurals>
   <string name="loc_results">Risultati</string>
   <string name="loc_remove_failed">Impossibile rimuovere questa località</string>
   <string name="loc_saved">Le tue località</string>
