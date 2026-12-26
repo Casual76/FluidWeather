@@ -1,0 +1,190 @@
+package dev.pampa.fluidweather.account
+
+import dev.antigravity.fluidengine.account.AccountProfile
+import dev.antigravity.fluidengine.account.AccountState
+import dev.antigravity.fluidengine.account.AppKeyResult
+import dev.antigravity.fluidengine.sync.MemorySyncRelay
+import dev.antigravity.fluidengine.sync.SyncSpaceId
+import dev.pampa.fluidweather.account.FluidWeatherSyncServiceTest.TestDevice
+import dev.pampa.fluidweather.core.model.Place
+import dev.pampa.fluidweather.core.model.RoutineWindow
+import java.io.File
+import java.nio.file.Files
+import java.time.DayOfWeek
+import java.time.LocalTime
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * E-386 · Lo stesso posto salvato su due telefoni sono due righe, e nessuna si cancella da sola: se ne mostra una, e «Togli»
+ * le toglie tutte. Se due righe differiscono in qualcosa che si legge, si vedono tutte e due. Lo stesso per i Momenti.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class SyncCopiesTest {
+  private val root: File = Files.createTempDirectory("fw-copie").toFile()
+  private var now = 1_788_000_000_000L
+  private val keys = AppKeyResult.Ok(1, mapOf(1 to ByteArray(32) { it.toByte() }))
+  private val relay = MemorySyncRelay(now = { now })
+  private val a = phone("a")
+  private val b = phone("b")
+
+  @After fun clean() { root.deleteRecursively() }
+
+  private fun phone(name: String) = TestDevice(
+    name, root, relay, AccountState.SignedIn(AccountProfile("acc-1", "acc-1@pampa.test", "acc-1", recovery = true)), keys, { now },
+  )
+
+  private suspend fun sync(vararg phones: TestDevice) = phones.forEach {
+    now += 5_000L
+    assertTrue(it.service.runSync() is SyncRunOutcome.Synced)
+  }
+
+  /** Le righe vive sul cloud: quante ne ha davvero l'account, viste o no. */
+  private fun alive(space: SyncSpaceId) = relay.rows(space).count { !it.deleted }
+  private fun TestDevice.names() = gateway.places.map { it.name }
+  private fun roma(id: Long, region: String? = "Lazio") = Place(id, "Roma", region, 41.9028, 12.4964)
+  private fun gym(name: String = "Palestra", from: Int = 18) =
+    RoutineWindow("gym", name, setOf(DayOfWeek.MONDAY), LocalTime.of(from, 0), LocalTime.of(from + 1, 0))
+
+  /** Tutti e due gia' nell'account; poi ognuno, senza rete, salva Roma. */
+  private suspend fun bothHaveRoma() {
+    sync(a, b)
+    a.gateway.places.add(roma(10L))
+    b.gateway.places.add(roma(20L))
+    sync(a, b, a, b, a)
+  }
+
+  @Test fun loStessoPostoSuDueTelefoniRestaInDueRigheESiVedeUnaVolta() = runTest {
+    bothHaveRoma()
+    assertEquals("sul cloud non si e' cancellato niente", 2, alive(FluidWeatherSyncSpaces.PLACES))
+    // Ognuno continua a vedere la sua, con l'id a cui sono agganciati widget e selezione.
+    assertEquals(listOf(10L), a.gateway.places.map { it.id })
+    assertEquals(listOf(20L), b.gateway.places.map { it.id })
+    val third = phone("c")
+    sync(third)
+    assertEquals(listOf("Roma"), third.names())
+  }
+
+  @Test fun togliereQuellaCheSiVedeLeToglieTutte() = runTest {
+    bothHaveRoma()
+    a.gateway.places.add(Place(11L, "Milano", "Lombardia", 45.4642, 9.19))
+    sync(a, b)
+    a.gateway.places.removeAll { it.name == "Roma" }
+    sync(a, b, a)
+    assertEquals(listOf("Milano"), a.names())
+    assertEquals(listOf("Milano"), b.names())
+    assertEquals(1, alive(FluidWeatherSyncSpaces.PLACES))
+  }
+
+  /** Chi toglie, toglie quello che ha visto: la copia che un altro telefono ha aggiunto senza che lui lo sapesse resta. */
+  @Test fun laCopiaCheNonHaMaiVistoResta() = runTest {
+    sync(b)
+    a.gateway.places.add(roma(10L))
+    sync(a)
+    b.gateway.places.add(roma(20L)) // Fuori rete, mentre A toglie la sua.
+    a.gateway.places.clear()
+    sync(b, a, b, a)
+    assertEquals(1, alive(FluidWeatherSyncSpaces.PLACES))
+    assertEquals(listOf("Roma"), a.names())
+    assertEquals(listOf(20L), b.gateway.places.map { it.id })
+  }
+
+  @Test fun rinominareORiordinareValePerTutteLeCopie() = runTest {
+    bothHaveRoma()
+    a.gateway.places.add(Place(11L, "Milano", "Lombardia", 45.4642, 9.19))
+    sync(a, b)
+    a.gateway.places = a.gateway.places.map { if (it.id == 10L) it.copy(name = "Roma centro") else it }.reversed().toMutableList()
+    sync(a, b, a, b)
+    assertEquals(listOf("Milano", "Roma centro"), a.names())
+    assertEquals(listOf("Milano", "Roma centro"), b.names())
+    assertEquals(3, alive(FluidWeatherSyncSpaces.PLACES))
+    // Nessuno dei due riscrive l'altro a ogni giro.
+    val settled = relay.rows(FluidWeatherSyncSpaces.PLACES)
+    sync(a, b, a, b)
+    assertEquals(settled.map { it.version }, relay.rows(FluidWeatherSyncSpaces.PLACES).map { it.version })
+  }
+
+  @Test fun seCambiaQualcosaCheSiLeggeSiVedonoTutteEDue() = runTest {
+    a.gateway.places.add(roma(10L))
+    b.gateway.places.add(roma(20L, region = "Texas"))
+    sync(a, b, a, b)
+    for (phone in listOf(a, b)) assertEquals(setOf("Lazio", "Texas"), phone.gateway.places.map { it.region }.toSet())
+    assertEquals(2, alive(FluidWeatherSyncSpaces.PLACES))
+  }
+
+  @Test fun loStessoMomentoRestaInDueRigheETogliereLeToglieTutte() = runTest {
+    sync(a, b)
+    a.gateway.routines.add(gym())
+    b.gateway.routines.add(gym())
+    sync(a, b, a, b)
+    assertEquals(2, alive(FluidWeatherSyncSpaces.ROUTINES))
+    assertEquals(listOf(gym()), a.gateway.routines)
+    assertEquals(listOf(gym()), b.gateway.routines)
+    b.gateway.routines[0] = gym(from = 19)
+    sync(b, a, b, a)
+    assertEquals(listOf(gym(from = 19)), a.gateway.routines)
+    a.gateway.routines.clear()
+    sync(a, b, a)
+    assertEquals(emptyList<RoutineWindow>(), b.gateway.routines)
+    assertEquals(0, alive(FluidWeatherSyncSpaces.ROUTINES))
+  }
+
+  @Test fun uscireERientrareNonAggiungeRighe() = runTest {
+    a.gateway.places.addAll(listOf(roma(10L), Place(11L, "Milano", "Lombardia", 45.4642, 9.19)))
+    a.gateway.routines.add(gym())
+    sync(a)
+    val account = a.accountState
+    repeat(10) {
+      a.accountState = AccountState.SignedOut
+      a.service.runSync()
+      a.accountState = account
+      sync(a)
+    }
+    assertEquals(2, alive(FluidWeatherSyncSpaces.PLACES))
+    assertEquals(1, alive(FluidWeatherSyncSpaces.ROUTINES))
+    assertEquals(listOf(10L, 11L), a.gateway.places.map { it.id })
+  }
+
+  /** App reinstallata e backup ripreso: il telefono non ricorda niente, ma le righe uguali sono le sue. */
+  @Test fun riprendereDieciVolteLoStessoBackupNonAggiungeRighe() = runTest {
+    bothHaveRoma()
+    a.gateway.routines.add(gym())
+    sync(a)
+    repeat(10) { turn ->
+      val reinstalled = phone("a$turn")
+      reinstalled.gateway.places.add(roma(10L))
+      reinstalled.gateway.routines.add(gym())
+      sync(reinstalled)
+      assertEquals(listOf("Roma"), reinstalled.names())
+      assertEquals(listOf(gym()), reinstalled.gateway.routines)
+    }
+    assertEquals(2, alive(FluidWeatherSyncSpaces.PLACES))
+    assertEquals(1, alive(FluidWeatherSyncSpaces.ROUTINES))
+  }
+
+  /** Lo stesso Momento ripreso da un backup su due telefoni, e cambiato su uno: nessuno dei due copre l'altro. */
+  @Test fun dueMomentiDiversiConLoStessoIdSiVedonoTuttiEDue() = runTest {
+    a.gateway.routines.add(gym())
+    b.gateway.routines.add(gym(name = "Piscina", from = 7))
+    sync(a, b, a, b, a, b)
+    for (phone in listOf(a, b)) {
+      assertEquals(setOf("Palestra", "Piscina"), phone.gateway.routines.map { it.name }.toSet())
+      assertEquals(2, phone.gateway.routines.map { it.id }.toSet().size)
+    }
+    assertEquals(a.gateway.routines.toSet(), b.gateway.routines.toSet())
+    val settled = relay.rows(FluidWeatherSyncSpaces.ROUTINES).map { it.version }
+    sync(a, b, a, b)
+    assertEquals(settled, relay.rows(FluidWeatherSyncSpaces.ROUTINES).map { it.version })
+    // E togliendone uno resta l'altro.
+    a.gateway.routines.removeAll { it.name == "Palestra" }
+    sync(a, b)
+    assertEquals(listOf("Piscina"), b.gateway.routines.map { it.name })
+  }
+}

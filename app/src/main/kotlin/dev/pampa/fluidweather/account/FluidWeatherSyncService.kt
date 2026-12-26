@@ -211,10 +211,8 @@ internal class FluidWeatherSyncService(
     val cancelledForSwitch: AtomicBoolean = AtomicBoolean(false),
   )
 
-  internal data class DuplicateResolution(
-    val loserRecordId: String,
-    val winnerRecordId: String,
-  )
+  /** Una riga come si vede sul telefono: [copies] sono le altre del cloud che a schermo sono la stessa. */
+  internal class ShownRow<T>(val recordId: String, val row: T, val copies: List<Pair<String, T>>)
 
   private data class PendingSyncRollback(
     val observedWipeState: WipeState?,
@@ -1445,74 +1443,6 @@ internal class FluidWeatherSyncService(
               if (!isStillValidWithCachedAccount(roundGuard)) {
                 return@async SyncRunOutcome.WipedOrSwitched
               }
-
-              // 4. Deduplica deterministica di localita' e Momenti identici aggiunti offline su due dispositivi,
-              //    ESCLUDENDO sempre i record parcheggiati in `unreadable` e trasferendo l'ID locale al vincitore.
-              if (!observedRetryLater && latestReports[FluidWeatherSyncSpaces.PLACES]?.failure == null) {
-                val placeDups = findDuplicatePlaces(
-                  records = placesSpace.state.value.records,
-                  unreadableIds = placesSpace.state.value.unreadable.toSet(),
-                )
-                if (placeDups.isNotEmpty()) {
-                  workingMeta = transferLocalPlaceIdsOnDedup(workingMeta, placeDups)
-                  for (dup in placeDups) {
-                    placesSpace.delete(dup.loserRecordId)
-                  }
-                  val dedupReport = placesSpace.sync()
-                  latestReports[FluidWeatherSyncSpaces.PLACES] = dedupReport
-                  totalPushed += dedupReport.pushed
-                  totalPulled += dedupReport.pulled
-                  val fail = dedupReport.failure
-                  if (fail is SyncFailure.RetryLater) {
-                    val targetDeadline = wall() + fail.afterMillis.coerceIn(1_000L, 3_600_000L)
-                    val (mergedDeadline, scheduled) = recordRetryLaterAtDeadline(
-                      boundGen = boundGen,
-                      accountId = accountId,
-                      targetDeadlineMillis = targetDeadline,
-                      shouldScheduleNow = !retryAfterScheduledThisRound,
-                    )
-                    observedRetryDeadlineMillis = maxOf(observedRetryDeadlineMillis, mergedDeadline)
-                    if (scheduled) retryAfterScheduledThisRound = true
-                    observedRetryLater = true
-                  } else if (fail != null && isFatalSessionFailure(fail)) {
-                    publishedTerminalState = true
-                    return@async handleFailure(accountId, boundGen, fluidSync, fail, retryAfterScheduledThisRound)
-                  }
-                }
-              }
-
-              if (!observedRetryLater && latestReports[FluidWeatherSyncSpaces.ROUTINES]?.failure == null) {
-                val routineDups = findDuplicateRoutines(
-                  records = routinesSpace.state.value.records,
-                  unreadableIds = routinesSpace.state.value.unreadable.toSet(),
-                )
-                if (routineDups.isNotEmpty()) {
-                  workingMeta = transferLocalRoutineIdsOnDedup(workingMeta, routineDups)
-                  for (dup in routineDups) {
-                    routinesSpace.delete(dup.loserRecordId)
-                  }
-                  val dedupReport = routinesSpace.sync()
-                  latestReports[FluidWeatherSyncSpaces.ROUTINES] = dedupReport
-                  totalPushed += dedupReport.pushed
-                  totalPulled += dedupReport.pulled
-                  val fail = dedupReport.failure
-                  if (fail is SyncFailure.RetryLater) {
-                    val targetDeadline = wall() + fail.afterMillis.coerceIn(1_000L, 3_600_000L)
-                    val (mergedDeadline, scheduled) = recordRetryLaterAtDeadline(
-                      boundGen = boundGen,
-                      accountId = accountId,
-                      targetDeadlineMillis = targetDeadline,
-                      shouldScheduleNow = !retryAfterScheduledThisRound,
-                    )
-                    observedRetryDeadlineMillis = maxOf(observedRetryDeadlineMillis, mergedDeadline)
-                    if (scheduled) retryAfterScheduledThisRound = true
-                    observedRetryLater = true
-                  } else if (fail != null && isFatalSessionFailure(fail)) {
-                    publishedTerminalState = true
-                    return@async handleFailure(accountId, boundGen, fluidSync, fail, retryAfterScheduledThisRound)
-                  }
-                }
-              }
             }
             null
           }
@@ -2183,6 +2113,7 @@ internal class FluidWeatherSyncService(
   private fun SyncBridgeMetadata.savedRoutines(): List<RoutineWindow> = lastRoutines.entries
     .sortedWith(compareBy({ it.value.sortOrder }, { it.key }))
     .map { toRoutineWindowOrNull(it.value) ?: throw UnreadablePreferenceException("Copia dei Momenti illeggibile") }
+    .distinctBy { it.id } // Le copie che non si vedono hanno lo stesso id.
 
   private fun SyncBridgeMetadata.savedPreferences() = lastPrefs?.let {
     FluidWeatherBackupSource.DecodedPreferences(
@@ -2325,7 +2256,7 @@ internal class FluidWeatherSyncService(
       if (!meta.placesApplyInProgress && meta.lastPlaces.isNotEmpty()) {
         val existing = placesSpace.state.value.records
         val unreadable = placesSpace.state.value.unreadable.toHashSet()
-        val aliveLocalIds = local.places.mapNotNullTo(HashSet()) { meta.placeIdToRecordId[it.id] }
+        val aliveLocalIds = meta.lastPlaces.withCopies(local.places.mapNotNullTo(HashSet()) { meta.placeIdToRecordId[it.id] }, ::looksTheSame)
         for (prevRecId in meta.lastPlaces.keys) {
           if (prevRecId !in aliveLocalIds && prevRecId !in unreadable && existing.containsKey(prevRecId)) {
             placeDeletesToCommit += prevRecId
@@ -2339,7 +2270,7 @@ internal class FluidWeatherSyncService(
       if (!meta.routinesApplyInProgress && meta.lastRoutines.isNotEmpty()) {
         val existing = routinesSpace.state.value.records
         val unreadable = routinesSpace.state.value.unreadable.toHashSet()
-        val aliveLocalIds = local.routines.mapNotNullTo(HashSet()) { meta.routineIdToRecordId[it.id] }
+        val aliveLocalIds = meta.lastRoutines.withCopies(local.routines.mapNotNullTo(HashSet()) { meta.routineIdToRecordId[it.id] }, ::looksTheSame)
         for (prevRecId in meta.lastRoutines.keys) {
           if (prevRecId !in aliveLocalIds && prevRecId !in unreadable && existing.containsKey(prevRecId)) {
             routineDeletesToCommit += prevRecId
@@ -2446,13 +2377,16 @@ internal class FluidWeatherSyncService(
             placeIdToRec[place.id] = recordId
           }
         } else {
-          val matchingRemote = existingPlaceRecords.entries.firstOrNull { (recId, doc) ->
-            recId !in aliveLocalRecIds &&
-              recId !in unreadablePlaces &&
-              recId !in placeDeletes &&
-              decodePlace(doc)?.let { isSamePlace(it, snapshot) } == true
-          }?.key
-          recordId = matchingRemote ?: generateOpaqueId("p_")
+          // Al primo incontro con l'account (app reinstallata, backup ripreso) la riga uguale che c'e' gia' e' questa: senza
+          // riconoscerla ogni ripristino ne aggiungerebbe una. Da li' in poi ogni localita' aggiunta qui ha la sua: chi la
+          // toglie da un altro telefono, senza sapere di questa, non deve portarsela via.
+          val known = if (meta.isSpaceInitialized(FluidWeatherSyncSpaces.PLACES.value)) null else {
+            existingPlaceRecords.entries.firstOrNull { (recId, doc) ->
+              recId !in aliveLocalRecIds && recId !in unreadablePlaces && recId !in placeDeletes &&
+                decodePlace(doc)?.let { looksTheSame(it, snapshot) } == true
+            }?.key
+          }
+          recordId = known ?: generateOpaqueId("p_")
           placeIdToRec[place.id] = recordId
         }
         aliveLocalRecIds += recordId
@@ -2465,6 +2399,19 @@ internal class FluidWeatherSyncService(
         postCaptureLastPlaces[recordId] = snapshot
         if (!existsInSpace || prev == null || prev != snapshot) {
           placeEdits += PendingPlaceEdit(place.id, recordId, snapshot, prev, existsInSpace)
+        }
+      }
+      val shownRecIds = aliveLocalRecIds.toSet()
+      aliveLocalRecIds += meta.lastPlaces.withCopies(shownRecIds, ::looksTheSame)
+      // Cambiare la riga che si vede cambia anche le copie, o quella di prima tornerebbe fuori accanto alla nuova.
+      for (edit in placeEdits.toList()) {
+        val before = edit.prev?.takeIf { edit.existsInSpace } ?: continue
+        for (copy in meta.lastPlaces.copiesOf(edit.recordId, shownRecIds, ::looksTheSame)) {
+          if (copy in unreadablePlaces || copy !in existingPlaceRecords) continue
+          val copyBefore = meta.lastPlaces.getValue(copy)
+          val copyAfter = copyBefore.changedLike(before, edit.snapshot)
+          postCaptureLastPlaces[copy] = copyAfter
+          if (copyAfter != copyBefore) placeEdits += PendingPlaceEdit(edit.localId, copy, copyAfter, copyBefore, existsInSpace = true)
         }
       }
 
@@ -2521,13 +2468,13 @@ internal class FluidWeatherSyncService(
             routineIdToRec[routine.id] = recordId
           }
         } else {
-          val matchingRemote = existingRoutineRecords.entries.firstOrNull { (recId, doc) ->
-            recId !in aliveRoutineRecIds &&
-              recId !in unreadableRoutines &&
-              recId !in routineDeletes &&
-              decodeRoutine(doc)?.id == routine.id
-          }?.key
-          recordId = matchingRemote ?: generateOpaqueId("r_")
+          val known = if (meta.isSpaceInitialized(FluidWeatherSyncSpaces.ROUTINES.value)) null else {
+            existingRoutineRecords.entries.firstOrNull { (recId, doc) ->
+              recId !in aliveRoutineRecIds && recId !in unreadableRoutines && recId !in routineDeletes &&
+                decodeRoutine(doc)?.let { looksTheSame(it, snapshot) } == true
+            }?.key
+          }
+          recordId = known ?: generateOpaqueId("r_")
           routineIdToRec[routine.id] = recordId
         }
         aliveRoutineRecIds += recordId
@@ -2540,6 +2487,19 @@ internal class FluidWeatherSyncService(
         postCaptureLastRoutines[recordId] = snapshot
         if (!existsInSpace || prev == null || prev != snapshot) {
           routineEdits += PendingRoutineEdit(routine.id, recordId, snapshot, prev, existsInSpace)
+        }
+      }
+      val shownRecIds = aliveRoutineRecIds.toSet()
+      aliveRoutineRecIds += meta.lastRoutines.withCopies(shownRecIds, ::looksTheSame)
+      for (edit in routineEdits.toList()) {
+        val before = edit.prev?.takeIf { edit.existsInSpace } ?: continue
+        for (copy in meta.lastRoutines.copiesOf(edit.recordId, shownRecIds, ::looksTheSame)) {
+          if (copy in unreadableRoutines || copy !in existingRoutineRecords) continue
+          val copyBefore = meta.lastRoutines.getValue(copy)
+          // Uguali in tutto tranne l'ordine, che si copia solo se e' cambiato.
+          val copyAfter = edit.snapshot.copy(sortOrder = if (before.sortOrder != edit.snapshot.sortOrder) edit.snapshot.sortOrder else copyBefore.sortOrder)
+          postCaptureLastRoutines[copy] = copyAfter
+          if (copyAfter != copyBefore) routineEdits += PendingRoutineEdit(edit.routineId, copy, copyAfter, copyBefore, existsInSpace = true)
         }
       }
 
@@ -2791,38 +2751,6 @@ internal class FluidWeatherSyncService(
       text(F_WINDOW, encodeTimeWindow(snapshot.startNanoOfDay, snapshot.endNanoOfDay))
     }
     if (!existsInSpace || prev == null || prev.sortOrder != snapshot.sortOrder) integer(F_SORT, snapshot.sortOrder.toLong())
-  }
-
-  private fun transferLocalPlaceIdsOnDedup(
-    meta: SyncBridgeMetadata,
-    dups: List<DuplicateResolution>,
-  ): SyncBridgeMetadata {
-    val map = meta.placeIdToRecordId.toMutableMap()
-    val reverse = map.entries.associate { (localId, recId) -> recId to localId }
-    for (dup in dups) {
-      val loserLocalId = reverse[dup.loserRecordId] ?: continue
-      val winnerAlreadyMapped = map.values.any { it == dup.winnerRecordId }
-      if (!winnerAlreadyMapped) {
-        map[loserLocalId] = dup.winnerRecordId
-      } else {
-        map.remove(loserLocalId)
-      }
-    }
-    return meta.copy(placeIdToRecordId = map)
-  }
-
-  private fun transferLocalRoutineIdsOnDedup(
-    meta: SyncBridgeMetadata,
-    dups: List<DuplicateResolution>,
-  ): SyncBridgeMetadata {
-    val map = meta.routineIdToRecordId.toMutableMap()
-    for (dup in dups) {
-      val affectedKeys = map.entries.filter { it.value == dup.loserRecordId }.map { it.key }
-      for (k in affectedKeys) {
-        map[k] = dup.winnerRecordId
-      }
-    }
-    return meta.copy(routineIdToRecordId = map)
   }
 
   private class StoreConfirmationTimeout : Exception()
@@ -3095,12 +3023,18 @@ internal class FluidWeatherSyncService(
 
           // Filtra sempre i record in `unreadablePlaces`: R35 espone il vecchio doc leggibile in `records`
           // insieme all'ID in `unreadable` — non va decodificato due volte ne' duplicato con un nuovo ID!
-          val decodedPlaces = placesRecords.entries
+          val placeRows = placesRecords.entries
             .asSequence()
             .filter { (recId, _) -> recId !in unreadablePlaces }
             .mapNotNull { (recId, doc) -> decodePlace(doc)?.let { recId to it } }
             .sortedWith(compareBy<Pair<String, SyncedPlaceSnapshot>>({ it.second.sortOrder }, { it.first }))
             .toList()
+          val parkedPlaces = computedLastPlaces.toList()
+          val shownPlaces = groupCopies(parkedPlaces + placeRows, parkedPlaces.map { it.first } + reversePlaceMap.keys, ::looksTheSame)
+          val placeCopies = shownPlaces.associate { it.recordId to it.copies }
+          val decodedPlaces = shownPlaces
+            .filter { shown -> parkedPlaces.none { it.first == shown.recordId } }
+            .map { it.recordId to it.row }
             .takeForLocal(FluidWeatherSyncSpaces.PLACES, FluidWeatherBackupSource.MAX_PLACES - syncedPlaces.size)
 
           val survivingDecodedRecIds = decodedPlaces.mapTo(HashSet()) { it.first }
@@ -3202,7 +3136,13 @@ internal class FluidWeatherSyncService(
             .values
             .toHashSet()
           nextPlaceIdToRec = computedIdToRec.filterKeys { it in placeMerge.survivingIds }
-          nextLastPlaces = computedLastPlaces.filterKeys { it in baselinePlaceRecIds }
+          // Anche le copie che non si vedono: togliendo quella che si vede se ne vanno tutte.
+          nextLastPlaces = buildMap {
+            for ((recId, snap) in computedLastPlaces) if (recId in baselinePlaceRecIds) {
+              put(recId, snap)
+              putAll(placeCopies[recId].orEmpty())
+            }
+          }
         }
 
         // --- 2. Momenti (merge CAS atomico per-campo in una singola `DataStore.edit`) ---
@@ -3233,17 +3173,24 @@ internal class FluidWeatherSyncService(
             }
           }
 
-          val decodedRoutinePairs = routinesRecords.entries
+          val routineRows = routinesRecords.entries
             .asSequence()
             .filter { (recId, _) -> recId !in unreadableRoutines }
             .mapNotNull { (recId, doc) -> decodeRoutine(doc)?.let { recId to it } }
             .sortedWith(compareBy<Pair<String, SyncedRoutineSnapshot>>({ it.second.sortOrder }, { it.first }))
             .toList()
+          val ownRoutineIds = routineIdsApart(routineRows)
+          val shownRoutines = groupCopies(routineRows, baseMeta.routineIdToRecordId.values, ::looksTheSame)
+          val routineCopies = shownRoutines.associate { it.recordId to it.copies }
+          val decodedRoutinePairs = shownRoutines
+            .map { it.recordId to it.row }
             .takeForLocal(FluidWeatherSyncSpaces.ROUTINES, FluidWeatherBackupSource.MAX_ROUTINES - syncedRoutines.size)
 
           for ((recId, snap) in decodedRoutinePairs) {
-            val window = toRoutineWindowOrNull(snap) ?: continue
+            // Il nuovo id si manda al giro dopo, dalla cattura: qui il telefono lo usa gia', e l'altro arriva allo stesso.
+            val window = toRoutineWindowOrNull(ownRoutineIds[recId]?.let { snap.copy(id = it) } ?: snap) ?: continue
             if (!seenRoutineIds.add(window.id)) continue
+            if (window.id != snap.id) needsFollowupSync = true
             computedRoutineIdToRec[window.id] = recId
             computedLastRoutines[recId] = snap
             syncedRoutines += window
@@ -3280,7 +3227,12 @@ internal class FluidWeatherSyncService(
             .values
             .toHashSet()
           nextRoutineIdToRec = computedRoutineIdToRec.filterKeys { it in survivingRoutineIds }
-          nextLastRoutines = computedLastRoutines.filterKeys { it in baselineRoutineRecIds }
+          nextLastRoutines = buildMap {
+            for ((recId, snap) in computedLastRoutines) if (recId in baselineRoutineRecIds) {
+              put(recId, snap)
+              putAll(routineCopies[recId].orEmpty())
+            }
+          }
         }
 
         // --- 3. Preferenze (merge CAS atomico per-campo dentro ciascuna `DataStore.edit`) ---
@@ -4257,69 +4209,54 @@ internal class FluidWeatherSyncService(
         abs(a.longitude - b.longitude) < DUPLICATE_COORD_EPSILON
 
     /**
-     * Identifica i recordId duplicati nello spazio `weather_places` escludendo sempre i record
-     * parcheggiati in [unreadableIds]: conserva il vincitore con `latestStamp` maggiore (tie-break
-     * su `recordId`) e restituisce le coppie `(loser, winner)` per trasferire l'ID locale.
+     * E-386 · Lo stesso posto salvato su due telefoni sono due righe del cloud, e nessuna si cancella da sola: due telefoni che
+     * scelgono ognuno la sua le perderebbero tutte e due. Qui se ne mostra una, e «Togli» le toglie insieme. Se cambia qualcosa
+     * che si legge sono due localita'.
      */
-    internal fun findDuplicatePlaces(
-      records: Map<String, SyncDocument>,
-      unreadableIds: Set<String> = emptySet(),
-    ): List<DuplicateResolution> {
-      val parsed = records.entries
-        .asSequence()
-        .filter { (id, _) -> id !in unreadableIds }
-        .mapNotNull { (id, doc) -> decodePlace(doc)?.let { Triple(id, doc, it) } }
-        .toList()
-      val duplicates = ArrayList<DuplicateResolution>()
-      val visited = BooleanArray(parsed.size)
-      for (i in parsed.indices) {
-        if (visited[i]) continue
-        val group = mutableListOf(parsed[i])
-        visited[i] = true
-        for (j in i + 1 until parsed.size) {
-          if (!visited[j] && isSamePlace(parsed[i].third, parsed[j].third)) {
-            group += parsed[j]
-            visited[j] = true
-          }
-        }
-        if (group.size > 1) {
-          val winner = group.maxWith(
-            compareBy<Triple<String, SyncDocument, SyncedPlaceSnapshot>>({ it.second.latestStamp }, { it.first }),
-          )
-          for (item in group) {
-            if (item.first != winner.first) {
-              duplicates += DuplicateResolution(loserRecordId = item.first, winnerRecordId = winner.first)
-            }
-          }
-        }
+    internal fun looksTheSame(a: SyncedPlaceSnapshot, b: SyncedPlaceSnapshot): Boolean =
+      isSamePlace(a, b) && a.region.orEmpty().trim().equals(b.region.orEmpty().trim(), ignoreCase = true)
+
+    internal fun looksTheSame(a: SyncedRoutineSnapshot, b: SyncedRoutineSnapshot): Boolean = a.copy(sortOrder = 0) == b.copy(sortOrder = 0)
+
+    /** Una riga per ogni gruppo di uguali, al posto della prima. Resta quella che il telefono mostrava gia' ([mapped]). */
+    internal fun <T> groupCopies(rows: List<Pair<String, T>>, mapped: Collection<String>, same: (T, T) -> Boolean): List<ShownRow<T>> {
+      val groups = ArrayList<MutableList<Pair<String, T>>>()
+      for (row in rows) {
+        val group = groups.firstOrNull { same(it.first().second, row.second) } ?: ArrayList<Pair<String, T>>().also(groups::add)
+        group += row
       }
-      return duplicates
+      return groups.map { group ->
+        val shown = group.firstOrNull { it.first in mapped } ?: group.first()
+        ShownRow(shown.first, shown.second, group - shown)
+      }
     }
 
-    /** Deduplica deterministica di Momenti con lo stesso `routine.id`, escludendo sempre [unreadableIds]. */
-    internal fun findDuplicateRoutines(
-      records: Map<String, SyncDocument>,
-      unreadableIds: Set<String> = emptySet(),
-    ): List<DuplicateResolution> {
-      val byRoutineId = LinkedHashMap<String, MutableList<Pair<String, SyncDocument>>>()
-      for ((recId, doc) in records) {
-        if (recId in unreadableIds) continue
-        val snap = decodeRoutine(doc) ?: continue
-        byRoutineId.getOrPut(snap.id) { mutableListOf() } += recId to doc
+    /** Le copie di [recordId] che questo telefono conosce e non mostra, da quello che c'era all'ultimo giro. */
+    internal fun <T> Map<String, T>.copiesOf(recordId: String, shown: Set<String>, same: (T, T) -> Boolean): Set<String> {
+      val row = this[recordId] ?: return emptySet()
+      return filter { (id, other) -> id !in shown && same(row, other) }.keys
+    }
+
+    /** Chi mostra una riga tiene in vita anche le sue copie: si tolgono solo insieme a lei. */
+    internal fun <T> Map<String, T>.withCopies(shown: Set<String>, same: (T, T) -> Boolean): Set<String> =
+      shown + shown.flatMap { copiesOf(it, shown, same) }
+
+    /** Quello che la persona ha cambiato fra [before] e [after], portato su una copia. */
+    private fun SyncedPlaceSnapshot.changedLike(before: SyncedPlaceSnapshot, after: SyncedPlaceSnapshot) = SyncedPlaceSnapshot(
+      name = if (before.name != after.name) after.name else name,
+      region = if (before.region != after.region) after.region else region,
+      latitude = if (before.latitude != after.latitude) after.latitude else latitude,
+      longitude = if (before.longitude != after.longitude) after.longitude else longitude,
+      zoneId = if (before.zoneId != after.zoneId) after.zoneId else zoneId,
+      sortOrder = if (before.sortOrder != after.sortOrder) after.sortOrder else sortOrder,
+    )
+
+    /** Di due Momenti con lo stesso id ma diversi, il primo per `recordId` lo tiene; gli altri prendono il loro `recordId`. */
+    internal fun routineIdsApart(rows: List<Pair<String, SyncedRoutineSnapshot>>): Map<String, String> = buildMap {
+      for (sameId in rows.groupBy { it.second.id }.values) {
+        val different = groupCopies(sameId.sortedBy { it.first }, emptySet(), ::looksTheSame)
+        for (own in different.drop(1)) for (recordId in own.copies.map { it.first } + own.recordId) put(recordId, own.recordId)
       }
-      val duplicates = ArrayList<DuplicateResolution>()
-      for (group in byRoutineId.values) {
-        if (group.size <= 1) continue
-        val winner = group.maxWith(
-          compareBy<Pair<String, SyncDocument>>({ it.second.latestStamp }, { it.first }),
-        )
-        for (item in group) {
-          if (item.first != winner.first) {
-            duplicates += DuplicateResolution(loserRecordId = item.first, winnerRecordId = winner.first)
-          }
-        }
-      }
-      return duplicates
     }
 
     private fun decodePlace(doc: SyncDocument): SyncedPlaceSnapshot? {
