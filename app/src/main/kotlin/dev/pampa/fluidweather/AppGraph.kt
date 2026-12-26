@@ -154,6 +154,8 @@ class AppGraph internal constructor(
   http: EngineHttp? = null,
   /** Solo per le prove, al posto di quella di [pampaAccountOpen]. */
   pampaAccountOpenForTest: StateFlow<Boolean>? = null,
+  rainFollowMemory: dev.pampa.fluidweather.core.cycle.RainFollowMemory =
+    dev.pampa.fluidweather.core.cycle.SharedPrefsRainFollowMemory(context),
   /** L'ora del telefono, che chi lo usa puo' spostare: una sola per tutto cio' che scrive e che legge. */
   private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -580,6 +582,7 @@ class AppGraph internal constructor(
   val rainFollowController = dev.pampa.fluidweather.core.cycle.RainFollowController(
     context = appContext,
     texts = notificationTexts,
+    memory = rainFollowMemory,
   )
   /** L'orologio; null nelle build senza ([PhoneWatch]). */
   internal val watch: PhoneWatch? = if (watchForTest != null) watchForTest(this) else phoneWatch(appContext, this)
@@ -1307,7 +1310,6 @@ class AppGraph internal constructor(
     keepProfileMarker: Boolean,
   ): Boolean {
     val effectiveProfile = backupService.beginWipeMarkerStrict(includeProfile = includePersonalProfile)
-    runCatching { rainFollowController.onWipe() }
     val shouldKeepMarker = keepMarker || (keepProfileMarker && effectiveProfile)
     if (shouldKeepMarker) {
       backupService.markRecoveryPending()
@@ -1336,6 +1338,7 @@ class AppGraph internal constructor(
       false
     }
 
+    runStep { withContext(Dispatchers.IO) { rainFollowController.onWipe() } }
     runStep { surveillanceController.stop(clearSnooze = effectiveProfile) }
     runStep { manualBurstController.cancel() }
     runStep { calibrationController.cancel() }

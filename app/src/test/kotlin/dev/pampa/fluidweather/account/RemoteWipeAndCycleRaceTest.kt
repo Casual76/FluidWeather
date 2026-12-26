@@ -26,6 +26,7 @@ import dev.pampa.fluidweather.core.cycle.BackgroundCycle
 import dev.pampa.fluidweather.core.cycle.CycleTrigger
 import dev.pampa.fluidweather.core.cycle.InAppAlertBus
 import dev.pampa.fluidweather.core.cycle.PlaceContextResolver
+import dev.pampa.fluidweather.core.cycle.RainFollowMemory
 import dev.pampa.fluidweather.core.cycle.ResourceNotificationTexts
 import dev.pampa.fluidweather.core.cycle.SystemNotifier
 import dev.pampa.fluidweather.core.data.AppearanceSettingsStore
@@ -799,6 +800,33 @@ class RemoteWipeAndCycleRaceTest {
       wipeJob.await()
       val snapshot = collectJob.await()
       assertEquals("Post-wipe report snapshot must see 0 saved places, never pre-wipe count", 0, snapshot.savedPlacesCount)
+    } finally {
+      graph.applicationScope.cancel()
+    }
+  }
+
+  @Test
+  fun failedRainSessionRemovalKeepsWipePendingUntilRetry() = runBlocking {
+    var started: Long? = 1L
+    var blocked = true
+    val memory = object : RainFollowMemory {
+      override fun load() = started
+      override fun save(startedAtMillis: Long?) { started = startedAtMillis }
+      override fun clearForWipe() {
+        if (blocked) throw IOException("disco occupato")
+        started = null
+      }
+    }
+    val graph = AppGraph(app, null, rainFollowMemory = memory)
+    try {
+      assertTrue(runCatching { graph.wipeAllData() }.exceptionOrNull() is IOException)
+      assertEquals(false, graph.backupService.readWipeMarkerModeInsideGuard())
+      assertFalse(graph.backupService.startupRecoveryReady.value)
+      assertEquals(1L, started)
+      blocked = false
+      assertTrue(graph.backupService.recoverOnStartup())
+      assertNull(started)
+      assertNull(graph.backupService.readWipeMarkerModeInsideGuard())
     } finally {
       graph.applicationScope.cancel()
     }
