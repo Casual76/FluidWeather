@@ -225,7 +225,7 @@ class ResourceNotificationTexts(
       append(s(R.string.cycle_no_weather))
     }
     append(s(R.string.cycle_verdict, level?.let { s(it.labelRes()).lowercase() } ?: s(R.string.cycle_verdict_absent)))
-    append(s(R.string.cycle_notifications, delivered))
+    append(context.resources.getQuantityString(R.plurals.cycle_notifications, delivered, delivered))
   }
 
   override fun actionOpenRadar() = s(R.string.notif_action_open_radar)

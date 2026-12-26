@@ -77,6 +77,7 @@ fun HomeRainOverview(
    * `NextHoursRainPolicy.shown`): quando c'e' prende il posto della barra dell'ora a periodi del brief.
    */
   nextHours: NextHoursTimeline? = null,
+  expandedSources: MutableState<Boolean>? = null,
 ) {
   var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
   val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -99,7 +100,7 @@ fun HomeRainOverview(
   val limits = (brief?.precipitation?.limits.orEmpty() + brief?.precipitation?.evidence.orEmpty().flatMap { it.limits }).toSet()
   val evidence = (brief?.precipitation?.evidence.orEmpty() + current?.evidence.orEmpty() +
     brief?.timeline.orEmpty().flatMap { it.evidence }).distinct()
-  var sourcesExpanded by rememberSaveable(locationName) { mutableStateOf(false) }
+  var sourcesExpanded by (expandedSources ?: rememberSaveable(locationName) { mutableStateOf(false) })
   val headlineText = stringResource(if (forecastLeads) when (forecast.kind) {
     RainForecastKind.DRY -> if (forecast.hasGaps) R.string.rain_quality_forecast_partial_dry else R.string.rain_quality_forecast_dry
     RainForecastKind.WET -> R.string.glance_rain_forecast_wet
@@ -225,7 +226,8 @@ fun HomeRainOverview(
       }
     }
     AnimatedVisibility(
-      visible = sourcesExpanded,
+      // Senza niente da spiegare non c'e' nemmeno il tasto per richiuderle.
+      visible = sourcesExpanded && (evidence.isNotEmpty() || limits.isNotEmpty()),
       enter = if (reducedMotion) EnterTransition.None else fadeIn() + expandVertically(),
       exit = if (reducedMotion) ExitTransition.None else fadeOut() + shrinkVertically(),
     ) {

@@ -16,6 +16,9 @@
   <string name="appwidget_preview_condition">Partly cloudy</string>
   <string name="appwidget_preview_range">↑24°  ↓14°</string>
   <string name="appwidget_preview_temp">21°</string>
+  <string name="a11y_refresh_home">Refresh</string>
+  <string name="a11y_move_before">Move earlier</string>
+  <string name="a11y_move_after">Move later</string>
   <string name="a11y_open_widget">Open %1$s</string>
   <string name="a11y_progress">Progress %1$s%%</string>
   <string name="a11y_radar_frame">Radar frame: %1$s</string>
@@ -252,7 +255,10 @@
   <string name="crash_banner_title">The app closed unexpectedly</string>
   <string name="cycle_no_position">no position: neither GPS nor saved places</string>
   <string name="cycle_no_weather">\u00A0· weather not available</string>
-  <string name="cycle_notifications">\u00A0· %1$s notifications</string>
+  <plurals name="cycle_notifications">
+    <item quantity="one">\u00A0· %1$d notification</item>
+    <item quantity="other">\u00A0· %1$d notifications</item>
+  </plurals>
   <string name="cycle_providers">\u00A0· %1$s/%2$s services</string>
   <string name="cycle_snapshot">\u0020(snapshot)</string>
   <string name="cycle_verdict">\u00A0· verdict %1$s</string>
@@ -663,6 +669,12 @@
   <string name="level_alert">Alert</string>
   <string name="level_quiet">Quiet</string>
   <string name="level_watch">Watch</string>
+  <string name="loc_searching_a11y">Searching</string>
+  <plurals name="loc_results_a11y">
+    <item quantity="one">%1$d result</item>
+    <item quantity="other">%1$d results</item>
+  </plurals>
+  <string name="loc_remove_action">Remove %1$s</string>
   <string name="loc_results">Results</string>
   <string name="loc_remove_failed">Could not remove this place</string>
   <string name="loc_saved">Your places</string>
@@ -1474,7 +1486,7 @@
   <string name="radar_confidence_low">low</string>
   <string name="radar_probe_outside_coverage">Outside radar coverage</string>
   <string name="radar_probe_unavailable">Radar sample unavailable</string>
-  <string name="radar_intensity_a11y">Precipitation intensity across timeline</string>
+  <string name="radar_intensity_a11y">%1$s rain</string>
   <string name="chip_umbrella_from">Umbrella from %1$s</string>
   <string name="chip_rain_now">Raining now</string>
   <string name="chip_rain_possible">Rain possible</string>

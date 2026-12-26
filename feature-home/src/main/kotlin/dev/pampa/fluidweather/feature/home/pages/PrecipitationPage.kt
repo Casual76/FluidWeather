@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -41,6 +40,7 @@ import dev.antigravity.fluidengine.ui.theme.FluidListDivider
 import dev.antigravity.fluidengine.ui.theme.FluidListGroup
 import dev.antigravity.fluidengine.ui.theme.FluidListRow
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.reachEndOf
 import dev.pampa.fluidweather.core.ui.SideOrBelow
@@ -51,6 +51,7 @@ import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.TimeFormats
 import dev.pampa.fluidweather.strings.spokenMoment
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.ceil
 
@@ -58,7 +59,7 @@ import kotlin.math.ceil
 @Composable
 fun PrecipitationPage(state: HomeUiState) {
   HomeRainOverview(state.weatherBrief, state.locationName ?: stringResource(R.string.summary_place_unknown),
-    showCurrent = false, showForecast = false)
+    showCurrent = false, showForecast = false, expandedSources = LocalPrecipitationDetail.current?.overviewExpanded)
   PrecipitationForecastSamples(state)
 }
 
@@ -89,15 +90,19 @@ internal fun PrecipitationForecastSamples(state: HomeUiState, compact: Boolean =
   val all = ForecastRainSamples.slots(state.fusedHours, state.fusedHours.map { it.timestampMillis }.filter { it >= midnight }.minOrNull() ?: start, end)
   val days = all.groupBy { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() }
     .filterKeys { it == today || state.fusedHours.reachEndOf(it, zone) }.toSortedMap()
-  var selectedDay by rememberSaveable(state.locationName) { mutableStateOf<String?>(null) }
-  var hoursExpanded by rememberSaveable(state.locationName) { mutableStateOf(false) }
-  var sourcesExpanded by rememberSaveable(state.locationName) { mutableStateOf(false) }
-  val day = days.keys.firstOrNull { it.toString() == selectedDay }
+  val detail = LocalPrecipitationDetail.current ?: rememberPrecipitationDetail(state.weatherBrief?.precipitation?.place?.id ?: Place.GPS_ID)
+  var selectedDay by detail.day
+  var window by detail.window
+  var hoursExpanded by detail.hoursExpanded
+  var sourcesExpanded by detail.sourcesExpanded
+  val day = days.keys.firstOrNull { it.toEpochDay() == selectedDay }
   val daySlots = day?.let { days[it] }.orEmpty()
   val windows = daySlots.chunked(6)
   // Di oggi si apre la finestra di adesso; il mattino e' una pagina indietro.
-  var window by rememberSaveable(selectedDay, state.locationName) {
-    mutableIntStateOf(windows.indexOfFirst { slots -> slots.any { it.at == start } }.coerceAtLeast(0))
+  fun choose(date: LocalDate) {
+    if (date == day) return
+    selectedDay = date.toEpochDay()
+    window = days.getValue(date).indexOfFirst { it.at == start }.coerceAtLeast(0) / 6
   }
   val page = window.coerceIn(0, (windows.size - 1).coerceAtLeast(0))
   val slots = if (day == null) next6 else windows[page]
@@ -116,7 +121,7 @@ internal fun PrecipitationForecastSamples(state: HomeUiState, compact: Boolean =
       val label = if (date == today) stringResource(R.string.precip_quality_today) else TimeFormats.shortDate(date, locale)
       val fullDate = TimeFormats.longDate(date, locale)
       FluidChip(label, selected = day == date,
-        onClick = { selectedDay = date.toString() }, modifier = Modifier.testTag("precip_day_$index")
+        onClick = { choose(date) }, modifier = Modifier.testTag("precip_day_$index")
           .semantics { contentDescription = fullDate })
     }
   }

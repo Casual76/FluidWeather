@@ -1,6 +1,10 @@
 package dev.pampa.fluidweather.feature.home.pages
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,10 +27,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -35,6 +45,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import dev.antigravity.fluidengine.ui.fluid.FluidCapsuleShape
 import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
 import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
 import dev.pampa.fluidweather.core.model.Moon
@@ -174,7 +185,10 @@ private fun DayScrubber(offsetDays: Int, day: String, onOffsetChange: (Int) -> U
   val current = rememberUpdatedState(offsetDays)
   val choose by rememberUpdatedState(onOffsetChange)
   // Quanto dista il giorno dopo, col segno: a destra, o a sinistra dove si scrive da destra.
-  val stepPx = with(LocalDensity.current) { 22.dp.toPx() } * if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
+  val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
+  val stepPx = with(LocalDensity.current) { 22.dp.toPx() } * direction
+  val interactions = remember { MutableInteractionSource() }
+  val focused by interactions.collectIsFocusedAsState()
   var accumulated by remember { mutableFloatStateOf(0f) }
   // Un giorno per tacca, e una tacca si sente: e' il modo di sapere dove si e' senza guardare.
   val haptics = rememberFluidHaptics()
@@ -194,6 +208,19 @@ private fun DayScrubber(offsetDays: Int, day: String, onOffsetChange: (Int) -> U
           (chosen != offsetDays).also { if (it) onOffsetChange(chosen) }
         }
       }
+      .then(if (focused) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, FluidCapsuleShape) else Modifier)
+      .onKeyEvent { event ->
+        if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+        val step = when (event.key) {
+          Key.DirectionRight -> direction
+          Key.DirectionLeft -> -direction
+          else -> return@onKeyEvent false
+        }
+        val next = (offsetDays + step).coerceIn(-ScrubberDays, ScrubberDays)
+        if (next != offsetDays) onOffsetChange(next)
+        true
+      }
+      .focusable(interactionSource = interactions)
       .pointerInput(stepPx) {
         detectHorizontalDragGestures(
           onDragStart = { accumulated = 0f },
@@ -232,6 +259,9 @@ private const val ScrubberDays = 30
 
 @Composable
 private fun MonthCalendar(month: YearMonth, selected: LocalDate, today: LocalDate, zone: ZoneId) {
+  val locale = LocalConfiguration.current.locales[0]
+  val todayLabel = stringResource(R.string.common_today)
+  val selectedLabel = stringResource(R.string.a11y_selected)
   val first = month.atDay(1)
   val leading = first.dayOfWeek.value - 1 // lunedi' = 0
   val cells = List(leading) { null } + (1..month.lengthOfMonth()).map { month.atDay(it) }
@@ -245,10 +275,16 @@ private fun MonthCalendar(month: YearMonth, selected: LocalDate, today: LocalDat
   cells.chunked(7).forEach { week ->
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
       week.forEach { day ->
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-          if (day != null) {
-            val noon = day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
-            val age = Moon.ageDays(noon)
+        if (day == null) {
+          Box(Modifier.weight(1f).height(18.dp))
+        } else {
+          val noon = day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+          val age = Moon.ageDays(noon)
+          val spoken = listOfNotNull(
+            TimeFormats.longDate(day, locale), moonPhaseLabel(Moon.phase(noon)),
+            todayLabel.takeIf { day == today }, selectedLabel.takeIf { day == selected },
+          ).joinToString(", ")
+          Column(Modifier.weight(1f).clearAndSetSemantics { contentDescription = spoken }, horizontalAlignment = Alignment.CenterHorizontally) {
             Charts.MoonDisc(
               illuminatedFraction = Moon.illuminatedFraction(noon),
               waxing = age < Moon.SYNODIC_MONTH_DAYS / 2,
@@ -263,8 +299,6 @@ private fun MonthCalendar(month: YearMonth, selected: LocalDate, today: LocalDat
                 else -> Faint
               },
             )
-          } else {
-            Box(Modifier.size(18.dp))
           }
         }
       }

@@ -3,10 +3,14 @@ package dev.pampa.fluidweather.feature.home
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -19,14 +23,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.LayoutDirection
@@ -39,11 +51,14 @@ import dev.antigravity.fluidengine.ui.fluid.glassBackdropSource
 import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.model.AqiBand
+import dev.pampa.fluidweather.core.model.Moon
 import dev.pampa.fluidweather.core.ui.HomeWidget
 import dev.pampa.fluidweather.feature.home.pages.MoonPage
 import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.strings.TimeFormats
 import dev.pampa.fluidweather.strings.labelRes
 import dev.pampa.fluidweather.testing.pixels
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -129,6 +144,56 @@ class HomeCoherenceTest {
     known = false
     compose.waitForIdle()
     compose.onNodeWithText(text(R.string.tile_pressure_sea_unsure)).assertExists()
+  }
+
+  @OptIn(ExperimentalTestApi::class)
+  @Test fun tabEFrecceSulGiornoDellaLuna() {
+    var direction by mutableStateOf(LayoutDirection.Ltr)
+    show {
+      CompositionLocalProvider(LocalLayoutDirection provides direction, LocalHomeNow provides HomeScenes.now) {
+        Column {
+          Box(Modifier.testTag("prima").size(8.dp).focusable())
+          MoonPage(HomeScenes.state)
+        }
+      }
+    }
+    val scrubber = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+    fun press(key: Key, expected: Float) {
+      scrubber.assertIsFocused().performKeyInput { pressKey(key) }
+      assertEquals(expected, scrubber.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current)
+    }
+    compose.onNodeWithTag("prima").requestFocus()
+    compose.onNodeWithTag("prima").assertIsFocused().performKeyInput { pressKey(Key.Tab) }
+    press(Key.DirectionRight, 1f)
+    press(Key.DirectionLeft, 0f)
+    direction = LayoutDirection.Rtl
+    press(Key.DirectionLeft, 1f)
+    scrubber.performSemanticsAction(SemanticsActions.SetProgress) { it(30f) }
+    press(Key.DirectionLeft, 30f)
+  }
+
+  @Test fun ilCalendarioDiceUnaSolaVoltaDataFaseEOggiOSelezionato() {
+    show {
+      CompositionLocalProvider(LocalHomeNow provides HomeScenes.now) {
+        Column(Modifier.verticalScroll(rememberScrollState())) { MoonPage(HomeScenes.state) }
+      }
+    }
+    val zone = HomeScenes.state.placeZone
+    val today = Instant.ofEpochMilli(HomeScenes.now).atZone(zone).toLocalDate()
+    fun cell(offset: Long, suffix: String) {
+      val day = today.plusDays(offset)
+      val noon = day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+      val date = TimeFormats.longDate(day, compose.activity.resources.configuration.locales[0])
+      val label = "$date, ${text(Moon.phase(noon).labelRes())}$suffix"
+      compose.onNodeWithContentDescription(label).assertExists()
+      compose.onNodeWithText(day.dayOfMonth.toString()).assertDoesNotExist()
+    }
+    cell(0, ", Oggi, Selezionato")
+    compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+      .performSemanticsAction(SemanticsActions.SetProgress) { it(1f) }
+    cell(0, ", Oggi")
+    cell(1, ", Selezionato")
+    cell(2, "")
   }
 
   @Test fun laLunaRitrovaLaDataAncheDopoMezzanotteSoloNelloStessoPosto() {

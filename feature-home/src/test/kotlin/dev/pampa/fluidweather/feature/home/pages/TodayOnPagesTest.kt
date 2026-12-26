@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
@@ -25,7 +26,11 @@ import dev.antigravity.fluidengine.foundation.ThemeMode
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.model.*
 import dev.pampa.fluidweather.core.ui.HomeWidget
+import dev.pampa.fluidweather.feature.home.HomeDetailPane
+import dev.pampa.fluidweather.feature.home.HomeScenes
 import dev.pampa.fluidweather.feature.home.HomeUiState
+import dev.pampa.fluidweather.feature.home.LocalPrecipitationDetail
+import dev.pampa.fluidweather.feature.home.rememberPrecipitationDetail
 import dev.pampa.fluidweather.feature.home.LocalDailyDay
 import dev.pampa.fluidweather.feature.home.rememberDetailDay
 import dev.pampa.fluidweather.feature.home.WidgetTileContent
@@ -117,6 +122,51 @@ class TodayOnPagesTest {
     compose.mainClock.advanceTimeBy(1_000L)
     compose.onAllNodesWithText("33%").assertCountEquals(1)
     compose.onAllNodesWithText("77%").assertCountEquals(0)
+  }
+
+  @Test fun laPioggiaRitrovaGiornoFasciaESezioniFraFoglioEPannelloSoloNelloStessoPosto() {
+    val brief = checkNotNull(HomeScenes.state.weatherBrief)
+    val weather = state.copy(weatherBrief = brief.copy(precipitation = brief.precipitation.copy(place = null)))
+    var place by mutableStateOf(7L)
+    var pane by mutableStateOf(false)
+    var sheet by mutableStateOf(true)
+    var data by mutableStateOf(weather)
+    compose.setContent {
+      FluidTheme(settings = EngineSettings(reducedMotion = true), systemBars = false) {
+        CompositionLocalProvider(LocalPrecipitationDetail provides rememberPrecipitationDetail(place)) {
+          if (pane) HomeDetailPane(HomeWidget.PRECIPITATION, data, HomeScenes.deps, onSkyHour = {})
+          else if (sheet) Column(Modifier.verticalScroll(rememberScrollState())) { PrecipitationPage(data) }
+        }
+      }
+    }
+    fun click(tag: String) { compose.onNodeWithTag(tag).performScrollTo().performClick() }
+    fun checkDetail() {
+      compose.onNodeWithTag("precip_forecast_peak").assertTextEquals("77%")
+      compose.onNodeWithTag("precip_hour_3").assertContentDescriptionContains("77%", substring = true)
+      compose.onNodeWithTag("precip_sources_details").assertExists()
+      compose.onNodeWithTag("home_rain_sources_details").assertExists()
+    }
+    click("precip_day_0")
+    click("precip_earlier")
+    click("home_rain_sources_toggle")
+    click("precip_hours_toggle")
+    click("precip_sources_toggle")
+    checkDetail()
+    sheet = false
+    pane = true
+    data = HomeUiState()
+    compose.waitForIdle()
+    data = weather
+    checkDetail()
+    pane = false
+    compose.onNodeWithTag("precip_forecast_peak").assertDoesNotExist()
+    sheet = true
+    checkDetail()
+    place = 8L
+    compose.onNodeWithTag("precip_forecast_peak").assertTextEquals("33%")
+    compose.onNodeWithTag("precip_hour_table").assertDoesNotExist()
+    compose.onNodeWithTag("precip_sources_details").assertDoesNotExist()
+    compose.onNodeWithTag("home_rain_sources_details").assertDoesNotExist()
   }
 
   @Test

@@ -16,6 +16,9 @@
   <string name="appwidget_preview_condition">Parzialmente nuvoloso</string>
   <string name="appwidget_preview_range">↑24°  ↓14°</string>
   <string name="appwidget_preview_temp">21°</string>
+  <string name="a11y_refresh_home">Aggiorna</string>
+  <string name="a11y_move_before">Sposta prima</string>
+  <string name="a11y_move_after">Sposta dopo</string>
   <string name="a11y_open_widget">Apri %1$s</string>
   <string name="a11y_progress">Avanzamento %1$s%%</string>
   <string name="a11y_radar_frame">Fotogramma del radar: %1$s</string>
@@ -252,7 +255,10 @@
   <string name="crash_banner_title">L\'app si è chiusa da sola</string>
   <string name="cycle_no_position">nessuna posizione: né GPS né località salvate</string>
   <string name="cycle_no_weather">\u00A0· meteo non disponibile</string>
-  <string name="cycle_notifications">\u00A0· %1$s notifiche</string>
+  <plurals name="cycle_notifications">
+    <item quantity="one">\u00A0· %1$d notifica</item>
+    <item quantity="other">\u00A0· %1$d notifiche</item>
+  </plurals>
   <string name="cycle_providers">\u00A0· %1$s/%2$s servizi</string>
   <string name="cycle_snapshot">\u0020(istantanea)</string>
   <string name="cycle_verdict">\u00A0· verdetto %1$s</string>
@@ -663,6 +669,12 @@
   <string name="level_alert">Allerta</string>
   <string name="level_quiet">Quiete</string>
   <string name="level_watch">Sorveglianza</string>
+  <string name="loc_searching_a11y">Ricerca in corso</string>
+  <plurals name="loc_results_a11y">
+    <item quantity="one">%1$d risultato</item>
+    <item quantity="other">%1$d risultati</item>
+  </plurals>
+  <string name="loc_remove_action">Rimuovi %1$s</string>
   <string name="loc_results">Risultati</string>
   <string name="loc_remove_failed">Impossibile rimuovere questa località</string>
   <string name="loc_saved">Le tue località</string>
@@ -1474,7 +1486,7 @@
   <string name="radar_confidence_low">bassa</string>
   <string name="radar_probe_outside_coverage">Fuori dalla copertura radar</string>
   <string name="radar_probe_unavailable">Lettura radar non disponibile</string>
-  <string name="radar_intensity_a11y">Intensità precipitazioni lungo la linea del tempo</string>
+  <string name="radar_intensity_a11y">Pioggia %1$s</string>
   <string name="chip_umbrella_from">Ombrello dalle %1$s</string>
   <string name="chip_rain_now">Piove adesso</string>
   <string name="chip_rain_possible">Pioggia possibile</string>
