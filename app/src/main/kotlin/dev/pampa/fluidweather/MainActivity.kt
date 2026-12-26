@@ -195,7 +195,8 @@ class MainActivity : ComponentActivity() {
     }
     fluidFirstFrame()
     var contentReady = false
-    window.decorView.keepSystemSplash(startedAt) { contentReady }
+    // Dopo una rotazione l'icona non c'e' piu': aspettare terrebbe ferma la pagina di prima.
+    if (lastNonConfigurationInstance == null) window.decorView.keepSystemSplash(startedAt) { contentReady }
     if (AppDeepLink.shouldConsumeLaunchIntent(savedInstanceState == null, intent?.flags ?: 0)) {
       FluidNotify.get(this).handleIntent(intent)
       openRequest.value = requestOf(intent)

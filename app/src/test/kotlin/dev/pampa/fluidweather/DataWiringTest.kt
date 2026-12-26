@@ -161,6 +161,8 @@ class DataWiringTest {
       assertTrue("il primo disegno va rimandato", observer.dispatchOnPreDraw())
       ShadowSystemClock.advanceBy(Duration.ofSeconds(2))
       assertFalse("a tempo scaduto si vede quello che c'e'", observer.dispatchOnPreDraw())
+      activity.recreate()
+      assertFalse("dopo una rotazione non si aspetta", activity.get().window.decorView.viewTreeObserver.dispatchOnPreDraw())
     } finally {
       activity.destroy()
     }

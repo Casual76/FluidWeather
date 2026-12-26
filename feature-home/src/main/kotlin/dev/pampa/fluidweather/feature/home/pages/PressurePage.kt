@@ -92,8 +92,8 @@ internal fun PressurePage(state: HomeUiState, clean: suspend (sinceMillis: Long,
     )
   }
 
-  // Una lettura di giorni fa non diventa la pressione di adesso aprendo l'archivio.
-  val current = if (fromHome) shown else state.cleaning
+  // «Adesso» e' quello della tessera, qualunque periodo sia scelto.
+  val current = state.cleaning
   val latest = current?.latest
   TutorialSlot(screen = TutorialScreen.WIDGET_PRESSURE)
   Box(Modifier.fluidTutorialAnchor("pressure_values")) {

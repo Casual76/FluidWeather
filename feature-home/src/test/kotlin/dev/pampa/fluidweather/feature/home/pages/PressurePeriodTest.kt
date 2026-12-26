@@ -75,6 +75,14 @@ class PressurePeriodTest {
     checkPeriod(48, false)
   }
 
+  /** Le 12 ore sono del grafico: la tessera in Home mostra l'ultima lettura, e la pagina deve dire la stessa cosa. */
+  @Test fun adessoNonDipendeDalPeriodo() {
+    val now = System.currentTimeMillis()
+    open(CleaningPipeline().process(listOf(18, 15, 13).map { PressureSample(now - it * hour, 1011.0, SampleSource.PERIODIC) }))
+    compose.onNodeWithText(compose.activity.getString(R.string.pressure_not_enough_12h)).assertExists()
+    compose.onNodeWithText(compose.activity.getString(R.string.pressure_no_series)).assertDoesNotExist()
+  }
+
   @Test fun dodiciOreDaAdessoAncheQuandoIlSensoreSiEInterrotto() {
     val now = System.currentTimeMillis()
     open(CleaningPipeline().process(listOf(18, 15, 11).map { PressureSample(now - it * hour, 1011.0, SampleSource.PERIODIC) }))
