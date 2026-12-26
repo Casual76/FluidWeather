@@ -1,5 +1,8 @@
 package dev.pampa.fluidweather.feature.home
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -7,13 +10,20 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
 import dev.pampa.fluidweather.core.model.Place
@@ -41,15 +51,18 @@ class LocationSearchTest {
   private fun scene(
     places: List<Place> = listOf(Place.gps()),
     sharedPlaces: HomeSharedPlacesSlot = HomeSharedPlacesSlot(),
+    room: Dp = Dp.Infinity,
     onSave: () -> Unit = {},
   ) {
     compose.mainClock.autoAdvance = false
     compose.setContent {
       FluidTheme(settings = EngineSettings(), systemBars = false) {
-        LocationPaneContent(
-          places = places, selectedId = Place.GPS_ID, search = { asked += it; answer() },
-          sharedPlaces = sharedPlaces, onDismiss = {}, onSelect = {}, onSaveAndSelect = { _, _ -> onSave() }, onRemove = {},
-        )
+        Box(Modifier.heightIn(max = room)) {
+          LocationPaneContent(
+            places = places, selectedId = Place.GPS_ID, search = { asked += it; answer() },
+            sharedPlaces = sharedPlaces, onDismiss = {}, onSelect = {}, onSaveAndSelect = { _, _ -> onSave() }, onRemove = {},
+          )
+        }
       }
     }
     settle()
@@ -98,6 +111,21 @@ class LocationSearchTest {
       compose.onNodeWithContentDescription("Rimuovi $name").assertIsDisplayed()
       compose.onNodeWithContentDescription("Salva $name in Luoghi Pampa").assertIsDisplayed()
     }
+  }
+
+  /** E-392 · Telefono girato, tastiera aperta e testo doppio: sopra la tastiera resta meno di un campo, e il pannello scorre. */
+  @Test @Config(qualifiers = "it-rIT-w800dp-h360dp-xhdpi", fontScale = 2f)
+  fun conPocoSpazioIlPannelloScorreENonSiChiudeLApp() {
+    answer = { listOf(Place(1L, "Primo", "Zona A", 0.0, 0.0)) }
+    scene(room = 44.dp)
+    type("Pri")
+    // Col dito, dal pannello: il risultato si raggiunge.
+    var swipes = 0
+    while (swipes++ < 12 && !compose.onNodeWithText("Zona A").isDisplayed()) {
+      compose.onAllNodes(hasScrollAction()).onFirst().performTouchInput { swipeUp() }
+      settle()
+    }
+    compose.onNodeWithText("Zona A").assertIsDisplayed()
   }
 
   /** Spenti e al loro posto: toccarne uno salverebbe la citta' di prima, toglierli farebbe saltare l'elenco a ogni lettera. */

@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -150,7 +152,9 @@ internal fun LocationPaneContent(
     searching = false
   }
 
-  Column(Modifier.fillMaxWidth()) {
+  // Scorre anche il campo: col telefono girato, la tastiera e il testo doppio resta meno spazio di quanto gliene serve, e un
+  // campo schiacciato chiude l'app (E-392, fino all'engine 4.1.0).
+  Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
     FluidTextField(
       value = query,
       onValueChange = { query = it },
