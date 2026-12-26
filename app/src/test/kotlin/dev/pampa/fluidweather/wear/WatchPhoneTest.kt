@@ -11,6 +11,7 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -241,6 +242,8 @@ class WatchPhoneTest {
       frame()
       assertEquals(0, sender.searches)
       done.value = true
+      // Qui il filo principale e' dentro runBlocking: avvisiamo il ricompositore prima del fotogramma.
+      Snapshot.sendApplyNotifications()
       frame()
       awaitFirstDelivery(phone)
       assertEquals(1, rounds)
