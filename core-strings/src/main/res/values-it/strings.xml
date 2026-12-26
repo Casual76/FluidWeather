@@ -252,7 +252,10 @@
   <string name="crash_banner_title">L\'app si è chiusa da sola</string>
   <string name="cycle_no_position">nessuna posizione: né GPS né località salvate</string>
   <string name="cycle_no_weather">\u00A0· meteo non disponibile</string>
-  <string name="cycle_notifications">\u00A0· %1$s notifiche</string>
+  <plurals name="cycle_notifications">
+    <item quantity="one">\u00A0· %1$d notifica</item>
+    <item quantity="other">\u00A0· %1$d notifiche</item>
+  </plurals>
   <string name="cycle_providers">\u00A0· %1$s/%2$s servizi</string>
   <string name="cycle_snapshot">\u0020(istantanea)</string>
   <string name="cycle_verdict">\u00A0· verdetto %1$s</string>

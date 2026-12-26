@@ -252,7 +252,10 @@
   <string name="crash_banner_title">The app closed unexpectedly</string>
   <string name="cycle_no_position">no position: neither GPS nor saved places</string>
   <string name="cycle_no_weather">\u00A0· weather not available</string>
-  <string name="cycle_notifications">\u00A0· %1$s notifications</string>
+  <plurals name="cycle_notifications">
+    <item quantity="one">\u00A0· %1$d notification</item>
+    <item quantity="other">\u00A0· %1$d notifications</item>
+  </plurals>
   <string name="cycle_providers">\u00A0· %1$s/%2$s services</string>
   <string name="cycle_snapshot">\u0020(snapshot)</string>
   <string name="cycle_verdict">\u00A0· verdict %1$s</string>
