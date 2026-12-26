@@ -42,7 +42,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -883,8 +882,13 @@ class RadarScreenUiTest {
     assertTrue(bounds(RadarTags.ProbeCard).bottom <= bounds(RadarTags.Legend).top)
     val end = compose.onNodeWithText(string(R.string.radar_probe_confidence, string(R.string.radar_confidence_high)), substring = true)
     val before = end.getUnclippedBoundsInRoot().top
-    end.performScrollTo()
+    // A orologio fermo performScrollTo ripete la richiesta senza far avanzare il disegno.
+    // Chiediamo una volta di scorrere fino in fondo, poi lasciamo passare i fotogrammi.
+    val reading = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+    val range = reading.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+    reading.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, range.maxValue()) }
     settle()
+    assertEquals(range.maxValue(), range.value(), 0f)
     assertTrue(end.assertIsDisplayed().getUnclippedBoundsInRoot().top < before)
     assertEquals(close, bounds(RadarTags.ProbeClose))
     assertEquals(original, controls())
