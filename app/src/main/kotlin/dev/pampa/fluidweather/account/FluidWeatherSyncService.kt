@@ -2968,6 +2968,27 @@ internal class FluidWeatherSyncService(
           inFlightDomain = domain
         }
 
+        // Un 429 puo' arrivare dopo la cattura ma prima dell'invio dello spazio successivo.
+        // Se non ci sta tutto, riserva il posto alle righe ancora da mandare, senza riordinare le altre.
+        fun <T> List<Pair<String, T>>.takeForLocal(space: SyncSpaceId, limit: Int): List<Pair<String, T>> {
+          if (limit <= 0) return emptyList()
+          if (size <= limit) return this
+          val pending = syncStore.handleFor(roundGuard.boundGen, accountId).transaction {
+            records(space.value).filter { it.dirty }.mapTo(HashSet()) { it.recordId }
+          }
+          var available = limit - count { it.first in pending }
+          return buildList {
+            for (row in this@takeForLocal) {
+              if (row.first !in pending) {
+                if (available <= 0) continue
+                available--
+              }
+              add(row)
+              if (size == limit) break
+            }
+          }
+        }
+
         var nextHighWaterPlaceId = maxOf(
           syncStore.readPlaceIdHighWater(),
           baseMeta.highWaterPlaceId,
@@ -2991,18 +3012,8 @@ internal class FluidWeatherSyncService(
             baseMeta.placeIdToRecordId.keys
           var nextSyntheticId = maxOf(nextHighWaterPlaceId, SYNTHETIC_PLACE_ID_BASE - 1L) + 1L
 
-          // Filtra sempre i record in `unreadablePlaces`: R35 espone il vecchio doc leggibile in `records`
-          // insieme all'ID in `unreadable` — non va decodificato due volte ne' duplicato con un nuovo ID!
-          val decodedPlaces = placesRecords.entries
-            .asSequence()
-            .filter { (recId, _) -> recId !in unreadablePlaces }
-            .mapNotNull { (recId, doc) -> decodePlace(doc)?.let { recId to it } }
-            .sortedWith(compareBy<Pair<String, SyncedPlaceSnapshot>>({ it.second.sortOrder }, { it.first }))
-            .take(FluidWeatherBackupSource.MAX_PLACES)
-            .toList()
-
           val computedIdToRec = LinkedHashMap<Long, String>()
-          val syncedPlaces = ArrayList<Place>(decodedPlaces.size)
+          val syncedPlaces = ArrayList<Place>()
           val computedLastPlaces = LinkedHashMap<String, SyncedPlaceSnapshot>()
 
           if (!replaceForeignPlaces && unreadablePlaces.isNotEmpty()) {
@@ -3015,6 +3026,16 @@ internal class FluidWeatherSyncService(
               syncedPlaces += existing
             }
           }
+
+          // Filtra sempre i record in `unreadablePlaces`: R35 espone il vecchio doc leggibile in `records`
+          // insieme all'ID in `unreadable` — non va decodificato due volte ne' duplicato con un nuovo ID!
+          val decodedPlaces = placesRecords.entries
+            .asSequence()
+            .filter { (recId, _) -> recId !in unreadablePlaces }
+            .mapNotNull { (recId, doc) -> decodePlace(doc)?.let { recId to it } }
+            .sortedWith(compareBy<Pair<String, SyncedPlaceSnapshot>>({ it.second.sortOrder }, { it.first }))
+            .toList()
+            .takeForLocal(FluidWeatherSyncSpaces.PLACES, FluidWeatherBackupSource.MAX_PLACES - syncedPlaces.size)
 
           val survivingDecodedRecIds = decodedPlaces.mapTo(HashSet()) { it.first }
           val disappearingMappedPlaces = if (replaceForeignPlaces) {
@@ -3127,14 +3148,6 @@ internal class FluidWeatherSyncService(
           val replaceForeignRoutines = !baseMeta.adoptLocalOnInitialSync &&
             !baseMeta.isSpaceInitialized(FluidWeatherSyncSpaces.ROUTINES.value)
 
-          val decodedRoutinePairs = routinesRecords.entries
-            .asSequence()
-            .filter { (recId, _) -> recId !in unreadableRoutines }
-            .mapNotNull { (recId, doc) -> decodeRoutine(doc)?.let { recId to it } }
-            .sortedWith(compareBy<Pair<String, SyncedRoutineSnapshot>>({ it.second.sortOrder }, { it.first }))
-            .take(FluidWeatherBackupSource.MAX_ROUTINES)
-            .toList()
-
           val computedRoutineIdToRec = LinkedHashMap<String, String>()
           val computedLastRoutines = LinkedHashMap<String, SyncedRoutineSnapshot>()
           val syncedRoutines = ArrayList<RoutineWindow>()
@@ -3153,6 +3166,14 @@ internal class FluidWeatherSyncService(
               }
             }
           }
+
+          val decodedRoutinePairs = routinesRecords.entries
+            .asSequence()
+            .filter { (recId, _) -> recId !in unreadableRoutines }
+            .mapNotNull { (recId, doc) -> decodeRoutine(doc)?.let { recId to it } }
+            .sortedWith(compareBy<Pair<String, SyncedRoutineSnapshot>>({ it.second.sortOrder }, { it.first }))
+            .toList()
+            .takeForLocal(FluidWeatherSyncSpaces.ROUTINES, FluidWeatherBackupSource.MAX_ROUTINES - syncedRoutines.size)
 
           for ((recId, snap) in decodedRoutinePairs) {
             val window = toRoutineWindowOrNull(snap) ?: continue

@@ -1921,6 +1921,36 @@ class FluidWeatherSyncServiceTest {
   }
 
   @Test
+  fun firstRoundInterruptedBy429AfterCaptureKeepsAllUnsentRoutinesAtTheLimit() = runTest {
+    val now = 1_788_000_000_000L
+    val keys = AppKeyResult.Ok(1, mapOf(1 to PampaCrypto.random(32)))
+    val cloud = MemorySyncRelay(now = { now })
+    val size = FluidWeatherBackupSource.MAX_ROUTINES
+    fun routines(prefix: String) = List(size) {
+      RoutineWindow("$prefix-$it", "Prova $it", setOf(DayOfWeek.MONDAY), LocalTime.of(7, 0), LocalTime.of(8, 0))
+    }
+    val peer = TestDevice("peer_full", tempRoot, cloud, signedIn("acc-1"), keys, { now },
+      syncConfig = SyncConfig(pushBatchSize = 100, maxPushRounds = 12))
+    peer.gateway.routines.addAll(routines("remote"))
+    assertTrue(peer.service.runSync() is SyncRunOutcome.Synced)
+    assertEquals(size, cloud.rows(FluidWeatherSyncSpaces.ROUTINES).size)
+
+    val relay = object : SyncRelay by cloud {
+      override suspend fun push(space: SyncSpaceId, batch: SyncPushBatch): SyncPushResult {
+        if (space == FluidWeatherSyncSpaces.PLACES) throw SyncRelayException(SyncFailure.RetryLater(60_000L))
+        return cloud.push(space, batch)
+      }
+    }
+    val dev = TestDevice("dev_full", tempRoot, relay, signedIn("acc-1"), keys, { now })
+    val local = routines("local")
+    dev.gateway.places.add(Place(1L, "Prova", null, 0.0, 0.0))
+    dev.gateway.routines.addAll(local)
+    assertTrue(dev.service.runSync() is SyncRunOutcome.RetryableLater)
+    assertEquals(local, dev.gateway.routines)
+    assertEquals(size, cloud.rows(FluidWeatherSyncSpaces.ROUTINES).size)
+  }
+
+  @Test
   fun syntheticPlaceIdHighWaterIsPersistedBeforeRoomExposesNewId() = runTest {
     val now = 1_788_000_000_000L
     val keys = AppKeyResult.Ok(1, mapOf(1 to PampaCrypto.random(32)))
