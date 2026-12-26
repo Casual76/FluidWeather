@@ -66,9 +66,16 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -98,9 +105,31 @@ enum class CycleTrigger { SAMPLING_PASS, SURVEILLANCE_TICK, DAILY_SUMMARY, MANUA
 
 /** Le notifiche che l'app in primo piano mostra come banner invece che in tendina. */
 class InAppAlertBus {
-  private val flow = MutableSharedFlow<AppNotification>(extraBufferCapacity = 8)
-  val events: SharedFlow<AppNotification> = flow
-  fun emit(notification: AppNotification): Boolean = flow.tryEmit(notification)
+  private val presenter = AtomicReference<((AppNotification) -> Deferred<Boolean>)?>(null)
+
+  /** L'attesa appartiene alla schermata: se esce prima del primo fotogramma, resta la tendina. */
+  suspend fun listen(show: suspend (AppNotification) -> Boolean): Nothing = supervisorScope {
+    val present: (AppNotification) -> Deferred<Boolean> = { alert -> async { show(alert) } }
+    presenter.set(present)
+    try {
+      awaitCancellation()
+    } finally {
+      presenter.compareAndSet(present, null)
+    }
+  }
+
+  suspend fun emit(notification: AppNotification): Boolean {
+    val showing = presenter.get()?.invoke(notification) ?: return false
+    return try {
+      // Un altro banner o una finestra senza fuoco non devono fermare il giro.
+      withTimeoutOrNull(1_500L) { showing.await() } == true
+    } catch (_: Exception) {
+      currentCoroutineContext().ensureActive()
+      false
+    } finally {
+      showing.cancel()
+    }
+  }
 }
 
 /** Se l'app e' davanti agli occhi dell'utente: lo dice l'Activity, lo legge il ciclo. */
@@ -764,11 +793,11 @@ class BackgroundCycle(
   }
 
   /** In primo piano il banner in-app, altrimenti la tendina (decisione 2026-09-02). */
-  private fun deliver(notification: AppNotification): Boolean {
-    if (!appVisibility.inForeground.value) return notifier.post(notification)
+  private suspend fun deliver(notification: AppNotification): Boolean {
+    if (!appVisibility.inForeground.value || !inAppAlerts.emit(notification)) return notifier.post(notification)
     // La tendina non ne riceve una nuova, ma quella che c'e' gia' non deve restare al livello di prima.
     notifier.refresh(notification.copy(onlyAlertOnce = true))
-    return inAppAlerts.emit(notification)
+    return true
   }
 
   private suspend fun buildAdaptiveRefreshContext(

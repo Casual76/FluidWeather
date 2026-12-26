@@ -42,6 +42,7 @@ import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
 import dev.antigravity.fluidengine.ui.fluid.FluidNotification
+import dev.antigravity.fluidengine.ui.fluid.FluidNotificationDelivery
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHost
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationHostState
 import dev.antigravity.fluidengine.ui.fluid.FluidNotificationTone
@@ -526,16 +527,11 @@ private fun InAppAlertsEffect(graph: AppGraph, host: FluidNotificationHostState)
   // Il banner e' l'unico a vibrare: con l'app davanti la notifica di sistema non parte, quindi
   // questo e' il solo momento in cui l'allerta si sente sotto le dita (fase 20).
   val haptics = rememberFluidHaptics()
-  LaunchedEffect(graph, host) {
-    graph.inAppAlerts.events.collect { alert ->
-      when (alert.urgency) {
-        NotificationUrgency.WATCH -> haptics.play(FluidHapticEvent.AlertWatch)
-        NotificationUrgency.ALARM -> haptics.play(FluidHapticEvent.AlertAlarm)
-        NotificationUrgency.CLEAR -> haptics.play(FluidHapticEvent.AlertClear)
-        NotificationUrgency.INFO -> Unit
-      }
-      host.show(
-        FluidNotification(
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  LaunchedEffect(graph, host, lifecycle) {
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      graph.inAppAlerts.listen { alert ->
+        val banner = FluidNotification(
           id = "${alert.channel.id}-${alert.id}-${System.currentTimeMillis()}",
           title = alert.title,
           message = alert.text,
@@ -546,8 +542,23 @@ private fun InAppAlertsEffect(graph: AppGraph, host: FluidNotificationHostState)
               FluidNotificationTone.Info
           },
           durationMillis = 9_000L,
-        ),
-      )
+        )
+        val shown = try {
+          host.show(banner) == FluidNotificationDelivery.Presented
+        } catch (cancelled: CancellationException) {
+          host.cancel(banner.id)
+          throw cancelled
+        }
+        if (shown) {
+          when (alert.urgency) {
+            NotificationUrgency.WATCH -> haptics.play(FluidHapticEvent.AlertWatch)
+            NotificationUrgency.ALARM -> haptics.play(FluidHapticEvent.AlertAlarm)
+            NotificationUrgency.CLEAR -> haptics.play(FluidHapticEvent.AlertClear)
+            NotificationUrgency.INFO -> Unit
+          }
+        }
+        shown
+      }
     }
   }
 }

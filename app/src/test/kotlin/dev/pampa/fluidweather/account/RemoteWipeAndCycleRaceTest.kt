@@ -1323,6 +1323,7 @@ class RemoteWipeAndCycleRaceTest {
     )
     val providerHttp = ProviderHttp(EngineHttp(), UrlCache(File(tempDir, "cache-o0")), wipeGuard = guard)
     val visibility = AppVisibility()
+    val banners = InAppAlertBus()
     val cycle = BackgroundCycle(
       expiryNow = System::currentTimeMillis,
       locationProvider = LocationProvider(app, lastFixStore, wipeGuard = guard),
@@ -1344,7 +1345,7 @@ class RemoteWipeAndCycleRaceTest {
       officialAlerts = OfficialAlertsClient(providerHttp),
       placeContext = PlaceContextResolver(app),
       notifier = SystemNotifier(app),
-      inAppAlerts = InAppAlertBus(),
+      inAppAlerts = banners,
       appVisibility = visibility,
       texts = ResourceNotificationTexts(app) { UnitFormatter(app.resources, UnitPreferences.forCountry("IT")) },
       clock = { now },
@@ -1364,7 +1365,11 @@ class RemoteWipeAndCycleRaceTest {
     // 2. Quando la consegna riesce (app in foreground -> in-app banner consegnato), l'avviso parte
     //    davvero e solo allora il ledger registra `precipitationOnsetMillis`!
     visibility.set(true)
+    assertTrue(cycle.run(CycleTrigger.MANUAL).delivered.isEmpty())
+    assertNull(ledgerStore.current().precipitationOnsetMillis)
+    val host = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { banners.listen { true } }
     val secondOutcome = cycle.run(CycleTrigger.MANUAL)
+    host.cancel()
     assertEquals(1, secondOutcome.delivered.size)
     assertEquals(now + 3_600_000L, ledgerStore.current().precipitationOnsetMillis)
   }

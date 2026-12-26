@@ -126,6 +126,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -212,6 +213,8 @@ class BackgroundPlaceTest {
 
   private lateinit var cycle: BackgroundCycle
   private val visibility = AppVisibility()
+  private val banners = InAppAlertBus()
+  private val host = CoroutineScope(Dispatchers.Unconfined).launch { banners.listen { true } }
   private var geocoder: (Locale) -> Address? = { null }
   /** I provider a cui il ciclo ha chiesto la posizione; nessuno risponde. */
   private val asked = mutableListOf<String>()
@@ -275,7 +278,7 @@ class BackgroundPlaceTest {
     ),
     placeContext = PlaceContextResolver { _, _, locale -> geocoder(locale) },
     notifier = SystemNotifier(app) { phone },
-    inAppAlerts = InAppAlertBus(),
+    inAppAlerts = banners,
     // In primo piano la consegna e' il banner: niente tendina di mezzo.
     appVisibility = visibility.apply { set(true) },
     texts = ResourceNotificationTexts(app) { UnitFormatter(app.resources, UnitPreferences.forCountry("IT")) },
@@ -287,7 +290,10 @@ class BackgroundPlaceTest {
     rainFollowController = follow,
   )
 
-  @After fun close() = db.close()
+  @After fun close() {
+    host.cancel()
+    db.close()
+  }
 
   private fun saved(name: String, zone: String) = runBlocking { places.save(Place(7, name, null, 41.9, 12.5, zone)); Unit }
   private fun allow(granted: Boolean) = shadowOf(app).run {
@@ -1119,6 +1125,16 @@ class BackgroundPlaceTest {
     SystemNotifier(app) { phone }.post(rain(phone + 2 * hour))
     skew = 0L
     assertEquals(listOf(2 * hour), endsIn())
+  }
+
+  @Test fun senzaSchermataLAllertaGraveVaInTendina() = runBlocking {
+    inTuscany()
+    visibility.set(true)
+    host.cancel()
+    feed = atom(entry("a", "Orange", 0, 9))
+    val outcome = cycle.run(CycleTrigger.SAMPLING_PASS)
+    assertEquals(1, outcome.delivered.size)
+    assertEquals(1, shown().size)
   }
 
   /** Con l'app davanti l'avviso e' un banner, ma quello gia' in tendina non deve restare al livello di prima. */

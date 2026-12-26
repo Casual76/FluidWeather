@@ -479,6 +479,7 @@ class DataWiringTest {
     graph.notificationSettingsStore.replace(NotificationSettings(precipitation = false, dailySummary = true, quietHoursEnabled = true,
       quietStartHour = local.hour, quietEndHour = local.plusHours(2).hour, summaryHour = local.minusHours(1).hour, summaryMinute = 0))
     graph.appVisibility.set(true)
+    val host = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { graph.inAppAlerts.listen { true } }
     suspend fun wake(attempt: Int): ListenableWorker.Result {
       graph.notificationLedgerStore.update { NotificationLedger() }
       return TestListenableWorkerBuilder<DailySummaryWorker>(app).setRunAttemptCount(attempt).build().doWork()
@@ -487,5 +488,6 @@ class DataWiringTest {
     assertNull(graph.notificationLedgerStore.current().summaryEpochDay)
     assertEquals(ListenableWorker.Result.success(), wake(attempt = 0))
     assertNotNull(graph.notificationLedgerStore.current().summaryEpochDay)
+    host.cancel()
   }
 }
