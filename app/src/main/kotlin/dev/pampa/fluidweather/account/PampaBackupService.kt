@@ -1482,6 +1482,8 @@ internal class PampaBackupService(
                 // e' resa durevole in `recoverOnStartup()` (`pendingStateDirSync = true`, fail-closed).
                 pendingStateDirSync.set(true)
                 _startupRecoveryReady.value = false
+                // I dati ripresi restano, senza rollback: la sincronizzazione deve saperlo lo stesso.
+                withContext(NonCancellable + Dispatchers.IO) { runCatching { onRestored(expectedAccountId, prepared) } }
                 return@withWipeState BackupActionResult.Failed
               }
               WalFinalizeOutcome.Deleted -> Unit

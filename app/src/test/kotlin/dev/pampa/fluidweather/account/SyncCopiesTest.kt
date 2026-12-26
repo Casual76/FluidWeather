@@ -14,6 +14,7 @@ import java.io.File
 import java.nio.file.Files
 import java.time.DayOfWeek
 import java.time.LocalTime
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -193,14 +194,28 @@ class SyncCopiesTest {
     )
   }
 
-  @Test fun fraLeCopieSiVedePrimaQuellaSceltaPoiQuellaCheCEraGia() {
-    val rows = listOf("r1" to row("a"), "r2" to row("b"), "r3" to row("c"))
-    fun shown(mapped: List<String>, first: List<String> = emptyList()) =
-      FluidWeatherSyncService.groupCopies(rows, mapped, first, FluidWeatherSyncService.Companion::looksTheSame).single()
-    assertEquals("r1", shown(emptyList()).recordId)
-    assertEquals("r2", shown(listOf("r3", "r2")).recordId)
-    assertEquals("r3", shown(listOf("r2", "r3"), listOf("r3")).recordId)
-    assertEquals(listOf("r1", "r2"), shown(listOf("r3")).copies.map { it.first })
+  @Test fun diUnGruppoSiVedeQuelloCheCEraGiaESeCEranoInDueRestanoInDue() {
+    val rows = listOf("r1" to row("a"), "r2" to row("b", "Piscina"), "r3" to row("c"), "r4" to row("d"))
+    fun shown(vararg mapped: String) = FluidWeatherSyncService.groupCopies(rows, mapped.toSet(), FluidWeatherSyncService.Companion::looksTheSame)
+      .map { it.recordId to it.copies.map { copy -> copy.first } }
+    assertEquals(listOf("r1" to listOf("r3", "r4"), "r2" to emptyList()), shown())
+    assertEquals(listOf("r3" to listOf("r1", "r4"), "r2" to emptyList()), shown("r3"))
+    // Ognuna al suo posto, e le copie nascoste con la prima.
+    assertEquals(listOf("r1" to listOf("r3"), "r2" to emptyList(), "r4" to emptyList()), shown("r4", "r1"))
+  }
+
+  /** Un pacchetto manomesso o di un altro formato: l'identificativo che non ne ha la forma, o ripetuto, si salta. */
+  @Test fun gliIdentificativiStraniORipetutiDelBackupSiSaltano() {
+    val real = runBlocking {
+      a.gateway.places.addAll((1L..4L).map { roma(it).copy(name = "Posto $it") })
+      source(a).buildPackage(now)
+    }
+    val file = real.files.single { it.name == "places.json" }.bytes.toString(Charsets.UTF_8)
+    assertTrue(file, "\"withSyncIds\":true" in file)
+    val ids = listOf("p_uno", "p_uno", "../p tre", "p_quattro").iterator()
+    val changed = Regex("\"id\":(\\d+)").replace(file) { "${it.value},\"syncId\":\"${ids.next()}\"" }
+    val pkg = BackupPackage(real.app, real.appVersion, real.schema, real.createdAt, listOf(BackupFile("places.json", changed.toByteArray())))
+    assertEquals(mapOf(1L to "p_uno", 4L to "p_quattro"), source(a).prepareRestore(pkg).placeIds?.places)
   }
 
   @Test fun uscireERientrareNonAggiungeRighe() = runTest {
@@ -227,7 +242,7 @@ class SyncCopiesTest {
     val prepared = source.prepareRestore(backup)
     assertTrue(phone.service.ensureOwnerBoundForBackupRestore("acc-1"))
     source.applyPreparedRestore(prepared)
-    phone.service.rememberRestored("acc-1", prepared.placeIds, prepared.routineIds)
+    phone.service.rememberRestored("acc-1", prepared)
   }
 
   private fun source(phone: TestDevice) =

@@ -2106,15 +2106,23 @@ internal class FluidWeatherSyncService(
 
   /**
    * Finito un ripristino, le righe riprese sono quelle che l'account conosce gia' e non se ne fanno di nuove. Gli id locali di un
-   * altro telefono qui possono essere di altre localita': vale solo quello che dice il backup. Se il telefono si spegne prima di
-   * scriverlo resta una copia in piu', mai una in meno.
+   * altro telefono qui possono essere di altre localita': vale solo quello che dice il backup, e se non dice niente (2.2.1) fanno
+   * tutte la loro. Una ripresa puo' essere stata tolta altrove senza che qui si sappia: si dimentica com'era e si rilegge prima
+   * il cloud, o la cancellazione che arriva dopo se la porterebbe via. Se il telefono si spegne prima di scriverlo resta una copia
+   * in piu', mai una in meno.
    */
-  internal fun rememberRestored(accountId: String, places: FluidWeatherBackupSource.SyncIds?, routines: FluidWeatherBackupSource.SyncIds?) {
+  internal fun rememberRestored(accountId: String, restored: FluidWeatherBackupSource.PreparedRestore) {
+    val places = restored.places?.let { restored.placeIds?.places.orEmpty() }
+    val routines = restored.routines?.let { restored.routineIds?.routines.orEmpty() }
     if (places == null && routines == null) return
     syncStore.updateMetadata(syncStore.currentGeneration(), accountId) {
       it.copy(
-        placeIdToRecordId = places?.places ?: it.placeIdToRecordId,
-        routineIdToRecordId = routines?.routines ?: it.routineIdToRecordId,
+        placeIdToRecordId = places ?: it.placeIdToRecordId,
+        routineIdToRecordId = routines ?: it.routineIdToRecordId,
+        lastPlaces = it.lastPlaces - places?.let { ids -> it.lastPlaces.withCopies(ids.values.toSet(), same = ::looksTheSame) }.orEmpty(),
+        lastRoutines = it.lastRoutines - routines?.let { ids -> it.lastRoutines.withCopies(ids.values.toSet(), same = ::looksTheSame) }.orEmpty(),
+        initialSyncedSpaces = it.initialSyncedSpaces -
+          setOfNotNull(FluidWeatherSyncSpaces.PLACES.value.takeIf { places != null }, FluidWeatherSyncSpaces.ROUTINES.value.takeIf { routines != null }),
       )
     }
   }
@@ -2134,10 +2142,10 @@ internal class FluidWeatherSyncService(
   private fun SyncBridgeMetadata.savedRoutines(): List<RoutineWindow> {
     val localIds = routineIdToRecordId.entries.associate { (localId, recId) -> recId to localId }
     return lastRoutines.entries
-      .filter { localIds.isEmpty() || it.key in localIds }
+      .filter { it.key in localIds }
       .sortedWith(compareBy({ it.value.sortOrder }, { it.key }))
       .map { (recId, snap) ->
-        toRoutineWindowOrNull(snap.copy(id = localIds[recId] ?: snap.id)) ?: throw UnreadablePreferenceException("Copia dei Momenti illeggibile")
+        toRoutineWindowOrNull(snap.copy(id = localIds.getValue(recId))) ?: throw UnreadablePreferenceException("Copia dei Momenti illeggibile")
       }
       .distinctBy { it.id }
   }
@@ -2283,7 +2291,11 @@ internal class FluidWeatherSyncService(
       if (!meta.placesApplyInProgress && meta.lastPlaces.isNotEmpty()) {
         val existing = placesSpace.state.value.records
         val unreadable = placesSpace.state.value.unreadable.toHashSet()
-        val aliveLocalIds = meta.lastPlaces.withCopies(local.places.mapNotNullTo(HashSet()) { meta.placeIdToRecordId[it.id] }, ::looksTheSame)
+        val aliveLocalIds = meta.lastPlaces.withCopies(
+          shown = local.places.mapNotNullTo(HashSet()) { meta.placeIdToRecordId[it.id] },
+          removed = meta.placeIdToRecordId.removedFrom(local.places.map { it.id }),
+          same = ::looksTheSame,
+        )
         for (prevRecId in meta.lastPlaces.keys) {
           if (prevRecId !in aliveLocalIds && prevRecId !in unreadable && existing.containsKey(prevRecId)) {
             placeDeletesToCommit += prevRecId
@@ -2297,7 +2309,11 @@ internal class FluidWeatherSyncService(
       if (!meta.routinesApplyInProgress && meta.lastRoutines.isNotEmpty()) {
         val existing = routinesSpace.state.value.records
         val unreadable = routinesSpace.state.value.unreadable.toHashSet()
-        val aliveLocalIds = meta.lastRoutines.withCopies(local.routines.mapNotNullTo(HashSet()) { meta.routineIdToRecordId[it.id] }, ::looksTheSame)
+        val aliveLocalIds = meta.lastRoutines.withCopies(
+          shown = local.routines.mapNotNullTo(HashSet()) { meta.routineIdToRecordId[it.id] },
+          removed = meta.routineIdToRecordId.removedFrom(local.routines.map { it.id }),
+          same = ::looksTheSame,
+        )
         for (prevRecId in meta.lastRoutines.keys) {
           if (prevRecId !in aliveLocalIds && prevRecId !in unreadable && existing.containsKey(prevRecId)) {
             routineDeletesToCommit += prevRecId
@@ -2378,14 +2394,7 @@ internal class FluidWeatherSyncService(
       val aliveLocalRecIds = HashSet<String>()
 
       local.places.forEachIndexed { index, place ->
-        val snapshot = SyncedPlaceSnapshot(
-          name = place.name.trim().take(MAX_NAME_CHARS),
-          region = place.region?.trim()?.takeIf { it.isNotEmpty() }?.take(MAX_NAME_CHARS),
-          latitude = place.latitude,
-          longitude = place.longitude,
-          zoneId = WeatherZones.validId(place.zoneId),
-          sortOrder = index,
-        )
+        val snapshot = place.toSnapshot(index)
         var recordId = placeIdToRec[place.id]?.takeIf { it !in placeDeletes }
         if (recordId != null) {
           if (recordId in unreadablePlaces) {
@@ -2432,11 +2441,12 @@ internal class FluidWeatherSyncService(
         }
       }
       val shownRecIds = aliveLocalRecIds.toSet()
-      aliveLocalRecIds += meta.lastPlaces.withCopies(shownRecIds, ::looksTheSame)
+      val removedRecIds = meta.placeIdToRecordId.removedFrom(local.places.map { it.id })
+      aliveLocalRecIds += meta.lastPlaces.withCopies(shownRecIds, removedRecIds, ::looksTheSame)
       // Cambiare la riga che si vede cambia anche le copie, o quella di prima tornerebbe fuori accanto alla nuova.
       for (edit in placeEdits.toList()) {
         val before = edit.prev?.takeIf { edit.existsInSpace } ?: continue
-        for (copy in meta.lastPlaces.copiesOf(edit.recordId, shownRecIds, ::looksTheSame)) {
+        for (copy in meta.lastPlaces.copiesOf(edit.recordId, shownRecIds + removedRecIds, ::looksTheSame)) {
           if (copy in unreadablePlaces || copy !in existingPlaceRecords) continue
           val copyBefore = meta.lastPlaces.getValue(copy)
           val copyAfter = copyBefore.changedLike(before, edit.snapshot)
@@ -2473,14 +2483,7 @@ internal class FluidWeatherSyncService(
       val aliveRoutineRecIds = HashSet<String>()
 
       local.routines.forEachIndexed { index, routine ->
-        val snapshot = SyncedRoutineSnapshot(
-          id = routine.id,
-          name = routine.name.trim().take(MAX_NAME_CHARS),
-          daysMask = encodeDaysMask(routine.daysOfWeek),
-          startNanoOfDay = routine.start.toNanoOfDay(),
-          endNanoOfDay = routine.end.toNanoOfDay(),
-          sortOrder = index,
-        )
+        val snapshot = routine.toSnapshot(index)
         var recordId = routineIdToRec[routine.id]?.takeIf { it !in routineDeletes }
         if (recordId != null) {
           if (recordId in unreadableRoutines) {
@@ -2521,10 +2524,11 @@ internal class FluidWeatherSyncService(
         }
       }
       val shownRecIds = aliveRoutineRecIds.toSet()
-      aliveRoutineRecIds += meta.lastRoutines.withCopies(shownRecIds, ::looksTheSame)
+      val removedRecIds = meta.routineIdToRecordId.removedFrom(local.routines.map { it.id })
+      aliveRoutineRecIds += meta.lastRoutines.withCopies(shownRecIds, removedRecIds, ::looksTheSame)
       for (edit in routineEdits.toList()) {
         val before = edit.prev?.takeIf { edit.existsInSpace } ?: continue
-        for (copy in meta.lastRoutines.copiesOf(edit.recordId, shownRecIds, ::looksTheSame)) {
+        for (copy in meta.lastRoutines.copiesOf(edit.recordId, shownRecIds + removedRecIds, ::looksTheSame)) {
           if (copy in unreadableRoutines || copy !in existingRoutineRecords) continue
           val copyBefore = meta.lastRoutines.getValue(copy)
           // Uguali in quello che si legge: id e ordine sono di ognuna, e si copiano solo se sono cambiati qui.
@@ -3025,6 +3029,7 @@ internal class FluidWeatherSyncService(
         )
         var nextPlaceIdToRec = baseMeta.placeIdToRecordId
         var nextLastPlaces = baseMeta.lastPlaces
+        var nextPlaceDeletes = emptySet<String>()
 
         // --- 1. Localita' (merge CAS atomico per-campo in una singola @Transaction Room) ---
         if (applyPlaces) {
@@ -3050,7 +3055,8 @@ internal class FluidWeatherSyncService(
               val localId = reversePlaceMap[unreadableRec] ?: continue
               val existing = capturedById[localId] ?: continue
               computedIdToRec[localId] = unreadableRec
-              baseMeta.lastPlaces[unreadableRec]?.let { computedLastPlaces[unreadableRec] = it }
+              // Ripresa da un backup, il giro prima non c'e': vale quello che si vede.
+              computedLastPlaces[unreadableRec] = baseMeta.lastPlaces[unreadableRec] ?: existing.toSnapshot(sortOrder = 0)
               syncedPlaces += existing
             }
           }
@@ -3064,13 +3070,7 @@ internal class FluidWeatherSyncService(
             .sortedWith(compareBy<Pair<String, SyncedPlaceSnapshot>>({ it.second.sortOrder }, { it.first }))
             .toList()
           val parkedPlaces = computedLastPlaces.toList()
-          val shownPlaces = groupCopies(
-            rows = parkedPlaces + placeRows,
-            mapped = reversePlaceMap.keys,
-            // Le parcheggiate vengono per prime anche nell'elenco, e vincono sulla localita' scelta.
-            first = parkedPlaces.map { it.first } + listOfNotNull(baseMeta.placeIdToRecordId[preSelectionSnap.placeId]),
-            same = ::looksTheSame,
-          )
+          val shownPlaces = groupCopies(parkedPlaces + placeRows, reversePlaceMap.keys, ::looksTheSame)
           val placeCopies = shownPlaces.associate { it.recordId to it.copies }
           val decodedPlaces = shownPlaces
             .filter { shown -> parkedPlaces.none { it.first == shown.recordId } }
@@ -3084,14 +3084,7 @@ internal class FluidWeatherSyncService(
             capturedLocal.places.mapNotNull { cap ->
               val oldRec = baseMeta.placeIdToRecordId[cap.id] ?: return@mapNotNull null
               if (oldRec in survivingDecodedRecIds || oldRec in unreadablePlaces) return@mapNotNull null
-              cap.id to SyncedPlaceSnapshot(
-                name = cap.name.trim(),
-                region = cap.region?.trim()?.takeIf { it.isNotEmpty() },
-                latitude = cap.latitude,
-                longitude = cap.longitude,
-                zoneId = WeatherZones.validId(cap.zoneId),
-                sortOrder = 0,
-              )
+              cap.id to cap.toSnapshot(sortOrder = 0)
             }
           }
 
@@ -3172,18 +3165,16 @@ internal class FluidWeatherSyncService(
           // o esplicitamente eliminate dall'utente durante la rete: le righe tagliate dal limite locale
           // MAX_PLACES non devono MAI essere interpretate come cancellazioni locali verso il cloud!
           nextPlaceIdToRec = computedIdToRec.filterKeys { it in placeMerge.survivingIds }
-          nextLastPlaces = knownAfterApply(
-            rows = computedLastPlaces,
-            copies = placeCopies,
-            shown = nextPlaceIdToRec.values.toHashSet(),
-            removedMeanwhile = computedIdToRec.filterKeys { it in placeMerge.concurrentlyDeletedIds }.values.toHashSet(),
-            before = baseMeta.lastPlaces.keys,
-          )
+          val removedMeanwhile = computedIdToRec.filterKeys { it in placeMerge.concurrentlyDeletedIds }.values.toHashSet()
+          nextLastPlaces = knownAfterApply(computedLastPlaces, placeCopies, nextPlaceIdToRec.values.toHashSet(), removedMeanwhile, baseMeta.lastPlaces.keys)
+          // Se ne resta un'altra uguale, al giro dopo questa sembrerebbe una sua copia: che e' stata tolta va scritto.
+          nextPlaceDeletes = removedMeanwhile.intersect(baseMeta.lastPlaces.keys) - unreadablePlaces
         }
 
         // --- 2. Momenti (merge CAS atomico per-campo in una singola `DataStore.edit`) ---
         var nextRoutineIdToRec = baseMeta.routineIdToRecordId
         var nextLastRoutines = baseMeta.lastRoutines
+        var nextRoutineDeletes = emptySet<String>()
         if (applyRoutines) {
           val routinesRecords = routinesSpace.state.value.records
           val unreadableRoutines = routinesSpace.state.value.unreadable.toHashSet()
@@ -3203,7 +3194,7 @@ internal class FluidWeatherSyncService(
               val existing = capturedById[routineId] ?: continue
               if (seenRoutineIds.add(routineId)) {
                 computedRoutineIdToRec[routineId] = unreadableRec
-                baseMeta.lastRoutines[unreadableRec]?.let { computedLastRoutines[unreadableRec] = it }
+                computedLastRoutines[unreadableRec] = baseMeta.lastRoutines[unreadableRec]?.copy(id = routineId) ?: existing.toSnapshot(sortOrder = 0)
                 syncedRoutines += existing
               }
             }
@@ -3220,12 +3211,7 @@ internal class FluidWeatherSyncService(
             rows = parkedRoutines + routineRows,
             locked = parkedRoutines.mapTo(HashSet()) { it.first },
           )
-          val shownRoutines = groupCopies(
-            rows = parkedRoutines + routineRows,
-            mapped = baseMeta.routineIdToRecordId.values,
-            first = parkedRoutines.map { it.first },
-            same = ::looksTheSame,
-          )
+          val shownRoutines = groupCopies(parkedRoutines + routineRows, baseMeta.routineIdToRecordId.values.toHashSet(), ::looksTheSame)
           val routineCopies = shownRoutines.associate { it.recordId to it.copies }
           val decodedRoutinePairs = shownRoutines
             .filter { shown -> parkedRoutines.none { it.first == shown.recordId } }
@@ -3242,13 +3228,20 @@ internal class FluidWeatherSyncService(
             syncedRoutines += window
           }
 
-          val reverseComputedRoutine = computedRoutineIdToRec.entries.associate { (id, rec) -> rec to id }
+          // L'id nuovo di un Momento di qui: quello della sua riga, o della copia che ne prende il posto se la sua e' stata tolta altrove.
+          val windowIds = computedRoutineIdToRec.entries.associate { (id, rec) -> rec to id }
           val renamedCapturedIds = buildMap<String, String> {
             if (!replaceForeignRoutines) {
+              val free = decodedRoutinePairs.filterTo(ArrayList()) { (recId, _) -> recId in windowIds && recId !in baseMeta.routineIdToRecordId.values }
               for (cap in capturedLocal.routines) {
                 val oldRec = baseMeta.routineIdToRecordId[cap.id] ?: continue
-                val newId = reverseComputedRoutine[oldRec] ?: ownRoutineIds[oldRec] ?: continue
-                if (newId != cap.id) put(cap.id, newId)
+                val newId = windowIds[oldRec] ?: run {
+                  if (oldRec in routinesRecords) return@run null
+                  val heir = free.firstOrNull { (_, snap) -> looksTheSame(cap.toSnapshot(sortOrder = 0), snap) } ?: return@run null
+                  free -= heir
+                  windowIds[heir.first]
+                }
+                if (newId != null && newId != cap.id) put(cap.id, newId)
               }
             }
           }
@@ -3281,13 +3274,10 @@ internal class FluidWeatherSyncService(
           val survivingRoutineIds = routineMerge.written.mapTo(HashSet()) { it.id }
           // Esclude dal baseline i Momenti omessi dal cap count/byte cosi' non diventano mai delete cloud!
           nextRoutineIdToRec = computedRoutineIdToRec.filterKeys { it in survivingRoutineIds }
-          nextLastRoutines = knownAfterApply(
-            rows = computedLastRoutines,
-            copies = routineCopies,
-            shown = nextRoutineIdToRec.values.toHashSet(),
-            removedMeanwhile = computedRoutineIdToRec.filterKeys { it in routineMerge.concurrentlyDeletedIds }.values.toHashSet(),
-            before = baseMeta.lastRoutines.keys,
-          )
+          val removedMeanwhile = computedRoutineIdToRec.filterKeys { it in routineMerge.concurrentlyDeletedIds }.values.toHashSet()
+          nextLastRoutines =
+            knownAfterApply(computedLastRoutines, routineCopies, nextRoutineIdToRec.values.toHashSet(), removedMeanwhile, baseMeta.lastRoutines.keys)
+          nextRoutineDeletes = removedMeanwhile.intersect(baseMeta.lastRoutines.keys) - unreadableRoutines
         }
 
         // --- 3. Preferenze (merge CAS atomico per-campo dentro ciascuna `DataStore.edit`) ---
@@ -3341,8 +3331,8 @@ internal class FluidWeatherSyncService(
           lastPrefs = nextLastPrefs,
           pendingPlaceCaptures = if (applyPlaces) emptySet() else latestDiskMeta.pendingPlaceCaptures,
           pendingRoutineCaptures = if (applyRoutines) emptySet() else latestDiskMeta.pendingRoutineCaptures,
-          pendingPlaceDeletes = if (applyPlaces) emptySet() else latestDiskMeta.pendingPlaceDeletes,
-          pendingRoutineDeletes = if (applyRoutines) emptySet() else latestDiskMeta.pendingRoutineDeletes,
+          pendingPlaceDeletes = if (applyPlaces) nextPlaceDeletes else latestDiskMeta.pendingPlaceDeletes,
+          pendingRoutineDeletes = if (applyRoutines) nextRoutineDeletes else latestDiskMeta.pendingRoutineDeletes,
           inflightTrackers = baseMeta.inflightTrackers,
           placesApplyInProgress = if (applyPlaces) false else latestDiskMeta.placesApplyInProgress,
           routinesApplyInProgress = if (applyRoutines) false else latestDiskMeta.routinesApplyInProgress,
@@ -4276,16 +4266,12 @@ internal class FluidWeatherSyncService(
       a.copy(id = "", sortOrder = 0) == b.copy(id = "", sortOrder = 0)
 
     /**
-     * Una riga per ogni gruppo di uguali, al posto della prima. «Uguale» vale a catena: tre Roma a 90 metri l'una dall'altra sono
-     * un gruppo solo in qualunque ordine arrivino, o ogni telefono ne farebbe di diversi e toglierebbe le righe degli altri.
-     * Resta quella che il telefono mostrava gia' ([mapped]), e prima di tutte quella che la persona sta guardando ([first]).
+     * Una riga per ogni gruppo di uguali, al posto della prima: quella che il telefono mostrava gia' ([mapped]). Se ne mostrava
+     * piu' d'una restano tutte, ognuna al suo posto: dall'elenco non si toglie niente da solo. «Uguale» vale a catena: tre Roma a
+     * 90 metri l'una dall'altra sono un gruppo solo in qualunque ordine arrivino, o ogni telefono ne farebbe di diversi e
+     * toglierebbe le righe degli altri.
      */
-    internal fun <T> groupCopies(
-      rows: List<Pair<String, T>>,
-      mapped: Collection<String>,
-      first: Collection<String> = emptyList(),
-      same: (T, T) -> Boolean,
-    ): List<ShownRow<T>> {
+    internal fun <T> groupCopies(rows: List<Pair<String, T>>, mapped: Set<String>, same: (T, T) -> Boolean): List<ShownRow<T>> {
       val groups = ArrayList<MutableList<Pair<String, T>>>()
       for (row in rows) {
         val touching = groups.filter { group -> group.any { same(it.second, row.second) } }
@@ -4296,20 +4282,25 @@ internal class FluidWeatherSyncService(
         }
         group += row
       }
-      return groups.map { group ->
-        val shown = group.firstOrNull { it.first in first } ?: group.firstOrNull { it.first in mapped } ?: group.first()
-        ShownRow(shown.first, shown.second, group - shown)
-      }
+      val position = rows.withIndex().associate { (index, row) -> row.first to index }
+      return groups.flatMap { group ->
+        val shown = group.filter { it.first in mapped }.ifEmpty { listOf(group.first()) }
+        val copies = group - shown.toSet()
+        shown.mapIndexed { index, row ->
+          position.getValue(if (index == 0) group.first().first else row.first) to
+            ShownRow(row.first, row.second, if (index == 0) copies else emptyList())
+        }
+      }.sortedBy { it.first }.map { it.second }
     }
 
-    /** Le copie di [recordId] che questo telefono conosce e non mostra, da quello che c'era all'ultimo giro: a catena come in [groupCopies]. */
-    internal fun <T> Map<String, T>.copiesOf(recordId: String, shown: Set<String>, same: (T, T) -> Boolean): Set<String> {
+    /** Le copie di [recordId] che questo telefono conosce, da quello che c'era all'ultimo giro: a catena come in [groupCopies], senza passare da [others]. */
+    internal fun <T> Map<String, T>.copiesOf(recordId: String, others: Set<String>, same: (T, T) -> Boolean): Set<String> {
       val copies = LinkedHashSet<String>()
       val toVisit = ArrayDeque<T>()
       this[recordId]?.let(toVisit::addLast)
       while (toVisit.isNotEmpty()) {
         val row = toVisit.removeFirst()
-        for ((id, other) in this) if (id !in shown && id != recordId && id !in copies && same(row, other)) {
+        for ((id, other) in this) if (id !in others && id != recordId && id !in copies && same(row, other)) {
           copies += id
           toVisit.addLast(other)
         }
@@ -4334,9 +4325,29 @@ internal class FluidWeatherSyncService(
       }
     }
 
-    /** Chi mostra una riga tiene in vita anche le sue copie: si tolgono solo insieme a lei. */
-    internal fun <T> Map<String, T>.withCopies(shown: Set<String>, same: (T, T) -> Boolean): Set<String> =
-      shown + shown.flatMap { copiesOf(it, shown, same) }
+    /** Chi mostra una riga tiene in vita anche le sue copie. Una che si vedeva qui e non c'e' piu' ([removed]) non e' una copia: l'hanno tolta. */
+    internal fun <T> Map<String, T>.withCopies(shown: Set<String>, removed: Set<String> = emptySet(), same: (T, T) -> Boolean): Set<String> =
+      shown + shown.flatMap { copiesOf(it, shown + removed, same) }
+
+    private fun <K> Map<K, String>.removedFrom(local: Collection<K>): Set<String> = (this - local.toSet()).values.toSet()
+
+    private fun Place.toSnapshot(sortOrder: Int) = SyncedPlaceSnapshot(
+      name = name.trim().take(MAX_NAME_CHARS),
+      region = region?.trim()?.takeIf { it.isNotEmpty() }?.take(MAX_NAME_CHARS),
+      latitude = latitude,
+      longitude = longitude,
+      zoneId = WeatherZones.validId(zoneId),
+      sortOrder = sortOrder,
+    )
+
+    private fun RoutineWindow.toSnapshot(sortOrder: Int) = SyncedRoutineSnapshot(
+      id = id,
+      name = name.trim().take(MAX_NAME_CHARS),
+      daysMask = encodeDaysMask(daysOfWeek),
+      startNanoOfDay = start.toNanoOfDay(),
+      endNanoOfDay = end.toNanoOfDay(),
+      sortOrder = sortOrder,
+    )
 
     /** Quello che la persona ha cambiato fra [before] e [after], portato su una copia. */
     private fun SyncedPlaceSnapshot.changedLike(before: SyncedPlaceSnapshot, after: SyncedPlaceSnapshot) = SyncedPlaceSnapshot(

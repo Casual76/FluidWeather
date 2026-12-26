@@ -3,6 +3,8 @@ package dev.pampa.fluidweather.account
 import dev.antigravity.fluidengine.account.AccountProfile
 import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.AppKeyResult
+import dev.antigravity.fluidengine.account.backup.BackupFile
+import dev.antigravity.fluidengine.account.backup.BackupPackage
 import dev.antigravity.fluidengine.sync.MemorySyncRelay
 import dev.antigravity.fluidengine.sync.SyncFailure
 import dev.antigravity.fluidengine.sync.SyncPullResult
@@ -13,7 +15,6 @@ import dev.antigravity.fluidengine.sync.SyncRelayException
 import dev.antigravity.fluidengine.sync.SyncSpaceId
 import dev.pampa.fluidweather.account.FluidWeatherSyncServiceTest.InMemoryGateway
 import dev.pampa.fluidweather.account.FluidWeatherSyncServiceTest.TestDevice
-import dev.pampa.fluidweather.core.data.SelectedPlaceStore
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.RoutineWindow
 import java.io.File
@@ -66,10 +67,26 @@ class SyncCopiesMishapTest {
     }
   }
 
-  private fun phone(name: String, line: SyncRelay = relay, gateway: InMemoryGateway = InMemoryGateway()) = TestDevice(
-    name, root, line, AccountState.SignedIn(AccountProfile("acc-1", "acc-1@pampa.test", "acc-1", recovery = true)), oldKey, { now },
+  private fun phone(name: String, line: SyncRelay = relay, gateway: InMemoryGateway = InMemoryGateway(), account: String = "acc-1") = TestDevice(
+    name, root, line, AccountState.SignedIn(AccountProfile(account, "$account@pampa.test", account, recovery = true)), oldKey, { now },
     gateway = gateway,
   )
+
+  private fun source(phone: TestDevice) =
+    FluidWeatherBackupSource(phone.gateway, appVersion = "prova", syncIds = { phone.service.syncIds() })
+
+  private suspend fun restore(phone: TestDevice, backup: BackupPackage, account: String = "acc-1") {
+    val prepared = source(phone).prepareRestore(backup)
+    assertTrue(phone.service.ensureOwnerBoundForBackupRestore(account))
+    source(phone).applyPreparedRestore(prepared)
+    phone.service.rememberRestored(account, prepared)
+  }
+
+  /** Lo stesso backup come lo avrebbe scritto la 2.2.1: senza identificativi. */
+  private fun BackupPackage.from221() = BackupPackage(app, "2.2.1", schema, createdAt, files.map { file ->
+    val text = file.bytes.toString(Charsets.UTF_8).replace("\"withSyncIds\":true,", "").replace(Regex(",\"syncId\":\"[^\"]+\""), "")
+    BackupFile(file.name, text.toByteArray())
+  })
 
   private suspend fun sync(vararg phones: TestDevice) = phones.forEach {
     now += 5_000L
@@ -361,17 +378,239 @@ class SyncCopiesMishapTest {
     assertNotEquals(common, a.gateway.places.single().id)
   }
 
-  @Test fun seDueDiventanoUgualiRestaQuellaCheStaiGuardando() = runTest {
-    val a = phone("a", gateway = object : InMemoryGateway() {
-      override suspend fun readSelectionSnapshot() = SelectedPlaceStore.SelectionSnapshot(11L, 0L)
-    })
+  /** Due righe che questo telefono mostrava gia' restano due: scelta, widget e quello che si sta toccando non cambiano da soli. */
+  @Test fun seDueDiventanoUgualiRestanoTutteEDue() = runTest {
+    val (a, b) = phone("a") to phone("b")
+    a.gateway.places.addAll(listOf(roma(10L), roma(11L, region = "Italia"), milano(12L)))
+    sync(a, b)
+    b.gateway.places = b.gateway.places.map { if (it.name == "Roma") it.copy(region = "Lazio") else it }.toMutableList()
+    sync(b, a, b, a)
+    assertEquals(listOf(10L, 11L, 12L), a.gateway.places.map { it.id })
+    assertEquals(listOf("Roma", "Roma", "Milano"), b.names())
+    // Se ne toglie una: se ne va lei sola, e anche dagli altri telefoni.
+    a.gateway.places.removeAll { it.id == 11L }
+    sync(a, b)
+    assertEquals(listOf("Roma", "Milano"), b.names())
+    assertEquals(2, alive(FluidWeatherSyncSpaces.PLACES))
+  }
+
+  @Test fun dueUgualiETogliereUnaMentreSiScaricaLasciaLAltra() = runTest {
+    val places = Line(FluidWeatherSyncSpaces.PLACES)
+    val a = phone("a", places)
     val b = phone("b")
     a.gateway.places.addAll(listOf(roma(10L), roma(11L, region = "Italia")))
     sync(a, b)
     b.gateway.places = b.gateway.places.map { it.copy(region = "Lazio") }.toMutableList()
-    sync(b, a)
+    sync(b)
+    places.afterPull = { a.gateway.places.removeAll { it.id == 10L } }
+    sync(a, a, b)
+    assertEquals(1, alive(FluidWeatherSyncSpaces.PLACES))
     assertEquals(listOf(11L), a.gateway.places.map { it.id })
+    assertEquals(listOf("Roma"), b.names())
+  }
+
+  /** Arriva quella in mezzo, che le fa tutte uguali: chi toglie la prima toglie la prima. */
+  @Test fun togliereUnCapoDellaCatenaMentreArrivaIlMezzoLasciaLAltroCapo() = runTest {
+    val places = Line(FluidWeatherSyncSpaces.PLACES)
+    val a = phone("a", places)
+    val b = phone("b")
+    a.gateway.places.addAll(listOf(roma(10L, lat = 41.9020), roma(11L, lat = 41.9036)))
+    sync(a, b)
+    b.gateway.places.add(roma(20L, lat = 41.9028))
+    sync(b)
+    places.afterPull = { a.gateway.places.removeAll { it.id == 10L } }
+    sync(a, a, b)
     assertEquals(2, alive(FluidWeatherSyncSpaces.PLACES))
+    assertEquals(listOf(11L), a.gateway.places.map { it.id })
+  }
+
+  /** Due Momenti uguali sullo stesso telefono, e un gesto su uno mentre si scarica. */
+  private suspend fun touchOneOfTwin(touch: (MutableList<RoutineWindow>) -> Unit): TestDevice {
+    val routines = Line(FluidWeatherSyncSpaces.ROUTINES)
+    val a = phone("a", routines)
+    sync(a)
+    a.gateway.routines.addAll(listOf(gym(id = "m1"), gym(id = "m2")))
+    routines.afterPull = { touch(a.gateway.routines) }
+    sync(a, a)
+    return a
+  }
+
+  @Test fun diDueMomentiUgualiSeNeVaSoloQuelloTolto() = runTest {
+    val a = touchOneOfTwin { list -> list.removeAll { it.id == "m1" } }
+    assertEquals(listOf("m2"), a.gateway.routines.map { it.id })
+    assertEquals(1, alive(FluidWeatherSyncSpaces.ROUTINES))
+  }
+
+  @Test fun diDueMomentiUgualiSiCambiaProprioQuelloCambiato() = runTest {
+    val a = touchOneOfTwin { it[1] = it[1].copy(name = "Corsa") }
+    assertEquals(listOf("Palestra", "Corsa"), a.gateway.routines.map { it.name })
+    assertEquals(2, alive(FluidWeatherSyncSpaces.ROUTINES))
+  }
+
+  // --- Un Momento tolto altrove, e la sua copia con un altro id che ne prende il posto mentre la persona lo tocca ---
+
+  private suspend fun touchWhileTheCopyTakesOver(touch: (MutableList<RoutineWindow>) -> Unit): Pair<TestDevice, TestDevice> {
+    val routines = Line(FluidWeatherSyncSpaces.ROUTINES)
+    val (a, b, c) = Triple(phone("a", routines), phone("b"), phone("c"))
+    sync(a, b, c)
+    a.gateway.routines.add(gym(id = "di-a"))
+    sync(a, c)
+    b.gateway.routines.add(gym(id = "di-b"))
+    sync(b, a) // A mostra il suo e conosce quello di B; C ha visto solo quello di A.
+    c.gateway.routines.clear()
+    sync(c)
+    routines.afterPull = { touch(a.gateway.routines) }
+    sync(a, a, b)
+    return a to b
+  }
+
+  @Test fun togliereMentreLaCopiaPrendeIlPostoLaToglie() = runTest {
+    val (a, b) = touchWhileTheCopyTakesOver { it.clear() }
+    assertEquals(emptyList<RoutineWindow>(), a.gateway.routines + b.gateway.routines)
+    assertEquals(0, alive(FluidWeatherSyncSpaces.ROUTINES))
+  }
+
+  @Test fun cambiareMentreLaCopiaPrendeIlPostoNonPerdeLaModifica() = runTest {
+    val (a, b) = touchWhileTheCopyTakesOver { it[0] = it[0].copy(name = "Nuoto") }
+    for (phone in listOf(a, b)) assertEquals(setOf("Nuoto"), phone.routineNames())
+  }
+
+  // --- Un ripristino su un telefono che si sincronizzava gia' ---
+
+  /** Lo stesso id locale qui e' un altro posto, che intanto un altro telefono ha tolto: la riga non e' quella. */
+  @Test fun ilBackupDella221NonPrendeLeRigheDiQuelloCheCEraQui() = runTest {
+    val (a, b) = phone("a") to phone("b")
+    a.gateway.places.add(roma(10L))
+    a.gateway.routines.add(gym())
+    sync(a)
+    val old = source(a).buildPackage(now).from221()
+    a.gateway.routines.clear()
+    sync(a)
+    b.gateway.places.add(milano(10L))
+    b.gateway.routines.add(gym("Corsa", from = 7))
+    sync(b, a)
+    val rowOfMilano = b.service.syncIds().places.getValue(10L)
+    a.gateway.places.removeAll { it.name == "Milano" }
+    a.gateway.routines.clear()
+    sync(a)
+    restore(b, old)
+    sync(b, a, b)
+    assertEquals(1, alive(FluidWeatherSyncSpaces.PLACES))
+    assertEquals(1, alive(FluidWeatherSyncSpaces.ROUTINES))
+    for (phone in listOf(a, b)) {
+      assertEquals(listOf("Roma"), phone.names())
+      assertEquals(setOf("Palestra"), phone.routineNames())
+    }
+    assertNotEquals(rowOfMilano, b.service.syncIds().places.values.single())
+  }
+
+  @Test fun quelloCheSiRiprendeRestaAncheSeUnAltroLHaToltoESiSaDopo() = runTest {
+    val (a, b) = phone("a") to phone("b")
+    a.gateway.places.addAll(listOf(roma(10L), milano(11L)))
+    a.gateway.routines.add(gym())
+    sync(a, b)
+    val backup = source(a).buildPackage(now)
+    b.gateway.places.removeAll { it.name == "Roma" }
+    b.gateway.routines.clear()
+    sync(b)
+    restore(a, backup)
+    sync(a, b, a)
+    for (phone in listOf(a, b)) {
+      assertEquals(setOf("Roma", "Milano"), phone.names().toSet())
+      assertEquals(setOf("Palestra"), phone.routineNames())
+    }
+    assertEquals(2, alive(FluidWeatherSyncSpaces.PLACES))
+    assertEquals(1, alive(FluidWeatherSyncSpaces.ROUTINES))
+  }
+
+  @Test fun quelloCheSiRiprendeRestaAncheDopoUnGiroInterrotto() = runTest {
+    val places = Line(FluidWeatherSyncSpaces.PLACES)
+    val a = phone("a", places)
+    val b = phone("b")
+    a.gateway.places.addAll(listOf(roma(10L), milano(11L)))
+    sync(a, b)
+    val backup = source(a).buildPackage(now)
+    b.gateway.places.removeAll { it.name == "Roma" }
+    sync(b)
+    a.gateway.places.add(torino(12L))
+    places.failPush = SyncFailure.Offline
+    now += 5_000L
+    assertEquals(SyncRunOutcome.RetryableOffline, a.service.runSync())
+    restore(a, backup)
+    sync(a, b, a)
+    for (phone in listOf(a, b)) assertEquals(setOf("Roma", "Milano"), phone.names().toSet())
+    assertEquals(2, alive(FluidWeatherSyncSpaces.PLACES))
+  }
+
+  /** Quello che c'era qui e non e' nel backup se ne va, con le sue copie: riprendere un backup e' tornare com'era. */
+  @Test fun riprendereUnBackupToglieQuelloCheNonCE() = runTest {
+    val (a, b) = phone("a") to phone("b")
+    a.gateway.places.add(milano(11L))
+    sync(a, b)
+    val backup = source(a).buildPackage(now)
+    a.gateway.places.add(roma(10L))
+    b.gateway.places.add(roma(20L))
+    sync(a, b, a)
+    restore(a, backup)
+    sync(a, b, a)
+    for (phone in listOf(a, b)) assertEquals(listOf("Milano"), phone.names())
+    assertEquals(1, alive(FluidWeatherSyncSpaces.PLACES))
+  }
+
+  /** Gli identificativi di un altro account qui non dicono niente: non si prende la riga di nessuno. */
+  @Test fun ilBackupDiUnAltroAccountFaLeSueRighe() = runTest {
+    val stranger = phone("altro")
+    stranger.gateway.places.add(roma(10L))
+    sync(stranger)
+    val backup = source(stranger).buildPackage(now)
+    val cloud = MemorySyncRelay(now = { now })
+    val (a, b) = phone("a", cloud, account = "acc-2") to phone("b", cloud, account = "acc-2")
+    a.gateway.places.add(roma(20L))
+    sync(a)
+    restore(b, backup, "acc-2")
+    a.gateway.places.clear()
+    sync(b, a, b, a)
+    assertEquals(1, cloud.rows(FluidWeatherSyncSpaces.PLACES).count { !it.deleted })
+    for (phone in listOf(a, b)) assertEquals(listOf("Roma"), phone.names())
+  }
+
+  /** Riprese da un backup, le righe che non si possono ancora leggere contano come le altre. */
+  @Test fun dopoUnRipristinoUnaRigaCheNonSiPuoLeggereNonNascondeENonRaddoppia() = runTest {
+    val (a, c) = phone("a") to phone("c")
+    a.gateway.places.add(roma(10L))
+    a.gateway.routines.add(gym())
+    sync(a)
+    val backup = source(a).buildPackage(now)
+    a.appKeys = newKey
+    a.gateway.places[0] = roma(10L).copy(name = "Roma centro")
+    a.gateway.routines[0] = gym(from = 19)
+    sync(a)
+    c.gateway.places.add(roma(20L))
+    c.gateway.routines.add(gym("Piscina", from = 7))
+    syncWithUnreadable(c)
+    val b = phone("b")
+    restore(b, backup)
+    syncWithUnreadable(b)
+    assertEquals(listOf("Roma"), b.names())
+    assertEquals(setOf("Palestra", "Piscina"), b.routineNames())
+  }
+
+  @Test fun ilFileRovinatoNonRiportaUnMomentoAppenaTolto() = runTest {
+    val routines = Line(FluidWeatherSyncSpaces.ROUTINES)
+    val file = DamagedGateway()
+    val a = phone("a", routines, file)
+    val b = phone("b")
+    sync(a, b)
+    a.gateway.routines.add(gym(id = "di-a"))
+    b.gateway.routines.add(gym(id = "di-b"))
+    sync(a, b, a, b)
+    routines.afterPull = { a.gateway.routines.clear() }
+    sync(a)
+    file.damaged = true
+    a.service.recoverRecreatedFilesAtStartup()
+    sync(a, b)
+    assertEquals(emptyList<RoutineWindow>(), a.gateway.routines + b.gateway.routines)
+    assertEquals(0, alive(FluidWeatherSyncSpaces.ROUTINES))
   }
 
   /** Se il primo giro di uno spazio si ripete, le copie nascoste non sembrano tolte. */

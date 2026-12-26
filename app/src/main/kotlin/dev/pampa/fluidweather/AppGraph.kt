@@ -1103,7 +1103,7 @@ class AppGraph internal constructor(
     },
     storageStateVersion = { syncService.storageStateVersion() },
     recoverBeforeRestore = { accountId -> syncService.recoverBeforeRestore(accountId) },
-    onRestored = { accountId, restored -> syncService.rememberRestored(accountId, restored.placeIds, restored.routineIds) },
+    onRestored = { accountId, restored -> syncService.rememberRestored(accountId, restored) },
   )
 
   /** Client live multi-dispositivo `engine-sync` (`KeyPurpose.APP` + `/v1/sync/{collection}`). */
