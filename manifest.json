@@ -16,6 +16,15 @@
     },
     "history": [
       {
+        "version": "2.2.0",
+        "releaseDate": "2026-12-25",
+        "changelog": "- Un cielo vero nella Home, che segue il tempo di adesso, e il nuovo aspetto del Fluid Engine 4.0.\n- Home, widget, avvisi e Aria danno la stessa risposta sulla pioggia, e gli avvisi dicono quando comincia e quando finisce.\n- Il barometro impara la quota dei tuoi posti; allerte ufficiali più affidabili, widget nuovi e due pannelli sui tablet.\n- Aggiornando restano località, preferenze e le misure degli ultimi 30 giorni: se vuoi le più vecchie, esportale prima. L'assistente con la tua chiave lascia il posto ad Aria, con PampAI.",
+        "releaseTag": "stable-fluidweather-v2.2.0",
+        "apkAsset": "fluidweather-2.2.0.apk",
+        "sizeBytes": 29003316,
+        "sha256": "397bbe15de10e9aaa2104eb2f9e565b2fbf0d545791b13680eb38728782ef108"
+      },
+      {
         "version": "2.1.3",
         "releaseDate": "2026-11-08",
         "changelog": "# FluidWeather 2.1.3\n\n- Widget ridisegnato: temperatura in primo piano, icone meteo a colori, ore allineate e barre delle temperature giornaliere nei formati grandi.\n- Nuovi formati per adattarsi meglio allo spazio del launcher, compresi i widget quadrati.\n- Riepilogo rapido e momenti personali più compatti, con icone, orari e valori immediatamente leggibili.\n- Fonti e informazioni complete raggiungibili dai dettagli, senza appesantire la schermata principale.\n- Correzioni di spaziatura e leggibilità con testo ingrandito.",
@@ -209,22 +218,22 @@
       }
     ],
     "beta": {
-      "version": "2.2.0",
-      "releaseDate": "2026-12-25",
-      "changelog": "- Un cielo vero nella Home, che segue il tempo di adesso, e il nuovo aspetto del Fluid Engine 4.0.\n- Home, widget, avvisi e Aria danno la stessa risposta sulla pioggia, e gli avvisi dicono quando comincia e quando finisce.\n- Il barometro impara la quota dei tuoi posti; allerte ufficiali più affidabili, widget nuovi e due pannelli sui tablet.\n- Aggiornando restano località, preferenze e le misure degli ultimi 30 giorni: se vuoi le più vecchie, esportale prima. L'assistente con la tua chiave lascia il posto ad Aria, con PampAI.",
-      "releaseTag": "stable-fluidweather-v2.2.0",
-      "apkAsset": "fluidweather-2.2.0.apk",
-      "sizeBytes": 29003316,
-      "sha256": "397bbe15de10e9aaa2104eb2f9e565b2fbf0d545791b13680eb38728782ef108"
+      "version": "2.2.1",
+      "releaseDate": "2026-12-26",
+      "changelog": "- Le chiavi dei servizi meteo restano al loro posto se per un momento il telefono non riesce ad aprirle. Se una non si salva, o il file si è rovinato, l'app te lo dice.\n- «Cancella tutti i dati» toglie anche le mappe del radar già viste, e togliendo la chiave di OpenWeatherMap se ne vanno le mappe scaricate con quella chiave.\n- L'app si apre anche se il file dell'aspetto si è rovinato, con l'ultimo tema usato.\n- Prima di esportare le misure del barometro, l'app dice che nel file c'è anche la posizione.",
+      "releaseTag": "stable-fluidweather-v2.2.1",
+      "apkAsset": "fluidweather-2.2.1.apk",
+      "sizeBytes": 29122293,
+      "sha256": "28a91bab354a18f49b0b0ad2abc31e6a59cbab11ca102fe6eceb25e4452976ff"
     },
     "stable": {
-      "version": "2.2.0",
-      "releaseDate": "2026-12-25",
-      "changelog": "- Un cielo vero nella Home, che segue il tempo di adesso, e il nuovo aspetto del Fluid Engine 4.0.\n- Home, widget, avvisi e Aria danno la stessa risposta sulla pioggia, e gli avvisi dicono quando comincia e quando finisce.\n- Il barometro impara la quota dei tuoi posti; allerte ufficiali più affidabili, widget nuovi e due pannelli sui tablet.\n- Aggiornando restano località, preferenze e le misure degli ultimi 30 giorni: se vuoi le più vecchie, esportale prima. L'assistente con la tua chiave lascia il posto ad Aria, con PampAI.",
-      "releaseTag": "stable-fluidweather-v2.2.0",
-      "apkAsset": "fluidweather-2.2.0.apk",
-      "sizeBytes": 29003316,
-      "sha256": "397bbe15de10e9aaa2104eb2f9e565b2fbf0d545791b13680eb38728782ef108"
+      "version": "2.2.1",
+      "releaseDate": "2026-12-26",
+      "changelog": "- Le chiavi dei servizi meteo restano al loro posto se per un momento il telefono non riesce ad aprirle. Se una non si salva, o il file si è rovinato, l'app te lo dice.\n- «Cancella tutti i dati» toglie anche le mappe del radar già viste, e togliendo la chiave di OpenWeatherMap se ne vanno le mappe scaricate con quella chiave.\n- L'app si apre anche se il file dell'aspetto si è rovinato, con l'ultimo tema usato.\n- Prima di esportare le misure del barometro, l'app dice che nel file c'è anche la posizione.",
+      "releaseTag": "stable-fluidweather-v2.2.1",
+      "apkAsset": "fluidweather-2.2.1.apk",
+      "sizeBytes": 29122293,
+      "sha256": "28a91bab354a18f49b0b0ad2abc31e6a59cbab11ca102fe6eceb25e4452976ff"
     }
   },
   "engine": {
