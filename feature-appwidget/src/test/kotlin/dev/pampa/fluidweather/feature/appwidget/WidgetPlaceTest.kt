@@ -7,6 +7,7 @@ import dev.pampa.fluidweather.core.model.FusedForecast
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusedValue
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.GeoPoint
 import dev.pampa.fluidweather.core.model.WeatherKind
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotStore
@@ -42,29 +43,43 @@ class WidgetPlaceTest {
 
   @Test fun `con una posizione vecchia mostra la localita' che il ciclo aggiorna, col suo nome`() = runBlocking {
     snapshots()
-    val got = resolveWidgetPlace(store, places(milano)) { false }!!
+    val got = resolveWidgetPlace(store, places(milano)) { null }!!
     assertEquals("Milano", got.place.name)
     assertEquals(WeatherSnapshot.keyFor(7), got.snapshot?.placeKey)
   }
 
   @Test fun `finche' la posizione vale mostra il posto in cui sei`() = runBlocking {
     snapshots()
-    assertTrue(resolveWidgetPlace(store, places(milano)) { true }!!.place.isGps)
+    val gps = store.read(WeatherSnapshot.GPS_KEY)!!
+    assertTrue(resolveWidgetPlace(store, places(milano)) { GeoPoint(gps.latitude, gps.longitude) }!!.place.isGps)
+  }
+
+  @Test fun ilFixNuovoEscludeIlMeteoLontanoAncheSenzaAlternative() = runBlocking {
+    val key = WeatherSnapshot.GPS_KEY
+    store.write(WeatherSnapshot(key, 0.0, 0.0, now, emptyList(), hours, null))
+    val point = GeoPoint(0.0, 0.04)
+    for (saved in listOf(places(), places(SavedLocationEntity(8, "B", null, 0.1, 0.1, 0, "UTC")))) {
+      val got = resolveWidgetPlace(store, saved) { point }!!
+      assertTrue(got.place.isGps)
+      assertEquals(point, got.point)
+      assertEquals(null, got.snapshot)
+    }
+    assertEquals(key, resolveWidgetPlace(store, places()) { GeoPoint(0.0, 0.025) }?.snapshot?.placeKey)
   }
 
   /** Tre ore senza rete: la localita' non e' mai stata scaricata, ma un meteo di qui c'e'. */
   @Test fun `una localita' mai scaricata non svuota il widget`() = runBlocking {
     store.write(WeatherSnapshot(WeatherSnapshot.GPS_KEY, 43.8, 11.2, now - 4 * 3_600_000L, emptyList(), hours, null))
-    val got = resolveWidgetPlace(store, places(milano)) { false }!!
+    val got = resolveWidgetPlace(store, places(milano)) { null }!!
     assertTrue(got.place.isGps)
     assertEquals(now - 4 * 3_600_000L, got.snapshot?.fetchedAtMillis)
     // Senza meteo da nessuna parte resta il nome del posto che il ciclo sta per scaricare.
     val empty = WeatherSnapshotStore(Files.createTempDirectory("widget-empty").toFile())
-    assertEquals("Milano", resolveWidgetPlace(empty, places(milano)) { false }!!.place.name)
+    assertEquals(milano.name, resolveWidgetPlace(empty, places(milano)) { null }!!.place.name)
   }
 
   @Test fun `senza localita' salvate resta l'ultimo meteo di qui`() = runBlocking {
     snapshots()
-    assertTrue(resolveWidgetPlace(store, places()) { false }!!.place.isGps)
+    assertTrue(resolveWidgetPlace(store, places()) { null }!!.place.isGps)
   }
 }

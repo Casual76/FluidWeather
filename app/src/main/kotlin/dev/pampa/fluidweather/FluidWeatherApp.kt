@@ -32,9 +32,12 @@ import dev.pampa.fluidweather.core.sensor.SamplingHealth
 import dev.pampa.fluidweather.core.sensor.SamplingScheduler
 import dev.pampa.fluidweather.core.sensor.SensorRuntime
 import dev.pampa.fluidweather.core.ui.TutorialCatalog
+import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.feature.appwidget.AppWidgetRuntime
 import dev.pampa.fluidweather.feature.appwidget.installAppWidgetUpdates
+import dev.pampa.fluidweather.feature.appwidget.matchesWidgetGps
 import dev.pampa.fluidweather.feature.appwidget.notifyAppWidgetConfigurationChanged
+import dev.pampa.fluidweather.feature.appwidget.widgetRefreshTriggers
 import dev.pampa.fluidweather.feedback.WeatherReportSection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
@@ -100,7 +103,7 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
   override val cachedWeatherBriefs: dev.pampa.fluidweather.core.weather.CachedWeatherBriefSource get() = graph.weatherBriefService
   override val savedLocations get() = graph.savedLocationsRepository
   override val nowcastHistory get() = graph.nowcastHistoryStore
-  override suspend fun gpsIsCurrent() = graph.widgetIsHere()
+  override suspend fun widgetGps() = graph.widgetGps()
   override val unitPreferences get() = graph.notificationUnits
   override val engineSettings get() = graph.engineSettingsStore.settings
   override val appearanceSettings get() = graph.appearanceSettingsStore.settings
@@ -221,7 +224,13 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
         // feature-appwidget (barometerWidgetTicks, resilientWidgetTrigger).
         barometerSamples = graph.pressureRepository.latest(1).map { samples -> samples.firstOrNull()?.timestampMillis },
         // R2-6 · Una scrittura che lascia l'elenco uguale non ridisegna tutti i widget.
-        placeUpdates = graph.savedLocationsRepository.places.distinctUntilChanged(),
+        placeUpdates = widgetRefreshTriggers(
+          graph.savedLocationsRepository.places.distinctUntilChanged(),
+          // Fuori rete il fix cambia senza una scrittura dell'istantanea.
+          combine(graph.lastFixStore.fixes, graph.weatherSnapshotStore.changes) { _, _ ->
+            graph.widgetGps()?.let { graph.weatherSnapshotStore.read(WeatherSnapshot.GPS_KEY)?.matchesWidgetGps(it) == true }
+          }.distinctUntilChanged(),
+        ),
       )
       // Sincronizzazione multi-dispositivo `engine-sync` (Fase 7b): avviata solo dopo
       // `recoverOnStartup()`, con osservazione reattiva di account e store personali.

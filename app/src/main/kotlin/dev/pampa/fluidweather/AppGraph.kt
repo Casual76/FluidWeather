@@ -59,6 +59,7 @@ import dev.pampa.fluidweather.core.data.OnboardingStore
 import dev.pampa.fluidweather.core.data.TutorialStore
 import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.GeoPoint
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.NowcastOutcomeRecord
 import dev.pampa.fluidweather.core.data.ObservationRepository
@@ -553,13 +554,17 @@ class AppGraph internal constructor(
    * Il widget sta dov'e' il ciclo: quando la posizione vale ancora e, fra un giro e l'altro, dove l'ha messo l'ultimo.
    * In viaggio la posizione invecchia prima del giro dopo, e un ridisegno a meta' non deve saltare altrove.
    */
-  suspend fun widgetIsHere(nowMillis: Long = clock()): Boolean {
-    if (storedGps(nowMillis) != null) return true
-    if (!locationProvider.hasPermission() || lastFixStore.current() == null) return false
+  suspend fun widgetGps(nowMillis: Long = clock()): GeoPoint? {
+    if (!locationProvider.hasPermission()) return null
+    val fix = lastFixStore.current() ?: return null
+    val point = GeoPoint(fix.latitude, fix.longitude)
+    if (resolveStoredGps(nowMillis, true, fix, latestActivityStore.lastInTransitMillis()) != null) return point
     val ledger = notificationLedgerStore.current()
-    val sinceCycle = nowMillis - (ledger.lastCycleAtMillis ?: return false)
-    return ledger.lastCyclePlaceKey == WeatherSnapshot.GPS_KEY &&
-      sinceCycle in 0..(samplingSettingsStore.current().mode.cadenceMinutes + LATE_CYCLE_MINUTES) * 60_000L
+    val sinceCycle = nowMillis - (ledger.lastCycleAtMillis ?: return null)
+    return point.takeIf {
+      ledger.lastCyclePlaceKey == WeatherSnapshot.GPS_KEY &&
+        sinceCycle in 0..(samplingSettingsStore.current().mode.cadenceMinutes + LATE_CYCLE_MINUTES) * 60_000L
+    }
   }
 
   val officialAlertsClient = OfficialAlertsClient(providerHttp, clock)

@@ -18,6 +18,7 @@ import androidx.glance.appwidget.provideContent
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.pampa.fluidweather.core.data.SavedLocationsRepository
 import dev.pampa.fluidweather.core.model.AppearanceSettings
+import dev.pampa.fluidweather.core.model.GeoPoint
 import dev.pampa.fluidweather.core.model.NowcastVerdictRecord
 import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.UnitPreferences
@@ -28,6 +29,7 @@ import dev.pampa.fluidweather.core.ui.AppDeepLink
 import dev.pampa.fluidweather.core.ui.AppDestination
 import dev.pampa.fluidweather.core.ui.WeatherAccent
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
+import dev.pampa.fluidweather.core.weather.WeatherSnapshotRefresher
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotStore
 import dev.pampa.fluidweather.strings.UnitFormatter
 import kotlin.math.ceil
@@ -78,7 +80,7 @@ internal object AppWidgetSizes {
 }
 
 /**
- * Il posto del widget e' quello del ciclo in background: «qui» finche' la posizione vale ancora ([gpsIsCurrent]),
+ * Il posto del widget e' quello del ciclo in background: «qui» finche' la posizione vale ancora ([widgetGps]),
  * poi la prima localita' salvata, che e' quella che il ciclo sta aggiornando, col suo nome. Senza localita'
  * salvate, o se la sua non e' mai stata scaricata, resta l'ultimo meteo di qui, con la sua eta': meglio di un
  * nome senza meteo.
@@ -86,7 +88,7 @@ internal object AppWidgetSizes {
 internal suspend fun resolveWidgetPlace(
   snapshotStore: WeatherSnapshotStore,
   savedLocations: SavedLocationsRepository,
-  gpsIsCurrent: suspend () -> Boolean,
+  widgetGps: suspend () -> GeoPoint?,
 ): AppWidgetPlace? {
   val here = widgetLocalRead { snapshotStore.read(WeatherSnapshot.GPS_KEY) }
     ?.takeIf { widgetSnapshotMatches(Place.gps(), it) }?.let { snapshot ->
@@ -99,15 +101,23 @@ internal suspend fun resolveWidgetPlace(
         snapshot,
       )
     }
-  if (here != null && widgetLocalRead { gpsIsCurrent() } == true) return here
+  val point = widgetLocalRead { widgetGps() }
+  if (point != null) {
+    if (here?.snapshot?.matchesWidgetGps(point) == true) return here
+    // Anche senza rete il radar puo' ancora dire qualcosa sul punto nuovo.
+    return AppWidgetPlace(Place.gps().copy(latitude = point.latitude, longitude = point.longitude), null)
+  }
   val saved = widgetLocalRead { savedLocations.places.first().firstOrNull { !it.isGps } } ?: return here
   val snapshot = widgetLocalRead { snapshotStore.read(WeatherSnapshot.keyFor(saved.id)) }
     ?.takeIf { widgetSnapshotMatches(saved, it) }
   return if (snapshot == null && here != null) here else AppWidgetPlace(saved, snapshot)
 }
 
+fun WeatherSnapshot.matchesWidgetGps(point: GeoPoint): Boolean =
+  distanceKmTo(point.latitude, point.longitude) <= WeatherSnapshotRefresher.MAX_DISTANCE_KM
+
 internal suspend fun resolveWidgetPlace(runtime: AppWidgetRuntime): AppWidgetPlace? =
-  resolveWidgetPlace(runtime.snapshotStore, runtime.savedLocations, runtime::gpsIsCurrent)
+  resolveWidgetPlace(runtime.snapshotStore, runtime.savedLocations, runtime::widgetGps)
 
 private data class WidgetRenderBundle(
   val models: Map<AppWidgetTier, AppWidgetModel>,

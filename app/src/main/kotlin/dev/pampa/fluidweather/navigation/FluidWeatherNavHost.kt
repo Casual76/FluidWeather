@@ -228,7 +228,7 @@ internal fun reportDependencies(graph: AppGraph) = ReportDependencies(
   saveScope = graph.applicationScope,
 )
 
-/** La galleria mostra i widget veri: stessi dati, e la stessa regola per dire «qui» ([AppGraph.widgetIsHere]). */
+/** La galleria mostra i widget veri: stessi dati, e la stessa regola per dire «qui» ([AppGraph.widgetGps]). */
 internal fun widgetShowcaseDependencies(graph: AppGraph, context: Context) = WidgetShowcaseDependencies(
   engineSettings = graph.engineSettingsStore.settings,
   appearanceStore = graph.appearanceSettingsStore,
@@ -237,7 +237,7 @@ internal fun widgetShowcaseDependencies(graph: AppGraph, context: Context) = Wid
   savedLocations = graph.savedLocationsRepository,
   nowcastHistory = graph.nowcastHistoryStore,
   cachedWeatherBriefs = graph.weatherBriefService,
-  gpsIsCurrent = { graph.widgetIsHere() },
+  widgetGps = { graph.widgetGps() },
   mainActivity = ComponentName(context, MainActivity::class.java),
   // Ondata 2c-3 · La famiglia Widget 4.0 legge radar e barometro in cache dallo stesso runtime del widget.
   familyRuntime = context.applicationContext as? AppWidgetRuntime,

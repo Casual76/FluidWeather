@@ -82,6 +82,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -486,23 +488,23 @@ class WiringTest {
     ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java).apply { isAccessible = true }.invoke(real, app)
     FluidWeatherApp::class.java.getDeclaredField("graph").apply { isAccessible = true }.set(real, graph)
     graph.lastFixStore.record(LastFix(43.8, 11.2, System.currentTimeMillis() - 4 * hour))
-    assertFalse(real.gpsIsCurrent())
+    assertNull(real.widgetGps())
     graph.lastFixStore.record(LastFix(43.8, 11.2, System.currentTimeMillis() - hour))
-    assertTrue(real.gpsIsCurrent())
+    assertNotNull(real.widgetGps())
     // In viaggio: la posizione del giro di dodici minuti fa e' gia' superata, ma il giro dopo deve ancora venire.
     val now = System.currentTimeMillis()
     graph.latestActivityStore.store(LatestActivity(ActivityKind.IN_VEHICLE, 85, now - 12 * 60_000L), inTransit = true)
-    assertFalse(real.gpsIsCurrent())
+    assertNull(real.widgetGps())
     graph.notificationLedgerStore.update { it.copy(lastCycleAtMillis = now - 12 * 60_000L, lastCyclePlaceKey = WeatherSnapshot.GPS_KEY) }
-    assertTrue("un ridisegno fra due giri non salta altrove", real.gpsIsCurrent())
-    assertTrue("ne' nella galleria", widgetShowcaseDependencies(graph, app).gpsIsCurrent())
+    assertNotNull("un ridisegno fra due giri non salta altrove", real.widgetGps())
+    assertNotNull("ne' nella galleria", widgetShowcaseDependencies(graph, app).widgetGps())
     graph.notificationLedgerStore.update { it.copy(lastCycleAtMillis = now - 40 * 60_000L) }
-    assertFalse("i giri si sono fermati", real.gpsIsCurrent())
+    assertNull("i giri si sono fermati", real.widgetGps())
     graph.notificationLedgerStore.update { it.copy(lastCycleAtMillis = now, lastCyclePlaceKey = "place-7") }
-    assertFalse("il giro parla gia' di un altro posto", real.gpsIsCurrent())
+    assertNull("il giro parla gia' di un altro posto", real.widgetGps())
     graph.notificationLedgerStore.update { it.copy(lastCyclePlaceKey = WeatherSnapshot.GPS_KEY) }
     shadowOf(app).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
-    assertFalse("permesso tolto", real.gpsIsCurrent())
+    assertNull("permesso tolto", real.widgetGps())
     graph.latestActivityStore.clear()
     assertEquals(app.packageName, real.packageName)
   }
