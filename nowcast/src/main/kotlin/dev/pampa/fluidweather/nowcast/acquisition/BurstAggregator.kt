@@ -35,7 +35,7 @@ data class AggregationResult(
   val discardedBursts: List<DiscardedBurst>,
 )
 
-data class DiscardedBurst(val burstId: String, val sampleCount: Int, val madHpa: Double)
+data class DiscardedBurst(val burstId: String, val sampleCount: Int, val madHpa: Double, val timestampMillis: Long)
 
 /**
  * Stadio 1 della pipeline: mediana + MAD per raffica, scarto delle raffiche con varianza anomala.
@@ -73,11 +73,11 @@ class BurstAggregator(
       val pressures = burstSamples.map { it.pressureHpa }
       val center = median(pressures)
       val mad = median(pressures.map { kotlin.math.abs(it - center) })
+      val reference = burstSamples[burstSamples.size / 2]
       if (burstSamples.size >= MIN_SAMPLES_FOR_MAD && mad > maxMadHpa) {
-        discarded += DiscardedBurst(burstId, burstSamples.size, mad)
+        discarded += DiscardedBurst(burstId, burstSamples.size, mad, reference.timestampMillis)
         continue
       }
-      val reference = burstSamples[burstSamples.size / 2]
       points += reference.toPoint(pressure = center, spread = mad, count = burstSamples.size)
     }
 

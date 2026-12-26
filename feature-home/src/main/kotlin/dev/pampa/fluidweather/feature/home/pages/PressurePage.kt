@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -24,7 +25,9 @@ import dev.pampa.fluidweather.core.model.UnitMath
 import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
 import dev.pampa.fluidweather.core.ui.WeatherColors
+import dev.pampa.fluidweather.core.weather.NowcastUseCase
 import dev.pampa.fluidweather.feature.home.HomeUiState
+import dev.pampa.fluidweather.feature.home.rememberHomeNow
 import dev.pampa.fluidweather.feature.home.providerPressureNoteRes
 import dev.pampa.fluidweather.nowcast.cleaning.AltitudeSource
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
@@ -66,21 +69,32 @@ internal fun PressurePage(state: HomeUiState, clean: suspend (sinceMillis: Long,
   var period by remember { mutableIntStateOf(0) }
   val units = rememberUnitFormatter()
   val periodLabels = listOf(stringResource(R.string.period_12h), stringResource(R.string.period_24h), stringResource(R.string.period_3d), stringResource(R.string.period_7d))
-  val series by produceState<CleaningResult?>(initialValue = state.cleaning, period, state.cleaning) {
-    value = if (period == 0) {
-      state.cleaning
-    } else {
-      val now = System.currentTimeMillis()
-      withContext(Dispatchers.Default) {
-        // Dallo stesso posto da cui passa il verdetto: taratura, temperatura, quota di casa.
-        // Prima questa pagina ricalcolava con i valori di default, e cambiare periodo spostava
-        // il livello di tutta la curva senza che nei dati fosse cambiato niente.
-        clean(now - PeriodHours[period] * 3_600_000L, state.temperatureC)
+  val duration = PeriodHours[period] * 3_600_000L
+  val fromHome = duration <= NowcastUseCase.HISTORY_WINDOW_MILLIS
+  val series = if (fromHome) state.cleaning else key(period) {
+    // Cambiando periodo non mostrare la curva precedente mentre si legge l'archivio.
+    produceState<CleaningResult?>(null, state.cleaning) {
+      value = withContext(Dispatchers.Default) {
+        clean(System.currentTimeMillis() - duration, state.temperatureC)
       }
-    }
+    }.value
+  }
+  val minute = rememberHomeNow(state)
+  val shown = remember(series, duration, minute) {
+    // Anche a sensore fermo la finestra scorre. Un nuovo campione puo' arrivare fra due scatti del minuto.
+    val now = System.currentTimeMillis()
+    val window = (now - duration)..now
+    series?.copy(
+      cleaned = series.cleaned.filter { it.timestampMillis in window },
+      filtered = series.filtered.filter { it.timestampMillis in window },
+      rejected = series.rejected.filter { it.point.timestampMillis in window },
+      discardedBursts = series.discardedBursts.filter { it.timestampMillis in window },
+    )
   }
 
-  val latest = state.cleaning?.latest
+  // Una lettura di giorni fa non diventa la pressione di adesso aprendo l'archivio.
+  val current = if (fromHome) shown else state.cleaning
+  val latest = current?.latest
   TutorialSlot(screen = TutorialScreen.WIDGET_PRESSURE)
   Box(Modifier.fluidTutorialAnchor("pressure_values")) {
     PageSection(stringResource(R.string.common_now))
@@ -89,10 +103,10 @@ internal fun PressurePage(state: HomeUiState, clean: suspend (sinceMillis: Long,
     PageNote(stringResource(R.string.pressure_no_series))
     state.latestRawPressureHpa?.let { StatRow(stringResource(R.string.pressure_last_raw), units.pressure(it, 1)) }
   } else {
-    BigStat(units.pressureValue(latest.levelHpa, 1), units.pressureSymbol(), stringResource(state.cleaning.tide.source.pressureCaptionRes()))
+    BigStat(units.pressureValue(latest.levelHpa, 1), units.pressureSymbol(), stringResource(current.tide.source.pressureCaptionRes()))
     Spacer(Modifier.height(8.dp))
-    AltitudeNote(state.cleaning)
-    val threeHoursAgo = state.cleaning.filtered
+    AltitudeNote(current)
+    val threeHoursAgo = current.filtered
       .minByOrNull { abs(it.timestampMillis - (latest.timestampMillis - 3 * 3_600_000L)) }
       ?.takeIf { abs(it.timestampMillis - (latest.timestampMillis - 3 * 3_600_000L)) <= 45 * 60_000L }
     val delta3h = threeHoursAgo?.let { latest.levelHpa - it.levelHpa }
@@ -122,7 +136,6 @@ internal fun PressurePage(state: HomeUiState, clean: suspend (sinceMillis: Long,
   ChipRow(periodLabels, period) { period = it }
   Spacer(Modifier.height(6.dp))
 
-  val shown = series
   if (shown == null || shown.cleaned.size < 2) {
     PageNote(
       if (period == 0) stringResource(R.string.pressure_not_enough_12h) else stringResource(R.string.pressure_computing),
