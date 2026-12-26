@@ -95,8 +95,7 @@ class ProviderKeysTroubleTest {
         // Uno solo per file, come nell'app: due insieme sullo stesso file DataStore li rifiuta.
         val oldStore by lazy { PreferenceDataStoreFactory.create(scope = scope) { legacy } }
         withTimeout(20_000L) {
-          val migration = LegacyProviderKeysMigration(legacy) { oldStore }
-          val source = ProviderKeysVault(section, { vaultDir }, { asideDir }, listOf(migration), listOf(legacy), scope)
+          val source = ProviderKeysVault(section, { vaultDir }, { asideDir }, legacy, { oldStore }, scope)
           block(ProviderKeysStore(around(source), forgetCopies))
         }
       } finally {
@@ -194,6 +193,44 @@ class ProviderKeysTroubleTest {
     phone.open { store ->
       assertEquals(ProviderKeysStatus.Ready, store.status.first())
       assertEquals(mapOf("openweathermap" to "chiave-nuova"), store.current())
+    }
+  }
+
+  @Test
+  fun damagedLegacyFileLeavesOnlyTheWarningAndKeepsExistingVaultKeys() {
+    val phone = Phone("vecchio-rovinato")
+    phone.open { it.saveAll() }
+    phone.legacy.writeBytes(byteArrayOf(0x0a, 0x7f))
+    val tmp = File(phone.legacy.path + ".tmp").apply { writeText("prova") }
+    phone.open { store ->
+      assertEquals(saved, store.current())
+      assertEquals(ProviderKeysStatus.Damaged, store.status.first())
+      assertFalse(phone.legacy.exists())
+      assertFalse(tmp.exists())
+      assertEquals(listOf(ProviderKeysVault.NOTICE), phone.asideDir.list().orEmpty().toList())
+    }
+    phone.open { store ->
+      assertTrue(store.damaged.first())
+      store.acknowledgeDamage()
+      assertEquals(ProviderKeysStatus.Ready, store.status.first())
+    }
+  }
+
+  @Test
+  fun failureToSaveLegacyDamageWarningPreventsSilentDeletion() {
+    val phone = Phone("avviso-bloccato")
+    val broken = byteArrayOf(0x0a, 0x7f)
+    phone.legacy.writeBytes(broken)
+    phone.asideDir.writeText("occupato")
+    phone.open { store ->
+      assertEquals(ProviderKeysStatus.Unreadable, store.status.first())
+      assertArrayEquals(broken, phone.legacy.readBytes())
+    }
+    assertTrue(phone.asideDir.delete())
+    phone.open { store ->
+      assertTrue(store.current().isEmpty())
+      assertEquals(ProviderKeysStatus.Damaged, store.status.first())
+      assertFalse(phone.legacy.exists())
     }
   }
 

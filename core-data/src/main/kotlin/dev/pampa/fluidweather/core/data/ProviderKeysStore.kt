@@ -50,7 +50,6 @@ import kotlinx.coroutines.withContext
  */
 private val Context.legacyProviderKeysStore: DataStore<Preferences> by preferencesDataStore(
   name = "provider_keys",
-  corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 
 /** Come stanno le chiavi salvate ([ProviderKeysStore.status]). */
@@ -64,7 +63,7 @@ enum class ProviderKeysStatus {
   /** Si leggono, ma l'ultimo salvataggio non e' riuscito perche' la cassaforte non si apre. Quelle di prima restano. */
   Unwritable,
 
-  /** Il file era rovinato di certo: e' stato messo da parte e le chiavi vanno inserite di nuovo. */
+  /** Il file era rovinato di certo: le chiavi mancanti vanno inserite di nuovo. */
   Damaged,
 }
 
@@ -256,13 +255,8 @@ class ProviderKeysStore internal constructor(
         section = FluidVault.get(appContext).section(VAULT_SECTION, VaultAccess.Device()),
         vaultDir = { File(appContext.noBackupFilesDir, "fluid-vault/${FluidVault.DefaultSection}") },
         asideDir = { File(appContext.noBackupFilesDir, ASIDE_DIR) },
-        migrations = listOf(
-          LegacyProviderKeysMigration(
-            legacyFile = legacyFile,
-            legacyStore = { appContext.legacyProviderKeysStore },
-          ),
-        ),
-        legacyFiles = listOf(File(legacyFile.path + ".tmp"), legacyFile),
+        legacyFile = legacyFile,
+        legacyStore = { appContext.legacyProviderKeysStore },
       )
     }
   }
@@ -273,7 +267,7 @@ internal interface ProviderKeysSource {
   /** Il DataStore di adesso. Dopo [reset] ne da' uno nuovo, vuoto. */
   fun open(): DataStore<Preferences>
 
-  /** Vero se un file rovinato e' stato messo da parte e la persona non l'ha ancora saputo. */
+  /** Vero se un file era rovinato e la persona non l'ha ancora saputo. */
   val damaged: Flow<Boolean>
 
   suspend fun acknowledgeDamage()
@@ -292,9 +286,8 @@ internal class ProviderKeysVault(
   private val section: VaultSection,
   private val vaultDir: () -> File,
   private val asideDir: () -> File,
-  private val migrations: List<DataMigration<Preferences>> = emptyList(),
-  /** Il vecchio file in chiaro da cui [migrations] prende le chiavi: ripartendo da vuoto se ne va, o tornerebbero da li'. */
-  private val legacyFiles: List<File> = emptyList(),
+  private val legacyFile: File,
+  private val legacyStore: () -> DataStore<Preferences>,
   private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
   private val wall: () -> Long = System::currentTimeMillis,
 ) : ProviderKeysSource {
@@ -313,19 +306,29 @@ internal class ProviderKeysVault(
       setAside()
       emptyPreferences()
     },
-    migrations = migrations,
+    migrations = listOf(LegacyProviderKeysMigration(legacyFile, onCorrupt = {
+      // Il vecchio file e' in chiaro: si conserva solo l'avviso, mai una copia.
+      createNotice()
+      noticeChanged.update { it + 1L }
+    }, legacyStore = legacyStore)),
     scope = scope,
   )
+
+  private fun createNotice(): Boolean {
+    val dir = asideDir()
+    if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw IOException("la cartella da parte non si crea")
+    val created = notice.createNewFile()
+    if (!notice.isFile) throw IOException("avviso delle chiavi non salvato")
+    return created
+  }
 
   /** Sposta il file rovinato fuori dalla cassaforte, ancora cifrato, e lascia scritto che la persona lo deve sapere. */
   private fun setAside() {
     val file = File(vaultDir(), "${section.name}/datastore/${ProviderKeysStore.VAULT_FILE}.preferences_pb.fv")
     if (!file.exists()) throw IOException("il file delle chiavi non e' dove dovrebbe: non si tocca niente")
-    val dir = asideDir()
-    if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw IOException("la cartella da parte non si crea")
-    val alreadyTold = !notice.createNewFile()
-    if (!file.renameTo(File(dir, "$ASIDE_PREFIX${wall()}.fv"))) {
-      if (!alreadyTold) notice.delete()
+    val created = createNotice()
+    if (!file.renameTo(File(asideDir(), "$ASIDE_PREFIX${wall()}.fv"))) {
+      if (created) notice.delete()
       throw IOException("il file delle chiavi non si sposta: resta dov'e'")
     }
     runCatching { asideFiles().sortedByDescending { it.name }.drop(KEPT).forEach { it.delete() } }
@@ -350,7 +353,10 @@ internal class ProviderKeysVault(
   override suspend fun reset() {
     forgetDamaged()
     section.reset()
-    withContext(Dispatchers.IO) { legacyFiles.forEach(::deleteStrict) }
+    withContext(Dispatchers.IO) {
+      deleteStrict(File(legacyFile.path + ".tmp"))
+      deleteStrict(legacyFile)
+    }
   }
 
   private fun deleteStrict(file: File) {
@@ -395,13 +401,14 @@ internal fun CorruptionException.isCertainlyDamaged(sectionOpened: Boolean): Boo
  * Migra una tantum le chiavi `key_*` dal vecchio DataStore in chiaro allo store cifrato di
  * `engine-vault`, poi svuota e rimuove sia il file in chiaro sia eventuali `.tmp` residui.
  *
- * Gli errori di lettura in [migrate] vengono propagati cosi' DataStore annulla la migrazione
+ * Gli errori di lettura passeggeri in [migrate] vengono propagati cosi' DataStore annulla la migrazione
  * senza chiamare [cleanUp], preservando le chiavi legacy per il tentativo successivo. Analogamente
  * [cleanUp] fallisce se il file in chiaro o il `.tmp` restano su disco, cosi' DataStore ripete la
  * pulizia senza lasciare segreti in chiaro.
  */
 internal class LegacyProviderKeysMigration(
   private val legacyFile: File,
+  private val onCorrupt: (CorruptionException) -> Unit = { throw it },
   private val legacyStore: () -> DataStore<Preferences>,
 ) : DataMigration<Preferences> {
 
@@ -413,7 +420,12 @@ internal class LegacyProviderKeysMigration(
 
   override suspend fun migrate(currentData: Preferences): Preferences {
     if (!legacyFile.exists()) return currentData
-    val legacy = legacyStore().data.first()
+    val legacy = try {
+      legacyStore().data.first()
+    } catch (error: CorruptionException) {
+      onCorrupt(error)
+      return currentData
+    }
     val mutable = currentData.toMutablePreferences()
     for ((key, value) in legacy.asMap()) {
       if (!key.name.startsWith(ProviderKeysStore.PREFIX)) continue

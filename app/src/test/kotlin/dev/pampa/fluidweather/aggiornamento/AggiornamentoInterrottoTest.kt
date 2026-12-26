@@ -12,6 +12,7 @@ import dev.pampa.fluidweather.AppGraph
 import dev.pampa.fluidweather.aggiornamento.MeteoFinto.T0
 import dev.pampa.fluidweather.core.data.ALL_MIGRATIONS
 import java.io.File
+import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -192,6 +193,15 @@ class AggiornamentoInterrottoTest {
   private val inChiaro get() = File(dopo.telefono.dati, "files/datastore/provider_keys.preferences_pb")
   private fun chiavi(): Map<String, String> = dopo.telefono.fai { graph.providerKeysStore.current() }
   private val attese get() = dopo.prima.getJSONObject("chiavi dei servizi").let { o -> o.keys().asSequence().associateWith { o.getString(it) } }
+
+  @Test fun fileDelleChiaviRovinatoPrimaDiAggiornare() {
+    archivio()
+    inChiaro.writeBytes(byteArrayOf(0x0a, 0x7f))
+    dopo.aggiorna()
+    assertTrue(chiavi().isEmpty())
+    assertTrue(dopo.telefono.fai { graph.providerKeysStore.damaged.first() })
+    assertFalse(inChiaro.exists())
+  }
 
   @Test fun `ucciso fra la cassaforte scritta e il file in chiaro tolto, le chiavi restano una volta sola`() {
     archivio()
