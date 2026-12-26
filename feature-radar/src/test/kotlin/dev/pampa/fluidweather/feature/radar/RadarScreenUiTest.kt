@@ -60,6 +60,8 @@ import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.sensor.LocationSnapshot
 import dev.pampa.fluidweather.core.ui.LocalWeatherEngineSettings
 import dev.pampa.fluidweather.core.weather.PointNow
+import dev.pampa.fluidweather.core.weather.radar.RadarSafety
+import dev.pampa.fluidweather.core.weather.radar.RadarSample
 import dev.pampa.fluidweather.core.weather.RadarFrame
 import dev.pampa.fluidweather.core.weather.RadarFrames
 import dev.pampa.fluidweather.core.weather.RainViewerClient
@@ -173,6 +175,7 @@ class RadarScreenUiTest {
     // I fotogrammi finti sono appena arrivati.
     nowMillis: () -> Long = { sampleFrames().generatedMillis },
     loadFrames: suspend () -> RadarFrames? = { frames },
+    probe: suspend () -> RadarSample = { probeSample },
   ): RadarDataSource = RadarDataSource(
     places = places,
     selectedId = selectedId,
@@ -181,7 +184,7 @@ class RadarScreenUiTest {
     locationSnapshot = { locationSnapshot },
     loadFrames = loadFrames,
     loadPointWeather = { pointWeather },
-    probePoint = { _, _ -> probeSample },
+    probePoint = { _, _ -> probe() },
     loadTimelineProfile = { _, _, _ -> timelineProfile },
     nowMillis = nowMillis,
   )
@@ -783,7 +786,7 @@ class RadarScreenUiTest {
   @Test
   fun laSondaDiceLOraDelPosto() {
     val renderer = FakeRadarMapRenderer()
-    val at = 1_788_330_000_000L
+    val at = sampleFrames().past.last().timeMillis
     val tokyo = Place(id = 30L, name = "Tokyo", region = null, latitude = 35.68, longitude = 139.69, zoneId = "Asia/Tokyo")
     mountRadar(renderer, makeDataSource(
       places = MutableStateFlow(listOf(Place.gps(), tokyo)),
@@ -813,6 +816,43 @@ class RadarScreenUiTest {
     compose.onNodeWithText(string(R.string.radar_probe_ends, 15), substring = true).assertIsDisplayed()
   }
 
+  @Test fun allaScadenzaLaSondaNonRipeteLaLetturaDelFotogrammaVecchio() {
+    val renderer = FakeRadarMapRenderer()
+    val at = sampleFrames().generatedMillis
+    var now = at + RadarSafety.MAX_FRAME_AGE_MILLIS - 2_000L
+    var calls = 0
+    mountRadar(renderer, makeDataSource(nowMillis = { now }, probe = {
+      calls++
+      RadarSample.Ok(sampleReading(at).copy(atPointDbz = 0))
+    }))
+    compose.runOnIdle { renderer.longPressCallback?.invoke(0.0, 0.0) }
+    settle()
+    compose.onNodeWithText(string(R.string.radar_probe_dry)).assertIsDisplayed()
+    now += 3_000L
+    settle(3_000L)
+    compose.onNodeWithText(string(R.string.radar_probe_dry)).assertDoesNotExist()
+    compose.onNodeWithText(string(R.string.radar_probe_unavailable)).assertIsDisplayed()
+    settle(31_000L)
+    assertEquals(2, calls)
+  }
+
+  @Test fun allaScadenzaLaSondaPassaAlFotogrammaNuovo() {
+    val renderer = FakeRadarMapRenderer()
+    val at = sampleFrames().generatedMillis
+    var now = at
+    var calls = 0
+    mountRadar(renderer, makeDataSource(nowMillis = { now }, probe = {
+      calls++
+      RadarSample.Ok(if (calls == 1) sampleReading(at) else sampleReading(now).copy(atPointDbz = 0))
+    }))
+    compose.runOnIdle { renderer.longPressCallback?.invoke(0.0, 0.0) }
+    settle()
+    now += RadarSafety.MAX_FRAME_AGE_MILLIS + 1L
+    settle(31_000L)
+    assertEquals(2, calls)
+    compose.onNodeWithText(string(R.string.radar_probe_dry)).assertIsDisplayed()
+  }
+
   @Test
   fun longPressProbePinRainBadgeIntensityChartAndSmoothTransitionWork() {
     val renderer = FakeRadarMapRenderer()
@@ -820,7 +860,7 @@ class RadarScreenUiTest {
     val milano = Place(id = 20L, name = "Milano", region = "Lombardia", latitude = 45.46, longitude = 9.19)
     val places = MutableStateFlow(listOf(Place.gps(), firenze, milano))
     val selectedId = MutableStateFlow(firenze.id)
-    val at = 1_788_330_000_000L
+    val at = sampleFrames().past.last().timeMillis
     mountRadar(
       renderer = renderer,
       dataSource = makeDataSource(

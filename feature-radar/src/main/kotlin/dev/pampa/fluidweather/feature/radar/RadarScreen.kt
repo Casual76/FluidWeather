@@ -194,6 +194,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -698,22 +699,32 @@ private fun RadarShell(
       probeState = null
     }
   }
+  fun probePoint(lat: Double, lon: Double, expired: Long? = null) {
+    probeJob?.cancel()
+    probeState = RadarProbeState(lat, lon, loading = true)
+    probeJob = scope.launch {
+      val sample = try {
+        dataSource.probePoint(lat, lon)
+      } catch (ce: CancellationException) {
+        throw ce
+      } catch (_: Exception) {
+        RadarSample.Unavailable("")
+      }
+      ensureActive()
+      val result = when (sample) {
+        is RadarSample.Unavailable -> sample
+        is RadarSample.Ok -> sample.takeIf {
+          it.reading.isUsableAt(dataSource.nowMillis()) && (expired == null || it.reading.frameTimeMillis > expired)
+        } ?: RadarSample.Unavailable("")
+      }
+      probeState = RadarProbeState(lat, lon, loading = false, sample = result)
+      if (expired == null && result is RadarSample.Ok) haptics.play(FluidHapticEvent.Confirm)
+    }
+  }
   val onMapLongPress: (Double, Double) -> Unit = { lat, lon ->
     if (layer == RadarLayer.PRECIPITATION) {
-      probeJob?.cancel()
       haptics.play(FluidHapticEvent.Tick)
-      probeState = RadarProbeState(lat, lon, loading = true)
-      probeJob = scope.launch {
-        val sample = try {
-          dataSource.probePoint(lat, lon)
-        } catch (ce: CancellationException) {
-          throw ce
-        } catch (_: Throwable) {
-          RadarSample.Unavailable("")
-        }
-        probeState = RadarProbeState(lat, lon, loading = false, sample = sample)
-        if (sample is RadarSample.Ok) haptics.play(FluidHapticEvent.Confirm)
-      }
+      probePoint(lat, lon)
     }
   }
 
@@ -933,6 +944,11 @@ private fun RadarShell(
               probe = probe,
               zone = zone,
               nowMillis = dataSource.nowMillis,
+              onExpired = { frame ->
+                if (probeState == probe && layer == RadarLayer.PRECIPITATION) {
+                  probePoint(probe.latitude, probe.longitude, expired = frame)
+                }
+              },
               backdrop = chromeBackdrop,
               onDismiss = {
                 probeJob?.cancel()
@@ -1438,6 +1454,7 @@ private fun RadarProbeCard(
   probe: RadarProbeState,
   zone: ZoneId,
   nowMillis: () -> Long,
+  onExpired: (Long) -> Unit,
   backdrop: GlassBackdropState,
   onDismiss: () -> Unit,
   modifier: Modifier = Modifier,
@@ -1494,14 +1511,17 @@ private fun RadarProbeCard(
       when (val sample = probe.sample) {
         is RadarSample.Ok -> {
           val reading = sample.reading
-          // Aggiorna l'orologio ogni 30 s mentre la scheda sonda resta aperta cosi' l'ETA scorre onestamente.
-          val liveNow by produceState(
-            initialValue = reading.sampledAtMillis ?: nowMillis(),
-            reading.frameTimeMillis,
-          ) {
-            while (true) {
-              delay(30_000L)
+          // I minuti dell'ETA scorrono ogni 30 s. Alla scadenza si chiede un fotogramma nuovo una volta sola.
+          val lifecycle = LocalLifecycleOwner.current.lifecycle
+          val liveNow by produceState(nowMillis(), probe, lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
               value = nowMillis()
+              while (reading.isUsableAt(value)) {
+                val remaining = RadarSafety.MAX_FRAME_AGE_MILLIS - (value - reading.frameTimeMillis)
+                delay(minOf(30_000L, remaining + 1L))
+                value = nowMillis()
+              }
+              onExpired(reading.frameTimeMillis)
             }
           }
           val primaryText = if (reading.rainingNow) {
