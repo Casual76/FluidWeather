@@ -42,11 +42,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -851,6 +853,51 @@ class RadarScreenUiTest {
     settle(31_000L)
     assertEquals(2, calls)
     compose.onNodeWithText(string(R.string.radar_probe_dry)).assertIsDisplayed()
+  }
+
+  @Test @Config(qualifiers = "it-rIT-w360dp-h480dp-mdpi")
+  fun colTestoDoppioScorreSoloLaLetturaDellaSonda() {
+    val renderer = FakeRadarMapRenderer()
+    val at = sampleFrames().generatedMillis
+    mountRadar(renderer, makeDataSource(probeSample = RadarSample.Ok(sampleReading(at))),
+      fontScale = 2f, viewportWidth = 360.dp, viewportHeight = 480.dp)
+    val cursor = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+    fun bounds(tag: String) = compose.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot()
+    fun controls() = listOf(RadarTags.Legend, RadarTags.TimelineBar, RadarTags.PlayPause, RadarTags.AttributionChip)
+      .map(::bounds) + cursor.assertIsDisplayed().getUnclippedBoundsInRoot()
+    val original = controls()
+    compose.runOnIdle { renderer.longPressCallback?.invoke(0.0, 0.0) }
+    settle(1_200L)
+    val close = bounds(RadarTags.ProbeClose)
+    assertEquals(48.dp, close.height)
+    assertEquals(original, controls())
+    assertTrue(bounds(RadarTags.ProbeCard).bottom <= bounds(RadarTags.Legend).top)
+    val end = compose.onNodeWithText(string(R.string.radar_probe_confidence, string(R.string.radar_confidence_high)), substring = true)
+    val before = end.getUnclippedBoundsInRoot().top
+    end.performScrollTo()
+    settle()
+    assertTrue(end.assertIsDisplayed().getUnclippedBoundsInRoot().top < before)
+    assertEquals(close, bounds(RadarTags.ProbeClose))
+    assertEquals(original, controls())
+    compose.onNodeWithTag(RadarTags.ProbeClose).performClick()
+    settle(1_200L)
+    compose.onNodeWithTag(RadarTags.ProbeCard).assertDoesNotExist()
+  }
+
+  @Test @Config(qualifiers = "it-rIT-w780dp-h340dp-land-mdpi")
+  fun inOrizzontaleRestaPostoPerChiudereLaSondaAncheAlDuecentoPerCento() {
+    val renderer = FakeRadarMapRenderer()
+    mountRadar(renderer, makeDataSource(probeSample = RadarSample.Ok(sampleReading(sampleFrames().generatedMillis))),
+      fontScale = 2f, viewportWidth = 780.dp, viewportHeight = 340.dp)
+    compose.runOnIdle { renderer.longPressCallback?.invoke(0.0, 0.0) }
+    settle(1_200L)
+    fun bounds(tag: String) = compose.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot()
+    assertEquals(48.dp, bounds(RadarTags.ProbeClose).height)
+    assertEquals(48.dp, bounds(RadarTags.PlayPause).height)
+    assertTrue(bounds(RadarTags.Legend).right <= bounds(RadarTags.TimelineBar).left)
+    assertTrue(bounds(RadarTags.AttributionChip).height >= 44.dp)
+    val cursor = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+    assertTrue(cursor.assertIsDisplayed().getUnclippedBoundsInRoot().height >= 48.dp)
   }
 
   @Test

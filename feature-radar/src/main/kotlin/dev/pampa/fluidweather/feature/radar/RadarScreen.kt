@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -24,10 +25,13 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -933,8 +937,13 @@ private fun RadarShell(
     // dal vetro vicino e ci rientrano, la legenda diventa il nome dell'altro livello. Grande quanto la mappa, perche' la sua
     // origine resti ferma quando la colonna, ancorata in basso, cresce verso l'alto.
     val ns = rememberFluidGlassNamespace()
+    var legendHeightPx by remember { mutableIntStateOf(0) }
     FluidGlassContainer(Modifier.fillMaxSize()) {
-      Box(Modifier.fillMaxSize()) {
+      BoxWithConstraints(Modifier.fillMaxSize()) {
+        // In orizzontale, se in colonna non resta posto neppure per la X, affianca i due vetri.
+        val beside = probeState != null && maxWidth >= 640.dp &&
+          maxHeight < navigationBottom + WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
+            with(density) { (legendHeightPx + timelineSectionHeightPx).toDp() } + 48.dp + 8.dp * 4
         Column(
           verticalArrangement = Arrangement.spacedBy(8.dp),
           modifier = Modifier
@@ -959,104 +968,121 @@ private fun RadarShell(
                 probeJob = null
                 probeState = null
               },
+              // Prima si misurano legenda, barra e crediti. La sonda prende solo lo spazio che le serve.
               modifier = Modifier
+                .weight(1f, fill = false)
                 .fillMaxWidth()
+                .statusBarsPadding()
                 .testTag(RadarTags.ProbeCard)
                 .fluidGlassId(RadarGlass.Probe, ns),
             )
           }
-          if (radarIncomplete) {
-            RadarIncompleteNote(
-              backdrop = chromeBackdrop,
-              modifier = Modifier
-                .align(Alignment.Start)
-                .testTag(RadarTags.TilesIncomplete)
-                .fluidGlassId(RadarGlass.Note, ns),
-            )
-          }
-          // Senza nessun fotogramma sulla mappa non c'e' niente da spiegare. Fase 8 · 429 · revisione: un livello di
-          // OpenWeatherMap che aspetta posto nel budget lo dice nel titolo.
-          if (!precipitation || frames != null || trouble == null) {
-            RadarLegend(
-              layer = layer,
-              waiting = owmWaiting,
-              map = palette.ink,
-              backdrop = chromeBackdrop,
-              modifier = Modifier
-                .align(Alignment.Start)
-                .testTag(if (precipitation) RadarTags.Legend else RadarTags.ActiveLayerBadge)
-                .semantics(mergeDescendants = true) {}
-                .fluidGlassId(RadarGlass.Legend, ns),
-            )
-          }
-          val failed = trouble
-          if (precipitation && (stale || (frames == null && failed != null))) {
-            val reason = failed?.let { stringResource(it.messageRes) }
-            val state = lastFrameMillis?.let {
-              val at = if (wallNow - it < 86_400_000L) TimeFormats.time(it, zone) else TimeFormats.dayTime(it, zone)
-              stringResource(R.string.radar_stale, at)
-            } ?: stringResource(R.string.radar_unavailable)
-            RadarTroubleRow(
-              text = listOfNotNull(state, reason).joinToString(" "),
-              retrying = refreshing,
-              onRetry = { retry.trySend(Unit) },
-              backdrop = chromeBackdrop,
-              noteModifier = Modifier.testTag(RadarTags.Trouble).fluidGlassId(RadarGlass.Trouble, ns),
-              retryModifier = Modifier.testTag(RadarTags.Retry).fluidGlassId(RadarGlass.Retry, ns),
-            )
-          }
-          Column(
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier
-              .fillMaxWidth()
-              .onSizeChanged { size ->
-                if (size.height > 0) timelineSectionHeightPx = size.height
-              },
-          ) {
-            RadarTimelineBar(
-              frames = shownFrames,
-              // Fermo da troppo: i minuti si contano da adesso, non dall'ultimo fotogramma.
-              presentMillis = if (stale) wallNow else null,
-              failed = frames == null && trouble != null && !refreshing,
-              index = frameIndex,
-              playing = playing,
-              frameIntensities = frameIntensities,
-              availableFrames = if (precipitation && loaded) playback.cachedFrames else null,
-              loading = loaded && playback.loading,
-              unavailable = loaded && playback.unavailable,
-              canPlay = loaded && playback.canPlay,
-              backdrop = chromeBackdrop,
-              onTogglePlay = {
-                scope.launch {
-                  if (playback.playing) playback.pause() else playback.play(clock())
-                  kick.trySend(Unit)
-                }
-              },
-              onScrubStart = {
-                playback.pause()
-                kick.trySend(Unit)
-              },
-              onScrub = { chosen ->
-                scope.launch {
-                  playback.scrub(chosen, clock())
-                  kick.trySend(Unit)
-                }
-              },
-              modifier = Modifier
-                .fillMaxWidth()
-                .fluidTutorialAnchor("radar_timeline_bar")
-                .testTag(RadarTags.TimelineBar)
-                .fluidGlassId(RadarGlass.Timeline, ns),
-            )
-            // La capsula delle fonti resta un vetro suo: e' una firma, non un tasto della barra del tempo.
-            FluidGlassNested {
-              RadarAttributionChip(
+          val labels: @Composable ColumnScope.() -> Unit = {
+            if (radarIncomplete) {
+              RadarIncompleteNote(
                 backdrop = chromeBackdrop,
-                onClick = { creditsOpen = true },
-                onOriginMeasured = { creditsOrigin = it },
-                modifier = Modifier.align(Alignment.End),
+                modifier = Modifier
+                  .align(Alignment.Start)
+                  .testTag(RadarTags.TilesIncomplete)
+                  .fluidGlassId(RadarGlass.Note, ns),
               )
             }
+            // Senza nessun fotogramma sulla mappa non c'e' niente da spiegare. Fase 8 · 429 · revisione: un livello di
+            // OpenWeatherMap che aspetta posto nel budget lo dice nel titolo.
+            if (!precipitation || frames != null || trouble == null) {
+              RadarLegend(
+                layer = layer,
+                waiting = owmWaiting,
+                map = palette.ink,
+                backdrop = chromeBackdrop,
+                modifier = Modifier
+                  .align(Alignment.Start)
+                  .onSizeChanged { legendHeightPx = it.height }
+                  .testTag(if (precipitation) RadarTags.Legend else RadarTags.ActiveLayerBadge)
+                  .semantics(mergeDescendants = true) {}
+                  .fluidGlassId(RadarGlass.Legend, ns),
+              )
+            }
+            val failed = trouble
+            if (precipitation && (stale || (frames == null && failed != null))) {
+              val reason = failed?.let { stringResource(it.messageRes) }
+              val state = lastFrameMillis?.let {
+                val at = if (wallNow - it < 86_400_000L) TimeFormats.time(it, zone) else TimeFormats.dayTime(it, zone)
+                stringResource(R.string.radar_stale, at)
+              } ?: stringResource(R.string.radar_unavailable)
+              RadarTroubleRow(
+                text = listOfNotNull(state, reason).joinToString(" "),
+                retrying = refreshing,
+                onRetry = { retry.trySend(Unit) },
+                backdrop = chromeBackdrop,
+                noteModifier = Modifier.testTag(RadarTags.Trouble).fluidGlassId(RadarGlass.Trouble, ns),
+                retryModifier = Modifier.testTag(RadarTags.Retry).fluidGlassId(RadarGlass.Retry, ns),
+              )
+            }
+          }
+          val time: @Composable () -> Unit = {
+            Column(
+              verticalArrangement = Arrangement.spacedBy(4.dp),
+              modifier = Modifier
+                .fillMaxWidth()
+                .onSizeChanged { size ->
+                  if (size.height > 0) timelineSectionHeightPx = size.height
+                },
+            ) {
+              RadarTimelineBar(
+                frames = shownFrames,
+                // Fermo da troppo: i minuti si contano da adesso, non dall'ultimo fotogramma.
+                presentMillis = if (stale) wallNow else null,
+                failed = frames == null && trouble != null && !refreshing,
+                index = frameIndex,
+                playing = playing,
+                frameIntensities = frameIntensities,
+                availableFrames = if (precipitation && loaded) playback.cachedFrames else null,
+                loading = loaded && playback.loading,
+                unavailable = loaded && playback.unavailable,
+                canPlay = loaded && playback.canPlay,
+                backdrop = chromeBackdrop,
+                onTogglePlay = {
+                  scope.launch {
+                    if (playback.playing) playback.pause() else playback.play(clock())
+                    kick.trySend(Unit)
+                  }
+                },
+                onScrubStart = {
+                  playback.pause()
+                  kick.trySend(Unit)
+                },
+                onScrub = { chosen ->
+                  scope.launch {
+                    playback.scrub(chosen, clock())
+                    kick.trySend(Unit)
+                  }
+                },
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .fluidTutorialAnchor("radar_timeline_bar")
+                  .testTag(RadarTags.TimelineBar)
+                  .fluidGlassId(RadarGlass.Timeline, ns),
+              )
+              // La capsula delle fonti resta un vetro suo: e' una firma, non un tasto della barra del tempo.
+              FluidGlassNested {
+                RadarAttributionChip(
+                  backdrop = chromeBackdrop,
+                  onClick = { creditsOpen = true },
+                  onOriginMeasured = { creditsOrigin = it },
+                  modifier = Modifier.align(Alignment.End),
+                )
+              }
+            }
+          }
+          if (beside) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+              Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), content = labels)
+              Box(Modifier.weight(1f)) { time() }
+            }
+          } else {
+            labels()
+            time()
           }
         }
       }
@@ -1463,42 +1489,69 @@ private fun RadarProbeCard(
   onDismiss: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val subtle = MaterialTheme.colorScheme.onSurfaceVariant
+  val shape = ContinuousCornerShape(FluidRadius.Group)
+  val close: @Composable () -> Unit = {
+    Box(
+      contentAlignment = Alignment.Center,
+      modifier = Modifier
+        .size(48.dp)
+        .clip(FluidCapsuleShape)
+        .clickable(role = Role.Button, onClick = onDismiss)
+        .testTag(RadarTags.ProbeClose),
+    ) {
+      FluidIcon(
+        FluidIcons.Close,
+        contentDescription = stringResource(R.string.common_close),
+        tint = subtle,
+        size = 18.dp,
+      )
+    }
+  }
+  val title: @Composable (Modifier) -> Unit = {
+    Text(
+      text = stringResource(R.string.radar_probe_title),
+      style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+      color = MaterialTheme.colorScheme.onSurface,
+      modifier = it,
+    )
+  }
+  BoxWithConstraints(modifier.fluidGlass(FluidGlass.Regular, shape, backdrop).padding(horizontal = 14.dp)) {
+    val scroll = key(probe.latitude, probe.longitude) { rememberScrollState() }
+    // Se sotto la X non entra neppure una riga, anche il titolo scorre al suo fianco.
+    val line = with(LocalDensity.current) { MaterialTheme.typography.bodyMedium.lineHeight.toDp() }
+    if (maxHeight < 68.dp + 4.dp + line) {
+      Row(Modifier.fillMaxWidth().padding(vertical = ((maxHeight - 48.dp) / 2).coerceIn(0.dp, 10.dp))) {
+        Column(Modifier.weight(1f).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          title(Modifier)
+          RadarProbeReading(probe, zone, nowMillis, onExpired)
+        }
+        close()
+      }
+    } else {
+      Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          title(Modifier.weight(1f))
+          close()
+        }
+        RadarProbeReading(probe, zone, nowMillis, onExpired, Modifier.verticalScroll(scroll))
+      }
+    }
+  }
+}
+
+@Composable
+private fun RadarProbeReading(
+  probe: RadarProbeState,
+  zone: ZoneId,
+  nowMillis: () -> Long,
+  onExpired: (Long) -> Unit,
+  modifier: Modifier = Modifier,
+) {
   val units = rememberUnitFormatter()
   val resources = LocalContext.current.resources
   val subtle = MaterialTheme.colorScheme.onSurfaceVariant
-  val shape = ContinuousCornerShape(FluidRadius.Group)
-  Column(
-    verticalArrangement = Arrangement.spacedBy(4.dp),
-    modifier = modifier
-      .fluidGlass(FluidGlass.Regular, shape, backdrop)
-      .padding(horizontal = 14.dp, vertical = 10.dp),
-  ) {
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      modifier = Modifier.fillMaxWidth(),
-    ) {
-      Text(
-        text = stringResource(R.string.radar_probe_title),
-        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.weight(1f),
-      )
-      Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-          .size(48.dp)
-          .clip(FluidCapsuleShape)
-          .clickable(role = Role.Button, onClick = onDismiss)
-          .testTag(RadarTags.ProbeClose),
-      ) {
-        FluidIcon(
-          FluidIcons.Close,
-          contentDescription = stringResource(R.string.common_close),
-          tint = subtle,
-          size = 18.dp,
-        )
-      }
-    }
+  Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
     if (probe.loading) {
       Row(
         verticalAlignment = Alignment.CenterVertically,
