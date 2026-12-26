@@ -77,6 +77,7 @@ import dev.pampa.fluidweather.core.data.RoomVerificationStore
 import dev.pampa.fluidweather.core.data.SamplingSettingsStore
 import dev.pampa.fluidweather.core.data.SavedLocationsRepository
 import dev.pampa.fluidweather.core.data.SelectedPlaceStore
+import dev.pampa.fluidweather.core.data.listFilesStrict
 import dev.pampa.fluidweather.core.model.SampleSource
 import dev.pampa.fluidweather.core.model.nearestHour
 import dev.pampa.fluidweather.core.ui.TutorialController
@@ -1439,7 +1440,7 @@ class AppGraph internal constructor(
    * giornale di SQLite accanto.
    */
   private fun deleteMapCacheStrict(filesDir: File) {
-    filesDir.listFiles { file -> file.name.startsWith(MAP_CACHE_FILE) }.orEmpty().forEach { file ->
+    filesDir.listFilesStrict().filter { it.name.startsWith(MAP_CACHE_FILE) }.forEach { file ->
       if (!file.delete() && file.exists()) throw IOException("Impossibile eliminare l'archivio della mappa ${file.name}")
     }
   }

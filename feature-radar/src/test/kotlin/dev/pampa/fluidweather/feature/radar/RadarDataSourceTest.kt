@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.feature.radar
 
 import android.app.Application
+import android.util.Log
 import dev.antigravity.fluidengine.net.EngineHttp
 import dev.antigravity.fluidengine.storage.EngineSettingsStore
 import dev.pampa.fluidweather.core.data.ProviderKeysStore
@@ -24,8 +25,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.maplibre.android.http.HttpLogger
+import org.maplibre.android.module.http.HttpRequestUtil
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.shadows.ShadowLog
 import org.robolectric.annotation.Config
 
 /** La schermata vera coi suoi collegamenti: le prove della schermata usano una sorgente finta e non li vedono. */
@@ -47,6 +51,15 @@ class RadarDataSourceTest {
       savedLocations = SavedLocationsRepository(dao), selectedPlaceStore = SelectedPlaceStore(),
       locationProvider = LocationProvider(app), providerKeys = ProviderKeysStore(app), serviceNow = { service },
     ))
+  }
+
+  /** 2.2.1 · MapLibre scrive nel registro di Android gli indirizzi delle tessere annullate, chiave API compresa. */
+  @Test fun laMappaNonScriveGliIndirizziNelRegistro() {
+    HttpRequestUtil.setLogEnabled(true)
+    ShadowLog.clear()
+    source { "" }
+    HttpLogger.log(Log.DEBUG, "https://tile.example/{z}/{x}/{y}.png?appid=chiave-finta")
+    assertEquals(emptyList<String>(), ShadowLog.getLogs().map { it.msg }.filter { "chiave-finta" in it })
   }
 
   /** Senza l'errore vero la schermata direbbe «il servizio non risponde» a chi non ha la rete. */

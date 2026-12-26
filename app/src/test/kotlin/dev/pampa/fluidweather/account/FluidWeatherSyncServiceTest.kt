@@ -2960,8 +2960,11 @@ class FluidWeatherSyncServiceTest {
     val before = TestDevice("dev_exit", tempRoot, relay, signedIn("acc-A"), keys, { now }, gateway = gateway)
     assertTrue(before.service.runSync("acc-A") is SyncRunOutcome.Synced)
 
+    // Lo dice una volta, poi tace: l'uscita resta da fare.
+    var asked = 0
     val dev = TestDevice(
-      "dev_exit", tempRoot, relay, AccountState.SignedOut, keys, { now }, startupAnswer = { StartupAnswer.ExitPending }, gateway = gateway,
+      "dev_exit", tempRoot, relay, AccountState.SignedOut, keys, { now },
+      startupAnswer = { if (asked++ == 0) StartupAnswer.ExitPending else StartupAnswer.None }, gateway = gateway,
     )
     repeat(3) { assertFalse(dev.service.confirmStartupAccountIfBound()) }
     assertFalse(dev.service.storageGateState.value.accountConfirmed)

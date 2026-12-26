@@ -92,10 +92,10 @@ fun ProvidersScreen(deps: ProvidersDependencies, onBack: () -> Unit) {
   val resources = LocalResources.current
   val haptics = rememberFluidHaptics()
   val notifications = LocalFluidNotificationHostState.current
+  // In un compito suo: `show` aspetta che la card compaia, e il tasto non deve restare al lavoro per questo.
   fun tell(id: String, title: String, message: Int) {
-    notifications?.show(
-      FluidNotification(id = id, title = title, message = resources.getString(message), tone = FluidNotificationTone.Error),
-    )
+    val card = FluidNotification(id = id, title = title, message = resources.getString(message), tone = FluidNotificationTone.Error)
+    scope.launch { notifications?.show(card) }
   }
 
   FluidScreen(title = stringResource(R.string.prov_title), onBack = onBack) {

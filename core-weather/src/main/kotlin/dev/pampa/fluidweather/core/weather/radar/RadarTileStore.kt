@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import dev.antigravity.fluidengine.net.EngineHttp
 import dev.pampa.fluidweather.core.data.DataWipeGuard
+import dev.pampa.fluidweather.core.data.listFilesStrict
 import dev.pampa.fluidweather.core.weather.WeatherWipeEpoch
 import dev.pampa.fluidweather.core.weather.withWeatherWipeEpoch
 import java.io.File
@@ -181,9 +182,9 @@ class RadarTileStore(
       mutex.withLock { synchronized(filesLock) {
         disabled = true
         // Letti dalla cartella: anche quelli rimasti da un'app chiusa a meta' scaricamento.
-        directory.absoluteFile.parentFile?.listFiles { file -> file.name.startsWith(TRANSFER_PREFIX) }?.forEach { part ->
-          if (!part.delete() && part.exists()) throw IOException("Cannot clear radar transfer")
-        }
+        directory.absoluteFile.parentFile?.listFilesStrict().orEmpty()
+          .filter { it.name.startsWith(TRANSFER_PREFIX) || it.name.startsWith(DOWNLOAD_PREFIX) }
+          .forEach { part -> if (!part.delete() && part.exists()) throw IOException("Cannot clear radar transfer") }
         if (directory.exists() && !directory.deleteRecursively()) throw IOException("Cannot clear radar tiles")
         disabled = false
       } }
@@ -205,5 +206,8 @@ class RadarTileStore(
   private companion object {
     /** I file in arrivo stanno accanto alla cartella delle tile, non dentro. */
     const val TRANSFER_PREFIX = "fluid-radar-"
+
+    /** `EngineHttp.download` scrive prima in un file suo, accanto alla destinazione: qui solo il radar scarica cosi'. */
+    const val DOWNLOAD_PREFIX = ".download-"
   }
 }

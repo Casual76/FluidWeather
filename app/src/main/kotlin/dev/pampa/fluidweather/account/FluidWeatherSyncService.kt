@@ -474,7 +474,10 @@ internal class FluidWeatherSyncService(
           startupAccountConfirmed.set(true)
           return@withLock exitSyncProvisionalWindowIfClean()
         }
-        val answer = askStoreAtStartup()
+        // Un'uscita vista non si dimentica perche' poi lo Store tace: la toglie solo una risposta vera.
+        val answer = askStoreAtStartup().let {
+          if (it == StartupAnswer.None && remoteExitPendingAtStartup) StartupAnswer.ExitPending else it
+        }
         remoteExitPendingAtStartup = answer == StartupAnswer.ExitPending
         val live = when (answer) {
           is StartupAnswer.Settled -> answer.state

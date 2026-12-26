@@ -1,7 +1,9 @@
 package dev.pampa.fluidweather.core.data
 
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import dev.antigravity.fluidengine.vault.FluidVault
@@ -15,10 +17,13 @@ import dev.antigravity.fluidengine.vault.VaultUnavailability
 import java.io.File
 import java.io.IOException
 import javax.crypto.IllegalBlockSizeException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -56,6 +61,12 @@ class ProviderKeysTroubleTest {
     val vaultDir = File(root, "vault").apply { mkdirs() }
     val asideDir = File(root, "da-parte")
     val file get() = File(vaultDir, "provider_keys/datastore/keys.preferences_pb.fv")
+
+    /** La scheda della sezione: la chiave del file, chiusa dal Keystore. */
+    val card get() = File(vaultDir, "provider_keys.key")
+
+    /** Il vecchio file in chiaro della 2.1.3, da cui la cassaforte prende le chiavi. */
+    val legacy = File(root, ProviderKeysStore.LEGACY_FILE_NAME)
     val aside get() = asideDir.listFiles { f -> f.name.startsWith("keys-") }.orEmpty().toList()
 
     fun open(forgetCopies: suspend () -> Unit = {}, block: suspend (ProviderKeysStore) -> Unit) = runBlocking {
@@ -64,7 +75,9 @@ class ProviderKeysTroubleTest {
         val vault = FluidVault.create(dir = vaultDir, keystore = keystore, clock = { 0L }, scope = scope)
         val section = vault.section(ProviderKeysStore.VAULT_SECTION, VaultAccess.Device())
         withTimeout(20_000L) {
-          block(ProviderKeysStore(ProviderKeysVault(section, { vaultDir }, { asideDir }, scope = scope), forgetCopies))
+          val migration = LegacyProviderKeysMigration(legacy) { PreferenceDataStoreFactory.create(scope = scope) { legacy } }
+          val source = ProviderKeysVault(section, { vaultDir }, { asideDir }, listOf(migration), listOf(legacy), scope)
+          block(ProviderKeysStore(source, forgetCopies))
         }
       } finally {
         scope.coroutineContext[Job]!!.let { it.cancel(); it.join() }
@@ -253,6 +266,68 @@ class ProviderKeysTroubleTest {
       store.startOver()
       assertFalse("anche ripartendo da vuoto", copies)
     }
+  }
+
+  @Test
+  fun `la scheda della cassaforte rovinata non fa buttare il file delle chiavi, che e' buono`() {
+    val phone = Phone("scheda")
+    phone.open { it.saveAll() }
+    val good = phone.card.readBytes()
+    phone.card.writeBytes(good.copyOf().also { it[it.lastIndex] = (it[it.lastIndex].toInt() xor 1).toByte() })
+    phone.open { store -> assertEquals(ProviderKeysStatus.Unreadable, store.status.first()) }
+    assertTrue("niente messo da parte", phone.aside.isEmpty())
+
+    phone.card.writeBytes(good)
+    phone.open { store -> assertEquals(saved, store.current()) }
+  }
+
+  @Test
+  fun `ripartendo da vuoto le chiavi non tornano dal vecchio file in chiaro`() {
+    val phone = Phone("vecchio-file")
+    phone.open { it.saveAll() }
+    runBlocking {
+      val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+      PreferenceDataStoreFactory.create(scope = scope) { phone.legacy }.edit { it[stringPreferencesKey("key_openweathermap")] = "vecchia" }
+      scope.coroutineContext[Job]!!.let { it.cancel(); it.join() }
+    }
+    phone.keystore.trouble = passing.values.first()
+    phone.open { store ->
+      assertEquals(ProviderKeysStatus.Unreadable, store.status.first())
+      store.startOver()
+    }
+    assertFalse(phone.legacy.exists())
+    phone.keystore.trouble = null
+    phone.open { store -> assertEquals(emptyMap<String, String>(), store.current()) }
+  }
+
+  @Test
+  fun `se togliere tutto non riesce le chiavi ci sono ancora`() {
+    val phone = Phone("bloccato")
+    phone.open { it.saveAll() }
+    assertTrue(File(phone.asideDir, "keys-bloccato/dentro").mkdirs())
+    phone.open { store ->
+      assertTrue(runCatching { store.startOver() }.exceptionOrNull() is IOException)
+      assertEquals(saved, store.current())
+    }
+  }
+
+  @Test
+  fun `un salvataggio partito prima dello svuotamento non rimette la chiave`() {
+    val phone = Phone("a-cavallo")
+    phone.open { it.saveAll() }
+    val entered = CompletableDeferred<Unit>()
+    val go = CompletableDeferred<Unit>()
+    phone.open({ entered.complete(Unit); go.await() }) { store ->
+      coroutineScope {
+        val saving = async { runCatching { store.set("openweathermap", "tardi") } }
+        entered.await()
+        store.clear()
+        go.complete(Unit)
+        assertTrue(saving.await().exceptionOrNull() is IOException)
+      }
+      assertEquals(emptyMap<String, String>(), store.current())
+    }
+    phone.open { store -> assertEquals(emptyMap<String, String>(), store.current()) }
   }
 
   @Test

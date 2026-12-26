@@ -67,7 +67,8 @@ class RadarTileWipeTest {
   @Test(timeout = 10_000) fun `clear removes downloads left behind by a dead process and nothing else`() = runBlocking {
     val root = Files.createTempDirectory("radar-leftovers").toFile()
     try {
-      val left = listOf("fluid-radar-123.transfer", "fluid-radar-123.transfer.part").map { File(root, it).apply { writeText("tile") } }
+      // Il primo lo crea il radar, il secondo EngineHttp mentre scarica: e' quello con dentro la tessera.
+      val left = listOf("fluid-radar-123.transfer", ".download-456.part").map { File(root, it).apply { writeText("tile") } }
       val other = File(root, "providers.txt").apply { writeText("not ours") }
       RadarTileStore(File(root, "tiles"), Http(), decoder).clear()
       assertEquals(emptyList<File>(), left.filter { it.exists() })

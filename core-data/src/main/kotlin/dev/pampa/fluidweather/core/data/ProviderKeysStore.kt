@@ -19,6 +19,7 @@ import dev.antigravity.fluidengine.vault.preferencesDataStore as vaultPreference
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.AEADBadTagException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -102,6 +103,9 @@ class ProviderKeysStore internal constructor(
   private val reloadTrigger = MutableStateFlow(0L)
   private val hadReadFailure = AtomicBoolean(false)
 
+  /** Cresce a ogni svuotamento: un salvataggio partito prima non deve rimettere la chiave dopo. */
+  private val wipes = AtomicLong(0L)
+
   /** Vero se l'ultimo salvataggio non e' riuscito perche' la cassaforte non si apre. */
   private val writeRefused = MutableStateFlow(false)
 
@@ -145,8 +149,10 @@ class ProviderKeysStore internal constructor(
   suspend fun current(): Map<String, String> = keys.first()
 
   suspend fun set(providerId: String, key: String?) {
+    val before = wipes.get()
     forgetCopies()
     write { preferences ->
+      if (wipes.get() != before) throw IOException("le chiavi sono state cancellate nel frattempo")
       val preferenceKey = stringPreferencesKey("$PREFIX$providerId")
       if (key.isNullOrBlank()) preferences -= preferenceKey else preferences[preferenceKey] = key
     }
@@ -167,6 +173,7 @@ class ProviderKeysStore internal constructor(
    */
   suspend fun startOver() = startOverMutex.withLock {
     withContext(NonCancellable) {
+      wipes.incrementAndGet()
       forgetCopies()
       try {
         source.reset()
@@ -180,6 +187,7 @@ class ProviderKeysStore internal constructor(
 
   /** Cancella tutte le chiavi API salvate nel vault (usato su uscita da remoto / wipe account). */
   suspend fun clear() {
+    wipes.incrementAndGet()
     try {
       write { it.clear() }
     } catch (error: Exception) {
@@ -234,16 +242,18 @@ class ProviderKeysStore internal constructor(
 
     private fun openVault(context: Context): ProviderKeysVault {
       val appContext = context.applicationContext
+      val legacyFile = File(appContext.filesDir, "datastore/$LEGACY_FILE_NAME")
       return ProviderKeysVault(
         section = FluidVault.get(appContext).section(VAULT_SECTION, VaultAccess.Device()),
         vaultDir = { File(appContext.noBackupFilesDir, "fluid-vault/${FluidVault.DefaultSection}") },
         asideDir = { File(appContext.noBackupFilesDir, ASIDE_DIR) },
         migrations = listOf(
           LegacyProviderKeysMigration(
-            legacyFile = File(appContext.filesDir, "datastore/$LEGACY_FILE_NAME"),
+            legacyFile = legacyFile,
             legacyStore = { appContext.legacyProviderKeysStore },
           ),
         ),
+        legacyFiles = listOf(legacyFile, File(legacyFile.path + ".tmp")),
       )
     }
   }
@@ -274,6 +284,8 @@ internal class ProviderKeysVault(
   private val vaultDir: () -> File,
   private val asideDir: () -> File,
   private val migrations: List<DataMigration<Preferences>> = emptyList(),
+  /** Il vecchio file in chiaro da cui [migrations] prende le chiavi: ripartendo da vuoto se ne va, o tornerebbero da li'. */
+  private val legacyFiles: List<File> = emptyList(),
   private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
   private val wall: () -> Long = System::currentTimeMillis,
 ) : ProviderKeysSource {
@@ -288,7 +300,7 @@ internal class ProviderKeysVault(
     fileName = ProviderKeysStore.VAULT_FILE,
     corruptionHandler = ReplaceFileCorruptionHandler { error ->
       // Rilanciare lascia il file com'e': la prossima lettura riprova.
-      if (!error.isCertainlyDamaged()) throw error
+      if (!error.isCertainlyDamaged(sectionOpened = section.isOpen)) throw error
       setAside()
       emptyPreferences()
     },
@@ -307,7 +319,7 @@ internal class ProviderKeysVault(
       if (!alreadyTold) notice.delete()
       throw IOException("il file delle chiavi non si sposta: resta dov'e'")
     }
-    asideFiles().sortedByDescending { it.name }.drop(KEPT).forEach { it.delete() }
+    runCatching { asideFiles().sortedByDescending { it.name }.drop(KEPT).forEach { it.delete() } }
     noticeChanged.update { it + 1L }
   }
 
@@ -317,19 +329,22 @@ internal class ProviderKeysVault(
   }
 
   override suspend fun forgetDamaged() = withContext(Dispatchers.IO) {
-    (asideFiles() + notice).forEach { file ->
-      if (file.exists() && !file.delete()) throw IOException("un file messo da parte non si cancella")
-    }
+    (asideFiles() + notice).forEach(::deleteStrict)
     noticeChanged.update { it + 1L }
   }
 
+  /** Prima cio' che puo' non riuscire: se si ferma li', le chiavi nella cassaforte ci sono ancora. */
   override suspend fun reset() {
-    section.reset()
+    withContext(Dispatchers.IO) { legacyFiles.forEach(::deleteStrict) }
     forgetDamaged()
+    section.reset()
   }
 
-  private fun asideFiles(): List<File> =
-    asideDir().listFiles { file -> file.name.startsWith(ASIDE_PREFIX) }.orEmpty().toList()
+  private fun deleteStrict(file: File) {
+    if (file.exists() && !file.delete()) throw IOException("${file.name} non si cancella")
+  }
+
+  private fun asideFiles(): List<File> = asideDir().listFilesStrict().filter { it.name.startsWith(ASIDE_PREFIX) }
 
   internal companion object {
     const val NOTICE = "da-dire"
@@ -352,13 +367,14 @@ internal fun Throwable.comesFromVault(): Boolean =
 
 /**
  * Vero solo se il file e' rovinato di certo: l'intestazione non e' quella della cassaforte, o il contenuto non passa il
- * controllo della cifratura. Una chiave che «non c'e'» ([VaultException.Invalidated]) non lo e': il servizio delle chiavi
+ * controllo della cifratura, con la sezione aperta ([sectionOpened]): se la sezione non si e' aperta il guasto e' nella
+ * sua scheda o nella sua chiave, e il file delle chiavi puo' essere buono. Una chiave che «non c'e'» ([VaultException.Invalidated]) non lo e': il servizio delle chiavi
  * di Android risponde cosi' anche quando non sta bene lui. Nemmeno un [VaultException.Corrupt] nato da un altro errore,
  * che il Keystore usa anche per i suoi guasti. Nel dubbio non si scrive.
  */
-internal fun CorruptionException.isCertainlyDamaged(): Boolean = when (val why = cause) {
+internal fun CorruptionException.isCertainlyDamaged(sectionOpened: Boolean): Boolean = when (val why = cause) {
   null -> true
-  is VaultException.Corrupt -> why.cause == null || why.cause is AEADBadTagException
+  is VaultException.Corrupt -> sectionOpened && (why.cause == null || why.cause is AEADBadTagException)
   else -> false
 }
 
