@@ -311,6 +311,7 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
         nowcastAlertProbability = this[Keys.NowcastProbability],
         nowcastAlertActive = this[Keys.NowcastActive] ?: false,
         nowcastShownUntilMillis = this[Keys.NowcastShownUntil],
+        nowcastShownWindow = this[Keys.NowcastShownWindow],
         precipitationOnsetMillis = this[Keys.PrecipOnset],
         precipitationEndMillis = this[Keys.PrecipEnd],
         rainOpenAtMillis = this[Keys.RainOpenAt],
@@ -358,6 +359,7 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
       set(Keys.NowcastProbability, ledger.nowcastAlertProbability)
       this[Keys.NowcastActive] = ledger.nowcastAlertActive
       set(Keys.NowcastShownUntil, ledger.nowcastShownUntilMillis)
+      set(Keys.NowcastShownWindow, ledger.nowcastShownWindow)
       set(Keys.PrecipOnset, ledger.precipitationOnsetMillis)
       set(Keys.PrecipEnd, ledger.precipitationEndMillis)
       set(Keys.RainOpenAt, ledger.rainOpenAtMillis)
@@ -408,6 +410,7 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
     val NowcastAt = longPreferencesKey("ledger_nowcast_at")
     val NowcastProbability = doublePreferencesKey("ledger_nowcast_probability")
     val NowcastActive = booleanPreferencesKey("ledger_nowcast_active")
+    val NowcastShownWindow = stringPreferencesKey("ledger_nowcast_shown_window")
     val NowcastShownUntil = longPreferencesKey("ledger_nowcast_shown_until")
     val PrecipOnset = longPreferencesKey("ledger_precip_onset")
     val PrecipEnd = longPreferencesKey("ledger_precip_end")

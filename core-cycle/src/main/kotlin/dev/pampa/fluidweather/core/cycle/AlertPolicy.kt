@@ -109,6 +109,7 @@ sealed interface LedgerMutation {
     val probability: Double,
     val ordinaryDay: Long? = null,
     val shownUntilMillis: Long? = null,
+    val shownWindow: String? = null,
   ) : LedgerMutation {
     override fun apply(ledger: NotificationLedger): NotificationLedger = incrementOrdinary(
       ledger.copy(
@@ -116,6 +117,7 @@ sealed interface LedgerMutation {
         nowcastAlertProbability = probability,
         nowcastAlertActive = true,
         nowcastShownUntilMillis = shownUntilMillis,
+        nowcastShownWindow = shownWindow,
       ),
       ordinaryDay,
     )
@@ -240,7 +242,7 @@ object AlertPolicy {
 
   const val NOWCAST_REPEAT_MILLIS: Long = 3 * 3_600_000L
   const val NOWCAST_ESCALATION: Double = 0.20
-  /** Di quanto deve allungarsi l'avviso del barometro perche' valga la pena riscriverlo. */
+  /** Di quanto deve spostarsi la scadenza del barometro perche' valga la pena riscriverlo. */
   const val NOWCAST_REFRESH_MILLIS: Long = 10 * 60_000L
   const val EVENT_DISTINCT_MILLIS: Long = 2 * 3_600_000L
   /** La 2.1.3 leggeva le ore di certi servizi con un'ora di ritardo: la pioggia puo' essere cominciata un'ora prima di quella annunciata. */
@@ -717,6 +719,7 @@ object AlertPolicy {
                 atMillis = inputs.nowMillis,
                 probability = strongest.probability,
                 shownUntilMillis = notification.expiresAtMillis,
+                shownWindow = strongest.window,
                 ordinaryDay = slotDay,
               ),
             )
@@ -741,9 +744,10 @@ object AlertPolicy {
           // Il barometro e' ancora in allerta: l'avviso «entro un'ora» non deve sparire dopo un'ora. Non suona e non conta
           // nel tetto del giorno; il passo tiene quieta la tendina in sorveglianza, dove si passa di qui ogni minuto.
           val until = nowcastWindowEnd(strongest.window, inputs.nowMillis)
-          if (until - (inputs.ledger.nowcastShownUntilMillis ?: Long.MIN_VALUE / 2) >= NOWCAST_REFRESH_MILLIS) {
+          val previous = inputs.ledger.nowcastShownUntilMillis
+          if (strongest.window != inputs.ledger.nowcastShownWindow || previous == null || abs(until - previous) >= NOWCAST_REFRESH_MILLIS) {
             refreshed += nowcastNotification(strongest, quiet = true)
-            baseLedger = baseLedger.copy(nowcastShownUntilMillis = until)
+            baseLedger = baseLedger.copy(nowcastShownUntilMillis = until, nowcastShownWindow = strongest.window)
           }
         }
       } else if (inputs.ledger.nowcastAlertActive) {

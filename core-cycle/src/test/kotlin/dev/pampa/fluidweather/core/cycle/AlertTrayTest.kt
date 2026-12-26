@@ -314,6 +314,24 @@ class AlertTrayTest {
     assertEquals(null, phone.shown(3.0))
   }
 
+  @Test fun ilBarometroCorreggeAncheLaFinestraPiuBreveATettoRaggiunto() {
+    fun round(minute: Int, window: String, ledger: NotificationLedger) = AlertPolicy.decide(
+      AlertInputs(noon + minute * 60_000L, rome, NotificationSettings(dailyOrdinaryBudget = 1), ledger,
+        NowcastVerdict(listOf(WindowVerdict(window, 0.7, 0.6, 0.8, emptyList())), AlertLevel.ALLERTA), emptyList(), emptyList()),
+      ItalianTexts,
+    )
+    val first = round(0, "1-3h", NotificationLedger()).ledger
+    val shorter = round(1, "0-1h", first)
+    assertTrue(shorter.notifications.isEmpty())
+    assertTrue(shorter.refreshed.single().onlyAlertOnce)
+    assertEquals(noon + 61 * 60_000L, shorter.refreshed.single().expiresAtMillis)
+    assertEquals(1, shorter.ledger.ordinarySentCount)
+    assertTrue(round(2, "0-1h", shorter.ledger).refreshed.isEmpty())
+    // Cambia la finestra, ma le due scadenze quasi coincidono.
+    assertEquals(1, round(119, "0-1h", first).refreshed.size)
+    assertEquals(1, round(2, "0-1h", shorter.ledger.copy(nowcastShownUntilMillis = noon + 80 * 60_000L)).refreshed.size)
+  }
+
   @Test fun `in sorveglianza la tendina non si riscrive ogni minuto`() {
     val verdict = NowcastVerdict(listOf(WindowVerdict("0-1h", 0.7, 0.6, 0.8, emptyList())), AlertLevel.ALLERTA)
     var ledger = NotificationLedger()

@@ -31,6 +31,7 @@ class NotificationLedgerCodecTest {
         "METEOALARM|it009|fog|20619" to OfficialLineageMark(2, 1_781_600_000_000L, area = "IT toscana", missedAtMillis = 1_781_580_000_000L, withdrawn = false),
       ),
       officialAlertsUnverified = true,
+      nowcastShownWindow = "1-3h",
       nowcastShownUntilMillis = 1_781_521_200_000L,
       rainPlaceKey = "gps",
       rainElsewhere = mapOf("place-7" to RainMemory(1L, null, true, null, 5L, 6L, 7L, true, WeatherKind.SNOW, OnsetNotice(OnsetWord.HEAVIER, 8L, null)), "gps@43.77,11.25" to RainMemory()),

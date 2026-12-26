@@ -91,8 +91,9 @@ data class NotificationLedger(
   val nowcastAlertAtMillis: Long? = null,
   val nowcastAlertProbability: Double? = null,
   val nowcastAlertActive: Boolean = false,
-  /** Fin quando vale l'avviso del barometro in tendina: finche' l'allerta dura si allunga in silenzio. */
+  /** Fin quando vale l'avviso del barometro in tendina: si aggiorna in silenzio insieme alla finestra. */
   val nowcastShownUntilMillis: Long? = null,
+  val nowcastShownWindow: String? = null,
   /** L'inizio e la fine di precipitazione gia' annunciati (ora dell'evento, non dell'avviso). */
   val precipitationOnsetMillis: Long? = null,
   val precipitationEndMillis: Long? = null,
