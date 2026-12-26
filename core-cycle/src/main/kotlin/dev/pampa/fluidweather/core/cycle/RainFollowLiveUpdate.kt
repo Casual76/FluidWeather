@@ -276,7 +276,9 @@ class RainFollowController(
       try {
         memory.clearForWipe()
       } finally {
-        sinkQueue { runCatching { sinkProvider()?.remove(RainFollowLiveBuilder.LIVE_ID) } }
+        // Anche quella del processo di prima, che l'engine non conosce.
+        inherited = true
+        removeLive()
       }
     }
   }

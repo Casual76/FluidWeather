@@ -444,6 +444,14 @@ class Ondata2bNotificationsAndBatteryTest {
     assertFalse(later.isFollowing())
     assertEquals(null, stored)
 
+    // Uno svuotamento appena rinato il processo, prima che qualcuno guardi la sessione.
+    stored = noon
+    shown = true
+    removed = 0
+    controller { shown }.onWipe()
+    assertEquals(1, removed)
+    assertEquals(null, stored)
+
     // Ripubblicata da questo processo, l'engine la conosce: la tendina non si guarda piu'.
     stored = noon
     shown = true

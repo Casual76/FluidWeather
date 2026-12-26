@@ -87,6 +87,11 @@ class HomeNowTest {
     clock = midnight + 10 * 60_000L
     compose.waitForIdle()
     assertNotEquals("il 2 giugno adesso e' oggi", tomorrow, today())
+    fun first() = shown!!.days.first().rows.first().timestampMillis
+    assertEquals("fino alla mezza vale ancora l'ora delle 23:30", midnight - hour / 2, first())
+    clock = midnight + 40 * 60_000L
+    compose.waitForIdle()
+    assertEquals(midnight + hour / 2, first())
   }
 
   @Test fun `la temperatura attuale appena scaricata si vede subito`() {

@@ -72,7 +72,6 @@ import dev.pampa.fluidweather.strings.formatNumber
 import dev.pampa.fluidweather.strings.UnitFormatter
 import dev.pampa.fluidweather.strings.labelRes
 import dev.pampa.fluidweather.strings.spokenWindFrom
-import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -389,17 +388,18 @@ fun HourlyWeatherSheet(
   }
 }
 
+private const val QuarterMillis = 900_000L
+
 /** Il modello della pagina, ricalcolato quando cambiano le ore, le unita' o l'ora corrente. */
 @Composable
 internal fun rememberHourlyModel(state: HomeUiState): HourlyModel? {
   val units = rememberUnitFormatter()
   val resources = LocalContext.current.resources
   val todayLabel = stringResource(R.string.common_today)
-  // L'ora del posto, non quella di Greenwich: a Delhi il giorno comincia a meta' della sua.
-  val now = LocalHomeNow.current ?: rememberHomeNow(state)
-  val hourStart = Instant.ofEpochMilli(now).atZone(state.placeZone).truncatedTo(ChronoUnit.HOURS).toInstant().toEpochMilli()
-  return remember(state.fusedHours, state.providersResponding, state.placeZone, units, hourStart, todayLabel) {
-    HourlyModel.of(state, hourStart, units, resources, todayLabel)
+  // Al passo del quarto d'ora: a Delhi il giorno comincia a meta' dell'ora di Greenwich, e le previsioni finiscono a meta' della sua.
+  val quarter = (LocalHomeNow.current ?: rememberHomeNow(state)) / QuarterMillis
+  return remember(state.fusedHours, state.providersResponding, state.placeZone, units, quarter, todayLabel) {
+    HourlyModel.of(state, quarter * QuarterMillis, units, resources, todayLabel)
   }
 }
 

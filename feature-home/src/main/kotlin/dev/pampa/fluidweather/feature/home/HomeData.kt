@@ -588,7 +588,7 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
             officialAlertsSource = value.officialAlertsSource, officialAlertsPoint = value.officialAlertsPoint)
           briefSnapshot = null
         }
-        val needsRefresh = cached == null || cached.fused.hours.isEmpty() ||
+        val needsRefresh = cached == null || cached.fused.hours.overlapping(now).isEmpty() ||
           cached.ageMillis(now) !in -WeatherSnapshotRefresher.CLOCK_SKEW_MILLIS..cadenceMillis
         val attempt = if (canRefresh && needsRefresh) {
           homeCatching { deps.snapshotRefresher.refresh(key, latitude, longitude, registerPredictions = registerHere) }

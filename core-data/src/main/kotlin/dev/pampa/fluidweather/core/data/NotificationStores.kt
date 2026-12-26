@@ -53,11 +53,12 @@ class NotificationSettingsStore(
 
   private suspend fun editSummaryChoice(change: (MutablePreferences) -> Unit) {
     context.notificationStore.edit { prefs ->
-      val before = decodeSettings(prefs)
+      // Un valore vecchio che non si legge non deve impedire di riscriverlo: ci passano il ripristino e lo svuotamento.
+      val before = runCatching { decodeSettings(prefs) }.getOrNull()
       change(prefs)
-      val after = decodeSettings(prefs)
+      val after = runCatching { decodeSettings(prefs) }.getOrNull() ?: return@edit
       if (!after.dailySummary) prefs.remove(Keys.SummarySince)
-      else if (!before.dailySummary || before.summaryHour != after.summaryHour || before.summaryMinute != after.summaryMinute) {
+      else if (before == null || !before.dailySummary || before.summaryHour != after.summaryHour || before.summaryMinute != after.summaryMinute) {
         prefs[Keys.SummarySince] = clock()
       }
     }

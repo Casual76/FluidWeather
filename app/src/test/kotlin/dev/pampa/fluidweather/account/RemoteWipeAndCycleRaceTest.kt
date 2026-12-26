@@ -353,12 +353,24 @@ class RemoteWipeAndCycleRaceTest {
     }
   }
 
-  private suspend fun saveUnknownUnit() {
+  /** Un numero salvato come testo: rileggerlo prima di riscriverlo fermerebbe il ripristino e lo svuotamento. */
+  @Test
+  fun aNotificationValueOfTheWrongTypeIsOverwritten() = withSyncFiles { _ ->
+    saveText("notifications", "summary_hour", "nove")
+    val store = NotificationSettingsStore(app)
+    val wanted = NotificationSettings(dailySummary = true, summaryHour = 9)
+    store.replace(wanted)
+    assertEquals(wanted, store.current())
+  }
+
+  private suspend fun saveUnknownUnit() = saveText("units", "temperature", "FUTURE")
+
+  private suspend fun saveText(name: String, key: String, value: String) {
     val job = SupervisorJob()
     try {
       PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job)) {
-        File(app.filesDir, "datastore/units.preferences_pb")
-      }.edit { it[stringPreferencesKey("temperature")] = "FUTURE" }
+        File(app.filesDir, "datastore/$name.preferences_pb")
+      }.edit { it[stringPreferencesKey(key)] = value }
     } finally {
       job.cancelAndJoin()
     }
