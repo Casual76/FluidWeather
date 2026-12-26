@@ -288,6 +288,7 @@ class ProviderKeysTroubleTest {
     assertTrue(runCatching { store.set("openweathermap", "nuova") }.exceptionOrNull() is IOException)
     store.state.first().let {
       assertEquals(ProviderKeysStatus.Unwritable, it.status)
+      assertEquals(1, it.readableKeys?.size)
       assertEquals(mapOf("openweathermap" to "chiave-owm"), it.keys)
     }
     writable = true
@@ -299,6 +300,7 @@ class ProviderKeysTroubleTest {
     store.state.first().let {
       assertEquals(emptyMap<String, String>(), it.keys)
       assertEquals(ProviderKeysStatus.Unreadable, it.status)
+      assertEquals(null, it.readableKeys)
     }
   }
 

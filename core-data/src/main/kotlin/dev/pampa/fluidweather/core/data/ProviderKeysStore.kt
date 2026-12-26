@@ -71,7 +71,10 @@ enum class ProviderKeysStatus {
  * Le chiavi e come stanno, lette insieme: quando non si leggono [keys] e' vuota, e solo [status] dice che non vuol dire
  * «nessuna chiave». Non e' una `data class` di proposito: il suo testo non deve portare le chiavi in un registro.
  */
-class ProviderKeysState internal constructor(val keys: Map<String, String>, val status: ProviderKeysStatus)
+class ProviderKeysState internal constructor(val keys: Map<String, String>, val status: ProviderKeysStatus) {
+  /** Null se non si leggono, mappa vuota se non ce ne sono. */
+  val readableKeys: Map<String, String>? get() = keys.takeUnless { status == ProviderKeysStatus.Unreadable }
+}
 
 /**
  * Le chiavi API dell'utente (BYO-key per OpenWeatherMap / Meteosource).
