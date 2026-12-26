@@ -29,6 +29,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.WorkManagerTestInitHelper
 import dev.antigravity.fluidengine.foundation.EngineSettings
+import dev.antigravity.fluidengine.foundation.FluidFirstUseKeys
 import dev.antigravity.fluidengine.net.EngineHttp
 import dev.antigravity.fluidengine.net.EngineHttpResponse
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
@@ -267,6 +268,43 @@ class WiringTest {
     graph.selectedPlaceStore.select(7)
     scene { FluidWeatherNavHost(graph, startAtOnboarding = false) }
     await("un giro nuovo") { asked.get() > 0 }
+  }
+
+  // --- 2.2.1: il foglio delle novita' racconta la 2.2.0, e si vede una volta ---
+
+  /** L'app aperta da chi ha gia' visto le novita' di [seen]; la 2.1.3 non aveva il foglio e non lo segnava. */
+  private fun openAfter(seen: String?, updated: Boolean) {
+    whileOpen()
+    shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).apply {
+      firstInstallTime = 1L
+      lastUpdateTime = if (updated) 2L else 1L
+    }
+    runBlocking { graph.firstUseStore.write(FluidFirstUseKeys.welcomeSeen(), seen) }
+    scene { FluidWeatherNavHost(graph, startAtOnboarding = false) }
+  }
+
+  private fun newsShown() = shown(app.getString(R.string.welcome_whats_new_title))
+
+  private fun assertNoNews() = repeat(120) {
+    compose.mainClock.advanceTimeBy(32)
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
+    Thread.sleep(10)
+    assertFalse("il foglio delle novita'", newsShown())
+  }
+
+  @Test fun chiAggiornaDalla213VedeLeNovita() {
+    openAfter(seen = null, updated = true)
+    await("le novita'") { newsShown() }
+  }
+
+  @Test fun chiAggiornaDalla220NonLeRivede() {
+    openAfter(seen = "2.2.0", updated = true)
+    assertNoNews()
+  }
+
+  @Test fun unInstallazioneNuovaNonHaNovita() {
+    openAfter(seen = null, updated = false)
+    assertNoNews()
   }
 
   // --- L2, L3: i collegamenti e l'introduzione ---

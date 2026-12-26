@@ -181,6 +181,12 @@ internal fun NavController.openFromOutside(route: String) {
 }
 
 /**
+ * La versione di cui parla il foglio delle novita', che si vede una volta sola. Si cambia insieme ai suoi testi
+ * (`welcome_feat_*`): con la versione dell'app, una correzione come la 2.2.1 lo riaprirebbe a chi l'ha gia' letto.
+ */
+private const val WHATS_NEW_VERSION = "2.2.0"
+
+/**
  * Le pagine sono quelle dell'engine (`FluidNavHost`): opache e da destra, la pagina sotto che
  * arretra di un terzo, e il back che segue la posizione vera del dito invece di correre davanti.
  * Le quattro transizioni a mano che stavano qui (e la parallasse del 25%) non servono piu'.
@@ -455,7 +461,7 @@ private fun FluidWeatherRoutes(
         },
       )
       val welcomeState = rememberFluidWelcomeState(
-        versionName = BuildConfig.VERSION_NAME,
+        versionName = WHATS_NEW_VERSION,
         hasNews = true,
         hasWelcome = false,
         suppressed = request != null,
