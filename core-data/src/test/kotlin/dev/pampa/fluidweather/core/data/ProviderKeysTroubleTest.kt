@@ -109,6 +109,9 @@ class ProviderKeysTroubleTest {
 
   private suspend fun ProviderKeysStore.saveAll() = saved.forEach { (id, key) -> set(id, key) }
 
+  /** Il segno «da dire» arriva un attimo dopo la lettura: si aspetta, col tempo di [Phone.open]. */
+  private suspend fun ProviderKeysStore.awaits(expected: ProviderKeysStatus) = status.first { it == expected }
+
   /** Gli errori che il Keystore da' anche quando le chiavi ci sono ancora. */
   private val passing = mapOf(
     "chiave che sembra persa" to { VaultException.Invalidated(VaultInvalidation.KeyLost) },
@@ -180,14 +183,14 @@ class ProviderKeysTroubleTest {
 
     phone.open { store ->
       assertEquals(emptyMap<String, String>(), store.current())
-      assertEquals(ProviderKeysStatus.Damaged, store.status.first())
+      store.awaits(ProviderKeysStatus.Damaged)
       assertArrayEquals("il file rovinato e' intero, da parte", broken, phone.aside.single().readBytes())
       store.set("openweathermap", "chiave-nuova")
       assertEquals(mapOf("openweathermap" to "chiave-nuova"), store.current())
     }
     // Lo si dice finche' la persona non risponde, anche riaprendo l'app; poi basta.
     phone.open { store ->
-      assertEquals(ProviderKeysStatus.Damaged, store.status.first())
+      store.awaits(ProviderKeysStatus.Damaged)
       store.acknowledgeDamage()
       assertEquals(ProviderKeysStatus.Ready, store.status.first())
     }
@@ -437,7 +440,7 @@ class ProviderKeysTroubleTest {
     phone.open { it.saveAll() }
     phone.file.writeBytes(ByteArray(0))
     phone.open { store ->
-      assertEquals(ProviderKeysStatus.Damaged, store.status.first())
+      store.awaits(ProviderKeysStatus.Damaged)
       store.saveAll()
     }
     phone.keystore.wipe()

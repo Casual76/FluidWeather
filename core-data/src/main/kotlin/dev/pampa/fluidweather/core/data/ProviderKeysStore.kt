@@ -387,7 +387,11 @@ internal fun Throwable.comesFromVault(): Boolean =
  */
 internal fun CorruptionException.isCertainlyDamaged(sectionOpened: Boolean): Boolean = when (val why = cause) {
   null -> true
-  is VaultException.Corrupt -> sectionOpened && (why.cause == null || why.cause is AEADBadTagException)
+  is VaultException.Corrupt -> {
+    // Passando da un filo all'altro le coroutine possono avvolgere l'errore in una sua copia: conta quello piu' dentro.
+    val first = generateSequence(why) { it.cause as? VaultException.Corrupt }.last()
+    sectionOpened && (first.cause == null || first.cause is AEADBadTagException)
+  }
   else -> false
 }
 

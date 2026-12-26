@@ -68,7 +68,12 @@ class KeyRowReadabilityTest {
   @Test @Config(fontScale = 1.3f) fun `anche col testo grande`() = reads()
   @Test @Config(fontScale = 2f) fun `anche col testo doppio`() = reads()
 
-  @Test fun `gli avvisi sulle chiavi si leggono interi`() = troubleReads()
-  @Test @Config(fontScale = 1.3f) fun `gli avvisi anche col testo grande`() = troubleReads()
-  @Test @Config(fontScale = 2f) fun `gli avvisi anche col testo doppio`() = troubleReads()
+  // Uno sotto l'altro non ci stanno in uno schermo: qui e' piu' alto, nell'app la pagina scorre.
+  @Test @Config(qualifiers = TALL) fun `gli avvisi sulle chiavi si leggono interi`() = troubleReads()
+  @Test @Config(qualifiers = TALL, fontScale = 1.3f) fun `gli avvisi anche col testo grande`() = troubleReads()
+  @Test @Config(qualifiers = TALL, fontScale = 2f) fun `gli avvisi anche col testo doppio`() = troubleReads()
+
+  private companion object {
+    const val TALL = "it-rIT-w360dp-h2600dp-xhdpi"
+  }
 }
