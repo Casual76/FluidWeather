@@ -553,6 +553,7 @@ private fun HomeShell(
   val selectedWidget: HomeWidget? = detail.sheet
   val moonDay = rememberDetailDay(chosenPlaceId)
   val dailyDay = rememberDetailDay(chosenPlaceId)
+  val precipitation = rememberPrecipitationDetail(chosenPlaceId)
   // I fogli che si aprono con un tocco restano aperti quando l'Activity rinasce (il tablet che gira), come quelli delle tessere.
   // Prima di aver letto le localita' la Home sta sul GPS, che ha le sue allerte: fin li' il foglio aspetta.
   var alertsAsked by rememberSaveable(chosenPlaceId, saver = savedFor(chosenPlaceId, false)) { mutableStateOf(false) }
@@ -666,6 +667,7 @@ private fun HomeShell(
       LocalHomeNow provides nowMillis,
       LocalMoonDay provides moonDay,
       LocalDailyDay provides dailyDay,
+      LocalPrecipitationDetail provides precipitation,
     ) {
       val morphMenu = rememberFluidMorphMenuState()
       // Ondata 2c-3 · La Home di oggi: sul telefono a tutta finestra come sempre, sul tablet nel pannello di sinistra.
@@ -1466,7 +1468,31 @@ internal val LocalDailyDay = compositionLocalOf<MutableState<Long?>?> { null }
 
 @Composable
 internal fun rememberDetailDay(placeId: Long): MutableState<Long?> =
-  rememberSaveable(placeId, saver = savedFor<Long?>(placeId, null)) { mutableStateOf<Long?>(null) }
+  rememberDetailValue(placeId, null)
+
+internal val LocalPrecipitationDetail = compositionLocalOf<PrecipitationDetail?> { null }
+
+internal class PrecipitationDetail(
+  val day: MutableState<Long?>,
+  val window: MutableState<Int>,
+  val hoursExpanded: MutableState<Boolean>,
+  val sourcesExpanded: MutableState<Boolean>,
+  val overviewExpanded: MutableState<Boolean>,
+)
+
+@Composable
+internal fun rememberPrecipitationDetail(placeId: Long): PrecipitationDetail {
+  val day = rememberDetailDay(placeId)
+  val window = rememberDetailValue(placeId, 0)
+  val hours = rememberDetailValue(placeId, false)
+  val sources = rememberDetailValue(placeId, false)
+  val overview = rememberDetailValue(placeId, false)
+  return remember(placeId) { PrecipitationDetail(day, window, hours, sources, overview) }
+}
+
+@Composable
+private fun <T> rememberDetailValue(placeId: Long, first: T): MutableState<T> =
+  rememberSaveable(placeId, saver = savedFor(placeId, first)) { mutableStateOf(first) }
 
 /**
  * Salva uno stato insieme al posto a cui si riferisce. Dopo un processo ucciso la Home riparte da «La mia posizione»: il foglio di
