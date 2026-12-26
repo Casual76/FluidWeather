@@ -1,9 +1,9 @@
 # Stato Migrazione FluidWeather → Fluid Engine 4.0 (R35+)
 
-**Ultimo aggiornamento:** 2026-12-25
+**Ultimo aggiornamento:** 2026-12-26
 
 **Branch:** `t3/fluid-engine-r35-migration` (base `a407378`, release stable `2.1.3` / `versionCode 24`)  
-**Submodule `engine/`:** agganciato a **`8ba111a7`** (R39.4, tag `v4.0.0-r39.4`, dal 25/12); prima `7ee7333c` (R39.2, tag `v4.0.0-r39.2`, dal 23/12), `03473870` (R39.1, tag `v4.0.0-r39.1`, dal 21/12), `d5aacc8d` (R39, tag `v4.0.0-r39`, dal 20/12), `2f13ea06` (R38, rilascio 4.0, dal 15/12 con W3) e **`c88891c61260c47f87f5c3426a75eed6db1f251d`** (`4.0.0-dev` / R37, `origin/t3/liquid-glass-engine`; R35 `5616b73c` → R36 `9ef28de4` in Ondata 2b → R37 il 2026-12-10)
+**Submodule `engine/`:** agganciato a **`9d7dfcf2`** (R39.5, tag `engine-4.0.1`, dal 26/12); prima `8ba111a7` (R39.4, tag `v4.0.0-r39.4`, dal 25/12), `7ee7333c` (R39.2, tag `v4.0.0-r39.2`, dal 23/12), `03473870` (R39.1, tag `v4.0.0-r39.1`, dal 21/12), `d5aacc8d` (R39, tag `v4.0.0-r39`, dal 20/12), `2f13ea06` (R38, rilascio 4.0, dal 15/12 con W3) e **`c88891c61260c47f87f5c3426a75eed6db1f251d`** (`4.0.0-dev` / R37, `origin/t3/liquid-glass-engine`; R35 `5616b73c` → R36 `9ef28de4` in Ondata 2b → R37 il 2026-12-10)
 **Ambiente:** VM Cloud Linux (64 GiB RAM / 0 swap, `gradle-slots` MCP obbligatorio, no `/dev/kvm`, Tab S9 `R52X50DKRBW` via PC locale `0c1f503b-15df-4bc4-b7b1-2a6da10718fe`).
 
 ---
