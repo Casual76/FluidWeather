@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.core.data
 
+import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -16,6 +17,7 @@ import dev.antigravity.fluidengine.vault.VaultKeystore
 import dev.antigravity.fluidengine.vault.VaultUnavailability
 import java.io.File
 import java.io.IOException
+import javax.crypto.AEADBadTagException
 import javax.crypto.IllegalBlockSizeException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -120,6 +122,21 @@ class ProviderKeysTroubleTest {
       VaultException.Corrupt(cause = IllegalBlockSizeException().apply { initCause(RuntimeException("servizio giu'")) })
     },
   )
+
+  /** Le coroutine possono dare l'errore dentro una sua copia: la risposta non cambia. */
+  @Test
+  fun `un errore avvolto dice quello che dice da solo`() {
+    fun damaged(cause: Throwable?, sectionOpened: Boolean = true): Boolean {
+      val answers = listOf(VaultException.Corrupt(cause = cause), VaultException.Corrupt(cause = VaultException.Corrupt(cause = cause)))
+        .map { CorruptionException("non si legge", it).isCertainlyDamaged(sectionOpened) }
+      return answers.distinct().single()
+    }
+    assertTrue("il contenuto non passa il controllo", damaged(AEADBadTagException()))
+    assertTrue("il file e' troncato", damaged(null))
+    assertFalse("e' un guasto del Keystore", damaged(IllegalBlockSizeException()))
+    assertFalse("la sezione non si e' aperta", damaged(AEADBadTagException(), sectionOpened = false))
+    assertFalse("la sezione non si e' aperta", damaged(null, sectionOpened = false))
+  }
 
   @Test
   fun `un guasto passeggero del servizio delle chiavi non cancella niente`() {

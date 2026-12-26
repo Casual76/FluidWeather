@@ -920,8 +920,8 @@
   <string name="prov_full_fusion_desc">Ogni valore è la media di chi copre il punto, e conta di più chi sbaglia meno. \"Usa solo questo\" si sceglie da Precisione delle fonti.</string>
   <string name="prov_key_not_removed">La chiave non è stata rimossa. Riprova fra poco.</string>
   <string name="prov_key_not_saved">La chiave non è stata salvata. Quella di prima, se c\'era, è rimasta. Riprova fra poco.</string>
-  <string name="prov_key_saved">Chiave salvata</string>
-  <string name="prov_key_unreadable">Adesso non si legge</string>
+  <string name="prov_key_saved">Salvata</string>
+  <string name="prov_key_unreadable">Non si legge</string>
   <string name="prov_keys">Chiavi personali</string>
   <string name="prov_keys_closed_confirm">Rimuovere tutte le chiavi salvate?</string>
   <string name="prov_keys_closed_desc">Sono ancora nel telefono, e l\'app riprova da sola. Se non torna a posto, rimuovile e inseriscile di nuovo.</string>

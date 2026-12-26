@@ -920,8 +920,8 @@
   <string name="prov_full_fusion_desc">Every value is the average of those covering the point, and those that get less wrong count more. \"Use only this\" is chosen from Source accuracy.</string>
   <string name="prov_key_not_removed">The key was not removed. Try again in a moment.</string>
   <string name="prov_key_not_saved">The key was not saved. The previous one, if any, is still there. Try again in a moment.</string>
-  <string name="prov_key_saved">Key saved</string>
-  <string name="prov_key_unreadable">Can\'t be read right now</string>
+  <string name="prov_key_saved">Saved</string>
+  <string name="prov_key_unreadable">Can\'t be read</string>
   <string name="prov_keys">Personal keys</string>
   <string name="prov_keys_closed_confirm">Remove all saved keys?</string>
   <string name="prov_keys_closed_desc">They are still on the phone, and the app keeps trying. If this doesn\'t clear up, remove them and enter them again.</string>
