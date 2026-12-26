@@ -23,6 +23,7 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.lang.reflect.InvocationTargetException
 import java.security.Key
 import java.security.KeyStoreSpi
 import java.security.MessageDigest
@@ -299,7 +300,20 @@ internal class TelefonoFinto(adesso: Long) {
       // L'account di Pampa: il cliente si chiude con la sua funzione, la copia locale non ne ha una.
       runCatching { Class.forName("dev.antigravity.fluidengine.account.PampaAccount") }.getOrNull()?.let { classe ->
         val config = Class.forName("dev.antigravity.fluidengine.account.AccountClientConfig")
-        classe.getMethod("configure", config).invoke(campo(classe, "INSTANCE").get(null), config.getDeclaredConstructor().newInstance())
+        val account = campo(classe, "INSTANCE").get(null)
+        val configure = classe.getMethod("configure", config)
+        val vuota = config.getDeclaredConstructor().newInstance()
+        synchronized(account) {
+          try {
+            configure.invoke(account, vuota)
+          } catch (errore: InvocationTargetException) {
+            // Fra due prove Robolectric ha gia' tolto il ricevitore insieme all'applicazione di prima.
+            val causa = errore.cause
+            if (causa !is IllegalArgumentException || causa.message?.startsWith("Receiver not registered:") != true) throw errore
+            campo(classe, "stopWatchingStore").set(null, null)
+            configure.invoke(account, vuota)
+          }
+        }
         campo(Class.forName("dev.antigravity.fluidengine.account.DataStoreAccountCache"), "instance").set(null, null)
       }
       // I DataStore aperti a mano (le preferenze di Aria, quelle dell'assistente di prima) non hanno un ambito da fermare: il
