@@ -2169,6 +2169,17 @@ internal class FluidWeatherSyncService(
     }
   }
 
+  /**
+   * All'avvio, prima di sveglie, backup e Aria: un file di impostazioni ricreato dopo un guasto si riempie subito, senza
+   * aspettare un giro di rete. Fino ad allora varrebbero i valori di serie.
+   */
+  suspend fun recoverRecreatedFilesAtStartup() {
+    wipeGuard.withWipeState<Unit> {
+      val meta = syncStore.peekMetadata()?.takeIf { !it.pendingLocalClearForSwitch } ?: return@withWipeState
+      recoverRecreatedFiles(syncStore.currentGeneration(), meta)
+    }
+  }
+
   private fun SyncBridgeMetadata.savedRoutines(): List<RoutineWindow> = lastRoutines.entries
     .sortedWith(compareBy({ it.value.sortOrder }, { it.key }))
     .map { toRoutineWindowOrNull(it.value) ?: throw UnreadablePreferenceException("Copia dei Momenti illeggibile") }

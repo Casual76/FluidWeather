@@ -40,7 +40,9 @@ fun failureKindOf(error: Throwable): FetchFailureKind = when (error) {
 
 private val requestStart = Regex(
   """(?i)(https?://|https?%3a%2f%2f|/points/|\?[\w.-]+=)|\bJSON\s+input\s*:|\{\s*["']|""" +
-    """["']?\b(?:appid|api[_-]?key|key|lat(?:itude)?|lon(?:gitude)?)["']?\s*[:=]""",
+    """["']?\b(?:appid|api[_-]?key|key|\w*token|lat(?:itude)?|lon(?:gitude)?|coordinates)["']?\s*[:=]|""" +
+    // Una coppia di numeri con la virgola: le coordinate senza nome.
+    """\[?\s*-?\d{1,3}\.\d{2,}\s*,\s*-?\d{1,3}\.\d{2,}""",
 )
 private val knownReason = Regex(
   """(?i)(?<=\s)(?:HTTP(?:/\d(?:\.\d)?)? [1-5]\d\d|(?:read |connect )?timed out|timeout|connection refused|connection reset)\b""",

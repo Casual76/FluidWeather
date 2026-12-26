@@ -90,7 +90,8 @@ class RoutineWindowStore internal constructor(
   suspend fun rollbackRestored(snapshot: List<RoutineWindow>, written: List<RoutineWindow>) {
     val writtenById = written.associateBy { it.id }
     store.edit { preferences ->
-      val current = decodeStrict(preferences)
+      // Se non si legge non l'ha scritto il ripristino: non c'e' niente da disfare, e fermarsi terrebbe chiusa l'app.
+      val current = RoutineWindowCodec.decode(preferences[KEY]) ?: return@edit
       val currentById = current.associateBy { it.id }
       val concurrentKept = current.filter { rule ->
         val fromBackup = writtenById[rule.id]

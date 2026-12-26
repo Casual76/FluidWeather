@@ -192,6 +192,7 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
       )
       // Pulizia temporanei di condivisione oltre 24 ore (contratto FluidShareFiles.clean, off-main).
       runCatching { withContext(Dispatchers.IO) { FluidShareFiles.clean(this@FluidWeatherApp) } }
+      runCatching { graph.syncService.recoverRecreatedFilesAtStartup() }
       // Ognuno nel suo `runCatching`: senza, bastava che `applyCurrentMode` lanciasse (un file di
       // preferenze corrotto, e prima non c'era un gestore della corruzione) perche' il
       // campionamento non venisse mai schedulato, in silenzio, per sempre.

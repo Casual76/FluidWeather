@@ -65,6 +65,14 @@ class FetchFailureTest {
   }
 
   @Test
+  fun coordinatesWithoutANameAndTokensNeverReachDiagnostics() {
+    for (detail in listOf("[0.123, -0.456]", "0.123,0.456", "\"coordinates\":[0.1,0.2]", "access_token=prova", "token: prova")) {
+      assertEquals("Formato inatteso", failureTextOf(IllegalStateException("Formato inatteso: $detail")))
+    }
+    assertEquals("HTTP/1.1 503", failureTextOf(IllegalStateException("HTTP/1.1 503")))
+  }
+
+  @Test
   fun responseFragmentsAndBareParametersNeverReachDiagnostics() {
     for (detail in listOf(
       """JSON input: {"latitude":0.0,"longitude":0.0}""",

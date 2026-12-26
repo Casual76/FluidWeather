@@ -65,7 +65,8 @@ class RoutineWindowStoreTest {
     assertTrue(store.current().isEmpty())
     try { store.currentForSync(); fail("lettura per il cloud") } catch (_: IOException) { }
     try { store.mergeSynced(emptyList(), listOf(rule()), 10); fail("merge") } catch (_: IOException) { }
-    try { store.rollbackRestored(listOf(rule()), emptyList()); fail("rollback") } catch (_: IOException) { }
+    // Un ripristino fermato prima di scrivere i Momenti: lanciando, al riavvio l'app non si aprirebbe piu'.
+    store.rollbackRestored(listOf(rule()), listOf(rule().copy(id = "backup")))
     try { store.upsert(rule()); fail("must expose write failure") } catch (_: IOException) { }
     assertEquals("future", fake.value.value[stringPreferencesKey("rules")])
     store.clear(); store.upsert(rule()); assertEquals(listOf(rule()), store.current())

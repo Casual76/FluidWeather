@@ -412,6 +412,11 @@ internal class WipeSafeSyncStore(
     runCatching { (readMetaStrictLocked() as? MetaReadResult.Valid)?.metadata?.accountId }.getOrNull()
   }
 
+  /** L'ultima copia sincronizzata sul telefono, anche prima che un giro la apra; null se manca o non si legge. */
+  fun peekMetadata(): SyncBridgeMetadata? = synchronized(storeLifecycleLock) {
+    runCatching { (readMetaStrictLocked() as? MetaReadResult.Valid)?.metadata }.getOrNull()
+  }
+
   /** Vero SOLO se il sidecar e' gia' validamente legato a [accountId] senza clear pendente. */
   fun isAlreadyBoundTo(accountId: String): Boolean = synchronized(storeLifecycleLock) {
     if (accountId.isBlank()) return@synchronized false

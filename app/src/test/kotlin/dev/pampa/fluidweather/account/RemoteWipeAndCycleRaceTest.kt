@@ -257,6 +257,23 @@ class RemoteWipeAndCycleRaceTest {
     }
   }
 
+  /** Sveglie, backup e Aria leggono prima del primo giro di rete. */
+  @Test
+  fun damagedFilesAreRecoveredAtStartupWithoutARound() = withSyncFiles { files ->
+    files.original.notifications = files.original.notifications.copy(dailySummary = true, summaryHour = 9)
+    assertTrue(files.device(files.original).service.runSync() is SyncRunOutcome.Synced)
+    damage("routine_windows", "aria_preferences", "notifications")
+    val graph = AppGraph(app)
+    try {
+      files.device(graph.backupGateway).service.recoverRecreatedFilesAtStartup()
+      assertEquals(files.original.routines, graph.routineWindowStore.current())
+      assertEquals(files.original.notifications, graph.backupGateway.readNotificationSettings())
+      assertFalse(graph.backupGateway.readAriaIncludePageByDefault())
+    } finally {
+      graph.applicationScope.cancel()
+    }
+  }
+
   @Test
   fun routinesAddedOrEditedAfterDamageSurviveAndReachTheOtherPhone() = withSyncFiles { files ->
     files.original.ariaIncludePage = true
