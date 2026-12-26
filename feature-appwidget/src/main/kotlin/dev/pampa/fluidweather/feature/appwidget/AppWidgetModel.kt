@@ -89,8 +89,8 @@ data class AppWidgetModel(
     else if (kind in wetKinds) WeatherKind.CLOUDY else kind
   }
 
-  /** Niente istantanea: il widget dice che non c'e' ancora niente e al tocco apre l'app. */
-  val isEmpty: Boolean get() = temperatureC == null && hours.isEmpty() && dataAtMillis == null && brief == null
+  /** Niente da dire, senza istantanea o con le sole ore gia' passate: il widget lo dice e al tocco apre l'app. */
+  val isEmpty: Boolean get() = temperatureC == null && hours.isEmpty() && headline == BriefRainHeadline.UNAVAILABLE
 }
 
 /** Cache-only presentation; fused hours are forecast details, never current observations. */

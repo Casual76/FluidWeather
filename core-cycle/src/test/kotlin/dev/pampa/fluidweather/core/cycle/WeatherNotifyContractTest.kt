@@ -5,7 +5,9 @@ import androidx.core.app.NotificationCompat
 import dev.antigravity.fluidengine.foundation.FluidLanguage
 import dev.antigravity.fluidengine.notify.FluidNotifyImportance
 import dev.pampa.fluidweather.core.model.AppNotification
+import dev.pampa.fluidweather.core.model.NotificationActionSpec
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
+import dev.pampa.fluidweather.core.model.Place
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -93,6 +95,25 @@ class WeatherNotifyContractTest {
     assertNull(nowcastMessage.thread)
   }
 
+  /** Il tasto «Apri radar» ha un indirizzo suo: senza il posto aprirebbe quello rimasto scelto nell'app. */
+  @Test
+  fun theRadarButtonCarriesThePlaceOfItsAlert() {
+    fun keys(placeId: Long?) = WeatherNotifyChannels.toMessage(AppNotification(
+      channel = NotificationChannelKind.PRECIPITATION, id = 200, title = "Pioggia in arrivo", text = "",
+      openDeepLink = WeatherNotifyChannels.deepLinkFor(NotificationChannelKind.PRECIPITATION, placeId),
+      actions = listOf(NotificationActionSpec(NotificationActionKeys.OPEN_RADAR, "Radar", opensApp = true), NotificationActionSpec(NotificationActionKeys.MARK_SEEN, "Visto")),
+    )).actions.map { it.key }
+    for (placeId in listOf(-42L, Place.GPS_ID)) {
+      val (radar, seen) = keys(placeId)
+      assertEquals(NotificationActionKeys.OPEN_RADAR, NotificationActionKeys.bare(radar))
+      assertEquals(placeId, NotificationActionKeys.placeIn(radar))
+      assertEquals(NotificationActionKeys.MARK_SEEN, seen)
+    }
+    // Un avviso della versione di prima, ancora in tendina.
+    assertEquals(NotificationActionKeys.OPEN_RADAR, keys(null).first())
+    assertNull(NotificationActionKeys.placeIn(NotificationActionKeys.OPEN_RADAR))
+  }
+
   @Test
   fun deepLinksCoverAllFourNotificationChannels() {
     assertEquals("fluidweather://open/nowcast", WeatherNotifyChannels.deepLinkFor(NotificationChannelKind.NOWCAST_ALERT))
@@ -103,6 +124,8 @@ class WeatherNotifyContractTest {
 
   @Test
   fun cycleBootReceiverMatchesAllRescheduleBroadcasts() {
+    assertTrue(CycleBootReceiver.isRescheduleAction(android.app.NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED))
+    assertTrue(CycleBootReceiver.isRescheduleAction(android.app.NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED))
     assertTrue(CycleBootReceiver.isRescheduleAction(Intent.ACTION_BOOT_COMPLETED))
     assertTrue(CycleBootReceiver.isRescheduleAction(Intent.ACTION_TIME_CHANGED))
     assertTrue(CycleBootReceiver.isRescheduleAction(Intent.ACTION_TIMEZONE_CHANGED))

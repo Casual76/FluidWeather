@@ -7,6 +7,7 @@ import dev.antigravity.fluidengine.ui.theme.AccentPreset
 import dev.pampa.fluidweather.core.data.NowcastHistoryStore
 import dev.pampa.fluidweather.core.data.SavedLocationsRepository
 import dev.pampa.fluidweather.core.model.AppearanceSettings
+import dev.pampa.fluidweather.core.model.GeoPoint
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotStore
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
@@ -30,8 +31,8 @@ interface AppWidgetRuntime {
   val savedLocations: SavedLocationsRepository
   val nowcastHistory: NowcastHistoryStore
 
-  /** Se l'ultima posizione vale ancora «qui»: la stessa risposta che si da' il ciclo in background. */
-  suspend fun gpsIsCurrent(): Boolean
+  /** L'ultima posizione che vale ancora «qui»: la stessa risposta che si da' il ciclo in background. */
+  suspend fun widgetGps(): GeoPoint?
 
   /**
    * Le unita' come stato gia' pronto: il disegno di un widget non puo' sospendere, e un

@@ -78,10 +78,11 @@ class AlertPlaceAndExpiryTest {
     ledger: NotificationLedger = NotificationLedger(),
     place: String? = null,
     placeZone: ZoneId = rome,
+    placeId: Long = dev.pampa.fluidweather.core.model.Place.GPS_ID,
   ) = AlertPolicy.decide(
     AlertInputs(
       now, rome, NotificationSettings(officialAlerts = true, dailyOrdinaryBudget = 0), ledger, verdict, hours, alerts,
-      shortRangeSteps = steps, routineAssessments = routines, placeName = place, placeZone = placeZone,
+      shortRangeSteps = steps, routineAssessments = routines, placeName = place, placeZone = placeZone, placeId = placeId,
     ),
     ItalianTexts,
   )
@@ -104,6 +105,20 @@ class AlertPlaceAndExpiryTest {
     decide(hours = ending, place = place, ledger = NotificationLedger(rainOnset = OnsetNotice(OnsetWord.LIKELY, now - hour, shown = null))), decide(steps = episode, place = place),
     decide(routines = listOf(gym), place = place), decide(alerts = listOf(alert), place = place),
   ).map { it.notifications.single() }
+
+  @Test fun ilToccoSegueIlPostoAncheNeiMomentiENelleFinestreSuccessive() {
+    val routine = decide(routines = listOf(gym), placeId = -42L).notifications.single()
+    assertEquals("fluidweather://open/hourly?placeId=-42", WeatherNotifyChannels.toMessage(routine).open)
+    val later = alert.copy(id = "a2", onsetMillis = now + 6 * hour, expiresMillis = now + 7 * hour)
+    val feed = listOf(alert, later)
+    val sent = decide(alerts = feed, placeId = 42L)
+    val first = sent.notifications.single()
+    assertEquals("fluidweather://open/home?placeId=42", first.openDeepLink)
+    assertEquals(first.openDeepLink, first.next?.openDeepLink)
+    val update = decide(alerts = feed, ledger = sent.ledger).refreshed.single()
+    assertEquals("fluidweather://open/home?placeId=gps", update.openDeepLink)
+    assertEquals(update.openDeepLink, update.next?.openDeepLink)
+  }
 
   @Test fun `ogni avviso su un altro posto ne porta il nome e non dice mai dove sei`() {
     for (notification in everyKind("Roma")) {
@@ -173,6 +188,30 @@ class AlertPlaceAndExpiryTest {
     assertEquals(listOf(refreshed.id), seen)
     // Al giro dopo non c'e' piu' niente da aggiornare.
     assertTrue(decide(alerts = listOf(longer), ledger = second.ledger).refreshed.isEmpty())
+  }
+
+  @Test fun soloIlPostoInTendinaCorreggeORitiraLaFine() = runTest {
+    val first = NotificationLedger(
+      rainPlaceKey = "place-1", rainEndSaid = true, precipitationEndMillis = now + 2 * hour,
+      rainSeenAtMillis = now,
+    )
+    val other = decide(hours = starting, ledger = first.forPlace("place-2", now))
+    assertEquals("place-2", other.ledger.rainTrayPlaceKey)
+    val rejected = BackgroundCycle.deliverDecision(other, deliver = { false }, cancel = {}).ledger
+    assertEquals("place-1", rejected.rainTrayPlaceKey)
+    val wet = listOf(rain(0, 90.0), rain(1, 90.0))
+    val back = other.ledger.forPlace("place-1", now)
+    assertTrue(decide(hours = ending, ledger = back).refreshed.isEmpty())
+    assertFalse(decide(hours = wet, ledger = back).cancelPrecipitationAlert)
+    val owner = rejected.forPlace("place-1", now)
+    assertEquals(1, decide(hours = ending, ledger = owner).refreshed.size)
+    assertTrue(decide(hours = wet, ledger = owner).cancelPrecipitationAlert)
+  }
+
+  @Test fun ilGpsConservaIlSuoAvvisoSoloVicinoAlPuntoDiPartenza() {
+    val sent = decide(hours = starting, ledger = NotificationLedger().forPlace("gps@0.00,0.00", now)).ledger
+    assertTrue(AlertPolicy.ownsRainAlert(sent.copy(rainPlaceKey = "gps@0.01,0.00")))
+    assertFalse(AlertPolicy.ownsRainAlert(sent.copy(rainPlaceKey = "gps@1.00,0.00")))
   }
 
   @Test fun `la pioggia annunciata altrove non zittisce quella di qui`() {

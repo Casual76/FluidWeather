@@ -1,5 +1,6 @@
 package dev.pampa.fluidweather.core.cycle
 
+import android.app.NotificationManager
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -162,6 +163,8 @@ class RainFollowController(
    * coda dell'engine vuota e va subito, o si mette dietro a cio' che un altro thread ha gia' chiesto).
    */
   private val sinkQueue: (() -> Unit) -> Unit = { it() },
+  private val inTray: () -> Boolean? = { null },
+  private val cancelPrevious: () -> Unit = {},
 ) {
   constructor(
     context: Context,
@@ -171,10 +174,17 @@ class RainFollowController(
     texts = texts,
     memory = SharedPrefsRainFollowMemory(context),
     sinkQueue = mainQueue(),
+    inTray = {
+      context.getSystemService(NotificationManager::class.java)?.activeNotifications?.any {
+        it.tag == LIVE_TAG && it.id == LIVE_NOTIFICATION_ID
+      }
+    },
+    cancelPrevious = { context.getSystemService(NotificationManager::class.java)?.cancel(LIVE_TAG, LIVE_NOTIFICATION_ID) },
   )
 
   private val lock = Any()
   private var restored = false
+  private var inherited = false
   private var startedAtMillis: Long? = null
   private val _following = MutableStateFlow(false)
   val following: StateFlow<Boolean> = _following.asStateFlow()
@@ -188,7 +198,7 @@ class RainFollowController(
     startedAtMillis = null
     memory.save(null)
     _following.value = false
-    onSink { remove(RainFollowLiveBuilder.LIVE_ID) }
+    removeLive()
     false
   }
 
@@ -221,6 +231,8 @@ class RainFollowController(
   fun finishEpisode() {
     synchronized(lock) {
       if (!close()) return
+      // L'engine non conosce ancora la notifica pubblicata dal processo precedente.
+      if (inherited) return removeLive()
       val outcome = FluidLiveOutcome.succeeded(texts.liveRainFinished())
       onSink { finish(RainFollowLiveBuilder.LIVE_ID, outcome) }
     }
@@ -230,7 +242,7 @@ class RainFollowController(
   fun stop() {
     synchronized(lock) {
       close()
-      onSink { remove(RainFollowLiveBuilder.LIVE_ID) }
+      removeLive()
     }
   }
 
@@ -243,7 +255,7 @@ class RainFollowController(
     if (liveId != RainFollowLiveBuilder.LIVE_ID) return
     synchronized(lock) {
       close()
-      onSink { remove(RainFollowLiveBuilder.LIVE_ID) }
+      removeLive()
     }
   }
 
@@ -260,10 +272,26 @@ class RainFollowController(
   }
 
   private fun restoreLocked() {
-    if (restored) return
-    restored = true
-    startedAtMillis = runCatching { memory.load() }.getOrNull()
+    if (!restored) {
+      restored = true
+      startedAtMillis = runCatching { memory.load() }.getOrNull()
+      inherited = startedAtMillis != null
+    }
+    // Finche' la notifica e' quella del processo di prima, «Smetti di seguire» la toglie senza richiamare l'app.
+    if (inherited && runCatching { inTray() }.getOrNull() == false) {
+      startedAtMillis = null
+      inherited = false
+      memory.save(null)
+    }
     _following.value = startedAtMillis != null
+  }
+
+  private fun removeLive() {
+    if (inherited) {
+      runCatching { sinkQueue { runCatching { cancelPrevious() } } }
+      inherited = false
+    }
+    onSink { remove(RainFollowLiveBuilder.LIVE_ID) }
   }
 
   private fun publishSnapshot(snapshot: RainFollowSnapshot) {
@@ -281,6 +309,7 @@ class RainFollowController(
       text = line,
       nowElapsedMillis = elapsedClock(),
     )
+    inherited = false
     onSink { publish(update) }
   }
 
@@ -290,6 +319,10 @@ class RainFollowController(
   }
 
   companion object {
+    // Identita' usata da FluidLiveUpdates anche quando non ha piu' la sessione in memoria.
+    private const val LIVE_TAG = "fluid.live/" + RainFollowLiveBuilder.LIVE_ID
+    private const val LIVE_NOTIFICATION_ID = 0x5F1D
+
     /** Una pioggia si segue per ore, non per giorni: oltre questo la sessione si chiude da sola. */
     const val MAX_SESSION_MILLIS: Long = 6 * 3_600_000L
   }

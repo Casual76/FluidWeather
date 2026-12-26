@@ -116,7 +116,20 @@ class WidgetRainSourceTest {
     assertEquals(20, days.single().maxC!!.roundToInt())
   }
 
-  private fun runtime(store: WeatherSnapshotStore): AppWidgetRuntime {
+  @Test fun ilRiquadroRapidoEIWidgetNonMostranoLaPioggiaDelPostoDiPrima() = runBlocking {
+    val store = WeatherSnapshotStore(Files.createTempDirectory("widget-gps").toFile())
+    store.write(snapshot())
+    val inputs = readWidgetFamilyInputs(runtime(store, GeoPoint(0.0, 0.0)), now)
+    val (family, main) = WidgetFamily.models(inputs)
+    assertEquals(Place.GPS_ID, inputs.placeId)
+    assertEquals(null, inputs.snapshot)
+    assertEquals(RainAnswer.UNKNOWN, family.compactRain.answer)
+    assertTrue(family.compactNow.isEmpty)
+    assertEquals(null, main.temperatureC)
+    assertTrue(main.hours.isEmpty())
+  }
+
+  private fun runtime(store: WeatherSnapshotStore, gps: GeoPoint = point): AppWidgetRuntime {
     val dao = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SavedLocationsDao::class.java)) { _, method, _ ->
       if (method.name == "all") flowOf(emptyList<Any>()) else error(method.name)
     } as SavedLocationsDao
@@ -130,7 +143,8 @@ class WidgetRainSourceTest {
         "getSnapshotStore" -> store
         "getSavedLocations" -> SavedLocationsRepository(dao)
         "getCachedWeatherBriefs" -> briefs
-        "gpsIsCurrent", "ensureStorageRecovered" -> true
+        "widgetGps" -> gps
+        "ensureStorageRecovered" -> true
         "getBarometerAvailable" -> false
         else -> error(method.name)
       }

@@ -409,6 +409,51 @@ class Ondata2bNotificationsAndBatteryTest {
     assertFalse(controller.isFollowing())
   }
 
+  @Test fun seguiLaPioggiaRiconciliaLaTendinaAlPrimoGiroDelProcesso() {
+    var stored: Long? = noon
+    val memory = object : RainFollowMemory {
+      override fun load() = stored
+      override fun save(startedAtMillis: Long?) { stored = startedAtMillis }
+    }
+    var removed = 0
+    var checks = 0
+    fun controller(visible: () -> Boolean?) = RainFollowController(
+      { null }, texts, { 10_000L }, { noon }, memory,
+      inTray = { checks++; visible() }, cancelPrevious = { removed++ },
+    )
+    val dismissed = controller { false }
+    assertFalse(dismissed.isFollowing())
+    assertEquals(null, stored)
+    stored = noon
+    val live = controller { true }
+    assertTrue(live.isFollowing())
+    live.finishEpisode()
+    assertEquals(1, removed)
+    assertEquals(null, stored)
+    stored = noon
+    val unknown = controller { error("servizio indisponibile") }
+    assertTrue(unknown.isFollowing())
+    assertTrue(unknown.isFollowing())
+    assertEquals(noon, stored)
+
+    // «Smetti» premuto dopo un giro che non ha ridisegnato la notifica del processo di prima.
+    var shown = true
+    val later = controller { shown }
+    assertTrue(later.isFollowing())
+    shown = false
+    assertFalse(later.isFollowing())
+    assertEquals(null, stored)
+
+    // Ripubblicata da questo processo, l'engine la conosce: la tendina non si guarda piu'.
+    stored = noon
+    shown = true
+    val taken = controller { shown }
+    taken.updateIfFollowing(RainFollowSnapshot(RainFollowStage.RAINING, 10, 0.5f))
+    checks = 0
+    assertTrue(taken.isFollowing())
+    assertEquals(0, checks)
+  }
+
   @Test
   fun `Segui la pioggia sopravvive alla morte del processo e si chiude da sola dopo sei ore`() {
     var stored: Long? = null

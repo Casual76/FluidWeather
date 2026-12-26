@@ -26,6 +26,7 @@ import dev.antigravity.fluidengine.notify.FluidNotifyLabels
 import dev.antigravity.fluidengine.notify.FluidNotifyMessage
 import dev.pampa.fluidweather.core.model.AppNotification
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
+import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.strings.descriptionRes
 import dev.pampa.fluidweather.strings.labelRes
 
@@ -37,6 +38,16 @@ object NotificationActionKeys {
   const val FEEDBACK_USEFUL = "fw:feedback_useful"
   const val FEEDBACK_TOO_FREQUENT = "fw:feedback_too_frequent"
   const val FOLLOW_RAIN = "fw:follow_rain"
+
+  private const val PLACE = "?placeId="
+
+  /** Il tasto non passa dall'indirizzo della notifica: il posto di cui parla se lo porta nella chiave. */
+  fun withPlaceOf(key: String, open: String): String =
+    if (key == OPEN_RADAR && PLACE in open) key + PLACE + open.substringAfter(PLACE) else key
+
+  fun placeIn(key: String): Long? = key.substringAfter(PLACE, "").let { if (it == "gps") Place.GPS_ID else it.toLongOrNull() }
+
+  fun bare(key: String): String = key.substringBefore(PLACE)
 }
 
 /**
@@ -51,11 +62,21 @@ object WeatherNotifyChannels {
 
   private val LEGACY_SERVICE_CHANNELS = listOf("calibration", "surveillance")
 
-  fun deepLinkFor(kind: NotificationChannelKind): String = when (kind) {
-    NotificationChannelKind.NOWCAST_ALERT -> "fluidweather://open/nowcast"
-    NotificationChannelKind.PRECIPITATION -> "fluidweather://open/precipitation"
-    NotificationChannelKind.OFFICIAL_ALERTS -> "fluidweather://open/home"
-    NotificationChannelKind.DAILY_SUMMARY -> "fluidweather://open/daily"
+  fun deepLinkFor(kind: NotificationChannelKind, placeId: Long? = null): String = placeLink(
+    when (kind) {
+      NotificationChannelKind.NOWCAST_ALERT -> "nowcast"
+      NotificationChannelKind.PRECIPITATION -> "precipitation"
+      NotificationChannelKind.OFFICIAL_ALERTS -> "home"
+      NotificationChannelKind.DAILY_SUMMARY -> "daily"
+    },
+    placeId,
+  )
+
+  /** Come AppDeepLink dei widget: numero vero del posto, oppure «gps». */
+  internal fun placeLink(page: String, placeId: Long?): String {
+    val address = "fluidweather://open/$page"
+    if (placeId == null) return address
+    return "$address?placeId=" + if (placeId == Place.GPS_ID) "gps" else placeId.toString()
   }
 
   fun threadFor(kind: NotificationChannelKind): String? = when (kind) {
@@ -143,15 +164,16 @@ object WeatherNotifyChannels {
   /** Converte una [AppNotification] nel modello dati di `engine-notify`. */
   fun toMessage(notification: AppNotification): FluidNotifyMessage {
     val body = notification.bigText?.takeIf { it.isNotBlank() } ?: notification.text
+    val open = notification.openDeepLink ?: deepLinkFor(notification.channel)
     return FluidNotifyMessage(
       id = messageId(notification.id),
       channel = notification.channel.id,
       title = notification.title,
       text = body,
       thread = threadFor(notification.channel),
-      open = notification.openDeepLink ?: deepLinkFor(notification.channel),
+      open = open,
       actions = notification.actions.take(3).map { action ->
-        FluidNotifyAction(label = action.label, key = action.key, opensApp = action.opensApp)
+        FluidNotifyAction(label = action.label, key = NotificationActionKeys.withPlaceOf(action.key, open), opensApp = action.opensApp)
       },
       urgent = true,
       sensitive = notification.sensitive,
@@ -189,6 +211,13 @@ class SystemNotifier(private val context: Context, private val clock: () -> Long
         PackageManager.PERMISSION_GRANTED
     }
     return true
+  }
+
+  fun canPostSummary(): Boolean {
+    if (!canPost()) return false
+    val channel = context.getSystemService(NotificationManager::class.java)
+      ?.getNotificationChannel(NotificationChannelKind.DAILY_SUMMARY.id)
+    return channel?.importance != NotificationManager.IMPORTANCE_NONE
   }
 
   /** Vero se consegnata; falso se Android o il canale non ce lo lasciano fare. */
@@ -283,13 +312,14 @@ class NotificationExpiryReceiver : BroadcastReceiver() {
   }
 }
 
-/** Solo cio' che serve a una finestra successiva: aggiorna in silenzio, senza azioni ne' destinazione propria. */
+/** Solo cio' che serve a una finestra successiva: aggiorna in silenzio, senza azioni. */
 private fun AppNotification.toBundle(): Bundle = Bundle().apply {
   putString("channel", channel.name)
   putInt("id", id)
   putString("title", title)
   putString("text", text)
   putString("big", bigText)
+  putString("open", openDeepLink)
   expiresAtMillis?.let { putLong("expires", it) }
   nextAtMillis?.let { putLong("nextAt", it) }
   next?.let { putBundle("next", it.toBundle()) }
@@ -303,6 +333,7 @@ private fun Bundle.toNotification(): AppNotification? {
     title = getString("title") ?: return null,
     text = getString("text").orEmpty(),
     bigText = getString("big"),
+    openDeepLink = getString("open"),
     onlyAlertOnce = true,
     expiresAtMillis = time("expires"),
     next = getBundle("next")?.toNotification(),

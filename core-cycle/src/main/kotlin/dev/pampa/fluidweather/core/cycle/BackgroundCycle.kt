@@ -66,9 +66,16 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -98,9 +105,33 @@ enum class CycleTrigger { SAMPLING_PASS, SURVEILLANCE_TICK, DAILY_SUMMARY, MANUA
 
 /** Le notifiche che l'app in primo piano mostra come banner invece che in tendina. */
 class InAppAlertBus {
-  private val flow = MutableSharedFlow<AppNotification>(extraBufferCapacity = 8)
-  val events: SharedFlow<AppNotification> = flow
-  fun emit(notification: AppNotification): Boolean = flow.tryEmit(notification)
+  private val presenter = AtomicReference<((AppNotification) -> Deferred<Boolean>)?>(null)
+
+  internal val ready: Boolean get() = presenter.get() != null
+
+  /** L'attesa appartiene alla schermata: se esce prima del primo fotogramma, resta la tendina. */
+  suspend fun listen(show: suspend (AppNotification) -> Boolean): Nothing = supervisorScope {
+    val present: (AppNotification) -> Deferred<Boolean> = { alert -> async { show(alert) } }
+    presenter.set(present)
+    try {
+      awaitCancellation()
+    } finally {
+      presenter.compareAndSet(present, null)
+    }
+  }
+
+  suspend fun emit(notification: AppNotification): Boolean {
+    val showing = presenter.get()?.invoke(notification) ?: return false
+    return try {
+      // Un altro banner o una finestra senza fuoco non devono fermare il giro.
+      withTimeoutOrNull(1_500L) { showing.await() } == true
+    } catch (_: Exception) {
+      currentCoroutineContext().ensureActive()
+      false
+    } finally {
+      showing.cancel()
+    }
+  }
 }
 
 /** Se l'app e' davanti agli occhi dell'utente: lo dice l'Activity, lo legge il ciclo. */
@@ -177,8 +208,9 @@ data class CycleOutcome(
   /** Anche una localita' salvata senza GPS e senza meteo e' un posto per cui riprovare. */
   val hasPlace: Boolean,
   val gps: GpsCycle? = null,
-  /** Vero se era l'ora del riepilogo, oggi non e' ancora uscito e mancavano i dati per scriverlo: conviene riprovare. */
+  /** Il riepilogo di oggi manca ancora: senza dati si ritenta, senza permesso si aspetta Android. */
   val summaryMissing: Boolean = false,
+  val summaryBlocked: Boolean = false,
 )
 
 /**
@@ -278,15 +310,46 @@ class BackgroundCycle(
     runLocked(trigger, gpsOnly, retry)
   }
 
+  /** Ricontrolla dopo la coda del ciclo e, se il giro va in rete, subito prima della consegna. */
+  internal suspend fun runScheduledSummary(slot: SummarySlot, retry: Boolean, defer: suspend (Long) -> Unit): Boolean = mutex.withLock {
+    val scheduled = slot.takeIf { it.atMillis > 0L }
+    val generation = wipeGuard?.snapshotGeneration()
+    val choice = notificationSettings.summaryChoice()
+    if (!choice.settings.dailySummary) return@withLock false
+    val ledger = ledgerStore.current()
+    val now = clock()
+    val zone = zone()
+    if (scheduled != null && !scheduled.matches(choice, ledger.summaryEpochDay, now, zone)) return@withLock false
+    val blocked = scheduled != null && scheduled.atMillis == ledger.summaryBlockedAtMillis
+    val again = retry || blocked
+    val bannerReady = appVisibility.inForeground.value && inAppAlerts.ready
+    if (scheduled != null && (blocked || !bannerReady) && !notifier.canPostSummary()) {
+      if (!blocked) {
+        suspend fun remember() = ledgerStore.update { it.copy(summaryBlockedAtMillis = scheduled.atMillis) }
+        if (wipeGuard == null || generation == null) remember() else wipeGuard.writeIfUnchanged(generation) { remember() }
+      }
+      return@withLock false
+    }
+    if (scheduled != null && again) {
+      val delay = DailySummaryAlarm.retryDelay(choice, scheduled.atMillis, now, zone) ?: return@withLock false
+      if (delay > 0L) {
+        defer(delay)
+        return@withLock false
+      }
+    }
+    val result = runLocked(CycleTrigger.DAILY_SUMMARY, gpsOnly = false, retry = again, slot = scheduled)
+    result.summaryMissing && !result.summaryBlocked
+  }
+
   /** Durante l'attesa può essere finito proprio il giro che serviva al polso. */
   suspend fun manualGps(reuse: suspend () -> GpsCycle?): GpsCycle? = mutex.withLock {
     reuse() ?: runLocked(CycleTrigger.MANUAL, gpsOnly = true).gps
   }
 
-  private suspend fun runLocked(trigger: CycleTrigger, gpsOnly: Boolean, retry: Boolean = false): CycleOutcome =
+  private suspend fun runLocked(trigger: CycleTrigger, gpsOnly: Boolean, retry: Boolean = false, slot: SummarySlot? = null): CycleOutcome =
     try {
       withWeatherWipeEpoch(wipeGuard) { epoch ->
-        val outcome = runInEpoch(trigger, epoch, gpsOnly, retry)
+        val outcome = runInEpoch(trigger, epoch, gpsOnly, retry, slot)
         epoch?.checkCurrent()
         outcome.gps?.let {
           rememberGps(it)
@@ -300,9 +363,11 @@ class BackgroundCycle(
       CycleOutcome(texts.cycleNoPosition(), null, null, emptyList(), hasPlace = false)
     }
 
-  private suspend fun runInEpoch(trigger: CycleTrigger, epoch: WeatherWipeEpoch?, gpsOnly: Boolean, retry: Boolean): CycleOutcome {
+  private suspend fun runInEpoch(trigger: CycleTrigger, epoch: WeatherWipeEpoch?, gpsOnly: Boolean, retry: Boolean, slot: SummarySlot?): CycleOutcome {
     val now = clock()
     epoch?.checkCurrent()
+    // Anche senza un posto: una sessione scaduta toglie la sua notifica solo se qualcuno la guarda.
+    rainFollowController?.isFollowing()
     val point = resolvePoint(now, epoch, gpsOnly, asked = trigger == CycleTrigger.MANUAL)
     epoch?.checkCurrent()
     if (point == null) {
@@ -520,6 +585,7 @@ class BackgroundCycle(
         officialArea = capResolution.area,
         officialCheckedAtMillis = capResolution.downloadedAtMillis,
         placeName = point.placeName,
+        placeId = point.placeId,
         placeZone = placeZone,
         modelHours = weather?.fused?.hours.orEmpty(),
       ),
@@ -528,10 +594,18 @@ class BackgroundCycle(
     // Il registro di ciascuna notifica si aggiorna SOLO se `deliver(...)` ha confermato la consegna:
     // un invio rifiutato o fallito non deve mai bruciare la memoria dell'evento ne' silenziare un
     // ripiego ad alta priorita' (es. allerta barometro se il canale Precipitazioni e' spento in Android).
+    var rainBannerOnly = false
+    suspend fun send(notification: AppNotification) = deliver(notification) { banner ->
+      if (banner.id == AlertPolicy.PRECIPITATION_ID && !AlertPolicy.ownsRainAlert(ledger)) {
+        rainBannerOnly = true
+      } else {
+        notifier.refresh(banner)
+      }
+    }
     val delivery = deliverDecision(
       decision = decision,
       deliver = { notification ->
-        if (epoch != null) epoch.write { deliver(notification) } else deliver(notification)
+        if (epoch != null) epoch.write { send(notification) } else send(notification)
       },
       cancel = { id ->
         if (epoch != null) epoch.write { notifier.cancel(id) } else notifier.cancel(id)
@@ -545,7 +619,7 @@ class BackgroundCycle(
       },
     )
     val delivered = delivery.delivered.toMutableList()
-    var nextLedger = delivery.ledger
+    var nextLedger = if (rainBannerOnly) delivery.ledger.copy(rainTrayPlaceKey = ledger.rainTrayPlaceKey) else delivery.ledger
     // Aggiorna il Live Update «Segui la pioggia» SOLO se gia' avviato esplicitamente dall'utente. Dice cio' che dice la Home:
     // lo stesso titolo, con la lettura del radar appena fatta, e le stesse ore ([RainOutlook]).
     rainFollowController?.takeIf { it.isFollowing() }?.let { controller ->
@@ -571,6 +645,7 @@ class BackgroundCycle(
 
     // 5) Il riepilogo, quando e' la sua ora e non e' gia' uscito oggi.
     var summaryMissing = false
+    var summaryBlocked = false
     if (trigger == CycleTrigger.DAILY_SUMMARY && settings.dailySummary) {
       val today = Instant.ofEpochMilli(now).atZone(zone()).toLocalDate().toEpochDay()
       if (nextLedger.summaryEpochDay != today) {
@@ -592,6 +667,7 @@ class BackgroundCycle(
           verdict = verdict,
           pressureTrendHpaPerHour = cleaning?.latest?.trendHpaPerHour,
           locationName = locationName,
+          placeId = point.placeId,
           texts = texts,
           dataAtMillis = snapshot?.fetchedAtMillis,
           phoneZone = zone(),
@@ -604,12 +680,32 @@ class BackgroundCycle(
         summaryMissing = summary == null || disturbs
         if (summary != null && !disturbs) {
           val enriched = enrichDailySummaryWithAria(summary, now, morningAriaEnricher)
-          val posted = if (epoch != null) epoch.write { deliver(enriched) } else deliver(enriched)
+          suspend fun postSummary(): Boolean {
+            if (slot != null) {
+              val choice = notificationSettings.summaryChoice()
+              val at = clock()
+              val local = zone()
+              if (!slot.matches(choice, nextLedger.summaryEpochDay, at, local)) return false
+              if (retry && choice.settings.isQuietHour(Instant.ofEpochMilli(at).atZone(local).hour)) {
+                summaryMissing = true
+                return false
+              }
+            }
+            val delivered = deliver(enriched)
+            if (!delivered) {
+              summaryMissing = true
+              summaryBlocked = true
+              nextLedger = nextLedger.copy(summaryBlockedAtMillis = slot?.atMillis ?: now)
+            }
+            return delivered
+          }
+          val posted = if (epoch != null) epoch.write { postSummary() } else postSummary()
           if (posted) {
             delivered += enriched
             val todayMax = summaryHours.todayRange(now, placeZone, snapshot?.context?.current).second
             nextLedger = nextLedger.copy(
               summaryEpochDay = today,
+              summaryBlockedAtMillis = null,
               lastSummaryMaxTempC = todayMax ?: nextLedger.lastSummaryMaxTempC,
               lastSummaryMaxTempDay = if (todayMax != null) today else nextLedger.lastSummaryMaxTempDay,
               lastSummaryPlaceKey = if (todayMax != null) placeKey else nextLedger.lastSummaryPlaceKey,
@@ -632,7 +728,9 @@ class BackgroundCycle(
     val gps = if (here) {
       GpsCycle(epoch?.observed, point, context?.locality, nowcast, capResolution, cadenceMillis, now)
     } else GpsCycle(epoch?.observed)
-    val outcome = CycleOutcome(note, weather, verdict, delivered, hasPlace = true, gps = gps, summaryMissing = summaryMissing)
+    val outcome = CycleOutcome(
+      note, weather, verdict, delivered, hasPlace = true, gps = gps, summaryMissing = summaryMissing, summaryBlocked = summaryBlocked,
+    )
     // Il «Posticipa» lo scrive l'utente dalla notifica, anche mentre questo giro e' in corso, e la data della pulizia puo'
     // scriverla l'apertura dell'app: qui non cambiano, quindi valgono quelli sul disco adesso, non quelli di inizio giro.
     val writeLedger: (NotificationLedger) -> NotificationLedger = { onDisk ->
@@ -766,11 +864,11 @@ class BackgroundCycle(
   }
 
   /** In primo piano il banner in-app, altrimenti la tendina (decisione 2026-09-02). */
-  private fun deliver(notification: AppNotification): Boolean {
-    if (!appVisibility.inForeground.value) return notifier.post(notification)
+  private suspend fun deliver(notification: AppNotification, refresh: (AppNotification) -> Unit = notifier::refresh): Boolean {
+    if (!appVisibility.inForeground.value || !inAppAlerts.emit(notification)) return notifier.post(notification)
     // La tendina non ne riceve una nuova, ma quella che c'e' gia' non deve restare al livello di prima.
-    notifier.refresh(notification.copy(onlyAlertOnce = true))
-    return inAppAlerts.emit(notification)
+    refresh(notification.copy(onlyAlertOnce = true))
+    return true
   }
 
   private suspend fun buildAdaptiveRefreshContext(

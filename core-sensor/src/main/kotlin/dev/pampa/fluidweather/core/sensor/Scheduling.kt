@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -34,7 +35,8 @@ class SamplingScheduler(
   private val settingsStore: SamplingSettingsStore,
 ) {
 
-  suspend fun applyCurrentMode(restart: Boolean = false) = apply(settingsStore.current().mode, restart)
+  suspend fun applyCurrentMode(restart: Boolean = false, resetMaxima: Boolean = false) =
+    apply(settingsStore.current().mode, restart, resetMaxima)
 
   /**
    * [restart] = true rimette in coda il lavoro periodico da capo invece di aggiornarlo.
@@ -44,11 +46,11 @@ class SamplingScheduler(
    * ENQUEUED: aggiornarlo non cambia niente, e il cane da guardia lo riarmava senza effetto
    * (2026-09-26). Ripartire da capo, ad app aperta, fa ripartire anche il periodo da adesso.
    */
-  fun apply(mode: SamplingMode, restart: Boolean = false) {
+  fun apply(mode: SamplingMode, restart: Boolean = false, resetMaxima: Boolean = false) {
     val workManager = WorkManager.getInstance(context)
     if (mode == SamplingMode.MASSIMA && MaximaAlarm.canSchedule(context)) {
       workManager.cancelUniqueWork(WORK_NAME)
-      MaximaAlarm.scheduleNext(context, mode.cadenceMinutes)
+      MaximaAlarm.scheduleNext(context, mode.cadenceMinutes, resetMaxima)
     } else {
       MaximaAlarm.cancel(context)
       val cadenceMinutes = maxOf(mode.cadenceMinutes, MIN_PERIODIC_MINUTES).toLong()
@@ -146,18 +148,36 @@ object MaximaAlarm {
     return alarmManager.canScheduleExactAlarms()
   }
 
-  fun scheduleNext(context: Context, minutes: Int) {
+  private const val PREFS = "maxima_alarm"
+  private const val DEADLINE = "elapsed"
+  private const val BOOT = "boot"
+
+  @Synchronized
+  fun scheduleNext(context: Context, minutes: Int, reset: Boolean = false) {
     if (!canSchedule(context)) return
     val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val boot = runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1) }.getOrDefault(-1)
+    val now = SystemClock.elapsedRealtime()
+    val period = minutes * 60_000L
+    val saved = prefs.getLong(DEADLINE, 0L)
+    // Riarmiamo anche a parita' di scadenza: dopo un aggiornamento la sveglia puo' non esserci piu'. Se e' gia' passata, la
+    // passata e' in ritardo e parte subito.
+    val reuse = !reset && prefs.getInt(BOOT, -1) == boot && saved > 0L && saved <= now + period
+    val trigger = if (reuse) saved else now + period
     alarmManager.setExactAndAllowWhileIdle(
       // Dal tempo passato, non dall'ora: rimessa indietro l'ora, la passata dopo sarebbe «fra un anno».
       AlarmManager.ELAPSED_REALTIME_WAKEUP,
-      SystemClock.elapsedRealtime() + minutes * 60_000L,
+      trigger,
       pendingIntent(context),
     )
+    if (!reuse) prefs.edit().putLong(DEADLINE, trigger).putInt(BOOT, boot).apply()
   }
 
+  @Synchronized
   fun cancel(context: Context) {
+    val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    if (prefs.contains(DEADLINE)) prefs.edit().clear().apply()
     val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     alarmManager.cancel(pendingIntent(context))
   }
@@ -189,7 +209,7 @@ class MaximaAlarmReceiver : BroadcastReceiver() {
         // l'utente ha cambiato modalita', qui la catena muore e subentra il lavoro periodico.
         // Un'eccezione qui spezzerebbe la catena per sempre, senza dirlo a nessuno.
         try {
-          runtime.samplingScheduler.applyCurrentMode()
+          runtime.samplingScheduler.applyCurrentMode(resetMaxima = true)
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (failure: Exception) {
@@ -221,7 +241,11 @@ class BootReceiver : BroadcastReceiver() {
       try {
         if (!runtime.ensureStorageRecovered()) return@launch
         try {
-          runtime.samplingScheduler.applyCurrentMode(restart = intent.action == Intent.ACTION_TIME_CHANGED)
+          // Anche sui telefoni che non espongono BOOT_COUNT il tempo trascorso riparte da zero.
+          runtime.samplingScheduler.applyCurrentMode(
+            restart = intent.action == Intent.ACTION_TIME_CHANGED,
+            resetMaxima = intent.action == Intent.ACTION_BOOT_COMPLETED,
+          )
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (failure: Exception) {

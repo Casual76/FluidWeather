@@ -35,10 +35,14 @@ private val Context.notificationStore: DataStore<Preferences> by preferencesData
   corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 
+/** Quando e' stato attivato o spostato il riepilogo su questo telefono. Le versioni prima non lo scrivevano. */
+data class SummaryChoice(val settings: NotificationSettings, val sinceMillis: Long?)
+
 /** Le scelte sui canali; i default sono quelli di [NotificationChannelKind]. */
 class NotificationSettingsStore(
   private val context: Context,
   provisionalGate: StateFlow<Boolean>? = null,
+  private val clock: () -> Long = System::currentTimeMillis,
 ) {
 
   private val rawSettings: Flow<NotificationSettings> = context.notificationStore.data.map(::decodeSettings)
@@ -47,12 +51,29 @@ class NotificationSettingsStore(
 
   suspend fun current(): NotificationSettings = rawSettings.first()
 
+  suspend fun summaryChoice(): SummaryChoice {
+    val prefs = context.notificationStore.data.first()
+    return SummaryChoice(decodeSettings(prefs), prefs[Keys.SummarySince])
+  }
+
+  private suspend fun editSummaryChoice(change: (MutablePreferences) -> Unit) {
+    context.notificationStore.edit { prefs ->
+      val before = decodeSettings(prefs)
+      change(prefs)
+      val after = decodeSettings(prefs)
+      if (!after.dailySummary) prefs.remove(Keys.SummarySince)
+      else if (!before.dailySummary || before.summaryHour != after.summaryHour || before.summaryMinute != after.summaryMinute) {
+        prefs[Keys.SummarySince] = clock()
+      }
+    }
+  }
+
   suspend fun setEnabled(kind: NotificationChannelKind, enabled: Boolean) {
-    context.notificationStore.edit { it[Keys.of(kind)] = enabled }
+    editSummaryChoice { it[Keys.of(kind)] = enabled }
   }
 
   suspend fun setSummaryTime(hour: Int, minute: Int) {
-    context.notificationStore.edit {
+    editSummaryChoice {
       it[Keys.SummaryHour] = hour.coerceIn(0, 23)
       it[Keys.SummaryMinute] = minute.coerceIn(0, 59)
     }
@@ -86,7 +107,7 @@ class NotificationSettingsStore(
 
   /** Scrive tutte le preferenze dei canali in una sola transazione (ripristino backup). */
   suspend fun replace(settings: NotificationSettings) {
-    context.notificationStore.edit {
+    editSummaryChoice {
       it[Keys.NowcastAlert] = settings.nowcastAlert
       it[Keys.Precipitation] = settings.precipitation
       it[Keys.OfficialAlerts] = settings.officialAlerts
@@ -110,7 +131,7 @@ class NotificationSettingsStore(
     val expQEnd = expected.quietEndHour.coerceIn(0, 23)
     val expBudget = expected.dailyOrdinaryBudget.coerceIn(0, 10)
     val expBias = expected.tooFrequentBias.coerceIn(0, NotificationSettings.MAX_TOO_FREQUENT_BIAS)
-    context.notificationStore.edit { prefs ->
+    editSummaryChoice { prefs ->
       val current = decodeSettings(prefs)
       if (current.nowcastAlert == expected.nowcastAlert) prefs[Keys.NowcastAlert] = previous.nowcastAlert
       if (current.precipitation == expected.precipitation) prefs[Keys.Precipitation] = previous.precipitation
@@ -148,7 +169,7 @@ class NotificationSettingsStore(
     beforeCommit: (NotificationSettings, NotificationSettings) -> Unit = { _, _ -> },
   ): SyncMergeOutcome<NotificationSettings> {
     var outcome: SyncMergeOutcome<NotificationSettings>? = null
-    context.notificationStore.edit { prefs ->
+    editSummaryChoice { prefs ->
       val live = decodeSettings(prefs)
       var hadConcurrent = false
       fun <T> pick(liveVal: T, capVal: T, remVal: T, baseVal: T?): T {
@@ -244,6 +265,7 @@ class NotificationSettingsStore(
     val Precipitation = booleanPreferencesKey("channel_precipitation")
     val OfficialAlerts = booleanPreferencesKey("channel_official_alerts")
     val DailySummary = booleanPreferencesKey("channel_daily_summary")
+    val SummarySince = longPreferencesKey("summary_since")
     val SummaryHour = intPreferencesKey("summary_hour")
     val SummaryMinute = intPreferencesKey("summary_minute")
     val QuietHoursEnabled = booleanPreferencesKey("quiet_hours_enabled")
@@ -311,6 +333,7 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
         nowcastAlertProbability = this[Keys.NowcastProbability],
         nowcastAlertActive = this[Keys.NowcastActive] ?: false,
         nowcastShownUntilMillis = this[Keys.NowcastShownUntil],
+        nowcastShownWindow = this[Keys.NowcastShownWindow],
         precipitationOnsetMillis = this[Keys.PrecipOnset],
         precipitationEndMillis = this[Keys.PrecipEnd],
         rainOpenAtMillis = this[Keys.RainOpenAt],
@@ -319,6 +342,7 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
         rainOnset = this[Keys.RainOnset].toOnset(),
         officialAlertIds = this[Keys.OfficialIds]?.split('\n')?.filter { it.isNotBlank() } ?: emptyList(),
         summaryEpochDay = this[Keys.SummaryDay],
+        summaryBlockedAtMillis = this[Keys.SummaryBlockedAt],
         lastCycleAtMillis = this[Keys.CycleAt],
         lastCycleNote = this[Keys.CycleNote],
         lastCyclePlaceKey = this[Keys.CyclePlaceKey],
@@ -331,6 +355,7 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
         rainEpisodeClearSinceMillis = this[Keys.RainEpisodeClearSince],
         rainEpisodeEtaMillis = this[Keys.RainEpisodeEta],
         rainPlaceKey = this[Keys.RainPlaceKey],
+        rainTrayPlaceKey = this[Keys.RainTrayPlaceKey],
         rainSeenAtMillis = this[Keys.RainSeenAt],
         rainElsewhere = rain,
         routineNotifiedKeys = this[Keys.RoutineKeys]?.split('\n')?.filter { it.isNotBlank() } ?: emptyList(),
@@ -358,6 +383,7 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
       set(Keys.NowcastProbability, ledger.nowcastAlertProbability)
       this[Keys.NowcastActive] = ledger.nowcastAlertActive
       set(Keys.NowcastShownUntil, ledger.nowcastShownUntilMillis)
+      set(Keys.NowcastShownWindow, ledger.nowcastShownWindow)
       set(Keys.PrecipOnset, ledger.precipitationOnsetMillis)
       set(Keys.PrecipEnd, ledger.precipitationEndMillis)
       set(Keys.RainOpenAt, ledger.rainOpenAtMillis)
@@ -376,6 +402,7 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
         }
       this[Keys.OfficialUnverified] = ledger.officialAlertsUnverified
       set(Keys.SummaryDay, ledger.summaryEpochDay)
+      set(Keys.SummaryBlockedAt, ledger.summaryBlockedAtMillis)
       set(Keys.CycleAt, ledger.lastCycleAtMillis)
       set(Keys.CycleNote, ledger.lastCycleNote)
       set(Keys.CyclePlaceKey, ledger.lastCyclePlaceKey)
@@ -386,6 +413,7 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
       set(Keys.RainEpisodeClearSince, ledger.rainEpisodeClearSinceMillis)
       set(Keys.RainEpisodeEta, ledger.rainEpisodeEtaMillis)
       set(Keys.RainPlaceKey, ledger.rainPlaceKey)
+      set(Keys.RainTrayPlaceKey, ledger.rainTrayPlaceKey)
       set(Keys.RainSeenAt, ledger.rainSeenAtMillis)
       this[Keys.RainElsewhere] = ledger.rainElsewhere.entries.joinToString("\n") { (key, rain) ->
         listOf(
@@ -408,6 +436,7 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
     val NowcastAt = longPreferencesKey("ledger_nowcast_at")
     val NowcastProbability = doublePreferencesKey("ledger_nowcast_probability")
     val NowcastActive = booleanPreferencesKey("ledger_nowcast_active")
+    val NowcastShownWindow = stringPreferencesKey("ledger_nowcast_shown_window")
     val NowcastShownUntil = longPreferencesKey("ledger_nowcast_shown_until")
     val PrecipOnset = longPreferencesKey("ledger_precip_onset")
     val PrecipEnd = longPreferencesKey("ledger_precip_end")
@@ -418,6 +447,7 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
     val OfficialIds = stringPreferencesKey("ledger_official_ids")
     val OfficialLineages = stringPreferencesKey("ledger_official_lineages")
     val OfficialUnverified = booleanPreferencesKey("ledger_official_unverified")
+    val SummaryBlockedAt = longPreferencesKey("ledger_summary_blocked_at")
     val SummaryDay = longPreferencesKey("ledger_summary_day")
     val CycleAt = longPreferencesKey("ledger_cycle_at")
     val CycleNote = stringPreferencesKey("ledger_cycle_note")
@@ -428,6 +458,7 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
     val RainEpisodeActive = booleanPreferencesKey("ledger_rain_episode_active")
     val RainEpisodeClearSince = longPreferencesKey("ledger_rain_episode_clear_since")
     val RainEpisodeEta = longPreferencesKey("ledger_rain_episode_eta")
+    val RainTrayPlaceKey = stringPreferencesKey("ledger_rain_tray_place")
     val RainPlaceKey = stringPreferencesKey("ledger_rain_place")
     val RainSeenAt = longPreferencesKey("ledger_rain_seen_at")
     val RainElsewhere = stringPreferencesKey("ledger_rain_elsewhere")

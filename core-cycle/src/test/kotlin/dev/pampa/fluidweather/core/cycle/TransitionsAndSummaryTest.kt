@@ -28,6 +28,7 @@ import dev.pampa.fluidweather.core.weather.RainStretch
 import dev.pampa.fluidweather.nowcast.verdict.AlertLevel
 import dev.pampa.fluidweather.nowcast.verdict.NowcastVerdict
 import dev.pampa.fluidweather.nowcast.verdict.WindowVerdict
+import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -204,6 +205,16 @@ class TransitionsAndSummaryTest {
   @Test
   fun `senza ore di oggi non c'e' riepilogo`() {
     assertNull(DailySummary.compose(noon, zone, listOf(hour(noon + 48 * 3_600_000L, 0, temperature = 20.0)), null, null, null, ItalianTexts))
+  }
+
+  @Test
+  fun ilRiepilogoDiDomaniRitrovaOraEMinutiDopoIlCambioDiOra() {
+    val zone = ZoneId.of("CET")
+    for (day in listOf(LocalDate.of(2026, 3, 29), LocalDate.of(2026, 10, 25))) {
+      val now = day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+      val expected = day.plusDays(1).atTime(2, 30).atZone(zone).toInstant().toEpochMilli()
+      assertEquals(expected, DailySummaryAlarm.nextTriggerMillis(now, 2, 30, zone))
+    }
   }
 
   @Test

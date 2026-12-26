@@ -12,6 +12,7 @@ import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.OfficialLineageMark
 import dev.pampa.fluidweather.core.model.OnsetNotice
 import dev.pampa.fluidweather.core.model.OnsetWord
+import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.RainLevel
 import dev.pampa.fluidweather.core.model.RainLevels
 import dev.pampa.fluidweather.core.model.RoutineWindowAssessment
@@ -60,6 +61,7 @@ data class AlertInputs(
   val placeZone: ZoneId = zone,
   /** Le ore come le danno i modelli, senza radar e barometro: le stesse che leggeva la 2.1.3. Serve solo a [OnsetWord.HEARD]. */
   val modelHours: List<FusedHour> = fusedHours,
+  val placeId: Long = Place.GPS_ID,
 )
 
 /** Mutazione pura e confrontabile per valore su [NotificationLedger], applicata solo a consegna riuscita. */
@@ -80,6 +82,7 @@ sealed interface LedgerMutation {
     override fun apply(ledger: NotificationLedger): NotificationLedger = incrementOrdinary(
       ledger.copy(
         precipitationOnsetMillis = atMillis,
+        rainTrayPlaceKey = ledger.rainPlaceKey,
         // La fine detta vale se viene prima di quest'inizio; altrimenti non era la fine, e quella di questa pioggia resta da dire.
         // Anche se nel frattempo e' asciutto: annunciata per l'ora in cui doveva smettere, e' un'altra pioggia.
         precipitationEndMillis = ledger.precipitationEndMillis?.takeUnless { it >= atMillis },
@@ -98,6 +101,7 @@ sealed interface LedgerMutation {
   data class PrecipitationEnd(val atMillis: Long, val over: Boolean = false) : LedgerMutation {
     override fun apply(ledger: NotificationLedger): NotificationLedger = ledger.copy(
       precipitationEndMillis = atMillis,
+      rainTrayPlaceKey = ledger.rainPlaceKey,
       rainOpenAtMillis = ledger.rainOpenAtMillis.takeUnless { over },
       rainEndSaid = !over,
       rainOnset = ledger.rainOnset?.copy(shown = null),
@@ -109,6 +113,7 @@ sealed interface LedgerMutation {
     val probability: Double,
     val ordinaryDay: Long? = null,
     val shownUntilMillis: Long? = null,
+    val shownWindow: String? = null,
   ) : LedgerMutation {
     override fun apply(ledger: NotificationLedger): NotificationLedger = incrementOrdinary(
       ledger.copy(
@@ -116,6 +121,7 @@ sealed interface LedgerMutation {
         nowcastAlertProbability = probability,
         nowcastAlertActive = true,
         nowcastShownUntilMillis = shownUntilMillis,
+        nowcastShownWindow = shownWindow,
       ),
       ordinaryDay,
     )
@@ -240,7 +246,7 @@ object AlertPolicy {
 
   const val NOWCAST_REPEAT_MILLIS: Long = 3 * 3_600_000L
   const val NOWCAST_ESCALATION: Double = 0.20
-  /** Di quanto deve allungarsi l'avviso del barometro perche' valga la pena riscriverlo. */
+  /** Di quanto deve spostarsi la scadenza del barometro perche' valga la pena riscriverlo. */
   const val NOWCAST_REFRESH_MILLIS: Long = 10 * 60_000L
   const val EVENT_DISTINCT_MILLIS: Long = 2 * 3_600_000L
   /** La 2.1.3 leggeva le ore di certi servizi con un'ora di ritardo: la pioggia puo' essere cominciata un'ora prima di quella annunciata. */
@@ -322,7 +328,7 @@ object AlertPolicy {
 
   /** L'impronta di cio' che si legge in tendina, uguale fra un processo e l'altro (gli enum non lo sono). */
   private fun AppNotification.fingerprint(): Int =
-    generateSequence(this) { it.next }.joinToString("\n") { "${it.title}|${it.bigText}|${it.expiresAtMillis}|${it.nextAtMillis}" }.hashCode()
+    generateSequence(this) { it.next }.joinToString("\n") { "${it.openDeepLink}|${it.title}|${it.bigText}|${it.expiresAtMillis}|${it.nextAtMillis}" }.hashCode()
 
   /** L'impronta di un avviso di pioggia: se non cambia non si riscrive. */
   private fun AppNotification.print(): Int = listOf(title, text, expiresAtMillis).hashCode()
@@ -404,6 +410,11 @@ object AlertPolicy {
   fun decide(inputs: AlertInputs, texts: NotificationTexts): AlertDecision =
     decideNow(if (inputs.ledger.rainOnset?.word == OnsetWord.HEARD) inputs.copy(ledger = heardFromOldApp(inputs)) else inputs, texts)
 
+  internal fun ownsRainAlert(ledger: NotificationLedger): Boolean {
+    val owner = ledger.rainTrayPlaceKey ?: return true
+    return BackgroundCycle.sameRainPlace(owner, ledger.rainPlaceKey ?: return false)
+  }
+
   private fun decideNow(inputs: AlertInputs, texts: NotificationTexts): AlertDecision {
     val planned = mutableListOf<PlannedNotification>()
     var baseLedger = inputs.ledger
@@ -481,6 +492,7 @@ object AlertPolicy {
       fun endNotification(atMillis: Long) = AppNotification(
         channel = NotificationChannelKind.PRECIPITATION,
         id = PRECIPITATION_ID,
+        openDeepLink = WeatherNotifyChannels.deepLinkFor(NotificationChannelKind.PRECIPITATION, inputs.placeId),
         title = titled(texts.endTitle((if (atMillis > now) PrecipitationTransitions.endingKind(outlook, atMillis) else null) ?: rainKind)),
         text = if (atMillis <= now) texts.endedText() else texts.endText(texts.time(atMillis, inputs.placeZone)),
         urgency = NotificationUrgency.CLEAR,
@@ -504,6 +516,7 @@ object AlertPolicy {
         return AppNotification(
           channel = NotificationChannelKind.PRECIPITATION,
           id = PRECIPITATION_ID,
+          openDeepLink = WeatherNotifyChannels.deepLinkFor(NotificationChannelKind.PRECIPITATION, inputs.placeId),
           title = titled(if (!likely) texts.onsetPossibleTitle(onset.kind) else if (heavier) texts.onsetHeavierTitle(onset.kind) else texts.onsetTitle(onset.kind)),
           text = when {
             !likely -> texts.onsetPossibleText(time.takeIf { at > now }, here)
@@ -658,6 +671,14 @@ object AlertPolicy {
       baseLedger = baseLedger.copy(rainOpenAtMillis = null, rainEndSaid = false, rainOnset = null, rainEpisodeActive = false, rainEpisodeClearSinceMillis = null, rainEpisodeEtaMillis = null)
     }
 
+    // L'episodio evolve anche se la tendina nel frattempo parla di un altro posto.
+    if (!ownsRainAlert(inputs.ledger)) {
+      cancelPrecipitation = false
+      refreshed.removeAll { it.id == PRECIPITATION_ID }
+    } else if (cancelPrecipitation) {
+      baseLedger = baseLedger.copy(rainTrayPlaceKey = NotificationLedger.NO_PLACE)
+    }
+
     // ------------------------------------------------------------- 2) allerta del barometro
     val verdict = inputs.verdict
     if (inputs.settings.nowcastAlert) {
@@ -683,6 +704,7 @@ object AlertPolicy {
           return AppNotification(
             channel = NotificationChannelKind.NOWCAST_ALERT,
             id = NOWCAST_ID,
+            openDeepLink = WeatherNotifyChannels.deepLinkFor(NotificationChannelKind.NOWCAST_ALERT, inputs.placeId),
             title = texts.nowcastTitle(),
             text = texts.nowcastText(strongest.window, (strongest.probability * 100).toInt()),
             bigText = texts.nowcastBigText(
@@ -717,6 +739,7 @@ object AlertPolicy {
                 atMillis = inputs.nowMillis,
                 probability = strongest.probability,
                 shownUntilMillis = notification.expiresAtMillis,
+                shownWindow = strongest.window,
                 ordinaryDay = slotDay,
               ),
             )
@@ -741,9 +764,10 @@ object AlertPolicy {
           // Il barometro e' ancora in allerta: l'avviso «entro un'ora» non deve sparire dopo un'ora. Non suona e non conta
           // nel tetto del giorno; il passo tiene quieta la tendina in sorveglianza, dove si passa di qui ogni minuto.
           val until = nowcastWindowEnd(strongest.window, inputs.nowMillis)
-          if (until - (inputs.ledger.nowcastShownUntilMillis ?: Long.MIN_VALUE / 2) >= NOWCAST_REFRESH_MILLIS) {
+          val previous = inputs.ledger.nowcastShownUntilMillis
+          if (strongest.window != inputs.ledger.nowcastShownWindow || previous == null || abs(until - previous) >= NOWCAST_REFRESH_MILLIS) {
             refreshed += nowcastNotification(strongest, quiet = true)
-            baseLedger = baseLedger.copy(nowcastShownUntilMillis = until)
+            baseLedger = baseLedger.copy(nowcastShownUntilMillis = until, nowcastShownWindow = strongest.window)
           }
         }
       } else if (inputs.ledger.nowcastAlertActive) {
@@ -774,7 +798,7 @@ object AlertPolicy {
           title = titled(texts.routineTitle(routineName)),
           text = texts.routineRainText(routineName, windowLabel),
           urgency = NotificationUrgency.WATCH,
-          openDeepLink = "fluidweather://open/hourly",
+          openDeepLink = WeatherNotifyChannels.placeLink("hourly", inputs.placeId),
           actions = feedbackActions,
           // Il nome della routine e' dell'utente («Palestra», «Scuola di Anna»): non a schermo bloccato.
           sensitive = true,
@@ -861,6 +885,7 @@ object AlertPolicy {
           channel = NotificationChannelKind.OFFICIAL_ALERTS,
           // Per famiglia: l'escalation sostituisce in tendina l'avviso meno grave, non gli si affianca.
           id = officialNotificationId(key, lineages[key]),
+          openDeepLink = WeatherNotifyChannels.deepLinkFor(NotificationChannelKind.OFFICIAL_ALERTS, inputs.placeId),
           title = titled(remoteLine(texts.officialTitle(alert), MAX_REMOTE_LINE) ?: alert.source.label),
           text = whereAndWhen ?: headline ?: alert.source.label,
           bigText = buildString {

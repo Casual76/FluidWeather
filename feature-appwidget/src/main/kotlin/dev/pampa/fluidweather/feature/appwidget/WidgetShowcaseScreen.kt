@@ -45,6 +45,7 @@ import dev.pampa.fluidweather.core.data.SavedLocationsRepository
 import dev.pampa.fluidweather.core.model.AppearanceSettings
 import dev.pampa.fluidweather.core.model.BriefRainHeadline
 import dev.pampa.fluidweather.core.model.DataFreshness
+import dev.pampa.fluidweather.core.model.GeoPoint
 import dev.pampa.fluidweather.core.model.NowcastVerdictRecord
 import dev.pampa.fluidweather.core.model.UnitPreferences
 import dev.pampa.fluidweather.core.model.WeatherKind
@@ -85,7 +86,7 @@ class WidgetShowcaseDependencies(
   val savedLocations: SavedLocationsRepository,
   val nowcastHistory: NowcastHistoryStore,
   val cachedWeatherBriefs: CachedWeatherBriefSource,
-  val gpsIsCurrent: suspend () -> Boolean,
+  val widgetGps: suspend () -> GeoPoint?,
   val mainActivity: ComponentName,
   /**
    * Ondata 2c-3 · Il runtime dei widget (radar e barometro in cache) per le anteprime della famiglia Widget 4.0; null =
@@ -513,21 +514,21 @@ private suspend fun loadShowcaseData(
   fallbackCity: String,
 ): ShowcaseSnapshotData {
   val now = System.currentTimeMillis()
-  val fallback = resolveWidgetPlace(deps.snapshotStore, deps.savedLocations, deps.gpsIsCurrent)
+  val fallback = resolveWidgetPlace(deps.snapshotStore, deps.savedLocations, deps.widgetGps)
   val read = widgetLocalRead {
     readAppWidgetBrief(deps.cachedWeatherBriefs) {
-      resolveWidgetPlace(deps.snapshotStore, deps.savedLocations, deps.gpsIsCurrent)
+      resolveWidgetPlace(deps.snapshotStore, deps.savedLocations, deps.widgetGps)
     }
   }
   val readToken = deps.cachedWeatherBriefs.cachedInputUpdates.value
   val place = read?.first ?: fallback?.takeIf {
-    resolveWidgetPlace(deps.snapshotStore, deps.savedLocations, deps.gpsIsCurrent) == it
+    resolveWidgetPlace(deps.snapshotStore, deps.savedLocations, deps.widgetGps) == it
   }
   val brief = read?.second
   val verdict = widgetLocalRead { deps.nowcastHistory.since(0L).lastOrNull() }
     ?.takeIf { place?.place?.isGps == true && it.variant == NowcastVerdictRecord.VARIANT_INDEPENDENT }
   val stable = place != null &&
-    resolveWidgetPlace(deps.snapshotStore, deps.savedLocations, deps.gpsIsCurrent) == place &&
+    resolveWidgetPlace(deps.snapshotStore, deps.savedLocations, deps.widgetGps) == place &&
     readToken == deps.cachedWeatherBriefs.cachedInputUpdates.value
 
   val snapshot = place?.snapshot.takeIf { stable }

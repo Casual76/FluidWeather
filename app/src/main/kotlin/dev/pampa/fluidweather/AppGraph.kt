@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather
 
 import android.content.Context
+import androidx.work.await
 import dev.antigravity.fluidengine.account.PampaAccount
 import dev.pampa.fluidweather.feature.home.HomeAlertsMemory
 import dev.pampa.fluidweather.wear.PhoneWatch
@@ -30,6 +31,7 @@ import dev.pampa.fluidweather.core.cycle.AppVisibility
 import dev.pampa.fluidweather.core.cycle.BackgroundCycle
 import dev.pampa.fluidweather.core.cycle.CycleTrigger
 import dev.pampa.fluidweather.core.cycle.DailySummaryAlarm
+import dev.pampa.fluidweather.core.cycle.DailySummaryWork
 import dev.pampa.fluidweather.core.cycle.InAppAlertBus
 import dev.pampa.fluidweather.core.cycle.PlaceContextResolver
 import dev.pampa.fluidweather.core.cycle.ResolvedPoint
@@ -54,11 +56,13 @@ import dev.pampa.fluidweather.core.data.LearningStore
 import dev.pampa.fluidweather.core.data.LocalClimatologyStore
 import dev.pampa.fluidweather.core.data.NotificationLedgerStore
 import dev.pampa.fluidweather.core.data.NotificationSettingsStore
+import dev.pampa.fluidweather.core.data.SummaryChoice
 import dev.pampa.fluidweather.core.data.NowcastHistoryStore
 import dev.pampa.fluidweather.core.data.OnboardingStore
 import dev.pampa.fluidweather.core.data.TutorialStore
 import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.FusionVariables
+import dev.pampa.fluidweather.core.model.GeoPoint
 import dev.pampa.fluidweather.core.model.NotificationLedger
 import dev.pampa.fluidweather.core.model.NowcastOutcomeRecord
 import dev.pampa.fluidweather.core.data.ObservationRepository
@@ -138,6 +142,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import dev.pampa.fluidweather.feature.settings.ReleaseSettingsStore
 import dev.pampa.fluidweather.feature.radar.RadarDependencies
@@ -553,18 +559,22 @@ class AppGraph internal constructor(
    * Il widget sta dov'e' il ciclo: quando la posizione vale ancora e, fra un giro e l'altro, dove l'ha messo l'ultimo.
    * In viaggio la posizione invecchia prima del giro dopo, e un ridisegno a meta' non deve saltare altrove.
    */
-  suspend fun widgetIsHere(nowMillis: Long = clock()): Boolean {
-    if (storedGps(nowMillis) != null) return true
-    if (!locationProvider.hasPermission() || lastFixStore.current() == null) return false
+  suspend fun widgetGps(nowMillis: Long = clock()): GeoPoint? {
+    if (!locationProvider.hasPermission()) return null
+    val fix = lastFixStore.current() ?: return null
+    val point = GeoPoint(fix.latitude, fix.longitude)
+    if (resolveStoredGps(nowMillis, true, fix, latestActivityStore.lastInTransitMillis()) != null) return point
     val ledger = notificationLedgerStore.current()
-    val sinceCycle = nowMillis - (ledger.lastCycleAtMillis ?: return false)
-    return ledger.lastCyclePlaceKey == WeatherSnapshot.GPS_KEY &&
-      sinceCycle in 0..(samplingSettingsStore.current().mode.cadenceMinutes + LATE_CYCLE_MINUTES) * 60_000L
+    val sinceCycle = nowMillis - (ledger.lastCycleAtMillis ?: return null)
+    return point.takeIf {
+      ledger.lastCyclePlaceKey == WeatherSnapshot.GPS_KEY &&
+        sinceCycle in 0..(samplingSettingsStore.current().mode.cadenceMinutes + LATE_CYCLE_MINUTES) * 60_000L
+    }
   }
 
   val officialAlertsClient = OfficialAlertsClient(providerHttp, clock)
   val placeContextResolver = PlaceContextResolver(context)
-  val notificationSettingsStore = NotificationSettingsStore(context, provisionalGate = storageProvisional)
+  val notificationSettingsStore = NotificationSettingsStore(context, provisionalGate = storageProvisional, clock = clock)
   val notificationLedgerStore = NotificationLedgerStore(context, clock)
   val systemNotifier = SystemNotifier(context, clock)
   // Le unita' dei testi delle notifiche, tenute pronte da un collettore: la lambda viene
@@ -1445,13 +1455,36 @@ class AppGraph internal constructor(
     }
   }
 
-  /** Il riepilogo giornaliero segue l'impostazione: programmato all'ora scelta, o cancellato. */
-  suspend fun rescheduleDailySummary() {
-    val settings = notificationSettingsStore.current()
-    if (settings.dailySummary) {
-      DailySummaryAlarm.schedule(appContext, settings.summaryHour, settings.summaryMinute)
-    } else {
+  private val summarySchedule = Mutex()
+
+  suspend fun rescheduleDailySummary(recoverToday: Boolean = true): Unit = summarySchedule.withLock {
+    val choice = notificationSettingsStore.summaryChoice()
+    val settings = choice.settings
+    if (!settings.dailySummary) {
       DailySummaryAlarm.cancel(appContext)
+      return@withLock
+    }
+    val now = clock()
+    val zone = java.time.ZoneId.systemDefault()
+    DailySummaryAlarm.schedule(appContext, settings.summaryHour, settings.summaryMinute, zone, now)
+    if (recoverToday) recoverSummary(choice, now, zone, onlyBlocked = false)
+  }
+
+  /** Anche quando il permesso torna dalla finestra di Android senza riavviare il processo. */
+  suspend fun retryBlockedSummary() = summarySchedule.withLock {
+    recoverSummary(notificationSettingsStore.summaryChoice(), clock(), java.time.ZoneId.systemDefault(), onlyBlocked = true)
+  }
+
+  private suspend fun recoverSummary(choice: SummaryChoice, now: Long, zone: java.time.ZoneId, onlyBlocked: Boolean) {
+    if (!choice.settings.dailySummary) return
+    val ledger = notificationLedgerStore.current()
+    val due = DailySummaryAlarm.dueToday(choice, ledger.summaryEpochDay, now, zone) ?: return
+    if (ledger.summaryBlockedAtMillis == due) {
+      if (!systemNotifier.canPostSummary()) return
+      val delay = DailySummaryAlarm.retryDelay(choice, due, now, zone) ?: return
+      DailySummaryWork.enqueueRun(appContext, due, zone.id, delay, resumed = true).await()
+    } else if (!onlyBlocked) {
+      DailySummaryWork.enqueueRun(appContext, due, zone.id).await()
     }
   }
 
