@@ -53,6 +53,7 @@ import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.feature.home.DayRangeBar
 import dev.pampa.fluidweather.feature.home.HomeUiState
+import dev.pampa.fluidweather.feature.home.providerMessageRes
 import dev.pampa.fluidweather.feature.home.LocalDailyDay
 import dev.pampa.fluidweather.feature.home.LocalHomeNow
 import dev.pampa.fluidweather.feature.home.rememberDetailDay
@@ -85,7 +86,7 @@ internal fun DailyPage(state: HomeUiState) {
     DailyAggregate.of(state.fusedHours, zone, state.latitude, state.longitude, today, 10, state.providerCurrent)
   }
   if (days.isEmpty()) {
-    PageNote(stringResource(if (state.fusedHours.isEmpty()) R.string.common_waiting_providers else R.string.tile_no_fused_temperature))
+    PageNote(stringResource(if (state.fusedHours.isEmpty()) state.providerMessageRes else R.string.tile_no_fused_temperature))
     return
   }
   val periodMin = days.mapNotNull { it.minC }.minOrNull()

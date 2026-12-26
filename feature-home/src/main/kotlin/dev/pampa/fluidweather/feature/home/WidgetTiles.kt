@@ -300,7 +300,7 @@ private fun HourlyTile(state: HomeUiState) {
       .take(24)
   }
   if (hours.isEmpty()) {
-    EmptyTileBody(stringResource(R.string.common_waiting_providers))
+    EmptyTileBody(stringResource(state.providerMessageRes))
     return
   }
   val zone = celestialZone(state)
@@ -436,7 +436,7 @@ private fun DailyTile(state: HomeUiState) {
     DailyAggregate.of(state.fusedHours, zone, state.latitude, state.longitude, today, 10, state.providerCurrent)
   }
   if (days.isEmpty()) {
-    EmptyTileBody(stringResource(R.string.common_waiting_providers))
+    EmptyTileBody(stringResource(state.providerMessageRes))
     return
   }
   val locale = LocalConfiguration.current.locales[0]
@@ -471,7 +471,7 @@ private fun PressureTile(state: HomeUiState) {
   if (!state.barometerApplies) {
     val hour = state.fusedHours.nearestHour(System.currentTimeMillis())?.first
     val forecast = hour?.values?.get(FusionVariables.PRESSURE_MSL)?.value?.takeIf { it.isFinite() }
-    if (forecast == null) EmptyTileBody(stringResource(R.string.common_waiting_providers))
+    if (forecast == null) EmptyTileBody(stringResource(state.providerMessageRes))
     else PressureReading(forecast, stringResource(R.string.widget_baro_source_providers), stringResource(state.providerPressureNoteRes))
     return
   }
@@ -739,7 +739,7 @@ private fun DetailsTile(state: HomeUiState) {
   val now = System.currentTimeMillis()
   val hour = state.fusedHours.nearestHour(now)?.first
   if (hour == null) {
-    EmptyTileBody(stringResource(R.string.common_waiting_providers))
+    EmptyTileBody(stringResource(state.providerMessageRes))
     return
   }
   fun value(variable: String): Double? = hour.values[variable]?.value

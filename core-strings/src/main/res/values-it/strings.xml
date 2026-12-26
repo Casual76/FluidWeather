@@ -242,6 +242,7 @@
   <string name="common_tomorrow">Domani</string>
   <string name="common_verifications_count">%1$s verifiche</string>
   <string name="common_visibility">Visibilità</string>
+  <string name="common_providers_unavailable">I servizi meteo non rispondono.</string>
   <string name="common_waiting_providers">In attesa dei servizi meteo…</string>
   <string name="common_wind">Vento</string>
   <string name="common_yesterday">Ieri</string>
