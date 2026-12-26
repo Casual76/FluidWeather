@@ -125,6 +125,7 @@ class RoutineWindowStore internal constructor(
     synced: List<RoutineWindow>,
     maxRoutines: Int,
     replaceForeignLocal: Boolean = false,
+    renamedCapturedIds: Map<String, String> = emptyMap(),
     beforeCommit: (List<RoutineWindow>, List<RoutineWindow>) -> Unit = { _, _ -> },
   ): RoutinesSyncMergeResult {
     var result: RoutinesSyncMergeResult? = null
@@ -136,6 +137,7 @@ class RoutineWindowStore internal constructor(
         synced = synced,
         maxRoutines = maxRoutines,
         replaceForeignLocal = replaceForeignLocal,
+        renamedCapturedIds = renamedCapturedIds,
       )
       if (mergedOutcome.applied) {
         beforeCommit(mergedOutcome.preApplySnapshot, mergedOutcome.written)
@@ -256,25 +258,41 @@ class RoutineWindowStore internal constructor(
       synced: List<RoutineWindow>,
       maxRoutines: Int,
       replaceForeignLocal: Boolean = false,
+      renamedCapturedIds: Map<String, String> = emptyMap(),
     ): RoutinesSyncMergeResult {
       val effectiveLimit = maxRoutines.coerceAtMost(RoutineWindowCodec.MAX_RULES)
-      val capturedById = captured.associateBy { it.id }
-      val currentById = current.associateBy { it.id }
+      val effectiveCaptured = if (renamedCapturedIds.isEmpty()) {
+        captured
+      } else {
+        captured.map { r -> renamedCapturedIds[r.id]?.let { r.copy(id = it) } ?: r }
+      }
+      val effectiveCurrent = if (renamedCapturedIds.isEmpty()) {
+        current
+      } else {
+        val capturedOldIds = captured.mapTo(HashSet()) { it.id }
+        val existingIds = current.mapTo(HashSet()) { it.id }
+        current.map { r ->
+          val renamed = renamedCapturedIds[r.id]
+          if (renamed != null && r.id in capturedOldIds && renamed !in existingIds) r.copy(id = renamed) else r
+        }
+      }
+      val capturedById = effectiveCaptured.associateBy { it.id }
+      val currentById = effectiveCurrent.associateBy { it.id }
 
-      val concurrentlyAdded = current.filter { it.id !in capturedById }
+      val concurrentlyAdded = effectiveCurrent.filter { it.id !in capturedById }
       val concurrentlyAddedById = concurrentlyAdded.associateBy { it.id }
       val concurrentlyDeletedIds = capturedById.keys - currentById.keys
       val concurrentlyEditedById = if (replaceForeignLocal) {
         emptyMap()
       } else {
-        current.mapNotNull { cur ->
+        effectiveCurrent.mapNotNull { cur ->
           val cap = capturedById[cur.id] ?: return@mapNotNull null
           if (cur != cap) cur.id to cur else null
         }.toMap()
       }
 
-      val survivingInCapturedOrder = captured.map { it.id }.filter { it in currentById }
-      val survivingInCurrentOrder = current.map { it.id }.filter { it in capturedById }
+      val survivingInCapturedOrder = effectiveCaptured.map { it.id }.filter { it in currentById }
+      val survivingInCurrentOrder = effectiveCurrent.map { it.id }.filter { it in capturedById }
       val concurrentlyReordered = !replaceForeignLocal && survivingInCapturedOrder != survivingInCurrentOrder
 
       val needsFollowup = concurrentlyAdded.isNotEmpty() ||
@@ -307,7 +325,7 @@ class RoutineWindowStore internal constructor(
       }
 
       val orderedBase = if (concurrentlyReordered) {
-        val currentRank = current.withIndex().associate { (idx, r) -> r.id to idx }
+        val currentRank = effectiveCurrent.withIndex().associate { (idx, r) -> r.id to idx }
         val inCurrent = syncedAdjusted.filter { it.id in currentRank }.sortedBy { currentRank.getValue(it.id) }
         val onlyRemote = syncedAdjusted.filter { it.id !in currentRank }
         inCurrent + onlyRemote

@@ -993,12 +993,14 @@ class AppGraph internal constructor(
         syncedRoutines: List<dev.pampa.fluidweather.core.model.RoutineWindow>,
         maxRoutines: Int,
         replaceForeignLocal: Boolean,
+        renamedCapturedIds: Map<String, String>,
         beforeCommit: (List<dev.pampa.fluidweather.core.model.RoutineWindow>, List<dev.pampa.fluidweather.core.model.RoutineWindow>) -> Unit,
       ) = routineWindowStore.mergeSynced(
         captured = capturedRoutines,
         synced = syncedRoutines,
         maxRoutines = maxRoutines,
         replaceForeignLocal = replaceForeignLocal,
+        renamedCapturedIds = renamedCapturedIds,
         beforeCommit = beforeCommit,
       )
 

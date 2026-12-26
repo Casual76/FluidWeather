@@ -101,13 +101,13 @@ class SyncCopiesTest {
 
   @Test fun rinominareORiordinareValePerTutteLeCopie() = runTest {
     bothHaveRoma()
-    a.gateway.places.add(Place(11L, "Milano", "Lombardia", 45.4642, 9.19))
+    a.gateway.places.addAll(listOf(Place(11L, "Milano", "Lombardia", 45.4642, 9.19), Place(12L, "Torino", "Piemonte", 45.0703, 7.6869)))
     sync(a, b)
     a.gateway.places = a.gateway.places.map { if (it.id == 10L) it.copy(name = "Roma centro") else it }.reversed().toMutableList()
     sync(a, b, a, b)
-    assertEquals(listOf("Milano", "Roma centro"), a.names())
-    assertEquals(listOf("Milano", "Roma centro"), b.names())
-    assertEquals(3, alive(FluidWeatherSyncSpaces.PLACES))
+    assertEquals(listOf("Torino", "Milano", "Roma centro"), a.names())
+    assertEquals(listOf("Torino", "Milano", "Roma centro"), b.names())
+    assertEquals(4, alive(FluidWeatherSyncSpaces.PLACES))
     // Nessuno dei due riscrive l'altro a ogni giro.
     val settled = relay.rows(FluidWeatherSyncSpaces.PLACES)
     sync(a, b, a, b)
@@ -137,6 +137,70 @@ class SyncCopiesTest {
     sync(a, b, a)
     assertEquals(emptyList<RoutineWindow>(), b.gateway.routines)
     assertEquals(0, alive(FluidWeatherSyncSpaces.ROUTINES))
+  }
+
+  /** Fatti a mano su due telefoni hanno sempre id diversi, che non si vedono: sono copie come le altre, e ognuno tiene il suo. */
+  @Test fun dueMomentiUgualiFattiAManoSiVedonoUnaVoltaSola() = runTest {
+    sync(a, b)
+    a.gateway.routines.add(gym().copy(id = "di-a"))
+    b.gateway.routines.add(gym().copy(id = "di-b"))
+    sync(a, b, a, b)
+    assertEquals(2, alive(FluidWeatherSyncSpaces.ROUTINES))
+    assertEquals(listOf("di-a"), a.gateway.routines.map { it.id })
+    assertEquals(listOf("di-b"), b.gateway.routines.map { it.id })
+    b.gateway.routines[0] = b.gateway.routines[0].copy(name = "Piscina")
+    sync(b, a, b)
+    assertEquals(listOf(gym("Piscina").copy(id = "di-a")), a.gateway.routines)
+    assertEquals(listOf(gym("Piscina").copy(id = "di-b")), b.gateway.routines)
+    val settled = relay.rows(FluidWeatherSyncSpaces.ROUTINES).map { it.version }
+    sync(a, b, a, b)
+    assertEquals(settled, relay.rows(FluidWeatherSyncSpaces.ROUTINES).map { it.version })
+    a.gateway.routines.clear()
+    sync(a, b)
+    assertEquals(0, alive(FluidWeatherSyncSpaces.ROUTINES))
+    assertEquals(emptyList<RoutineWindow>(), b.gateway.routines)
+  }
+
+  /** Lo stesso Momento ripreso su tre telefoni e cambiato nello stesso modo su due: se ne vedono due, non tre. */
+  @Test fun treTelefoniConLoStessoIdArrivanoAgliStessiMomenti() = runTest {
+    val c = phone("c")
+    a.gateway.routines.add(gym())
+    b.gateway.routines.add(gym(name = "Piscina", from = 7))
+    sync(a, b, a, b, a, b)
+    c.gateway.routines.add(gym(name = "Piscina", from = 7))
+    sync(c, a, b, c, a, b, c)
+    assertEquals(3, alive(FluidWeatherSyncSpaces.ROUTINES))
+    for (phone in listOf(a, b, c)) assertEquals(setOf("Palestra", "Piscina"), phone.gateway.routines.map { it.name }.toSet())
+    for (phone in listOf(a, b, c)) assertEquals(2, phone.gateway.routines.size)
+  }
+
+  private fun row(id: String, name: String = "Palestra", sortOrder: Int = 0) =
+    SyncedRoutineSnapshot(id, name, daysMask = 1, startNanoOfDay = 0L, endNanoOfDay = 60_000_000_000L, sortOrder = sortOrder)
+
+  @Test fun gliIdSeparatiSonoGliStessiInQualunqueOrdineArrivinoLeRighe() {
+    val rows = listOf("r1" to row("gym"), "r2" to row("gym", "Piscina"), "r3" to row("gym", "Piscina"), "r4" to row("corsa"))
+    // Anche le copie di quello che cambia id lo cambiano, o al giro dopo sarebbero di nuovo in due con lo stesso.
+    val expected = mapOf("r2" to "r2", "r3" to "r2")
+    for (order in listOf(rows, rows.reversed(), rows.shuffled())) assertEquals(expected, FluidWeatherSyncService.routineIdsApart(order))
+    assertEquals(mapOf("r1" to "r1"), FluidWeatherSyncService.routineIdsApart(rows, locked = setOf("r3")))
+  }
+
+  @Test fun chiHaGiaLIdDellaSuaRigaLoTieneEUnIdOccupatoNonSiPrende() {
+    assertEquals(mapOf("r0" to "r0"), FluidWeatherSyncService.routineIdsApart(listOf("r0" to row("r9", "Corsa"), "r9" to row("r9"))))
+    assertEquals(
+      mapOf("r9" to "r9_2"),
+      FluidWeatherSyncService.routineIdsApart(listOf("r0" to row("r9", "Corsa"), "r9" to row("r9")), locked = setOf("r0")),
+    )
+  }
+
+  @Test fun fraLeCopieSiVedePrimaQuellaSceltaPoiQuellaCheCEraGia() {
+    val rows = listOf("r1" to row("a"), "r2" to row("b"), "r3" to row("c"))
+    fun shown(mapped: List<String>, first: List<String> = emptyList()) =
+      FluidWeatherSyncService.groupCopies(rows, mapped, first, FluidWeatherSyncService.Companion::looksTheSame).single()
+    assertEquals("r1", shown(emptyList()).recordId)
+    assertEquals("r2", shown(listOf("r3", "r2")).recordId)
+    assertEquals("r3", shown(listOf("r2", "r3"), listOf("r3")).recordId)
+    assertEquals(listOf("r1", "r2"), shown(listOf("r3")).copies.map { it.first })
   }
 
   @Test fun uscireERientrareNonAggiungeRighe() = runTest {

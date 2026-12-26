@@ -407,6 +407,7 @@ interface FluidWeatherBackupGateway {
     syncedRoutines: List<RoutineWindow>,
     maxRoutines: Int,
     replaceForeignLocal: Boolean,
+    renamedCapturedIds: Map<String, String> = emptyMap(),
     beforeCommit: (List<RoutineWindow>, List<RoutineWindow>) -> Unit = { _, _ -> },
   ): RoutinesSyncMergeResult {
     val current = readRoutines()
@@ -416,6 +417,7 @@ interface FluidWeatherBackupGateway {
       synced = syncedRoutines,
       maxRoutines = maxRoutines,
       replaceForeignLocal = replaceForeignLocal,
+      renamedCapturedIds = renamedCapturedIds,
     )
     if (outcome.applied) {
       beforeCommit(outcome.preApplySnapshot, outcome.written)
