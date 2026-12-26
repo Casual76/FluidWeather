@@ -37,6 +37,8 @@ class PampaAccountStringsTest {
     // Invia previsione, previsioni ricevute (solo con un account collegato), finestra delle novita'.
     "share_forecast_signed_out", "share_forecast_not_allowed", "shared_forecast_conversation_hint",
     "welcome_feat_pampa_title", "welcome_feat_pampa_text",
+    // L'avvio fermo dopo un'uscita confermata da remoto (`StartupHeld.RemoteExit`): senza un account collegato non succede.
+    "held_exit_text", "held_exit_title", "held_open_store",
     // Dell'engine: lo stato della sincronizzazione (il segno su «Dati e privacy»).
     "fluid_label_sync_completed", "fluid_label_sync_details_title", "fluid_label_sync_failed", "fluid_label_sync_never_completed",
     "fluid_label_sync_partial",
