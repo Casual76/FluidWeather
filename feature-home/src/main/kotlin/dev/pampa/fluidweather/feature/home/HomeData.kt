@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -372,6 +373,9 @@ internal fun HomeUiState.headerWeather(nowMillis: Long): HomeHeaderWeather {
   )
 }
 
+/** Il foglio e il pannello del tablet seguono lo stesso orologio della Home. */
+internal val LocalHomeNow = compositionLocalOf<Long?> { null }
+
 /**
  * L'ora della Home: scatta ogni minuto e quando arriva qualcosa di nuovo. Senza il secondo scatto quello che si e' appena
  * scaricato sarebbe «del futuro» fino al minuto dopo, e la testata passerebbe dalla temperatura attuale a quella dell'ora.
@@ -384,7 +388,7 @@ internal fun rememberHomeNow(arrived: HomeUiState): Long {
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
       while (true) {
         minute = System.currentTimeMillis()
-        delay(60_000L)
+        delay(60_000L - minute % 60_000L)
       }
     }
   }

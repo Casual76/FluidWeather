@@ -1,11 +1,16 @@
 package dev.pampa.fluidweather.feature.home
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
 import dev.pampa.fluidweather.core.model.*
+import dev.pampa.fluidweather.feature.home.pages.HourlyModel
+import dev.pampa.fluidweather.feature.home.pages.rememberHourlyModel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,6 +38,33 @@ class HomeNowTest {
         CurrentWeatherSummary(WeatherKind.CLOUDY, 5.0, listOf(model)),
       ),
     )
+  }
+
+  @Test fun laPaginaOrarioSegueLOraEIlFusoAncheConLeStessePrevisioni() {
+    val hour = 3_600_000L
+    val start = System.currentTimeMillis() / hour * hour
+    var clock by mutableStateOf(start)
+    var zone by mutableStateOf("Etc/GMT")
+    val hours = (0..3).map { FusedHour(start + it * hour, emptyMap(), null) }
+    var shown: HourlyModel? = null
+    compose.setContent {
+      CompositionLocalProvider(LocalHomeNow provides clock) {
+        shown = rememberHourlyModel(HomeUiState(fusedHours = hours, snapshotZoneId = zone))
+      }
+    }
+    fun first() = shown!!.days.first().rows.first()
+    compose.waitForIdle()
+    val initial = first()
+    clock += 60_000L
+    compose.waitForIdle()
+    assertSame(initial, first())
+    clock = start + hour
+    compose.waitForIdle()
+    assertEquals(start + hour, first().timestampMillis)
+    val label = first().hour
+    zone = "Etc/GMT-3"
+    compose.waitForIdle()
+    assertNotEquals(label, first().hour)
   }
 
   @Test fun `la temperatura attuale appena scaricata si vede subito`() {

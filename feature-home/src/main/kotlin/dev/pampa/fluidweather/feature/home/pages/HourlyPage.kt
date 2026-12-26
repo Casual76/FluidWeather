@@ -61,6 +61,8 @@ import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.core.ui.BlackSheetLazy
 import dev.pampa.fluidweather.feature.home.HomeUiState
+import dev.pampa.fluidweather.feature.home.LocalHomeNow
+import dev.pampa.fluidweather.feature.home.rememberHomeNow
 import dev.pampa.fluidweather.feature.home.DetailClockNote
 import dev.pampa.fluidweather.feature.home.WeatherKindIcon
 import dev.pampa.fluidweather.feature.home.isNightAt
@@ -387,10 +389,8 @@ internal fun rememberHourlyModel(state: HomeUiState): HourlyModel? {
   val units = rememberUnitFormatter()
   val resources = LocalContext.current.resources
   val todayLabel = stringResource(R.string.common_today)
-  // L'ora al passo dell'ora: `System.currentTimeMillis()` in composizione rendeva la chiave
-  // sempre nuova, e con lei si rifaceva tutto.
-  val hourStamp = remember(state.fusedHours) { System.currentTimeMillis() / 3_600_000L }
-  return remember(state.fusedHours, state.providersResponding, units, hourStamp, todayLabel) {
+  val hourStamp = (LocalHomeNow.current ?: rememberHomeNow(state)) / 3_600_000L
+  return remember(state.fusedHours, state.providersResponding, state.placeZone, units, hourStamp, todayLabel) {
     HourlyModel.of(state, hourStamp * 3_600_000L, units, resources, todayLabel)
   }
 }

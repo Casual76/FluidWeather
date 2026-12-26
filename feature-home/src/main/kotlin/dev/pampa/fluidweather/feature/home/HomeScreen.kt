@@ -367,6 +367,7 @@ fun HomeScreen(
   ) {
     HomeShell(
       state = state,
+      nowMillis = nowMillis,
       headerWeather = headerWeather,
       sceneBudget = sceneBudget,
       deps = deps,
@@ -403,6 +404,7 @@ fun HomeScreen(
 @Composable
 private fun HomeShell(
   state: HomeUiState,
+  nowMillis: Long,
   headerWeather: HomeHeaderWeather,
   sceneBudget: SceneBudget,
   deps: HomeDependencies,
@@ -658,6 +660,7 @@ private fun HomeShell(
       LocalWeatherGlassLevel provides glassLevel,
       LocalFluidGlassQuality provides glassQuality,
       LocalFluidGlassModalHostState provides modalHost,
+      LocalHomeNow provides nowMillis,
     ) {
       val morphMenu = rememberFluidMorphMenuState()
       // Ondata 2c-3 · La Home di oggi: sul telefono a tutta finestra come sempre, sul tablet nel pannello di sinistra.
