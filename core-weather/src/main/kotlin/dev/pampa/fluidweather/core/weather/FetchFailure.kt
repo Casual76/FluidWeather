@@ -32,9 +32,25 @@ fun failureKindOf(error: Throwable): FetchFailureKind = when (error) {
   else -> FetchFailureKind.PROVIDER
 }
 
+private val requestStart = Regex(
+  """(?i)https?://|https?%3a%2f%2f|/points/|\?[\w.-]+=|\b(?:appid|key|lat(?:itude)?|lon(?:gitude)?)\s*=""",
+)
+private val knownReason = Regex(
+  """(?i)(?<=\s)(?:HTTP(?:/\d(?:\.\d)?)? [1-5]\d\d|(?:read |connect )?timed out|timeout|connection refused|connection reset)\b""",
+)
+
+// Una chiave incollata puo' contenere anche spazi, virgolette e a capo. Dopo l'inizio
+// dell'indirizzo si tiene solo un motivo riconoscibile, mai testo libero.
+internal fun withoutRequest(message: String): String {
+  val start = requestStart.find(message)?.range?.first ?: return message
+  val before = message.substring(0, start).trimEnd().removeSuffix(":").trimEnd()
+  val reason = knownReason.find(message, start)?.value
+  return listOfNotNull(before.takeIf { it.isNotBlank() }, reason).joinToString(" ")
+}
+
 /** La riga che finisce nell'istantanea e nella Diagnostica. */
 fun failureTextOf(error: Throwable): String {
-  val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+  val detail = error.message?.let(::withoutRequest)?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
   return when (failureKindOf(error)) {
     FetchFailureKind.NETWORK -> "rete: $detail"
     FetchFailureKind.PROVIDER -> detail

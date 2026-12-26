@@ -50,6 +50,21 @@ class FetchFailureTest {
   }
 
   @Test
+  fun failureKeepsTheReasonWithoutKeysOrCoordinates() {
+    val fake = "prova+%26?/&=;#'\" []\n末尾"
+    for (param in listOf("appid", "key", "ApPiD")) {
+      val url = "HTTPS://example.invalid/path?lat=0.123&lon=-0.456&$param=$fake"
+      assertEquals("rete: timeout", failureTextOf(IOException("timeout: $url")))
+      assertEquals("HTTP 429", failureTextOf(IllegalStateException("$url HTTP 429")))
+      assertEquals("rete: IOException", failureTextOf(IOException(url)))
+      assertEquals("rete: errore", failureTextOf(IOException("errore $param=$fake")))
+    }
+    assertEquals("rete: IOException", failureTextOf(IOException("https://example.invalid/?key=timeout")))
+    assertEquals("rete: read timed out", failureTextOf(IOException("https://example.invalid/points/0.0,0.0 read timed out")))
+    assertEquals("HTTP 403", failureTextOf(IllegalStateException("HTTP 403 ?longitude=0.0&key=$fake")))
+  }
+
+  @Test
   fun `un errore senza messaggio non diventa una riga vuota`() {
     // Capita: `NullPointerException()` nudo. Meglio il nome della classe che niente.
     assertEquals("NullPointerException", failureTextOf(NullPointerException()))
