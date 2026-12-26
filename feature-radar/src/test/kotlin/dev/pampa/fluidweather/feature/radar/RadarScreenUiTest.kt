@@ -166,7 +166,7 @@ class RadarScreenUiTest {
   private fun makeDataSource(
     places: MutableStateFlow<List<Place>> = MutableStateFlow(emptyList()),
     selectedId: MutableStateFlow<Long> = MutableStateFlow(Place.GPS_ID),
-    owmKey: MutableStateFlow<String?> = MutableStateFlow(null),
+    owmKey: MutableStateFlow<String?> = MutableStateFlow(""),
     hasLocationPermission: Boolean = false,
     locationSnapshot: LocationSnapshot? = null,
     frames: RadarFrames? = sampleFrames(),
@@ -238,7 +238,7 @@ class RadarScreenUiTest {
   @Test
   fun layersPopoverEnforcesOwmKeyAvailabilityAndRevertsWhenKeyRemoved() {
     val renderer = FakeRadarMapRenderer()
-    val owmKey = MutableStateFlow<String?>(null)
+    val owmKey = MutableStateFlow<String?>("")
     mountRadar(renderer = renderer, dataSource = makeDataSource(owmKey = owmKey))
 
     compose.onNodeWithTag(RadarTags.Legend).assertIsDisplayed()
@@ -271,8 +271,17 @@ class RadarScreenUiTest {
     compose.onNodeWithTag(RadarTags.Legend).assertDoesNotExist()
     compose.onNodeWithTag(RadarTags.ActiveLayerBadge).assertIsDisplayed()
 
-    // Se la chiave sparisce (es. wipe o rimozione), torna automaticamente alle precipitazioni.
+    // Finche' non si legge, nessuna richiesta con la vecchia chiave. La scelta resta.
     owmKey.value = null
+    settle()
+    assertFalse(renderer.lastScene!!.precipitation)
+    assertNull(renderer.lastScene!!.owmTemplate)
+    owmKey.value = "test-owm-key"
+    settle()
+    assertTrue(renderer.lastScene!!.owmTemplate!!.contains("temp_new"))
+
+    // Se la chiave sparisce (es. wipe o rimozione), torna automaticamente alle precipitazioni.
+    owmKey.value = ""
     settle()
     assertTrue(renderer.lastScene!!.precipitation)
     assertNull(renderer.lastScene!!.owmTemplate)

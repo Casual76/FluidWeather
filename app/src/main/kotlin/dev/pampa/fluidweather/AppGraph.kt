@@ -135,8 +135,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import dev.pampa.fluidweather.core.cycle.ResourceNotificationTexts
-import dev.pampa.fluidweather.core.data.UnitsStore
 import dev.pampa.fluidweather.core.data.RoutineWindowStore
+import dev.pampa.fluidweather.core.data.UnitsStore
+import dev.pampa.fluidweather.core.data.UnreadablePreferenceException
+import dev.pampa.fluidweather.core.model.RoutineWindow
 import dev.pampa.fluidweather.strings.UnitFormatter
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
@@ -160,6 +162,8 @@ class AppGraph internal constructor(
   http: EngineHttp? = null,
   /** Solo per le prove, al posto di quella di [pampaAccountOpen]. */
   pampaAccountOpenForTest: StateFlow<Boolean>? = null,
+  rainFollowMemory: dev.pampa.fluidweather.core.cycle.RainFollowMemory =
+    dev.pampa.fluidweather.core.cycle.SharedPrefsRainFollowMemory(context),
   /** L'ora del telefono, che chi lo usa puo' spostare: una sola per tutto cio' che scrive e che legge. */
   private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -590,6 +594,7 @@ class AppGraph internal constructor(
   val rainFollowController = dev.pampa.fluidweather.core.cycle.RainFollowController(
     context = appContext,
     texts = notificationTexts,
+    memory = rainFollowMemory,
   )
   /** L'orologio; null nelle build senza ([PhoneWatch]). */
   internal val watch: PhoneWatch? = if (watchForTest != null) watchForTest(this) else phoneWatch(appContext, this)
@@ -843,11 +848,23 @@ class AppGraph internal constructor(
         )
       }
 
-      override suspend fun readRoutines() = routineWindowStore.current()
+      override suspend fun recoverRecreatedFiles(
+        preferences: FluidWeatherBackupSource.DecodedPreferences?,
+        mergeRoutines: (List<RoutineWindow>) -> List<RoutineWindow>,
+      ) {
+        routineWindowStore.recoverIfNeeded(mergeRoutines)
+        unitsStore.recoverIfNeeded(preferences?.units)
+        notificationSettingsStore.recoverIfNeeded(preferences?.notifications)
+        appearanceSettingsStore.recoverIfNeeded(preferences?.appearance, preferences?.layout)
+        samplingSettingsStore.recoverIfNeeded(preferences?.sampling, preferences?.fusionOnlyProviderId)
+        aiAssistant.preferences.recoverIfNeeded(preferences?.ariaIncludePage)
+      }
+
+      override suspend fun readRoutines() = routineWindowStore.currentForSync()
       override suspend fun replaceRoutines(routines: List<dev.pampa.fluidweather.core.model.RoutineWindow>) =
         routineWindowStore.replaceAll(routines)
 
-      override suspend fun readObservations() = observationRepository.since(0L, Long.MAX_VALUE)
+      override suspend fun readObservations() = observationRepository.allForBackup()
       override suspend fun readMaxObservationId() = observationRepository.maxId()
       override suspend fun mergeObservations(observations: List<dev.pampa.fluidweather.core.model.Observation>) =
         observationRepository.mergeAll(observations)
@@ -855,30 +872,32 @@ class AppGraph internal constructor(
       override suspend fun replaceObservations(observations: List<dev.pampa.fluidweather.core.model.Observation>) =
         observationRepository.replaceAll(observations)
 
-      override suspend fun readUnitOverrides() = unitsStore.currentOverrides()
+      override suspend fun readUnitOverrides() = unitsStore.currentOverridesForSync()
       override suspend fun replaceUnitOverrides(overrides: dev.pampa.fluidweather.core.model.UnitOverrides) =
         unitsStore.replaceOverrides(overrides)
 
-      override suspend fun readNotificationSettings() = notificationSettingsStore.current()
+      override suspend fun readNotificationSettings() = notificationSettingsStore.currentForSync()
       override suspend fun replaceNotificationSettings(settings: dev.pampa.fluidweather.core.model.NotificationSettings) =
         notificationSettingsStore.replace(settings)
 
-      override suspend fun readHomeLayoutOrder() = homeLayoutStore.current()
+      override suspend fun readHomeLayoutOrder() = homeLayoutStore.currentForSync()
       override suspend fun replaceHomeLayoutOrder(order: List<String>) = homeLayoutStore.setOrder(order)
 
-      override suspend fun readAppearanceSettings() = appearanceSettingsStore.current()
+      override suspend fun readAppearanceSettings() = appearanceSettingsStore.currentForSync()
       override suspend fun replaceAppearanceSettings(settings: dev.pampa.fluidweather.core.model.AppearanceSettings) =
         appearanceSettingsStore.replace(settings)
 
-      override suspend fun readSamplingSettings() = samplingSettingsStore.current()
+      override suspend fun readSamplingSettings() = samplingSettingsStore.currentForSync()
       override suspend fun replaceSamplingSettings(settings: dev.pampa.fluidweather.core.data.SamplingSettings) =
         samplingSettingsStore.replace(settings)
 
-      override suspend fun readFusionOnlyProviderId() = fusionSettingsStore.currentOnlyProviderId()
+      override suspend fun readFusionOnlyProviderId() = fusionSettingsStore.currentOnlyProviderIdForSync()?.let {
+        FluidWeatherBackupSource.sanitizeProviderId(it) ?: throw UnreadablePreferenceException("Fonte non riconosciuta")
+      }
       override suspend fun replaceFusionOnlyProviderId(providerId: String?) =
         fusionSettingsStore.setOnlyProvider(providerId)
 
-      override suspend fun readAriaIncludePageByDefault() = aiAssistant.preferences.current().includePageByDefault
+      override suspend fun readAriaIncludePageByDefault() = aiAssistant.preferences.currentForSync().includePageByDefault
       override suspend fun replaceAriaIncludePageByDefault(include: Boolean) =
         aiAssistant.preferences.setIncludePageByDefault(include)
 
@@ -1080,6 +1099,7 @@ class AppGraph internal constructor(
       syncService.isOwnedByAccountCleanly(accountId)
     },
     storageStateVersion = { syncService.storageStateVersion() },
+    recoverBeforeRestore = { accountId -> syncService.recoverBeforeRestore(accountId) },
   )
 
   /** Client live multi-dispositivo `engine-sync` (`KeyPurpose.APP` + `/v1/sync/{collection}`). */
@@ -1315,7 +1335,6 @@ class AppGraph internal constructor(
     keepProfileMarker: Boolean,
   ): Boolean {
     val effectiveProfile = backupService.beginWipeMarkerStrict(includeProfile = includePersonalProfile)
-    runCatching { rainFollowController.onWipe() }
     val shouldKeepMarker = keepMarker || (keepProfileMarker && effectiveProfile)
     if (shouldKeepMarker) {
       backupService.markRecoveryPending()
@@ -1344,6 +1363,7 @@ class AppGraph internal constructor(
       false
     }
 
+    runStep { withContext(Dispatchers.IO) { rainFollowController.onWipe() } }
     runStep { surveillanceController.stop(clearSnooze = effectiveProfile) }
     runStep { manualBurstController.cancel() }
     runStep { calibrationController.cancel() }

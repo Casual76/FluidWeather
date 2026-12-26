@@ -59,6 +59,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
@@ -66,6 +67,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -96,7 +98,7 @@ class FluidWeatherSyncServiceTest {
     tempRoot.deleteRecursively()
   }
 
-  private open class InMemoryGateway : FluidWeatherBackupGateway {
+  internal open class InMemoryGateway : FluidWeatherBackupGateway {
     var places: MutableList<Place> = mutableListOf()
     var routines: MutableList<RoutineWindow> = mutableListOf()
     var observations: MutableList<Observation> = mutableListOf()
@@ -172,14 +174,14 @@ class FluidWeatherSyncServiceTest {
     }
   }
 
-  private class TestDevice(
+  internal class TestDevice(
     name: String,
     stateDir: File,
     val relay: SyncRelay,
     var accountState: AccountState,
     var appKeys: AppKeyResult,
     var clockMillis: () -> Long,
-    var liveRefreshState: (() -> AccountState?)? = null,
+    var liveRefreshState: (suspend () -> AccountState?)? = null,
     /** Che cosa dice lo Store all'avvio; di serie quello che direbbe [liveRefreshState], e «non risponde» se tace. */
     val startupAnswer: (() -> StartupAnswer)? = null,
     val startupAnswerLimitMillis: Long = 60L,
@@ -188,6 +190,7 @@ class FluidWeatherSyncServiceTest {
     val syncConfig: SyncConfig = FluidWeatherSyncService.DEFAULT_SYNC_CONFIG,
     val gateway: InMemoryGateway = InMemoryGateway(),
     val manualSyncScope: kotlinx.coroutines.CoroutineScope? = null,
+    localGateway: FluidWeatherBackupGateway = gateway,
   ) {
     val wipeGuard = DataWipeGuard()
     val storageReady = AtomicBoolean(true)
@@ -220,7 +223,7 @@ class FluidWeatherSyncServiceTest {
     val service = FluidWeatherSyncService(
       onAccountSwitchClear = { archive.clear() },
       afterAccountSwitchClear = { watchPublisher.retryWithdrawal() },
-      gateway = gateway,
+      gateway = localGateway,
       account = accountPort,
       syncStore = syncStore,
       wipeGuard = wipeGuard,
@@ -279,6 +282,20 @@ class FluidWeatherSyncServiceTest {
       val pay = enc.encodeToString("""{"sub":"$sub"}""".toByteArray(Charsets.UTF_8))
       return "$hdr.$pay.c2ln"
     }
+  }
+
+  @Test
+  fun invalidLocalPlaceStopsBeforePublishingADeletion() = runTest {
+    val now = 1_788_000_000_000L
+    val keys = AppKeyResult.Ok(1, mapOf(1 to PampaCrypto.random(32)))
+    val cloud = MemorySyncRelay(now = { now })
+    val dev = TestDevice("dev_read", tempRoot, cloud, signedIn("acc-1"), keys, { now })
+    dev.gateway.places.add(Place(1L, "Prova", null, 0.0, 0.0))
+    assertTrue(dev.service.runSync() is SyncRunOutcome.Synced)
+    val before = cloud.counts(FluidWeatherSyncSpaces.PLACES)
+    dev.gateway.places[0] = dev.gateway.places.single().copy(name = "")
+    assertEquals(SyncRunOutcome.RetryableStorageIo, dev.service.runSync())
+    assertEquals(before, cloud.counts(FluidWeatherSyncSpaces.PLACES))
   }
 
   @Test
@@ -452,6 +469,40 @@ class FluidWeatherSyncServiceTest {
     assertEquals(listOf("OrigineLocale"), devA2.gateway.places.map { it.name })
     assertEquals(TemperatureUnit.CELSIUS, devA2.gateway.units.temperature)
     assertNotEquals(SyncState.SYNCING, devA2.service.state.value.status.state)
+  }
+
+  @Test
+  fun latePostCommitConfirmationRollsBackAndRetriesBeforeTheLateAnswer() = runTest {
+    val now = 1_788_000_000_000L
+    val keys = AppKeyResult.Ok(1, mapOf(1 to PampaCrypto.random(32)))
+    val cloud = MemorySyncRelay(now = { now })
+    val peer = TestDevice("peer_slow", tempRoot, cloud, signedIn("acc-1"), keys, { now })
+    peer.gateway.places.add(Place(1L, "Prova", null, 0.0, 0.0))
+    assertTrue(peer.service.runSync() is SyncRunOutcome.Synced)
+    val dev = TestDevice("dev_slow", tempRoot, cloud, signedIn("acc-1"), keys, { now },
+      dispatcher = StandardTestDispatcher(testScheduler), startupAnswerLimitMillis = 100L)
+    var late = false
+    dev.gateway.onReplacePlaces = {
+      dev.liveRefreshState = {
+        withContext(NonCancellable) { delay(5_000L); late = true }
+        signedIn("acc-1")
+      }
+    }
+
+    assertEquals(SyncRunOutcome.RetryableOffline, dev.service.runSync())
+    assertTrue(dev.gateway.places.isEmpty())
+    assertFalse(dev.service.isSyncProvisional())
+    dev.gateway.onReplacePlaces = null
+    dev.liveRefreshState = null
+    assertTrue(dev.service.runSync() is SyncRunOutcome.Synced)
+    assertEquals(listOf("Prova"), dev.gateway.places.map { it.name })
+    assertFalse(late)
+    dev.accountState = signedIn("acc-2")
+    assertTrue(dev.service.completeAccountSwitchLocallyIfNeeded("acc-2"))
+    assertFalse(late)
+    testScheduler.advanceUntilIdle()
+    assertTrue(late)
+    assertTrue(dev.gateway.places.isEmpty())
   }
 
   @Test
@@ -1904,6 +1955,36 @@ class FluidWeatherSyncServiceTest {
     assertTrue(dev.service.runSync() is SyncRunOutcome.Synced)
     assertEquals(setOf("Firenze", "Catania"), dev.gateway.places.map { it.name }.toSet())
     assertEquals("l'id di Firenze non cambia", 7L, dev.gateway.places.single { it.name == "Firenze" }.id)
+  }
+
+  @Test
+  fun firstRoundInterruptedBy429AfterCaptureKeepsAllUnsentRoutinesAtTheLimit() = runTest {
+    val now = 1_788_000_000_000L
+    val keys = AppKeyResult.Ok(1, mapOf(1 to PampaCrypto.random(32)))
+    val cloud = MemorySyncRelay(now = { now })
+    val size = FluidWeatherBackupSource.MAX_ROUTINES
+    fun routines(prefix: String) = List(size) {
+      RoutineWindow("$prefix-$it", "Prova $it", setOf(DayOfWeek.MONDAY), LocalTime.of(7, 0), LocalTime.of(8, 0))
+    }
+    val peer = TestDevice("peer_full", tempRoot, cloud, signedIn("acc-1"), keys, { now },
+      syncConfig = SyncConfig(pushBatchSize = 100, maxPushRounds = 12))
+    peer.gateway.routines.addAll(routines("remote"))
+    assertTrue(peer.service.runSync() is SyncRunOutcome.Synced)
+    assertEquals(size, cloud.rows(FluidWeatherSyncSpaces.ROUTINES).size)
+
+    val relay = object : SyncRelay by cloud {
+      override suspend fun push(space: SyncSpaceId, batch: SyncPushBatch): SyncPushResult {
+        if (space == FluidWeatherSyncSpaces.PLACES) throw SyncRelayException(SyncFailure.RetryLater(60_000L))
+        return cloud.push(space, batch)
+      }
+    }
+    val dev = TestDevice("dev_full", tempRoot, relay, signedIn("acc-1"), keys, { now })
+    val local = routines("local")
+    dev.gateway.places.add(Place(1L, "Prova", null, 0.0, 0.0))
+    dev.gateway.routines.addAll(local)
+    assertTrue(dev.service.runSync() is SyncRunOutcome.RetryableLater)
+    assertEquals(local, dev.gateway.routines)
+    assertEquals(size, cloud.rows(FluidWeatherSyncSpaces.ROUTINES).size)
   }
 
   @Test

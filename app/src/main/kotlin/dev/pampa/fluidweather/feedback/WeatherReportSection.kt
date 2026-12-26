@@ -26,7 +26,7 @@ internal data class WeatherReportSnapshot(
   val calibrationConfidencePct: Int?,
   val savedPlacesCount: Int,
   val routineWindowsCount: Int,
-  val configuredProviderKeysCount: Int,
+  val configuredProviderKeysCount: Int?,
   val fusionOverride: String,
   val widgetStyle: String,
   /** Null con l'account chiuso: la sezione, che chi segnala puo' leggere, allora non lo nomina. */
@@ -60,7 +60,7 @@ internal object WeatherReportSection {
     val calibration = safeRead { graph.calibrationStore.current() }
     val places = safeRead { graph.savedLocationsRepository.places.first() }.orEmpty()
     val routines = safeRead { graph.routineWindowStore.current() }.orEmpty()
-    val providerKeys = safeRead { graph.providerKeysStore.current() }.orEmpty()
+    val providerKeysCount = safeRead { graph.providerKeysStore.state.first().readableKeys?.size }
     val fusionOnly = safeRead { graph.fusionSettingsStore.currentOnlyProviderId() }
     val appearance = safeRead { graph.appearanceSettingsStore.current() }
     val accountState = safeRead { PampaAccount.state(context).value }
@@ -83,7 +83,7 @@ internal object WeatherReportSection {
       calibrationConfidencePct = calibration?.confidence?.let { (it * 100.0).roundToInt().coerceIn(0, 100) },
       savedPlacesCount = places.count { !it.isGps },
       routineWindowsCount = routines.size,
-      configuredProviderKeysCount = providerKeys.size,
+      configuredProviderKeysCount = providerKeysCount,
       fusionOverride = sanitizeFusionOverride(fusionOnly),
       widgetStyle = appearance?.widgetStyle?.name ?: "UNKNOWN",
       pampaAccountState = when (accountState) {
@@ -111,7 +111,7 @@ internal object WeatherReportSection {
     snapshot.calibrationConfidencePct?.let { appendLine("calibrationConfidencePct=$it") }
     appendLine("savedPlacesCount=${snapshot.savedPlacesCount}")
     appendLine("routineWindowsCount=${snapshot.routineWindowsCount}")
-    appendLine("configuredProviderKeysCount=${snapshot.configuredProviderKeysCount}")
+    appendLine("configuredProviderKeysCount=${snapshot.configuredProviderKeysCount ?: "unknown"}")
     appendLine("fusionOverride=${snapshot.fusionOverride}")
     appendLine("widgetStyle=${snapshot.widgetStyle}")
     snapshot.pampaAccountState?.let { appendLine("pampaAccount=$it") }

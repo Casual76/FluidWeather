@@ -63,6 +63,9 @@ class RoutineWindowStoreTest {
     fake.value.value = mutablePreferencesOf(stringPreferencesKey("rules") to "future")
     val store = RoutineWindowStore(fake)
     assertTrue(store.current().isEmpty())
+    try { store.currentForSync(); fail("lettura per il cloud") } catch (_: IOException) { }
+    try { store.mergeSynced(emptyList(), listOf(rule()), 10); fail("merge") } catch (_: IOException) { }
+    try { store.rollbackRestored(listOf(rule()), emptyList()); fail("rollback") } catch (_: IOException) { }
     try { store.upsert(rule()); fail("must expose write failure") } catch (_: IOException) { }
     assertEquals("future", fake.value.value[stringPreferencesKey("rules")])
     store.clear(); store.upsert(rule()); assertEquals(listOf(rule()), store.current())

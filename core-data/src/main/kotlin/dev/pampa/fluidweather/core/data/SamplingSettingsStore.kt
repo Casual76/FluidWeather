@@ -2,11 +2,9 @@ package dev.pampa.fluidweather.core.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
-import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -26,11 +24,10 @@ import kotlinx.coroutines.flow.map
  */
 internal val Context.fluidWeatherStore: DataStore<Preferences> by preferencesDataStore(
   name = "fluidweather",
-  // Corrotto = si riparte da vuoto. Senza, ogni lettura E ogni scrittura falliscono per
-  // sempre, in silenzio (i chiamanti hanno tutti un runCatching), e l'unico rimedio resta
-  // cancellare i dati dell'app.
-  corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+  corruptionHandler = syncCorruptionHandler,
 )
+
+private val OnlyProvider = stringPreferencesKey("fusion_only_provider")
 
 data class SamplingSettings(
   /** BILANCIATA finche' l'onboarding (fase 15) non fa scegliere esplicitamente. */
@@ -50,6 +47,12 @@ class SamplingSettingsStore(
 
   suspend fun current(): SamplingSettings = rawSettings.first()
 
+  suspend fun currentForSync(): SamplingSettings = context.fluidWeatherStore.readForSync { prefs ->
+    decodeSettings(prefs).also { value ->
+      prefs.checkSaved(Keys.Mode, value.mode.name)
+    }
+  }
+
   suspend fun setMode(mode: SamplingMode) {
     context.fluidWeatherStore.edit { it[Keys.Mode] = mode.name }
   }
@@ -61,9 +64,23 @@ class SamplingSettingsStore(
   /** Scrive entrambe le preferenze di campionamento in una sola transazione (ripristino backup). */
   suspend fun replace(settings: SamplingSettings) {
     context.fluidWeatherStore.edit {
-      it[Keys.Mode] = settings.mode.name
-      it[Keys.ContinuousWhileOpen] = settings.continuousWhileOpen
+      it.remove(recoveredFromCorruption)
+      write(SettingsWriter(it), settings)
     }
+  }
+
+  suspend fun recoverIfNeeded(settings: SamplingSettings?, providerId: String?) {
+    context.fluidWeatherStore.recoverFileIfNeeded { prefs ->
+      if (settings == null) return@recoverFileIfNeeded
+      val writer = SettingsWriter(prefs, onlyMissing = true)
+      write(writer, settings)
+      writer[OnlyProvider] = providerId
+    }
+  }
+
+  private fun write(writer: SettingsWriter, settings: SamplingSettings) {
+    writer[Keys.Mode] = settings.mode.name
+    writer[Keys.ContinuousWhileOpen] = settings.continuousWhileOpen
   }
 
   /** Rollback CAS atomico per-campo in una sola transazione `DataStore.edit`. */
@@ -155,6 +172,8 @@ class FusionSettingsStore internal constructor(
 
   suspend fun currentOnlyProviderId(): String? = rawOnlyProviderId.first()
 
+  suspend fun currentOnlyProviderIdForSync(): String? = dataStore.readForSync { it[OnlyProvider] }
+
   suspend fun setOnlyProvider(providerId: String?) {
     dataStore.edit { preferences ->
       if (providerId.isNullOrBlank()) preferences -= OnlyProvider else preferences[OnlyProvider] = providerId
@@ -206,10 +225,6 @@ class FusionSettingsStore internal constructor(
       )
     }
     return outcome!!
-  }
-
-  private companion object {
-    val OnlyProvider = stringPreferencesKey("fusion_only_provider")
   }
 }
 

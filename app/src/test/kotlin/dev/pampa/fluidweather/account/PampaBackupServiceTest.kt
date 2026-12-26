@@ -41,6 +41,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -2485,7 +2486,39 @@ class PampaBackupServiceTest {
   }
 
   @Test
-  fun `profile wipe recovery syncs Store first to avoid duplicate onWiped and stays fail-closed while Store is unreachable`() = runTest {
+  fun profileWipeWaitsThirtySecondsWhileNormalStartupStillWaitsThree() = runTest {
+    assertEquals(3_000L, FluidWeatherSyncService.STARTUP_ANSWER_LIMIT_MILLIS)
+    val marker = File(tempDir, "pampa-wipe-in-progress").apply { writeText("profile") }
+    val gateway = FakeBackupGateway()
+    val clearedAtRequest = AtomicBoolean()
+    val account = FakeAccountPort(onSyncPendingRemoteWipe = {
+      clearedAtRequest.set(gateway.places == listOf(Place.gps()) && marker.isFile)
+      delay(30_001L)
+      true
+    })
+    val service = PampaBackupService(
+      FluidWeatherBackupSource(gateway, appVersion = "test"), account, FakeBackupHttp(), tempDir,
+      onCompleteInterruptedWipe = { retire, _ ->
+        gateway.replacePlaces(emptyList())
+        if (retire) marker.delete()
+        true
+      },
+      storeAnswerDispatcher = StandardTestDispatcher(testScheduler),
+    )
+    assertFalse(service.recoverOnStartup())
+    assertTrue(clearedAtRequest.get())
+    assertTrue(marker.isFile)
+    assertFalse(service.startupRecoveryReady.value)
+    account.onSyncPendingRemoteWipe = {
+      delay(29_999L)
+      true
+    }
+    assertTrue(service.recoverOnStartup())
+    assertFalse(marker.exists())
+  }
+
+  @Test
+  fun profileWipeStaysClosedUntilStableStoreConfirmation() = runTest {
     val stateDir = File(tempDir, "profile-store-sync").apply { mkdirs() }
     val guard = DataWipeGuard()
     val gw = FakeBackupGateway(

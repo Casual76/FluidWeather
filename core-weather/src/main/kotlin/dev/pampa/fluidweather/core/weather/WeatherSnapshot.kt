@@ -210,7 +210,8 @@ object WeatherSnapshotCodec {
       ProviderFetchSummary(
         providerId = fetch["id"].string() ?: return@mapNotNull null,
         hours = fetch["hours"].double()?.toInt() ?: 0,
-        error = fetch["error"].string(),
+        // Anche le istantanee delle versioni precedenti possono contenere un indirizzo.
+        error = fetch["error"].string()?.let { withoutRequest(it).ifBlank { "…" } },
       )
     }
     val weights = (root["weights"] as? JsonObject)?.mapNotNull { (id, value) ->

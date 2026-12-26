@@ -38,9 +38,26 @@ fun failureKindOf(error: Throwable): FetchFailureKind = when (error) {
   else -> FetchFailureKind.PROVIDER
 }
 
+private val requestStart = Regex(
+  """(?i)(https?://|https?%3a%2f%2f|/points/|\?[\w.-]+=)|\bJSON\s+input\s*:|\{\s*["']|""" +
+    """["']?\b(?:appid|api[_-]?key|key|lat(?:itude)?|lon(?:gitude)?)["']?\s*[:=]""",
+)
+private val knownReason = Regex(
+  """(?i)(?<=\s)(?:HTTP(?:/\d(?:\.\d)?)? [1-5]\d\d|(?:read |connect )?timed out|timeout|connection refused|connection reset)\b""",
+)
+
+// Solo dopo un indirizzo si cerca ancora il motivo. Una risposta JSON o una chiave
+// possono contenere anche parole come «timeout».
+internal fun withoutRequest(message: String): String {
+  val match = requestStart.find(message) ?: return message
+  val before = message.substring(0, match.range.first).trimEnd().removeSuffix(":").trimEnd()
+  val reason = if (match.groups[1] != null) knownReason.find(message, match.range.first)?.value else null
+  return listOfNotNull(before.takeIf { it.isNotBlank() }, reason).joinToString(" ")
+}
+
 /** La riga che finisce nell'istantanea e nella Diagnostica. */
 fun failureTextOf(error: Throwable): String {
-  val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+  val detail = error.message?.let(::withoutRequest)?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
   return when (failureKindOf(error)) {
     FetchFailureKind.NETWORK -> NETWORK_PREFIX + detail
     FetchFailureKind.PROVIDER -> detail

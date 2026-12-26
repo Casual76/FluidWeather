@@ -8,6 +8,10 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
+import dev.pampa.fluidweather.core.data.readForSync
+import dev.pampa.fluidweather.core.data.recoverFileIfNeeded
+import dev.pampa.fluidweather.core.data.recoveredFromCorruption
+import dev.pampa.fluidweather.core.data.syncCorruptionHandler
 import java.io.IOException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -40,7 +44,7 @@ class AriaPreferencesStore internal constructor(
     context: Context,
     provisionalGate: StateFlow<Boolean>? = null,
   ) : this(
-    PreferenceDataStoreFactory.create {
+    PreferenceDataStoreFactory.create(corruptionHandler = syncCorruptionHandler) {
       context.applicationContext.preferencesDataStoreFile("aria_preferences")
     },
     provisionalGate,
@@ -64,11 +68,23 @@ class AriaPreferencesStore internal constructor(
     }
   }
 
-  /** Lettura diretta dello stato DataStore senza gate UI (usata da backup/sync dentro `DataWipeGuard`). */
   suspend fun current(): AriaPreferences = rawPreferences.first()
 
+  suspend fun currentForSync(): AriaPreferences = dataStore.readForSync { prefs ->
+    AriaPreferences(includePageByDefault = prefs[KEY_INCLUDE_PAGE] ?: true)
+  }
+
+  suspend fun recoverIfNeeded(include: Boolean?) {
+    dataStore.recoverFileIfNeeded { prefs ->
+      if (include != null && KEY_INCLUDE_PAGE !in prefs) prefs[KEY_INCLUDE_PAGE] = include
+    }
+  }
+
   suspend fun setIncludePageByDefault(include: Boolean) {
-    dataStore.edit { it[KEY_INCLUDE_PAGE] = include }
+    dataStore.edit {
+      it[KEY_INCLUDE_PAGE] = include
+      it.remove(recoveredFromCorruption)
+    }
   }
 
   /** Rollback CAS atomico della preferenza pagina in una sola transazione `DataStore.edit`. */

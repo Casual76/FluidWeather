@@ -228,6 +228,7 @@ class RadarDependencies(
 internal class RadarDataSource(
   val places: Flow<List<Place>>,
   val selectedId: StateFlow<Long>,
+  /** Null finche' le chiavi non si leggono, stringa vuota se quella di OpenWeatherMap manca. */
   val owmKey: Flow<String?>,
   val hasLocationPermission: () -> Boolean,
   val locationSnapshot: suspend () -> LocationSnapshot?,
@@ -253,7 +254,9 @@ internal class RadarDataSource(
     fun from(deps: RadarDependencies): RadarDataSource = RadarDataSource(
       places = deps.savedLocations.places,
       selectedId = deps.selectedPlaceStore.selectedId,
-      owmKey = deps.providerKeys.keys.map { it[ProviderRegistry.OPENWEATHERMAP] },
+      owmKey = deps.providerKeys.state.map { state ->
+        state.readableKeys?.let { it[ProviderRegistry.OPENWEATHERMAP].orEmpty() }
+      },
       hasLocationPermission = deps.locationProvider::hasPermission,
       locationSnapshot = deps.locationProvider::snapshot,
       loadFrames = deps.rainViewer::framesOrThrow,
@@ -530,7 +533,7 @@ private fun RadarShell(
   val places by dataSource.places.collectAsState(initial = emptyList())
   val selectedId by dataSource.selectedId.collectAsState()
   // Null finche' non e' stata letta: solo allora «nessuna chiave» vuol dire che il livello scelto non c'e' piu'.
-  val storedOwmKey by remember(dataSource) { dataSource.owmKey.map { it.orEmpty() } }.collectAsState(initial = null)
+  val storedOwmKey by dataSource.owmKey.collectAsState(initial = null)
   val owmKey = storedOwmKey?.takeIf { it.isNotBlank() }
 
   // Il permesso si rilegge a ogni ritorno in primo piano: concesso dal sistema (un'altra
@@ -802,7 +805,7 @@ private fun RadarShell(
     owmShown = owmWanted
   }
   val owmScene = if (owmWanted != null && (owmShown == owmWanted || owmAllowedAtOnce)) owmWanted else null
-  val owmWaiting = owmWanted != null && owmScene == null
+  val owmWaiting = owmLayer != null && owmScene == null
   val scene = RadarMapScene(
     dark = palette.dark,
     frames = shownFrames,

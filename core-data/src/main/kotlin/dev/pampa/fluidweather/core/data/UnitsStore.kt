@@ -2,10 +2,8 @@ package dev.pampa.fluidweather.core.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
-import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.pampa.fluidweather.core.model.DistanceUnit
@@ -28,10 +26,7 @@ import kotlinx.coroutines.flow.stateIn
 
 private val Context.unitsStore: DataStore<Preferences> by preferencesDataStore(
   name = "units",
-  // Corrotto = si riparte da vuoto. Senza, ogni lettura E ogni scrittura falliscono per
-  // sempre, in silenzio (i chiamanti hanno tutti un runCatching), e l'unico rimedio resta
-  // cancellare i dati dell'app.
-  corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+  corruptionHandler = syncCorruptionHandler,
 )
 
 /** Esito di un merge CAS atomico per-campo dentro una singola transazione `DataStore.edit`. */
@@ -68,8 +63,17 @@ class UnitsStore(
     country.value = code
   }
 
-  /** Lettura diretta dello stato DataStore senza gate UI (usata da backup/sync dentro `DataWipeGuard`). */
   suspend fun currentOverrides(): UnitOverrides = rawOverrides.first()
+
+  suspend fun currentOverridesForSync(): UnitOverrides = context.unitsStore.readForSync { prefs ->
+    decodeOverrides(prefs).also { value ->
+      prefs.checkSaved(Keys.Temperature, value.temperature?.name)
+      prefs.checkSaved(Keys.Wind, value.wind?.name)
+      prefs.checkSaved(Keys.Pressure, value.pressure?.name)
+      prefs.checkSaved(Keys.Precipitation, value.precipitation?.name)
+      prefs.checkSaved(Keys.Distance, value.distance?.name)
+    }
+  }
 
   suspend fun current(): UnitPreferences = currentOverrides().resolve(country.value)
 
@@ -105,15 +109,25 @@ class UnitsStore(
   /** Applica tutti gli override delle unita' in una sola transazione (ripristino backup). */
   suspend fun replaceOverrides(overrides: UnitOverrides) {
     context.unitsStore.edit {
-      fun write(key: Preferences.Key<String>, value: String?) {
-        if (value == null) it -= key else it[key] = value
-      }
-      write(Keys.Temperature, overrides.temperature?.name)
-      write(Keys.Wind, overrides.wind?.name)
-      write(Keys.Pressure, overrides.pressure?.name)
-      write(Keys.Precipitation, overrides.precipitation?.name)
-      write(Keys.Distance, overrides.distance?.name)
+      it.remove(recoveredFromCorruption)
+      write(SettingsWriter(it), overrides)
     }
+  }
+
+  suspend fun recoverIfNeeded(overrides: UnitOverrides?) {
+    context.unitsStore.recoverFileIfNeeded { prefs ->
+      if (overrides == null) return@recoverFileIfNeeded
+      val writer = SettingsWriter(prefs, onlyMissing = true)
+      write(writer, overrides)
+    }
+  }
+
+  private fun write(writer: SettingsWriter, overrides: UnitOverrides) {
+    writer[Keys.Temperature] = overrides.temperature?.name
+    writer[Keys.Wind] = overrides.wind?.name
+    writer[Keys.Pressure] = overrides.pressure?.name
+    writer[Keys.Precipitation] = overrides.precipitation?.name
+    writer[Keys.Distance] = overrides.distance?.name
   }
 
   /**

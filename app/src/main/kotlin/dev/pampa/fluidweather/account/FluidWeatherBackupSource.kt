@@ -12,6 +12,7 @@ import dev.pampa.fluidweather.core.data.RoutinesSyncMergeResult
 import dev.pampa.fluidweather.core.data.SamplingSettings
 import dev.pampa.fluidweather.core.data.SelectedPlaceStore
 import dev.pampa.fluidweather.core.data.SyncMergeOutcome
+import dev.pampa.fluidweather.core.data.UnreadablePreferenceException
 import dev.pampa.fluidweather.core.data.WipeDomain
 import dev.pampa.fluidweather.core.model.AppearanceSettings
 import dev.pampa.fluidweather.core.model.DistanceUnit
@@ -74,6 +75,11 @@ interface FluidWeatherBackupGateway {
     return readSelectionVersion()
   }
   suspend fun restoreSelectedPlaceId(placeId: Long) = Unit
+
+  suspend fun recoverRecreatedFiles(
+    preferences: FluidWeatherBackupSource.DecodedPreferences?,
+    mergeRoutines: (List<RoutineWindow>) -> List<RoutineWindow>,
+  ) = Unit
 
   suspend fun readRoutines(): List<RoutineWindow>
   suspend fun replaceRoutines(routines: List<RoutineWindow>)
@@ -845,6 +851,7 @@ class FluidWeatherBackupSource(
    */
   internal suspend fun applyPreparedRestore(
     prepared: PreparedRestore,
+    lastSynced: PreparedRestore? = null,
     persistWal: (suspend (GatewaySnapshot, Set<WipeDomain>) -> Unit)? = null,
     onRollbackOutcome: (suspend (GatewaySnapshot, Set<WipeDomain>) -> Unit)? = null,
     assertCanWrite: () -> Unit = {},
@@ -857,6 +864,7 @@ class FluidWeatherBackupSource(
     // Fotografia dello stato precedente per rollback atomico in caso di errore o cambio sessione.
     val hasObservationsToMerge = !parsedObservations.isNullOrEmpty()
     val rollbackSnapshot = captureSnapshot(
+      lastSynced = lastSynced,
       includePlaces = parsedPlaces != null,
       includeRoutines = parsedRoutines != null,
       includeObservations = hasObservationsToMerge,
@@ -1343,11 +1351,19 @@ class FluidWeatherBackupSource(
   )
 
   private suspend fun captureSnapshot(
+    lastSynced: PreparedRestore?,
     includePlaces: Boolean,
     includeRoutines: Boolean,
     includeObservations: Boolean,
     includePreferences: Boolean,
   ): GatewaySnapshot {
+    // Solo per i contenuti sconosciuti si ripiega sull'ultima copia. Gli errori del disco restano errori.
+    val prefs = lastSynced?.preferences
+    suspend fun <T> previous(fallback: T, read: suspend () -> T): T = try {
+      read()
+    } catch (_: UnreadablePreferenceException) {
+      fallback
+    }
     val selSnap = if (includePlaces) {
       gateway.readSelectionSnapshot()
     } else {
@@ -1358,17 +1374,17 @@ class FluidWeatherBackupSource(
       selectedPlaceId = selSnap.placeId,
       preCommitSelectionVersion = selSnap.version,
       postCommitSelectionVersion = selSnap.version,
-      routines = if (includeRoutines) gateway.readRoutines() else null,
+      routines = if (includeRoutines) previous(lastSynced?.routines ?: emptyList(), gateway::readRoutines) else null,
       observationPreCommitMaxId = if (includeObservations) gateway.readMaxObservationId() else null,
       insertedObservationIds = null,
-      units = if (includePreferences) gateway.readUnitOverrides() else null,
-      notifications = if (includePreferences) gateway.readNotificationSettings() else null,
-      layout = if (includePreferences) gateway.readHomeLayoutOrder() else null,
-      appearance = if (includePreferences) gateway.readAppearanceSettings() else null,
-      sampling = if (includePreferences) gateway.readSamplingSettings() else null,
-      fusionOnlyProviderId = if (includePreferences) gateway.readFusionOnlyProviderId() else null,
+      units = if (includePreferences) previous(prefs?.units ?: UnitOverrides(), gateway::readUnitOverrides) else null,
+      notifications = if (includePreferences) previous(prefs?.notifications ?: NotificationSettings(), gateway::readNotificationSettings) else null,
+      layout = if (includePreferences) previous(prefs?.layout ?: emptyList(), gateway::readHomeLayoutOrder) else null,
+      appearance = if (includePreferences) previous(prefs?.appearance ?: AppearanceSettings(), gateway::readAppearanceSettings) else null,
+      sampling = if (includePreferences) previous(prefs?.sampling ?: SamplingSettings(), gateway::readSamplingSettings) else null,
+      fusionOnlyProviderId = if (includePreferences) previous(prefs?.fusionOnlyProviderId, gateway::readFusionOnlyProviderId) else null,
       hasPreferences = includePreferences,
-      ariaIncludePage = if (includePreferences) gateway.readAriaIncludePageByDefault() else true,
+      ariaIncludePage = if (includePreferences) previous(prefs?.ariaIncludePage ?: true, gateway::readAriaIncludePageByDefault) else true,
     )
   }
 
@@ -1660,7 +1676,7 @@ class FluidWeatherBackupSource(
     }
   }
 
-  internal data class DecodedPreferences(
+  data class DecodedPreferences(
     val units: UnitOverrides,
     val notifications: NotificationSettings,
     val layout: List<String>,

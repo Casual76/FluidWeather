@@ -2,13 +2,11 @@ package dev.pampa.fluidweather.core.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
-import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -29,10 +27,7 @@ import kotlinx.coroutines.flow.map
 
 private val Context.notificationStore: DataStore<Preferences> by preferencesDataStore(
   name = "notifications",
-  // Corrotto = si riparte da vuoto. Senza, ogni lettura E ogni scrittura falliscono per
-  // sempre, in silenzio (i chiamanti hanno tutti un runCatching), e l'unico rimedio resta
-  // cancellare i dati dell'app.
-  corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+  corruptionHandler = syncCorruptionHandler,
 )
 
 /** Quando e' stato attivato o spostato il riepilogo su questo telefono. Le versioni prima non lo scrivevano. */
@@ -65,6 +60,16 @@ class NotificationSettingsStore(
       else if (!before.dailySummary || before.summaryHour != after.summaryHour || before.summaryMinute != after.summaryMinute) {
         prefs[Keys.SummarySince] = clock()
       }
+    }
+  }
+
+  suspend fun currentForSync(): NotificationSettings = context.notificationStore.readForSync { prefs ->
+    decodeSettings(prefs).also { value ->
+      prefs.checkSaved(Keys.SummaryHour, value.summaryHour.coerceIn(0, 23))
+      prefs.checkSaved(Keys.SummaryMinute, value.summaryMinute.coerceIn(0, 59))
+      prefs.checkSaved(Keys.QuietStartHour, value.quietStartHour)
+      prefs.checkSaved(Keys.QuietEndHour, value.quietEndHour)
+      prefs.checkSaved(Keys.DailyOrdinaryBudget, value.dailyOrdinaryBudget)
     }
   }
 
@@ -108,19 +113,32 @@ class NotificationSettingsStore(
   /** Scrive tutte le preferenze dei canali in una sola transazione (ripristino backup). */
   suspend fun replace(settings: NotificationSettings) {
     editSummaryChoice {
-      it[Keys.NowcastAlert] = settings.nowcastAlert
-      it[Keys.Precipitation] = settings.precipitation
-      it[Keys.OfficialAlerts] = settings.officialAlerts
-      it[Keys.DailySummary] = settings.dailySummary
-      it[Keys.SummaryHour] = settings.summaryHour.coerceIn(0, 23)
-      it[Keys.SummaryMinute] = settings.summaryMinute.coerceIn(0, 59)
-      it[Keys.QuietHoursEnabled] = settings.quietHoursEnabled
-      it[Keys.QuietStartHour] = settings.quietStartHour.coerceIn(0, 23)
-      it[Keys.QuietEndHour] = settings.quietEndHour.coerceIn(0, 23)
-      it[Keys.DailyOrdinaryBudget] = settings.dailyOrdinaryBudget.coerceIn(0, 10)
-      it[Keys.RoutineMoments] = settings.routineMoments
+      it.remove(recoveredFromCorruption)
+      write(SettingsWriter(it), settings)
       it[Keys.TooFrequentBias] = settings.tooFrequentBias.coerceIn(0, NotificationSettings.MAX_TOO_FREQUENT_BIAS)
     }
+  }
+
+  suspend fun recoverIfNeeded(settings: NotificationSettings?) {
+    context.notificationStore.recoverFileIfNeeded { prefs ->
+      if (settings == null) return@recoverFileIfNeeded
+      val writer = SettingsWriter(prefs, onlyMissing = true)
+      write(writer, settings)
+    }
+  }
+
+  private fun write(writer: SettingsWriter, settings: NotificationSettings) {
+    writer[Keys.NowcastAlert] = settings.nowcastAlert
+    writer[Keys.Precipitation] = settings.precipitation
+    writer[Keys.OfficialAlerts] = settings.officialAlerts
+    writer[Keys.DailySummary] = settings.dailySummary
+    writer[Keys.SummaryHour] = settings.summaryHour.coerceIn(0, 23)
+    writer[Keys.SummaryMinute] = settings.summaryMinute.coerceIn(0, 59)
+    writer[Keys.QuietHoursEnabled] = settings.quietHoursEnabled
+    writer[Keys.QuietStartHour] = settings.quietStartHour.coerceIn(0, 23)
+    writer[Keys.QuietEndHour] = settings.quietEndHour.coerceIn(0, 23)
+    writer[Keys.DailyOrdinaryBudget] = settings.dailyOrdinaryBudget.coerceIn(0, 10)
+    writer[Keys.RoutineMoments] = settings.routineMoments
   }
 
   /** Rollback CAS atomico per-campo in una sola transazione `DataStore.edit`. */

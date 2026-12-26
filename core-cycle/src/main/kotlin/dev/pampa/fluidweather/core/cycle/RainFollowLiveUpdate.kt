@@ -15,6 +15,7 @@ import dev.antigravity.fluidengine.foundation.live.FluidLiveUpdate
 import dev.antigravity.fluidengine.foundation.live.FluidLiveUpdateSink
 import dev.antigravity.fluidengine.notify.FluidNotify
 import dev.pampa.fluidweather.core.model.DataAge
+import java.io.IOException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -111,6 +112,9 @@ interface RainFollowMemory {
   /** Salva l'avvio della sessione, o `null` per chiuderla. */
   fun save(startedAtMillis: Long?)
 
+  /** Durante lo svuotamento occorre sapere se la cancellazione e' riuscita. */
+  fun clearForWipe() = save(null)
+
   /** Nessuna memoria (test e chiamanti che non la vogliono). */
   object None : RainFollowMemory {
     override fun load(): Long? = null
@@ -128,6 +132,10 @@ class SharedPrefsRainFollowMemory(context: Context) : RainFollowMemory {
     prefs.edit().apply {
       if (startedAtMillis == null) remove(KEY_STARTED_AT) else putLong(KEY_STARTED_AT, startedAtMillis)
     }.apply()
+  }
+
+  override fun clearForWipe() {
+    if (!prefs.edit().remove(KEY_STARTED_AT).commit()) throw IOException("Sessione pioggia non cancellata")
   }
 
   private companion object {
@@ -169,10 +177,11 @@ class RainFollowController(
   constructor(
     context: Context,
     texts: NotificationTexts,
+    memory: RainFollowMemory = SharedPrefsRainFollowMemory(context),
   ) : this(
     sinkProvider = liveSinkOf(context.applicationContext),
     texts = texts,
-    memory = SharedPrefsRainFollowMemory(context),
+    memory = memory,
     sinkQueue = mainQueue(),
     inTray = {
       context.getSystemService(NotificationManager::class.java)?.activeNotifications?.any {
@@ -259,7 +268,18 @@ class RainFollowController(
     }
   }
 
-  fun onWipe() = stop()
+  fun onWipe() {
+    synchronized(lock) {
+      restored = true
+      startedAtMillis = null
+      _following.value = false
+      try {
+        memory.clearForWipe()
+      } finally {
+        sinkQueue { runCatching { sinkProvider()?.remove(RainFollowLiveBuilder.LIVE_ID) } }
+      }
+    }
+  }
 
   /** Vero se c'era una sessione aperta da chiudere. */
   private fun close(): Boolean = synchronized(lock) {
@@ -339,7 +359,7 @@ class RainFollowController(
  */
 private fun mainQueue(): (() -> Unit) -> Unit {
   val handler = Handler(Looper.getMainLooper())
-  return { block -> handler.post(block) }
+  return { block -> if (!handler.post(block)) throw IOException("Coda delle notifiche chiusa") }
 }
 
 private fun liveSinkOf(appContext: Context): () -> FluidLiveUpdateSink? = {

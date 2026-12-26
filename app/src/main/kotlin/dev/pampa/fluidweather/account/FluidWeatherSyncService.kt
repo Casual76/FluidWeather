@@ -28,8 +28,10 @@ import dev.antigravity.fluidengine.sync.SyncSpaceId
 import dev.antigravity.fluidengine.sync.SyncSpaceReport
 import dev.antigravity.fluidengine.sync.toSyncStatus
 import dev.pampa.fluidweather.core.data.DataWipeGuard
+import dev.pampa.fluidweather.core.data.RoutineWindowStore
 import dev.pampa.fluidweather.core.data.SamplingSettings
 import dev.pampa.fluidweather.core.data.SelectedPlaceStore
+import dev.pampa.fluidweather.core.data.UnreadablePreferenceException
 import dev.pampa.fluidweather.core.data.WipeDomain
 import dev.pampa.fluidweather.core.data.WipeState
 import dev.pampa.fluidweather.core.model.AppearanceSettings
@@ -67,11 +69,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -84,7 +86,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
 /**
@@ -531,8 +532,7 @@ internal class FluidWeatherSyncService(
     } catch (_: Exception) {
       StartupAnswer.None
     }
-    // In un compito a parte: una chiamata allo Store rimasta appesa non si interrompe, ma si puo' smettere di aspettarla.
-    val asking = CoroutineScope(dispatcher + SupervisorJob()).async {
+    return awaitStoreAnswer(dispatcher, startupAnswerLimitMillis) {
       var answer = once()
       var pauseMillis = 200L
       while (answer == StartupAnswer.None) {
@@ -541,12 +541,7 @@ internal class FluidWeatherSyncService(
         answer = once()
       }
       answer
-    }
-    return try {
-      withTimeoutOrNull(startupAnswerLimitMillis) { asking.await() } ?: StartupAnswer.None
-    } finally {
-      asking.cancel()
-    }
+    } ?: StartupAnswer.None
   }
 
   /**
@@ -1303,10 +1298,15 @@ internal class FluidWeatherSyncService(
         routinesSpace.load()
         prefsSpace.load()
 
-        val initialLocal = readLocalSnapshotOrNull(observedWipeState, roundGuard)
-          ?: return@withLock SyncRunOutcome.WipedOrSwitched
-
         var workingMeta = effectiveStartMeta
+        val initialLocal = wipeGuard.withWipeState { currentState ->
+          if (currentState.archive != observedWipeState.archive || !isStorageAndGenValid(roundGuard)) {
+            return@withWipeState null
+          }
+          workingMeta = recoverRecreatedFiles(roundGuard.boundGen, effectiveStartMeta)
+          readLocalSnapshotOrNull(roundGuard)
+        } ?: return@withLock SyncRunOutcome.WipedOrSwitched
+
         var totalPushed = 0
         var totalPulled = 0
         var observedRetryLater = false
@@ -1642,6 +1642,8 @@ internal class FluidWeatherSyncService(
         throw ce
       } catch (_: SyncStoreInvalidatedException) {
         SyncRunOutcome.WipedOrSwitched
+      } catch (_: StoreConfirmationTimeout) {
+        SyncRunOutcome.RetryableOffline
       } catch (_: IOException) {
         refreshSyncStorageReady()
         SyncRunOutcome.RetryableStorageIo
@@ -2125,6 +2127,7 @@ internal class FluidWeatherSyncService(
     if (!isStorageAndGenValid(round)) return false
     val liveBefore = liveRefreshAccountStateOrNull()
     if (liveBefore !is AccountState.SignedIn || liveBefore.profile.id != accountId) return false
+    currentCoroutineContext().ensureActive()
     val liveKeys = try {
       account.appKeys()
     } catch (ce: CancellationException) {
@@ -2135,6 +2138,7 @@ internal class FluidWeatherSyncService(
     val keyOk = liveKeys is AppKeyResult.Ok &&
       liveKeys.keys[expectedEpoch]?.let { MessageDigest.isEqual(it, expectedKeyBytes) } == true
     if (!keyOk) return false
+    currentCoroutineContext().ensureActive()
     val liveAfter = liveRefreshAccountStateOrNull()
     return liveAfter is AccountState.SignedIn && liveAfter.profile.id == accountId && isStorageAndGenValid(round)
   }
@@ -2146,23 +2150,76 @@ internal class FluidWeatherSyncService(
     val prefs: SyncedPrefsSnapshot,
   )
 
-  /**
-   * Legge la fotografia iniziale degli store locali DENTRO `DataWipeGuard` verificando
-   * `isStorageAndGenValid()` (zero chiamate a `PampaAccount` sotto `DataWipeGuard`) PRIMA di
-   * leggere una sola riga Room/DataStore.
-   */
-  private suspend fun readLocalSnapshotOrNull(
-    observedWipeState: WipeState,
-    round: RoundGuard,
-  ): LocalDomainSnapshot? = wipeGuard.withWipeState { currentState ->
-    if (currentState.archive != observedWipeState.archive) return@withWipeState null
-    if (!isStorageAndGenValid(round)) return@withWipeState null
+  // Il backup ha gia' verificato il proprietario sotto DataWipeGuard. Se il ripristino
+  // fallisce, anche la fotografia per tornare indietro deve contenere i dati recuperati.
+  suspend fun recoverBeforeRestore(accountId: String): FluidWeatherBackupSource.PreparedRestore? {
+    val generation = syncStore.currentGeneration()
+    val meta = syncStore.readMetadata(generation, accountId) ?: return null
+    if (meta.pendingLocalClearForSwitch) return null
+    return try {
+      recoverRecreatedFiles(generation, meta)
+      FluidWeatherBackupSource.PreparedRestore(
+        places = null,
+        observations = null,
+        routines = meta.savedRoutines(),
+        preferences = meta.savedPreferences(),
+      )
+    } catch (_: UnreadablePreferenceException) {
+      null
+    }
+  }
+
+  private fun SyncBridgeMetadata.savedRoutines(): List<RoutineWindow> = lastRoutines.entries
+    .sortedWith(compareBy({ it.value.sortOrder }, { it.key }))
+    .map { toRoutineWindowOrNull(it.value) ?: throw UnreadablePreferenceException("Copia dei Momenti illeggibile") }
+
+  private fun SyncBridgeMetadata.savedPreferences() = lastPrefs?.let {
+    FluidWeatherBackupSource.DecodedPreferences(
+      units = toUnitOverrides(it),
+      notifications = toNotificationSettings(it),
+      layout = it.homeLayoutOrder,
+      appearance = toAppearanceSettings(it),
+      sampling = toSamplingSettings(it),
+      fusionOnlyProviderId = it.fusionOnlyProviderId,
+      ariaIncludePage = it.ariaIncludePageByDefault,
+    )
+  }
+
+  private suspend fun recoverRecreatedFiles(boundGen: Long, meta: SyncBridgeMetadata): SyncBridgeMetadata {
+    var recoveredMeta = meta
+    gateway.recoverRecreatedFiles(meta.savedPreferences()) { current ->
+      val saved = meta.savedRoutines()
+      val restored = RoutineWindowStore.mergePreservingSnapshotOrder(
+        snapshot = saved,
+        writtenById = emptyMap(),
+        currentById = current.associateBy { it.id },
+        concurrentKept = current,
+      )
+      // Come durante il pull, proteggi anche dopo un riavvio le righe che non entrano nel file.
+      val restoredIds = restored.mapTo(HashSet()) { it.id }
+      if (saved.any { it.id !in restoredIds }) {
+        recoveredMeta = syncStore.updateMetadata(boundGen, meta.accountId) {
+          it.copy(routinesApplyInProgress = true)
+        } ?: throw SyncStoreInvalidatedException()
+      }
+      restored
+    }
+    return recoveredMeta
+  }
+
+  /** Lettura sotto DataWipeGuard, senza chiamate a PampaAccount. */
+  private suspend fun readLocalSnapshotOrNull(round: RoundGuard): LocalDomainSnapshot? {
+    if (!isStorageAndGenValid(round)) return null
     val places = gateway.readPlaces().filterNot { it.isGps }
+    // Saltare una riga qui equivale a cancellarla sul relay.
+    if (places.any { it.name.isBlank() || it.latitude !in -90.0..90.0 || it.longitude !in -180.0..180.0 }) {
+      throw IOException("Localita' illeggibile")
+    }
     val selectionSnapshot = gateway.readSelectionSnapshot()
     val routines = gateway.readRoutines()
     val prefs = readLocalPrefs()
-    if (!isStorageAndGenValid(round)) return@withWipeState null
-    LocalDomainSnapshot(
+    if (!isStorageAndGenValid(round)) return null
+    return LocalDomainSnapshot(
       places = places,
       selectionSnapshot = selectionSnapshot,
       routines = routines,
@@ -2352,7 +2409,6 @@ internal class FluidWeatherSyncService(
       val aliveLocalRecIds = HashSet<String>()
 
       local.places.forEachIndexed { index, place ->
-        if (place.name.isBlank() || !place.latitude.isFinite() || !place.longitude.isFinite()) return@forEachIndexed
         val snapshot = SyncedPlaceSnapshot(
           name = place.name.trim().take(MAX_NAME_CHARS),
           region = place.region?.trim()?.takeIf { it.isNotEmpty() }?.take(MAX_NAME_CHARS),
@@ -2758,6 +2814,8 @@ internal class FluidWeatherSyncService(
     return meta.copy(routineIdToRecordId = map)
   }
 
+  private class StoreConfirmationTimeout : Exception()
+
   private data class ApplyResult(
     val nextMetadata: SyncBridgeMetadata,
     val appliedLocally: Boolean,
@@ -2965,6 +3023,27 @@ internal class FluidWeatherSyncService(
           inFlightDomain = domain
         }
 
+        // Un 429 puo' arrivare dopo la cattura ma prima dell'invio dello spazio successivo.
+        // Se non ci sta tutto, riserva il posto alle righe ancora da mandare, senza riordinare le altre.
+        fun <T> List<Pair<String, T>>.takeForLocal(space: SyncSpaceId, limit: Int): List<Pair<String, T>> {
+          if (limit <= 0) return emptyList()
+          if (size <= limit) return this
+          val pending = syncStore.handleFor(roundGuard.boundGen, accountId).transaction {
+            records(space.value).filter { it.dirty }.mapTo(HashSet()) { it.recordId }
+          }
+          var available = limit - count { it.first in pending }
+          return buildList {
+            for (row in this@takeForLocal) {
+              if (row.first !in pending) {
+                if (available <= 0) continue
+                available--
+              }
+              add(row)
+              if (size == limit) break
+            }
+          }
+        }
+
         var nextHighWaterPlaceId = maxOf(
           syncStore.readPlaceIdHighWater(),
           baseMeta.highWaterPlaceId,
@@ -2988,18 +3067,8 @@ internal class FluidWeatherSyncService(
             baseMeta.placeIdToRecordId.keys
           var nextSyntheticId = maxOf(nextHighWaterPlaceId, SYNTHETIC_PLACE_ID_BASE - 1L) + 1L
 
-          // Filtra sempre i record in `unreadablePlaces`: R35 espone il vecchio doc leggibile in `records`
-          // insieme all'ID in `unreadable` — non va decodificato due volte ne' duplicato con un nuovo ID!
-          val decodedPlaces = placesRecords.entries
-            .asSequence()
-            .filter { (recId, _) -> recId !in unreadablePlaces }
-            .mapNotNull { (recId, doc) -> decodePlace(doc)?.let { recId to it } }
-            .sortedWith(compareBy<Pair<String, SyncedPlaceSnapshot>>({ it.second.sortOrder }, { it.first }))
-            .take(FluidWeatherBackupSource.MAX_PLACES)
-            .toList()
-
           val computedIdToRec = LinkedHashMap<Long, String>()
-          val syncedPlaces = ArrayList<Place>(decodedPlaces.size)
+          val syncedPlaces = ArrayList<Place>()
           val computedLastPlaces = LinkedHashMap<String, SyncedPlaceSnapshot>()
 
           if (!replaceForeignPlaces && unreadablePlaces.isNotEmpty()) {
@@ -3012,6 +3081,16 @@ internal class FluidWeatherSyncService(
               syncedPlaces += existing
             }
           }
+
+          // Filtra sempre i record in `unreadablePlaces`: R35 espone il vecchio doc leggibile in `records`
+          // insieme all'ID in `unreadable` — non va decodificato due volte ne' duplicato con un nuovo ID!
+          val decodedPlaces = placesRecords.entries
+            .asSequence()
+            .filter { (recId, _) -> recId !in unreadablePlaces }
+            .mapNotNull { (recId, doc) -> decodePlace(doc)?.let { recId to it } }
+            .sortedWith(compareBy<Pair<String, SyncedPlaceSnapshot>>({ it.second.sortOrder }, { it.first }))
+            .toList()
+            .takeForLocal(FluidWeatherSyncSpaces.PLACES, FluidWeatherBackupSource.MAX_PLACES - syncedPlaces.size)
 
           val survivingDecodedRecIds = decodedPlaces.mapTo(HashSet()) { it.first }
           val disappearingMappedPlaces = if (replaceForeignPlaces) {
@@ -3124,14 +3203,6 @@ internal class FluidWeatherSyncService(
           val replaceForeignRoutines = !baseMeta.adoptLocalOnInitialSync &&
             !baseMeta.isSpaceInitialized(FluidWeatherSyncSpaces.ROUTINES.value)
 
-          val decodedRoutinePairs = routinesRecords.entries
-            .asSequence()
-            .filter { (recId, _) -> recId !in unreadableRoutines }
-            .mapNotNull { (recId, doc) -> decodeRoutine(doc)?.let { recId to it } }
-            .sortedWith(compareBy<Pair<String, SyncedRoutineSnapshot>>({ it.second.sortOrder }, { it.first }))
-            .take(FluidWeatherBackupSource.MAX_ROUTINES)
-            .toList()
-
           val computedRoutineIdToRec = LinkedHashMap<String, String>()
           val computedLastRoutines = LinkedHashMap<String, SyncedRoutineSnapshot>()
           val syncedRoutines = ArrayList<RoutineWindow>()
@@ -3150,6 +3221,14 @@ internal class FluidWeatherSyncService(
               }
             }
           }
+
+          val decodedRoutinePairs = routinesRecords.entries
+            .asSequence()
+            .filter { (recId, _) -> recId !in unreadableRoutines }
+            .mapNotNull { (recId, doc) -> decodeRoutine(doc)?.let { recId to it } }
+            .sortedWith(compareBy<Pair<String, SyncedRoutineSnapshot>>({ it.second.sortOrder }, { it.first }))
+            .toList()
+            .takeForLocal(FluidWeatherSyncSpaces.ROUTINES, FluidWeatherBackupSource.MAX_ROUTINES - syncedRoutines.size)
 
           for ((recId, snap) in decodedRoutinePairs) {
             val window = toRoutineWindowOrNull(snap) ?: continue
@@ -3320,11 +3399,13 @@ internal class FluidWeatherSyncService(
       var rollbackFailedIo: IOException? = null
       val confirmedPostCommit = withContext(NonCancellable) {
         val stillValid = try {
-          confirmLiveSessionAndKey(accountId, roundGuard, roundKeyEpoch, roundKeyBytes)
+          awaitStoreAnswer(dispatcher, startupAnswerLimitMillis) {
+            confirmLiveSessionAndKey(accountId, roundGuard, roundKeyEpoch, roundKeyBytes)
+          }
         } catch (_: Throwable) {
           false
         }
-        if (!stillValid) {
+        if (stillValid != true) {
           val ok = rollbackWrittenDomainsAndFinalize(
             observedWipeState = observedWipeState,
             roundGuard = roundGuard,
@@ -3335,6 +3416,9 @@ internal class FluidWeatherSyncService(
           )
           if (!ok) {
             rollbackFailedIo = IOException("Rollback post-commit sync incompleto: recovery pendente")
+          } else if (stillValid == null && isStillValidWithCachedAccount(roundGuard)) {
+            // Lo Store non ha risposto in tempo. Dopo il rollback il worker deve riprovare.
+            throw StoreConfirmationTimeout()
           }
           false
         } else {

@@ -2,7 +2,6 @@ package dev.pampa.fluidweather.core.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
-import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import dev.pampa.fluidweather.core.model.RoutineWindow
@@ -19,7 +18,7 @@ import kotlinx.coroutines.flow.map
 
 private val Context.routinePreferences by preferencesDataStore(
   name = "routine_windows",
-  corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+  corruptionHandler = syncCorruptionHandler,
 )
 
 /** Esito del merge CAS atomico dei Momenti dentro una singola transazione `DataStore.edit`. */
@@ -45,17 +44,39 @@ class RoutineWindowStore internal constructor(
   val windows: Flow<List<RoutineWindow>> = rawWindows.gatedByProvisional(provisionalGate)
   suspend fun current(): List<RoutineWindow> = rawWindows.first()
 
+  suspend fun currentForSync(): List<RoutineWindow> = store.readForSync(::decodeStrict)
+
+  private fun decodeStrict(prefs: Preferences): List<RoutineWindow> = try {
+    RoutineWindowCodec.decode(prefs[KEY]) ?: throw UnreadablePreferenceException("Momenti illeggibili")
+  } catch (error: ClassCastException) {
+    throw UnreadablePreferenceException("Tipo dei Momenti non valido", error)
+  }
+
+  suspend fun recoverIfNeeded(merge: (List<RoutineWindow>) -> List<RoutineWindow>) {
+    store.recoverFileIfNeeded { prefs ->
+      val current = decodeStrict(prefs)
+      val restored = merge(current)
+      if (restored != current) prefs[KEY] = RoutineWindowCodec.encode(restored)
+    }
+  }
+
   suspend fun upsert(window: RoutineWindow) = update { old ->
     if (old.any { it.id == window.id }) old.map { if (it.id == window.id) window else it }
     else old + window
   }
   suspend fun remove(id: String) = update { old -> old.filterNot { it.id == id } }
-  suspend fun clear() { store.edit { it.remove(KEY) } }
+  suspend fun clear() {
+    store.edit {
+      it.remove(KEY)
+      it.remove(recoveredFromCorruption)
+    }
+  }
 
   /** Sostituisce atomicamente tutti i Momenti (ripristino backup). */
   suspend fun replaceAll(windows: List<RoutineWindow>) {
     val encoded = RoutineWindowCodec.encode(windows)
     store.edit { preferences ->
+      preferences.remove(recoveredFromCorruption)
       if (windows.isEmpty()) preferences.remove(KEY) else preferences[KEY] = encoded
     }
   }
@@ -69,7 +90,7 @@ class RoutineWindowStore internal constructor(
   suspend fun rollbackRestored(snapshot: List<RoutineWindow>, written: List<RoutineWindow>) {
     val writtenById = written.associateBy { it.id }
     store.edit { preferences ->
-      val current = RoutineWindowCodec.decode(preferences[KEY]) ?: emptyList()
+      val current = decodeStrict(preferences)
       val currentById = current.associateBy { it.id }
       val concurrentKept = current.filter { rule ->
         val fromBackup = writtenById[rule.id]
@@ -107,7 +128,7 @@ class RoutineWindowStore internal constructor(
   ): RoutinesSyncMergeResult {
     var result: RoutinesSyncMergeResult? = null
     store.edit { preferences ->
-      val current = RoutineWindowCodec.decode(preferences[KEY]) ?: emptyList()
+      val current = decodeStrict(preferences)
       val mergedOutcome = computeSyncedMerge(
         current = current,
         captured = captured,
@@ -131,8 +152,7 @@ class RoutineWindowStore internal constructor(
   private suspend fun update(transform: (List<RoutineWindow>) -> List<RoutineWindow>) {
     store.edit { preferences ->
       // Do not overwrite unreadable/future settings on an unrelated edit. Explicit clear recovers.
-      val old = RoutineWindowCodec.decode(preferences[KEY])
-        ?: throw IOException("Unsupported or malformed routine settings")
+      val old = decodeStrict(preferences)
       preferences[KEY] = RoutineWindowCodec.encode(transform(old))
     }
   }

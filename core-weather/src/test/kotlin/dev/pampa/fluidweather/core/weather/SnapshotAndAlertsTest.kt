@@ -75,6 +75,22 @@ class SnapshotAndAlertsTest {
   }
 
   @Test
+  fun oldSnapshotErrorsAreCleanBeforeDiagnosticsAndAriaReadThem() {
+    val old = WeatherSnapshotCodec.encode(snapshot()).replace(
+      "fuori copertura", "rete: timeout https://example.invalid/a?lat=0.0&key=prova",
+    )
+    val decoded = WeatherSnapshotCodec.decode(old)!!
+    assertEquals("rete: timeout", decoded.fetches.last().error)
+    assertFalse("key=prova" in WeatherSnapshotCodec.encode(decoded))
+
+    val response = snapshot().copy(
+      fetches = listOf(ProviderFetchSummary("nws", 0, """Formato inatteso. JSON input: {"longitude":0.0}""")),
+    )
+    val cleaned = WeatherSnapshotCodec.decode(WeatherSnapshotCodec.encode(response))!!
+    assertEquals("Formato inatteso.", cleaned.fetches.single().error)
+  }
+
+  @Test
   fun `optional zones roundtrip without refreshing carried context timestamps`() {
     val old = snapshot()
     assertNull(WeatherSnapshotCodec.decode(WeatherSnapshotCodec.encode(old))!!.zoneId)

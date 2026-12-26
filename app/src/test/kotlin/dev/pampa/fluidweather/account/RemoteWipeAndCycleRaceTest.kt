@@ -12,8 +12,17 @@ import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationManager
 import android.os.Looper
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import dev.antigravity.fluidengine.account.AccountProfile
+import dev.antigravity.fluidengine.account.AccountState
+import dev.antigravity.fluidengine.account.AppKeyResult
+import dev.antigravity.fluidengine.account.crypto.PampaCrypto
+import dev.antigravity.fluidengine.sync.InMemorySyncStore
+import dev.antigravity.fluidengine.sync.MemorySyncRelay
 import dev.antigravity.fluidengine.feedback.FluidFeedbackConfig
 import dev.antigravity.fluidengine.feedback.FluidFeedbackDraft
 import dev.antigravity.fluidengine.feedback.FluidFeedbackFile
@@ -21,11 +30,15 @@ import dev.antigravity.fluidengine.feedback.FluidFeedbackInfo
 import dev.antigravity.fluidengine.net.EngineHttp
 import dev.antigravity.fluidengine.ui.fluid.share.FluidShareFiles
 import dev.pampa.fluidweather.AppGraph
+import dev.pampa.fluidweather.account.FluidWeatherSyncServiceTest.InMemoryGateway
+import dev.pampa.fluidweather.account.FluidWeatherSyncServiceTest.TestDevice
+import dev.pampa.fluidweather.aggiornamento.TelefonoFinto
 import dev.pampa.fluidweather.core.cycle.AppVisibility
 import dev.pampa.fluidweather.core.cycle.BackgroundCycle
 import dev.pampa.fluidweather.core.cycle.CycleTrigger
 import dev.pampa.fluidweather.core.cycle.InAppAlertBus
 import dev.pampa.fluidweather.core.cycle.PlaceContextResolver
+import dev.pampa.fluidweather.core.cycle.RainFollowMemory
 import dev.pampa.fluidweather.core.cycle.ResourceNotificationTexts
 import dev.pampa.fluidweather.core.cycle.SystemNotifier
 import dev.pampa.fluidweather.core.data.AppearanceSettingsStore
@@ -44,6 +57,7 @@ import dev.pampa.fluidweather.core.data.LearningStore
 import dev.pampa.fluidweather.core.data.NotificationLedgerStore
 import dev.pampa.fluidweather.core.data.NotificationSettingsStore
 import dev.pampa.fluidweather.core.data.NowcastHistoryStore
+import dev.pampa.fluidweather.core.data.ObservationEntity
 import dev.pampa.fluidweather.core.data.ObservationRepository
 import dev.pampa.fluidweather.core.data.PressureRepository
 import dev.pampa.fluidweather.core.data.RoomRainEventStore
@@ -96,7 +110,10 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -148,6 +165,226 @@ class RemoteWipeAndCycleRaceTest {
   fun tearDown() {
     db.close()
     tempDir.deleteRecursively()
+  }
+
+  @Test
+  fun unreadableObservationStopsBackupInsteadOfDisappearing() = runBlocking {
+    val dao = db.observationDao()
+    val repo = ObservationRepository(dao)
+    dao.insert(ObservationEntity(timestampMillis = 1L, condition = "FUTURE", latitude = null, longitude = null, placeName = null))
+    assertTrue(repo.since(0L, Long.MAX_VALUE).isEmpty())
+    assertTrue(runCatching { repo.allForBackup() }.exceptionOrNull() is IOException)
+  }
+
+  // Ogni prova deve aprire davvero i file, senza riusare i DataStore del processo precedente.
+  private fun withSyncFiles(test: suspend (SyncFiles) -> Unit) = runBlocking {
+    TelefonoFinto.dimentica()
+    try {
+      test(SyncFiles())
+    } finally {
+      TelefonoFinto.dimentica()
+    }
+  }
+
+  private fun damage(vararg names: String) {
+    for (name in names) {
+      val file = File(app.filesDir, "datastore/$name.preferences_pb")
+      file.parentFile!!.mkdirs()
+      file.writeBytes(byteArrayOf(0x0a, 0x7f))
+    }
+  }
+
+  private inner class SyncFiles {
+    val now = 1_788_000_000_000L
+    val cloud = MemorySyncRelay(now = { now })
+    val keys = AppKeyResult.Ok(1, mapOf(1 to PampaCrypto.random(32)))
+    val store = InMemorySyncStore()
+    val first = RoutineWindow("a", "Prova A", setOf(DayOfWeek.MONDAY), LocalTime.of(7, 0), LocalTime.of(8, 0))
+    val second = first.copy(id = "b", name = "Prova B")
+    val original = InMemoryGateway().apply {
+      routines.addAll(listOf(first, second))
+      units = UnitOverrides(temperature = TemperatureUnit.FAHRENHEIT)
+      ariaIncludePage = false
+    }
+
+    fun device(gateway: FluidWeatherBackupGateway, name: String = "phone") = TestDevice(
+      name, tempDir, cloud, AccountState.SignedIn(AccountProfile("acc-1", "Prova", "P", recovery = true)), keys, { now },
+      backingStoreFactory = { if (name == "phone") store else InMemorySyncStore() },
+      localGateway = gateway,
+      dispatcher = Dispatchers.IO,
+      startupAnswerLimitMillis = 3_000L,
+    )
+  }
+
+  @Test
+  fun damagedFilesRecoverBeforeCaptureEvenIfTheRoundStopsAndRestarts() = withSyncFiles { files ->
+    files.original.apply {
+      notifications = notifications.copy(summaryHour = 9)
+      homeLayout = listOf("hourly", "nowcast")
+      appearance = appearance.copy(autoGlass = false)
+      sampling = sampling.copy(continuousWhileOpen = true)
+      fusionOnly = ProviderRegistry.OPEN_METEO
+    }
+    assertTrue(files.device(files.original).service.runSync() is SyncRunOutcome.Synced)
+    val before = FluidWeatherSyncSpaces.ALL.associateWith(files.cloud::counts)
+    damage("routine_windows", "units", "aria_preferences", "appearance", "notifications", "fluidweather")
+    val graph = AppGraph(app)
+    try {
+      assertTrue(graph.routineWindowStore.current().isEmpty())
+      assertTrue(graph.backupSource.collect().isNotEmpty())
+      val stopped = object : FluidWeatherBackupGateway by graph.backupGateway {
+        override suspend fun readPlaces(): List<Place> = throw IOException("giro interrotto")
+      }
+      assertEquals(SyncRunOutcome.RetryableStorageIo, files.device(stopped).service.runSync())
+      assertEquals(files.original.routines, graph.routineWindowStore.current())
+      assertEquals(files.original.units, graph.unitsStore.currentOverrides())
+      assertEquals(files.original.notifications, graph.backupGateway.readNotificationSettings())
+      assertEquals(files.original.homeLayout, graph.backupGateway.readHomeLayoutOrder())
+      assertEquals(files.original.appearance, graph.backupGateway.readAppearanceSettings())
+      assertEquals(files.original.sampling, graph.backupGateway.readSamplingSettings())
+      assertEquals(files.original.fusionOnly, graph.backupGateway.readFusionOnlyProviderId())
+      assertFalse(graph.backupGateway.readAriaIncludePageByDefault())
+
+      val restarted = files.device(graph.backupGateway)
+      repeat(2) {
+        assertTrue(restarted.service.runSync() is SyncRunOutcome.Synced)
+        assertEquals(files.original.routines, graph.backupGateway.readRoutines())
+        assertEquals(before, FluidWeatherSyncSpaces.ALL.associateWith(files.cloud::counts))
+      }
+      assertEquals(2, files.cloud.rows(FluidWeatherSyncSpaces.ROUTINES).count { !it.deleted })
+    } finally {
+      graph.applicationScope.cancel()
+    }
+  }
+
+  @Test
+  fun routinesAddedOrEditedAfterDamageSurviveAndReachTheOtherPhone() = withSyncFiles { files ->
+    files.original.ariaIncludePage = true
+    assertTrue(files.device(files.original).service.runSync() is SyncRunOutcome.Synced)
+    damage("routine_windows")
+    val graph = AppGraph(app)
+    try {
+      val added = files.first.copy(id = "c", name = "Prova C")
+      val edited = files.second.copy(name = "Modificato")
+      graph.routineWindowStore.upsert(added)
+      graph.routineWindowStore.upsert(edited)
+      graph.unitsStore.setTemperature(TemperatureUnit.CELSIUS)
+      val restarted = files.device(graph.backupGateway)
+      val expected = listOf(files.first, edited, added)
+      repeat(2) {
+        assertTrue(restarted.service.runSync() is SyncRunOutcome.Synced)
+        assertEquals(expected, graph.backupGateway.readRoutines())
+      }
+      val peer = InMemoryGateway()
+      assertTrue(files.device(peer, "peer").service.runSync() is SyncRunOutcome.Synced)
+      assertEquals(expected, peer.routines)
+      assertEquals(TemperatureUnit.CELSIUS, peer.units.temperature)
+    } finally {
+      graph.applicationScope.cancel()
+    }
+  }
+
+  @Test
+  fun firstSyncAfterDamageUsesCloudPreferencesAndLaterChangesStillArrive() = withSyncFiles { files ->
+    val peer = files.device(files.original, "peer")
+    assertTrue(peer.service.runSync() is SyncRunOutcome.Synced)
+    damage("units", "aria_preferences")
+    val graph = AppGraph(app)
+    try {
+      val phone = files.device(graph.backupGateway)
+      val before = files.cloud.counts(FluidWeatherSyncSpaces.PREFERENCES)
+      assertTrue(phone.service.runSync() is SyncRunOutcome.Synced)
+      assertEquals(files.original.units, graph.backupGateway.readUnitOverrides())
+      assertFalse(graph.backupGateway.readAriaIncludePageByDefault())
+      assertEquals(before, files.cloud.counts(FluidWeatherSyncSpaces.PREFERENCES))
+      files.original.units = UnitOverrides(wind = WindUnit.KNOTS)
+      assertTrue(peer.service.runSync() is SyncRunOutcome.Synced)
+      assertTrue(phone.service.runSync() is SyncRunOutcome.Synced)
+      assertEquals(files.original.units, graph.backupGateway.readUnitOverrides())
+    } finally {
+      graph.applicationScope.cancel()
+    }
+  }
+
+  @Test
+  fun failedRestoreDoesNotTurnTheRecreatedFileIntoCloudDeletions() = withSyncFiles { files ->
+    assertTrue(files.device(files.original).service.runSync() is SyncRunOutcome.Synced)
+    val before = FluidWeatherSyncSpaces.ALL.associateWith(files.cloud::counts)
+    damage("routine_windows", "aria_preferences")
+    saveUnknownUnit()
+    val graph = AppGraph(app)
+    try {
+      val gateway = object : FluidWeatherBackupGateway by graph.backupGateway {
+        override suspend fun afterRestore(): Unit = throw IOException("ripristino interrotto")
+      }
+      val phone = files.device(gateway)
+      assertTrue(phone.service.ensureOwnerBoundForBackupRestore("acc-1"))
+      val backup = FluidWeatherBackupSource(InMemoryGateway(), "test").buildPackage()
+      phone.wipeGuard.withWipeState {
+        val previous = phone.service.recoverBeforeRestore("acc-1")
+        val source = FluidWeatherBackupSource(gateway, "test")
+        val failure = runCatching { source.applyPreparedRestore(source.prepareRestore(backup), lastSynced = previous) }
+        assertEquals("ripristino interrotto", failure.exceptionOrNull()?.message)
+      }
+      assertEquals(files.original.routines, gateway.readRoutines())
+      assertEquals(files.original.units, gateway.readUnitOverrides())
+      assertFalse(gateway.readAriaIncludePageByDefault())
+      assertTrue(phone.service.runSync() is SyncRunOutcome.Synced)
+      assertEquals(before, FluidWeatherSyncSpaces.ALL.associateWith(files.cloud::counts))
+    } finally {
+      graph.applicationScope.cancel()
+    }
+  }
+
+  private suspend fun saveUnknownUnit() {
+    val job = SupervisorJob()
+    try {
+      PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job)) {
+        File(app.filesDir, "datastore/units.preferences_pb")
+      }.edit { it[stringPreferencesKey("temperature")] = "FUTURE" }
+    } finally {
+      job.cancelAndJoin()
+    }
+  }
+
+  @Test
+  fun unknownPreferenceStopsSyncUntilRewritten() = withSyncFiles { files ->
+    saveUnknownUnit()
+    val graph = AppGraph(app)
+    try {
+      val phone = files.device(graph.backupGateway)
+      graph.routineWindowStore.upsert(files.first)
+      assertEquals(SyncRunOutcome.RetryableStorageIo, phone.service.runSync())
+      assertTrue(FluidWeatherSyncSpaces.ALL.all { files.cloud.rows(it).isEmpty() })
+      graph.unitsStore.setTemperature(TemperatureUnit.CELSIUS)
+      assertTrue(phone.service.runSync() is SyncRunOutcome.Synced)
+      assertEquals(1, files.cloud.rows(FluidWeatherSyncSpaces.ROUTINES).size)
+    } finally {
+      graph.applicationScope.cancel()
+    }
+  }
+
+  @Test
+  fun restoreReplacesDamagedFilesAndUnknownContentThatBlocksSync() = withSyncFiles { files ->
+    val backup = FluidWeatherBackupSource(files.original, "test").buildPackage()
+    damage("routine_windows", "aria_preferences")
+    saveUnknownUnit()
+    val graph = AppGraph(app)
+    try {
+      val gateway = object : FluidWeatherBackupGateway by graph.backupGateway {
+        override suspend fun afterRestore() = Unit
+      }
+      val phone = files.device(gateway)
+      val source = FluidWeatherBackupSource(gateway, "test")
+      assertTrue(runCatching { source.collect() }.exceptionOrNull() is IOException)
+      source.restore(backup)
+      assertEquals(files.original.routines, gateway.readRoutines())
+      assertEquals(files.original.units, gateway.readUnitOverrides())
+      assertFalse(gateway.readAriaIncludePageByDefault())
+      assertTrue(phone.service.runSync() is SyncRunOutcome.Synced)
+    } finally {
+      graph.applicationScope.cancel()
+    }
   }
 
   @Test
@@ -765,6 +1002,33 @@ class RemoteWipeAndCycleRaceTest {
       wipeJob.await()
       val snapshot = collectJob.await()
       assertEquals("Post-wipe report snapshot must see 0 saved places, never pre-wipe count", 0, snapshot.savedPlacesCount)
+    } finally {
+      graph.applicationScope.cancel()
+    }
+  }
+
+  @Test
+  fun failedRainSessionRemovalKeepsWipePendingUntilRetry() = runBlocking {
+    var started: Long? = 1L
+    var blocked = true
+    val memory = object : RainFollowMemory {
+      override fun load() = started
+      override fun save(startedAtMillis: Long?) { started = startedAtMillis }
+      override fun clearForWipe() {
+        if (blocked) throw IOException("disco occupato")
+        started = null
+      }
+    }
+    val graph = AppGraph(app, null, rainFollowMemory = memory)
+    try {
+      assertTrue(runCatching { graph.wipeAllData() }.exceptionOrNull() is IOException)
+      assertEquals(false, graph.backupService.readWipeMarkerModeInsideGuard())
+      assertFalse(graph.backupService.startupRecoveryReady.value)
+      assertEquals(1L, started)
+      blocked = false
+      assertTrue(graph.backupService.recoverOnStartup())
+      assertNull(started)
+      assertNull(graph.backupService.readWipeMarkerModeInsideGuard())
     } finally {
       graph.applicationScope.cancel()
     }
