@@ -200,7 +200,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import org.maplibre.android.module.http.HttpRequestUtil
+import org.maplibre.android.http.HttpLogger
 import kotlin.math.roundToInt
 
 /** Tutto quello che il radar tocca; lo costruisce :app dal suo grafo. */
@@ -267,8 +267,9 @@ internal class RadarDataSource(
       nowMillis = { deps.serviceNow() ?: System.currentTimeMillis() },
     ).also {
       // Quando annulla una tessera, MapLibre ne scrive l'indirizzo nel registro di Android: quello di OpenWeatherMap porta la
-      // chiave dell'utente. Qui, perche' ogni mappa vera passa da qui prima di chiedere qualcosa.
-      HttpRequestUtil.setLogEnabled(false)
+      // chiave dell'utente. Qui, perche' ogni mappa vera passa da qui prima di chiedere qualcosa. Il campo e non
+      // `HttpRequestUtil.setLogEnabled`, che vuole MapLibre gia' avviato: prima della mappa chiuderebbe l'app.
+      HttpLogger.logEnabled = false
     }
   }
 }

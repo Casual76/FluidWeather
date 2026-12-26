@@ -26,7 +26,6 @@ import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.maplibre.android.http.HttpLogger
-import org.maplibre.android.module.http.HttpRequestUtil
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.shadows.ShadowLog
@@ -55,7 +54,7 @@ class RadarDataSourceTest {
 
   /** 2.2.1 · MapLibre scrive nel registro di Android gli indirizzi delle tessere annullate, chiave API compresa. */
   @Test fun laMappaNonScriveGliIndirizziNelRegistro() {
-    HttpRequestUtil.setLogEnabled(true)
+    HttpLogger.logEnabled = true
     ShadowLog.clear()
     source { "" }
     HttpLogger.log(Log.DEBUG, "https://tile.example/{z}/{x}/{y}.png?appid=chiave-finta")

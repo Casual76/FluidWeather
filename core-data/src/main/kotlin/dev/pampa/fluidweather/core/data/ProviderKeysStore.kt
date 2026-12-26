@@ -18,6 +18,7 @@ import dev.antigravity.fluidengine.vault.VaultSection
 import dev.antigravity.fluidengine.vault.preferencesDataStore as vaultPreferencesDataStore
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.AEADBadTagException
@@ -173,12 +174,12 @@ class ProviderKeysStore internal constructor(
    */
   suspend fun startOver() = startOverMutex.withLock {
     withContext(NonCancellable) {
-      wipes.incrementAndGet()
       forgetCopies()
       try {
         source.reset()
       } finally {
         // Anche se la pulizia si ferma a meta', i vecchi DataStore sono gia' chiusi: serve comunque quello nuovo.
+        wipes.incrementAndGet()
         store = source.open()
         retry()
       }
@@ -187,9 +188,12 @@ class ProviderKeysStore internal constructor(
 
   /** Cancella tutte le chiavi API salvate nel vault (usato su uscita da remoto / wipe account). */
   suspend fun clear() {
-    wipes.incrementAndGet()
     try {
-      write { it.clear() }
+      // Il conto cresce dentro la scrittura: chi e' in attesa di salvare viene prima, e si cancella, o dopo, e lo vede.
+      write { preferences ->
+        wipes.incrementAndGet()
+        preferences.clear()
+      }
     } catch (error: Exception) {
       if (!error.isVaultTrouble()) throw error
       // Non si aprono, ma si devono cancellare lo stesso. Il secondo giro svuota anche il vecchio file in chiaro, se la
@@ -253,7 +257,7 @@ class ProviderKeysStore internal constructor(
             legacyStore = { appContext.legacyProviderKeysStore },
           ),
         ),
-        legacyFiles = listOf(legacyFile, File(legacyFile.path + ".tmp")),
+        legacyFiles = listOf(File(legacyFile.path + ".tmp"), legacyFile),
       )
     }
   }
@@ -333,15 +337,18 @@ internal class ProviderKeysVault(
     noticeChanged.update { it + 1L }
   }
 
-  /** Prima cio' che puo' non riuscire: se si ferma li', le chiavi nella cassaforte ci sono ancora. */
+  /**
+   * Prima cio' che puo' non riuscire, e i file che contengono le chiavi per ultimi: se si ferma, le chiavi ci sono ancora,
+   * anche quelle che stanno solo nel vecchio file in chiaro.
+   */
   override suspend fun reset() {
-    withContext(Dispatchers.IO) { legacyFiles.forEach(::deleteStrict) }
     forgetDamaged()
+    withContext(Dispatchers.IO) { legacyFiles.forEach(::deleteStrict) }
     section.reset()
   }
 
   private fun deleteStrict(file: File) {
-    if (file.exists() && !file.delete()) throw IOException("${file.name} non si cancella")
+    Files.deleteIfExists(file.toPath())
   }
 
   private fun asideFiles(): List<File> = asideDir().listFilesStrict().filter { it.name.startsWith(ASIDE_PREFIX) }
@@ -367,10 +374,10 @@ internal fun Throwable.comesFromVault(): Boolean =
 
 /**
  * Vero solo se il file e' rovinato di certo: l'intestazione non e' quella della cassaforte, o il contenuto non passa il
- * controllo della cifratura, con la sezione aperta ([sectionOpened]): se la sezione non si e' aperta il guasto e' nella
- * sua scheda o nella sua chiave, e il file delle chiavi puo' essere buono. Una chiave che «non c'e'» ([VaultException.Invalidated]) non lo e': il servizio delle chiavi
- * di Android risponde cosi' anche quando non sta bene lui. Nemmeno un [VaultException.Corrupt] nato da un altro errore,
- * che il Keystore usa anche per i suoi guasti. Nel dubbio non si scrive.
+ * controllo della cifratura con la sezione aperta ([sectionOpened]): se la sezione non si e' aperta il guasto e' nella sua
+ * scheda o nella sua chiave, e il file puo' essere buono. Una chiave che «non c'e'» ([VaultException.Invalidated]) non e'
+ * un file rovinato: il servizio delle chiavi di Android risponde cosi' anche quando non sta bene lui. Nemmeno un
+ * [VaultException.Corrupt] nato da un altro errore, che il Keystore usa anche per i suoi guasti. Nel dubbio non si scrive.
  */
 internal fun CorruptionException.isCertainlyDamaged(sectionOpened: Boolean): Boolean = when (val why = cause) {
   null -> true

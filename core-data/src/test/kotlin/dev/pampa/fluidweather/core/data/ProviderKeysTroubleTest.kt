@@ -67,6 +67,13 @@ class ProviderKeysTroubleTest {
 
     /** Il vecchio file in chiaro della 2.1.3, da cui la cassaforte prende le chiavi. */
     val legacy = File(root, ProviderKeysStore.LEGACY_FILE_NAME)
+
+    /** Il telefono di chi aggiorna dalla 2.1.3: le chiavi stanno solo li'. */
+    fun writeLegacy(key: String) = runBlocking {
+      val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+      PreferenceDataStoreFactory.create(scope = scope) { legacy }.edit { it[stringPreferencesKey("key_openweathermap")] = key }
+      scope.coroutineContext[Job]!!.let { it.cancel(); it.join() }
+    }
     val aside get() = asideDir.listFiles { f -> f.name.startsWith("keys-") }.orEmpty().toList()
 
     fun open(forgetCopies: suspend () -> Unit = {}, block: suspend (ProviderKeysStore) -> Unit) = runBlocking {
@@ -74,8 +81,10 @@ class ProviderKeysTroubleTest {
       try {
         val vault = FluidVault.create(dir = vaultDir, keystore = keystore, clock = { 0L }, scope = scope)
         val section = vault.section(ProviderKeysStore.VAULT_SECTION, VaultAccess.Device())
+        // Uno solo per file, come nell'app: due insieme sullo stesso file DataStore li rifiuta.
+        val oldStore by lazy { PreferenceDataStoreFactory.create(scope = scope) { legacy } }
         withTimeout(20_000L) {
-          val migration = LegacyProviderKeysMigration(legacy) { PreferenceDataStoreFactory.create(scope = scope) { legacy } }
+          val migration = LegacyProviderKeysMigration(legacy) { oldStore }
           val source = ProviderKeysVault(section, { vaultDir }, { asideDir }, listOf(migration), listOf(legacy), scope)
           block(ProviderKeysStore(source, forgetCopies))
         }
@@ -285,11 +294,7 @@ class ProviderKeysTroubleTest {
   fun `ripartendo da vuoto le chiavi non tornano dal vecchio file in chiaro`() {
     val phone = Phone("vecchio-file")
     phone.open { it.saveAll() }
-    runBlocking {
-      val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-      PreferenceDataStoreFactory.create(scope = scope) { phone.legacy }.edit { it[stringPreferencesKey("key_openweathermap")] = "vecchia" }
-      scope.coroutineContext[Job]!!.let { it.cancel(); it.join() }
-    }
+    phone.writeLegacy("vecchia")
     phone.keystore.trouble = passing.values.first()
     phone.open { store ->
       assertEquals(ProviderKeysStatus.Unreadable, store.status.first())
@@ -309,6 +314,46 @@ class ProviderKeysTroubleTest {
       assertTrue(runCatching { store.startOver() }.exceptionOrNull() is IOException)
       assertEquals(saved, store.current())
     }
+  }
+
+  @Test
+  fun `se togliere tutto non riesce ci sono ancora anche le chiavi che stanno solo nel vecchio file`() {
+    val phone = Phone("bloccato-vecchio")
+    phone.writeLegacy("vecchia")
+    phone.keystore.trouble = passing.values.first()
+    assertTrue(File(phone.asideDir, "keys-bloccato/dentro").mkdirs())
+    phone.open { store -> assertTrue(runCatching { store.startOver() }.exceptionOrNull() is IOException) }
+    phone.keystore.trouble = null
+    phone.open { store -> assertEquals(mapOf("openweathermap" to "vecchia"), store.current()) }
+  }
+
+  @Test
+  fun `nemmeno un salvataggio partito durante lo svuotamento rimette la chiave`() {
+    val phone = Phone("durante")
+    phone.open { it.saveAll() }
+    val waiting = List(2) { CompletableDeferred<Unit>() }
+    val go = List(2) { CompletableDeferred<Unit>() }
+    var calls = 0
+    phone.open({ (calls++).let { waiting[it].complete(Unit); go[it].await() } }) { store ->
+      coroutineScope {
+        val wiping = async { store.startOver() }
+        waiting[0].await()
+        val saving = async { runCatching { store.set("openweathermap", "tardi") } }
+        waiting[1].await()
+        go[0].complete(Unit)
+        wiping.await()
+        go[1].complete(Unit)
+        assertTrue(saving.await().exceptionOrNull() is IOException)
+      }
+      assertEquals(emptyMap<String, String>(), store.current())
+    }
+  }
+
+  @Test
+  fun `una cartella che non si legge non vale gia' vuota`() {
+    assertEquals(emptyList<File>(), File(temp.root, "mai-creata").listFilesStrict())
+    val notADir = temp.newFile("non-e-una-cartella")
+    assertTrue(runCatching { notADir.listFilesStrict() }.exceptionOrNull() is IOException)
   }
 
   @Test

@@ -69,10 +69,11 @@ class RadarTileWipeTest {
     try {
       // Il primo lo crea il radar, il secondo EngineHttp mentre scarica: e' quello con dentro la tessera.
       val left = listOf("fluid-radar-123.transfer", ".download-456.part").map { File(root, it).apply { writeText("tile") } }
-      val other = File(root, "providers.txt").apply { writeText("not ours") }
+      val other = listOf("providers.txt", ".download-index.json", ".download-other/inside.part")
+        .map { File(root, it).apply { parentFile!!.mkdirs(); writeText("not ours") } }
       RadarTileStore(File(root, "tiles"), Http(), decoder).clear()
       assertEquals(emptyList<File>(), left.filter { it.exists() })
-      assertTrue(other.exists())
+      assertTrue(other.all { it.exists() })
     } finally { root.deleteRecursively() }
   }
 

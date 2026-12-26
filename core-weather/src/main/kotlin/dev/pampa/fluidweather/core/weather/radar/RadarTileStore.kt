@@ -183,7 +183,7 @@ class RadarTileStore(
         disabled = true
         // Letti dalla cartella: anche quelli rimasti da un'app chiusa a meta' scaricamento.
         directory.absoluteFile.parentFile?.listFilesStrict().orEmpty()
-          .filter { it.name.startsWith(TRANSFER_PREFIX) || it.name.startsWith(DOWNLOAD_PREFIX) }
+          .filter { it.isFile && (it.name.startsWith(TRANSFER_PREFIX) || it.name.isEngineDownload()) }
           .forEach { part -> if (!part.delete() && part.exists()) throw IOException("Cannot clear radar transfer") }
         if (directory.exists() && !directory.deleteRecursively()) throw IOException("Cannot clear radar tiles")
         disabled = false
@@ -208,6 +208,6 @@ class RadarTileStore(
     const val TRANSFER_PREFIX = "fluid-radar-"
 
     /** `EngineHttp.download` scrive prima in un file suo, accanto alla destinazione: qui solo il radar scarica cosi'. */
-    const val DOWNLOAD_PREFIX = ".download-"
+    fun String.isEngineDownload() = startsWith(".download-") && endsWith(".part")
   }
 }
