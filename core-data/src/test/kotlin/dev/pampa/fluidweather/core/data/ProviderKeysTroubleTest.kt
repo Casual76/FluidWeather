@@ -406,12 +406,15 @@ class ProviderKeysTroubleTest {
     for ((name, error) in passing) {
       val phone = Phone("torna ${passing.keys.indexOf(name)}")
       phone.open { it.saveAll() }
+      phone.writeLegacy("vecchia")
       phone.keystore.trouble = error
       phone.open(around = comesBack(phone)) { store ->
         assertEquals(name, ProviderKeysStatus.Unreadable, store.status.first())
         store.clear()
         assertEquals(name, emptyMap<String, String>(), store.current())
       }
+      assertFalse(name, phone.legacy.exists())
+      // Dal disco, con una cassaforte nuova: dentro non e' rimasto niente.
       phone.open { store -> assertEquals(name, emptyMap<String, String>(), store.current()) }
     }
   }

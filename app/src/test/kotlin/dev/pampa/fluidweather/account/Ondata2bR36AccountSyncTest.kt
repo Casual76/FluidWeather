@@ -237,12 +237,14 @@ class Ondata2bR36AccountSyncTest {
     assertNull(port.refreshStateStrict())
     assertEquals(AccountState.StoreTooOld("state"), client.state.value)
 
-    // Lo Store risponde `unavailable`: Inconclusive, con lo stato pubblicato ancora StoreTooOld. Leggerlo come definitivo
-    // (il ripiego R36) aprirebbe il cancello d'avvio sui dati da cancellare.
+    // Lo Store risponde `unavailable`: l'uscita vista resta da finire (PendingWipe dalla 4.0.1, prima Inconclusive), con lo
+    // stato pubblicato ancora StoreTooOld. Leggerlo come definitivo (il ripiego R36) aprirebbe il cancello d'avvio sui dati
+    // da cancellare; leggerlo come «non risponde» li mostrerebbe dopo tre secondi.
     store.unavailable = true
-    assertEquals(RemoteWipeSyncResult.Inconclusive, client.syncRemoteWipe())
+    assertEquals(RemoteWipeSyncResult.PendingWipe, client.syncRemoteWipe())
+    assertEquals(StartupAnswer.ExitPending, port.startupAnswer())
     assertEquals(AccountState.StoreTooOld("state"), client.state.value)
-    assertNull("Inconclusive: si riprova, mai lo stato vecchio", port.refreshStateStrict())
+    assertNull("si riprova, mai lo stato vecchio", port.refreshStateStrict())
     assertFalse(
       pendingRemoteWipeSettled(RemoteWipeSyncResult.Inconclusive, callbacksStable = true),
     )

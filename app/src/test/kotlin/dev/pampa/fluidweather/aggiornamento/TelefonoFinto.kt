@@ -286,6 +286,16 @@ internal class TelefonoFinto(adesso: Long) {
           istanza.set(delegato, null)
         }
       }
+      // Dalla 4.0.1 il file del tema e quelli di Aria l'engine li apre da se', uno per processo.
+      runCatching { Class.forName("dev.antigravity.fluidengine.storage.EngineStoreKt") }.getOrNull()?.let { classe ->
+        val tema = campo(classe, "engineStore")
+        if (tema.get(null) != null) aperti++
+        tema.set(null, null)
+      }
+      runCatching { Class.forName("dev.antigravity.fluidengine.ai.keys.AiDataStores") }.getOrNull()?.let { classe ->
+        val aperte = campo(classe, "named").get(null) as HashMap<*, *>
+        synchronized(aperte) { aperti += aperte.size; aperte.clear() }
+      }
       runCatching { campo(Class.forName("androidx.glance.appwidget.GlanceAppWidgetManager"), "dataStoreSingleton").set(null, null) }
       // La cassaforte dell'engine nuovo: una per nome, per processo.
       runCatching { Class.forName("dev.antigravity.fluidengine.vault.FluidVault") }.getOrNull()?.let { classe ->
