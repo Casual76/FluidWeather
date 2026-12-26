@@ -1642,6 +1642,8 @@ internal class FluidWeatherSyncService(
         throw ce
       } catch (_: SyncStoreInvalidatedException) {
         SyncRunOutcome.WipedOrSwitched
+      } catch (_: StoreConfirmationTimeout) {
+        SyncRunOutcome.RetryableOffline
       } catch (_: IOException) {
         refreshSyncStorageReady()
         SyncRunOutcome.RetryableStorageIo
@@ -2812,6 +2814,8 @@ internal class FluidWeatherSyncService(
     return meta.copy(routineIdToRecordId = map)
   }
 
+  private class StoreConfirmationTimeout : Exception()
+
   private data class ApplyResult(
     val nextMetadata: SyncBridgeMetadata,
     val appliedLocally: Boolean,
@@ -3397,11 +3401,11 @@ internal class FluidWeatherSyncService(
         val stillValid = try {
           awaitStoreAnswer(dispatcher, startupAnswerLimitMillis) {
             confirmLiveSessionAndKey(accountId, roundGuard, roundKeyEpoch, roundKeyBytes)
-          } == true
+          }
         } catch (_: Throwable) {
           false
         }
-        if (!stillValid) {
+        if (stillValid != true) {
           val ok = rollbackWrittenDomainsAndFinalize(
             observedWipeState = observedWipeState,
             roundGuard = roundGuard,
@@ -3412,6 +3416,9 @@ internal class FluidWeatherSyncService(
           )
           if (!ok) {
             rollbackFailedIo = IOException("Rollback post-commit sync incompleto: recovery pendente")
+          } else if (stillValid == null && isStillValidWithCachedAccount(roundGuard)) {
+            // Lo Store non ha risposto in tempo. Dopo il rollback il worker deve riprovare.
+            throw StoreConfirmationTimeout()
           }
           false
         } else {

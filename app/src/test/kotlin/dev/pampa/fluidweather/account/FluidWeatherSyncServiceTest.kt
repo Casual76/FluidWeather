@@ -472,7 +472,7 @@ class FluidWeatherSyncServiceTest {
   }
 
   @Test
-  fun latePostCommitConfirmationRollsBackAndReleasesSyncMutex() = runTest {
+  fun latePostCommitConfirmationRollsBackAndRetriesBeforeTheLateAnswer() = runTest {
     val now = 1_788_000_000_000L
     val keys = AppKeyResult.Ok(1, mapOf(1 to PampaCrypto.random(32)))
     val cloud = MemorySyncRelay(now = { now })
@@ -489,11 +489,14 @@ class FluidWeatherSyncServiceTest {
       }
     }
 
-    assertEquals(SyncRunOutcome.WipedOrSwitched, dev.service.runSync())
+    assertEquals(SyncRunOutcome.RetryableOffline, dev.service.runSync())
     assertTrue(dev.gateway.places.isEmpty())
     assertFalse(dev.service.isSyncProvisional())
     dev.gateway.onReplacePlaces = null
     dev.liveRefreshState = null
+    assertTrue(dev.service.runSync() is SyncRunOutcome.Synced)
+    assertEquals(listOf("Prova"), dev.gateway.places.map { it.name })
+    assertFalse(late)
     dev.accountState = signedIn("acc-2")
     assertTrue(dev.service.completeAccountSwitchLocallyIfNeeded("acc-2"))
     assertFalse(late)
