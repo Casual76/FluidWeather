@@ -247,7 +247,12 @@ class RadarSampler(
               null
             } else {
               val dbz = win.maxAround(win.center, win.center, 2)
-              if (dbz < EtaEstimator.RAIN_DBZ) 0f else (dbz / 60f).coerceIn(0f, 1f)
+              when {
+                // Proprio qui il dato manca: non vuol dire asciutto.
+                dbz < 0 -> null
+                dbz < EtaEstimator.RAIN_DBZ -> 0f
+                else -> (dbz / 60f).coerceIn(0f, 1f)
+              }
             }
           }
         }

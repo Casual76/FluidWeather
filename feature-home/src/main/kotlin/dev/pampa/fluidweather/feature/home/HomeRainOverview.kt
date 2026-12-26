@@ -226,7 +226,8 @@ fun HomeRainOverview(
       }
     }
     AnimatedVisibility(
-      visible = sourcesExpanded,
+      // Senza niente da spiegare non c'e' nemmeno il tasto per richiuderle.
+      visible = sourcesExpanded && (evidence.isNotEmpty() || limits.isNotEmpty()),
       enter = if (reducedMotion) EnterTransition.None else fadeIn() + expandVertically(),
       exit = if (reducedMotion) ExitTransition.None else fadeOut() + shrinkVertically(),
     ) {

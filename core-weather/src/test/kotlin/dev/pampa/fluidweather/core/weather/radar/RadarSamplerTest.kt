@@ -98,6 +98,20 @@ class RadarSamplerTest {
     assertEquals(RadarFrames.MAX_ZOOM, RadarSampler.ZOOM)
   }
 
+  /** Un pixel che non si riconosce accanto al punto: la finestra e' quasi tutta buona, ma qui non si sa se piove. */
+  @Test
+  fun `dove il dato manca il profilo non dice asciutto`() = runBlocking {
+    val centre = TileMath.toGlobalPixel(lat, lon, zoom)
+    val beside = (centre.y.toInt() % 256) * 256 + centre.x.toInt() % 256 + 1
+    fun profile(colour: Int) = runBlocking {
+      val tile = Raster(256, 256, IntArray(256 * 256).also { it[beside] = colour })
+      val frames = frames(pastCount = 1, nowcastCount = 0)
+      RadarSampler(frames = { frames }, tiles = { TileResult.Ok(tile) }).timelineProfile(lat, lon, frames)
+    }
+    assertEquals(listOf<Float?>(0f), profile(0))
+    assertEquals(listOf<Float?>(null), profile(0xFF123456.toInt()))
+  }
+
   private fun RadarReading.requestsAreBounded(requests: Int, frames: RadarFrames): Boolean =
     requests <= (RadarSampler.PAST_FRAMES + RadarSampler.NOWCAST_FRAMES) * 4
 

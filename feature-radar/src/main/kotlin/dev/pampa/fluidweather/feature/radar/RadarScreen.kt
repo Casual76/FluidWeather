@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -182,6 +181,7 @@ import dev.pampa.fluidweather.core.weather.RadarFrame
 import dev.pampa.fluidweather.core.weather.RadarFrames
 import dev.pampa.fluidweather.core.weather.RadarTileScheme
 import dev.pampa.fluidweather.core.weather.RainViewerClient
+import dev.pampa.fluidweather.core.weather.RainViewerPalette
 import dev.pampa.fluidweather.core.weather.failureKindOf
 import dev.pampa.fluidweather.core.weather.radar.GeographicCoverage
 import dev.pampa.fluidweather.core.weather.radar.RadarObservations
@@ -937,13 +937,13 @@ private fun RadarShell(
     // dal vetro vicino e ci rientrano, la legenda diventa il nome dell'altro livello. Grande quanto la mappa, perche' la sua
     // origine resti ferma quando la colonna, ancorata in basso, cresce verso l'alto.
     val ns = rememberFluidGlassNamespace()
-    var legendHeightPx by remember { mutableIntStateOf(0) }
+    var labelsHeightPx by remember { mutableIntStateOf(0) }
     FluidGlassContainer(Modifier.fillMaxSize()) {
       BoxWithConstraints(Modifier.fillMaxSize()) {
         // In orizzontale, se in colonna non resta posto neppure per la X, affianca i due vetri.
         val beside = probeState != null && maxWidth >= 640.dp &&
           maxHeight < navigationBottom + WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
-            with(density) { (legendHeightPx + timelineSectionHeightPx).toDp() } + 48.dp + 8.dp * 4
+            with(density) { (labelsHeightPx + timelineSectionHeightPx).toDp() } + 48.dp + 8.dp * 4
         Column(
           verticalArrangement = Arrangement.spacedBy(8.dp),
           modifier = Modifier
@@ -977,7 +977,11 @@ private fun RadarShell(
                 .fluidGlassId(RadarGlass.Probe, ns),
             )
           }
-          val labels: @Composable ColumnScope.() -> Unit = {
+          // Legenda e avvisi, misurati insieme: contano tutti nello spazio che resta alla sonda.
+          val labels: @Composable (Modifier) -> Unit = { labelsModifier -> Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = labelsModifier.fillMaxWidth().onSizeChanged { labelsHeightPx = it.height },
+          ) {
             if (radarIncomplete) {
               RadarIncompleteNote(
                 backdrop = chromeBackdrop,
@@ -997,7 +1001,6 @@ private fun RadarShell(
                 backdrop = chromeBackdrop,
                 modifier = Modifier
                   .align(Alignment.Start)
-                  .onSizeChanged { legendHeightPx = it.height }
                   .testTag(if (precipitation) RadarTags.Legend else RadarTags.ActiveLayerBadge)
                   .semantics(mergeDescendants = true) {}
                   .fluidGlassId(RadarGlass.Legend, ns),
@@ -1019,7 +1022,7 @@ private fun RadarShell(
                 retryModifier = Modifier.testTag(RadarTags.Retry).fluidGlassId(RadarGlass.Retry, ns),
               )
             }
-          }
+          } }
           val time: @Composable () -> Unit = {
             Column(
               verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1077,11 +1080,11 @@ private fun RadarShell(
           }
           if (beside) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-              Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), content = labels)
+              labels(Modifier.weight(1f))
               Box(Modifier.weight(1f)) { time() }
             }
           } else {
-            labels()
+            labels(Modifier)
             time()
           }
         }
@@ -1698,13 +1701,10 @@ private fun RadarTimelineBar(
     val intensity = when {
       level == null || !level.isFinite() -> resources.getString(R.string.radar_probe_unavailable)
       level <= 0f -> resources.getString(R.string.radar_probe_dry)
-      else -> {
-        val word = when {
-          level >= HeavyIntensity -> R.string.radar_legend_heavy
-          level >= ModerateIntensity -> R.string.radar_legend_moderate
-          else -> R.string.radar_legend_light
-        }
-        resources.getString(R.string.radar_intensity_a11y, resources.getString(word))
+      // Le parole della legenda, agli stessi gradini.
+      else -> when (val word = RainViewerPalette.legend.lastOrNull { it.dbz <= (level * 60).roundToInt() }?.labelRes ?: R.string.radar_legend_drizzle) {
+        R.string.radar_legend_drizzle, R.string.radar_legend_hail -> resources.getString(word)
+        else -> resources.getString(R.string.radar_intensity_a11y, resources.getString(word))
       }
     }
     return "$frame · $intensity"

@@ -27,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -119,13 +120,20 @@ internal fun LocationPaneContent(
   var query by rememberSaveable { mutableStateOf("") }
   var attempt by remember { mutableIntStateOf(0) }
   val term = query
-  var results by remember(term, attempt) { mutableStateOf<List<Place>>(emptyList()) }
+  // I risultati di prima restano, spenti, finche' arrivano quelli nuovi: a toglierli a ogni lettera l'elenco salterebbe.
+  var results by remember { mutableStateOf<List<Place>>(emptyList()) }
+  var answered by remember { mutableStateOf<String?>(null) }
+  val current = answered == term
   var searching by remember(term, attempt) { mutableStateOf(false) }
   var trouble by remember(term, attempt) { mutableStateOf<SearchTrouble?>(null) }
 
   // Debounce: si cerca quando le dita si fermano, non a ogni lettera.
   LaunchedEffect(term, attempt) {
-    if (term.trim().length < 2) return@LaunchedEffect
+    if (term.trim().length < 2) {
+      results = emptyList()
+      answered = null
+      return@LaunchedEffect
+    }
     delay(350)
     searching = true
     val found = try {
@@ -137,6 +145,7 @@ internal fun LocationPaneContent(
       emptyList()
     }
     results = found
+    answered = term
     if (found.isEmpty() && trouble == null) trouble = SearchTrouble.EMPTY
     searching = false
   }
@@ -162,8 +171,8 @@ internal fun LocationPaneContent(
     // L'intestazione puo' essere fuori vista se si e' scorso fra le salvate.
     val announcement = when {
       searching -> stringResource(R.string.loc_searching_a11y)
-      results.isNotEmpty() -> pluralStringResource(R.plurals.loc_results_a11y, results.size, results.size)
-      else -> null
+      current && results.isNotEmpty() -> pluralStringResource(R.plurals.loc_results_a11y, results.size, results.size)
+      else -> trouble?.let { stringResource(it.messageRes) }
     }
     LazyColumn(Modifier.heightIn(max = 340.dp).semantics {
       if (announcement != null) {
@@ -177,9 +186,10 @@ internal fun LocationPaneContent(
           PlaceRow(
             place = place,
             selected = false,
+            enabled = current,
             onRemove = null,
             onClick = {
-              if (query == term) {
+              if (query == answered) {
                 onSaveAndSelect(place, null)
                 onDismiss()
               }
@@ -256,7 +266,8 @@ private fun SearchTroubleRow(trouble: SearchTrouble, onRetry: () -> Unit) {
     Modifier
       .fillMaxWidth()
       .then(if (trouble.canRetry) Modifier.fluidPressable(onClick = onRetry, role = Role.Button, grip = FluidPressGrip.YieldsToScroll) else Modifier)
-      .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+      // L'annuncio lo fa l'elenco: questa riga puo' essere fuori vista.
+      .semantics(mergeDescendants = true) {}
       .padding(horizontal = 16.dp, vertical = 10.dp),
   ) {
     Text(
@@ -293,6 +304,7 @@ private fun PlaceRow(
   onClick: () -> Unit,
   isPampaPlace: Boolean = false,
   hasNamesake: Boolean = false,
+  enabled: Boolean = true,
   onShareToPampa: (() -> Unit)? = null,
 ) {
   val onSurface = MaterialTheme.colorScheme.onSurface
@@ -304,7 +316,8 @@ private fun PlaceRow(
       modifier = Modifier
         .fillMaxWidth()
         .defaultMinSize(minHeight = 48.dp)
-        .fluidPressable(onClick = onClick, role = Role.Button, grip = FluidPressGrip.YieldsToScroll)
+        .alpha(if (enabled) 1f else 0.45f)
+        .fluidPressable(onClick = onClick, enabled = enabled, role = Role.Button, grip = FluidPressGrip.YieldsToScroll)
         .padding(start = 16.dp, end = if (hasTrailingAction) 4.dp else 16.dp, top = 6.dp, bottom = 6.dp),
     ) {
       if (place.isGps) {

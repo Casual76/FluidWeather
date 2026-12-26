@@ -5,6 +5,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -39,13 +41,14 @@ class LocationSearchTest {
   private fun scene(
     places: List<Place> = listOf(Place.gps()),
     sharedPlaces: HomeSharedPlacesSlot = HomeSharedPlacesSlot(),
+    onSave: () -> Unit = {},
   ) {
     compose.mainClock.autoAdvance = false
     compose.setContent {
       FluidTheme(settings = EngineSettings(), systemBars = false) {
         LocationPaneContent(
           places = places, selectedId = Place.GPS_ID, search = { asked += it; answer() },
-          sharedPlaces = sharedPlaces, onDismiss = {}, onSelect = {}, onSaveAndSelect = { _, _ -> }, onRemove = {},
+          sharedPlaces = sharedPlaces, onDismiss = {}, onSelect = {}, onSaveAndSelect = { _, _ -> onSave() }, onRemove = {},
         )
       }
     }
@@ -97,8 +100,10 @@ class LocationSearchTest {
     }
   }
 
-  @Test fun cambiandoTestoIPrimiRisultatiSparisconoSubito() {
-    scene()
+  /** Spenti e al loro posto: toccarne uno salverebbe la citta' di prima, toglierli farebbe saltare l'elenco a ogni lettera. */
+  @Test fun cambiandoTestoIPrimiRisultatiNonSiToccanoPiu() {
+    var saved = 0
+    scene(onSave = { saved++ })
     answer = { listOf(Place(1L, "Primo", "Zona A", 0.0, 0.0)) }
     type("Pri")
     compose.onNodeWithText("Zona A").assertIsDisplayed()
@@ -106,7 +111,21 @@ class LocationSearchTest {
     compose.mainClock.advanceTimeBy(64)
     compose.waitForIdle()
     assertEquals(listOf("Pri"), asked)
+    compose.onNodeWithText("Zona A").assertIsNotEnabled().performClick()
+    assertEquals(0, saved)
+    answer = { listOf(Place(2L, "Altro", "Zona B", 0.0, 0.0)) }
+    settle()
     compose.onNodeWithText("Zona A").assertDoesNotExist()
+    compose.onNodeWithText("Zona B").assertIsEnabled().performClick()
+    assertEquals(1, saved)
+  }
+
+  /** Scorsa fra le salvate, la riga dell'esito non e' composta: lo dice l'elenco. */
+  @Test fun ancheNienteTrovatoSiAnnunciaDallElenco() {
+    scene()
+    type("Xyzzy")
+    compose.onNodeWithContentDescription(text(R.string.loc_search_empty))
+      .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
   }
 
   @Test fun `un nome che non esiste lo dice, e non offre di riprovare`() {

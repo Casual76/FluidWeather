@@ -706,10 +706,16 @@ private fun HomeShell(
           onMove = { dragged, target -> liveOrder = GridReorder.moved(order, dragged, target) },
           onDrop = {
             val finalOrder = liveOrder
-            // L'ordine torna a essere quello salvato: tenendo `liveOrder` per sempre, la griglia
-            // ignorava ogni aggiornamento successivo dell'ordine (per esempio dalle impostazioni).
-            liveOrder = null
-            if (finalOrder != null) scope.launch { deps.layoutStore.setOrder(finalOrder) }
+            // A salvataggio finito l'ordine torna a essere quello salvato: tenendo `liveOrder` per sempre, la griglia
+            // ignorava ogni aggiornamento successivo dell'ordine (per esempio dalle impostazioni). Non prima: due
+            // spostamenti ravvicinati partirebbero dallo stesso ordine.
+            if (finalOrder != null) scope.launch {
+              try {
+                deps.layoutStore.setOrder(finalOrder)
+              } finally {
+                if (liveOrder === finalOrder) liveOrder = null
+              }
+            }
           },
           onOpenWidget = { applyDetail(HomeDetailSelection.open(currentDetail(), it, twoPane)) },
           extraBottomPadding = assistant?.extraBottomPadding ?: 0.dp,
