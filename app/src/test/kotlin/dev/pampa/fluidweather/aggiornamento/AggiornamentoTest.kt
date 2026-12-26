@@ -22,6 +22,8 @@ import dev.pampa.fluidweather.core.cycle.CycleTrigger
 import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
+import dev.pampa.fluidweather.core.model.NotificationLedger
+import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.PressureSample
 import dev.pampa.fluidweather.core.model.SampleSource
 import dev.pampa.fluidweather.core.model.SamplingMode
@@ -424,12 +426,32 @@ class AggiornamentoTest {
   /** La rete c'e' ma nessun servizio risponde (l'albergo che chiede di entrare, un limite di frequenza): si riprova, non si da' per fatto. */
   @Test fun `se nessun servizio risponde l'aggiornamento ci riprova`() {
     archivio("pieno").aggiorna()
+    assertEquals(WorkInfo.State.ENQUEUED, tentativoSenzaRete())
+  }
+
+  @Test fun `anche senza una prima istantanea si riprova per la localita' salvata`() {
+    archivio("nuovo", permessi = false).aggiorna()
+    val posto = Place(7, "Prova", null, 45.0, 10.0)
+    val chiave = WeatherSnapshot.keyFor(posto.id)
+    assertTrue(dopo.telefono.fai { graph.savedLocationsRepository.save(posto) })
+    assertEquals(WorkInfo.State.ENQUEUED, tentativoSenzaRete())
+    assertEquals(chiave, dopo.telefono.fai { graph.notificationLedgerStore.current().lastCyclePlaceKey })
+    assertNull(dopo.telefono.fai { graph.weatherSnapshotStore.read(chiave) })
+  }
+
+  @Test fun `senza posizione ne' localita' salvate non si insiste`() {
+    archivio("nuovo", permessi = false).aggiorna()
+    assertEquals(WorkInfo.State.SUCCEEDED, tentativoSenzaRete())
+    assertEquals(NotificationLedger.NO_PLACE, dopo.telefono.fai { graph.notificationLedgerStore.current().lastCyclePlaceKey })
+  }
+
+  private fun tentativoSenzaRete(): WorkInfo.State {
     ReteFinta.spenta = true
     val manager = WorkManager.getInstance(dopo.app)
     val lavoro = manager.getWorkInfosForUniqueWork(AppUpdatedWorker.UNIQUE_NAME).get().single()
     checkNotNull(WorkManagerTestInitHelper.getTestDriver(dopo.app)).setAllConstraintsMet(lavoro.id)
     dopo.telefono.aspettaChe("il primo tentativo") { manager.getWorkInfoById(lavoro.id).get()!!.run { state.isFinished || (runAttemptCount > 0 && state == WorkInfo.State.ENQUEUED) } }
-    assertEquals(WorkInfo.State.ENQUEUED, manager.getWorkInfoById(lavoro.id).get()!!.state)
+    return manager.getWorkInfoById(lavoro.id).get()!!.state
   }
 
   /** Nei file di prima la pioggia della riga delle 11 era quella caduta dalle 10 alle 11: oggi e' quella che comincia alle 10. */

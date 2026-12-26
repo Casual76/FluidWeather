@@ -273,8 +273,10 @@ class AppUpdatedWorker(context: Context, params: WorkerParameters) : CoroutineWo
     val runtime = applicationContext as? CycleRuntime ?: return Result.failure()
     val started = System.currentTimeMillis()
     val done = try {
-      // Un'istantanea di prima vuol dire che nessun servizio ha risposto; nessuna, che non c'e' un posto da chiedere.
-      runtime.ensureStorageRecovered() && runtime.backgroundCycle.run(CycleTrigger.MANUAL).snapshot.let { it == null || it.fetchedAtMillis >= started }
+      // Se il posto c'e', si riprova anche quando i servizi tacciono e non c'era una vecchia istantanea.
+      runtime.ensureStorageRecovered() && runtime.backgroundCycle.run(CycleTrigger.MANUAL).let { outcome ->
+        outcome.snapshot?.let { it.fetchedAtMillis >= started } ?: !outcome.hasPlace
+      }
     } catch (ce: CancellationException) {
       throw ce
     } catch (_: Exception) {
