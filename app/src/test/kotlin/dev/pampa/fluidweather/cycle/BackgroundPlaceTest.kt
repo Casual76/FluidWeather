@@ -972,6 +972,31 @@ class BackgroundPlaceTest {
     assertFalse(nowcast.learningState(now).plattByVariant.isEmpty())
   }
 
+  @Test fun massimaConservaLaScadenzaFraProcessiERiparteDopoScattoOSpegnimento() {
+    ShadowAlarmManager.setCanScheduleExactAlarms(true)
+    fun minutes(value: Long) = java.time.Duration.ofMinutes(value)
+    fun arm() {
+      MaximaAlarm.scheduleNext(app, 5)
+    }
+    arm()
+    shadowOf(Looper.getMainLooper()).idleFor(minutes(2))
+    arm()
+    assertEquals(listOf(3 * 60_000L), endsIn())
+    android.provider.Settings.Global.putInt(app.contentResolver, android.provider.Settings.Global.BOOT_COUNT, 17)
+    arm()
+    assertEquals(listOf(5 * 60_000L), endsIn())
+    shadowOf(Looper.getMainLooper()).idleFor(minutes(1))
+    MaximaAlarm.scheduleNext(app, 5, reset = true)
+    assertEquals(listOf(5 * 60_000L), endsIn())
+    shadowOf(Looper.getMainLooper()).idleFor(minutes(1))
+    MaximaAlarm.cancel(app)
+    arm()
+    assertEquals(listOf(5 * 60_000L), endsIn())
+    org.robolectric.shadows.ShadowSystemClock.advanceBy(minutes(6))
+    arm()
+    assertEquals(listOf(5 * 60_000L), endsIn())
+  }
+
   @Test fun laPassataDopoNonDipendeDallOraDelTelefono() {
     ShadowAlarmManager.setCanScheduleExactAlarms(true)
     MaximaAlarm.scheduleNext(app, 5)
