@@ -1,6 +1,7 @@
 package dev.pampa.fluidweather.feature.home
 
 import dev.pampa.fluidweather.core.model.*
+import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -11,6 +12,18 @@ class ForecastRainSamplesTest {
       mm?.let { put(FusionVariables.PRECIPITATION, FusedValue(it, emptyList())) }
       probability?.let { put(FusionVariables.PRECIP_PROBABILITY, FusedValue(it, emptyList())) }
     }, null)
+
+  @Test fun laPioggiaPrevistaNonDiventaOsservataColPassareDelTempo() {
+    val context = ForecastBundle("test", h, 0.0, 0.0, listOf(
+      HourlyPoint(0, precipitationMm = 0.0), HourlyPoint(h, precipitationMm = 1.0), HourlyPoint(2*h, precipitationMm = 5.0),
+    ))
+    val snapshot = WeatherSnapshot("gps", 0.0, 0.0, 3*h, emptyList(),
+      FusedForecast(listOf(hour(3*h)), emptyMap()), context, contextCarriedFromMillis = h)
+    fun observed(now: Long) = HomeUiState().withSnapshot(snapshot, now).observedPrecipitation
+
+    assertEquals(listOf(0L to 0.0, h to 1.0), observed(3*h))
+    assertEquals(listOf(0L to 0.0), observed(h - 1))
+  }
 
   @Test fun missingIsNotZeroAndTrueZeroSurvives() {
     val slots = ForecastRainSamples.slots(listOf(hour(0, 0.0, 0.0), hour(h)), 0, 2*h)

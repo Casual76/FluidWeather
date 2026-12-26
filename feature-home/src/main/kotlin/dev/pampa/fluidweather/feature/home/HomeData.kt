@@ -835,10 +835,11 @@ fun HomeUiState.withSnapshot(snapshot: WeatherSnapshot, nowMillis: Long): HomeUi
     rain = snapshot.rain,
     dayArchive = snapshot.dayArchive,
     snapshotZoneId = snapshot.zoneId,
-    observedPrecipitation = snapshot.context?.hourly
-      ?.filter { it.timestampMillis <= nowMillis }
-      ?.mapNotNull { point -> point.precipitationMm?.let { point.timestampMillis to it } }
-      ?: observedPrecipitation,
+    observedPrecipitation = snapshot.context?.let { context ->
+      val until = minOf(nowMillis, context.fetchedAtMillis)
+      context.hourly.filter { it.timestampMillis <= until }
+        .mapNotNull { point -> point.precipitationMm?.let { point.timestampMillis to it } }
+    } ?: observedPrecipitation,
   )
 }
 
