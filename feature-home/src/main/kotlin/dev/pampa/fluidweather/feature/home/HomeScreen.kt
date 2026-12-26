@@ -150,6 +150,8 @@ import dev.pampa.fluidweather.core.ui.HeaderCollapse
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidCanvasBackdrop
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidGlassQuality
 import dev.antigravity.fluidengine.ui.fluid.fluidGlassQualityScrollConnection
+import dev.antigravity.fluidengine.ui.fluid.fluidOverscrollContent
+import dev.antigravity.fluidengine.ui.fluid.fluidOverscrollEdge
 import dev.antigravity.fluidengine.ui.fluid.glassBackdropSource
 import dev.antigravity.fluidengine.ui.fluid.glassMaterialSource
 import dev.antigravity.fluidengine.ui.fluid.rememberCombinedGlassBackdrop
@@ -1014,13 +1016,12 @@ internal fun HomeGrid(
     columns = GridCells.Fixed(gridShape.columns),
     state = gridState,
     flingBehavior = flingBehavior,
+    overscrollEffect = null,
     modifier = modifier
       // Durante i lanci veloci scala con continuita' il costo della rifrazione senza mai congelare il vetro.
       .nestedScroll(remember(quality) { fluidGlassQualityScrollConnection(quality) })
-      .nestedScroll(overscroll)
-      // Un solo spostamento per tutta la pagina: il bordo apre lo spazio, la griglia lo segue.
-      .graphicsLayer { translationY = overscroll.offsetPx }
-      .onSizeChanged { overscroll.updateViewport(it.height.toFloat()) }
+      .fluidOverscrollEdge(overscroll)
+      .fluidOverscrollContent(overscroll)
       // Il cielo di questo riquadro finisce qui: sul tablet a destra c'e' l'altro.
       .onGloballyPositioned {
         val left = it.positionInRoot().x
