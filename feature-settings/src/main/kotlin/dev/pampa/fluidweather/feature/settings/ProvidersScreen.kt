@@ -242,27 +242,33 @@ internal fun KeysTroubleGroup(
   FluidListGroup {
     when (status) {
       ProviderKeysStatus.Ready -> Unit
-      ProviderKeysStatus.Unreadable, ProviderKeysStatus.Unwritable -> FluidListRow(
+      ProviderKeysStatus.Unreadable, ProviderKeysStatus.Unwritable -> KeysTrouble(
         title = stringResource(if (status == ProviderKeysStatus.Unreadable) R.string.prov_keys_closed_title else R.string.prov_keys_refused_title),
-        subtitle = stringResource(if (status == ProviderKeysStatus.Unreadable) R.string.prov_keys_closed_desc else R.string.prov_keys_refused_desc),
-        labels = {
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            FluidButton(text = stringResource(R.string.common_retry), style = FluidButtonStyle.Tinted, onClick = onRetry)
-            FluidButton(text = stringResource(R.string.prov_keys_closed_remove), style = FluidButtonStyle.Plain, onClick = onRemoveAll)
-          }
-        },
-      )
-      ProviderKeysStatus.Damaged -> FluidListRow(
+        text = stringResource(if (status == ProviderKeysStatus.Unreadable) R.string.prov_keys_closed_desc else R.string.prov_keys_refused_desc),
+      ) {
+        FluidButton(text = stringResource(R.string.common_retry), style = FluidButtonStyle.Tinted, onClick = onRetry)
+        FluidButton(text = stringResource(R.string.prov_keys_closed_remove), style = FluidButtonStyle.Plain, onClick = onRemoveAll)
+      }
+      ProviderKeysStatus.Damaged -> KeysTrouble(
         title = stringResource(R.string.prov_keys_lost_title),
-        subtitle = stringResource(R.string.prov_keys_lost_desc),
-        labels = {
-          FluidButton(text = stringResource(R.string.tut_ok), style = FluidButtonStyle.Tinted, onClick = onUnderstood)
-        },
-      )
+        text = stringResource(R.string.prov_keys_lost_desc),
+      ) {
+        FluidButton(text = stringResource(R.string.tut_ok), style = FluidButtonStyle.Tinted, onClick = onUnderstood)
+      }
     }
+  }
+}
+
+/** Prima che cosa e' successo, poi i tasti: «Rimuovi le chiavi» non si tocca prima di averlo letto. */
+@Composable
+private fun KeysTrouble(title: String, text: String, actions: @Composable () -> Unit) {
+  Column(Modifier.fillMaxWidth()) {
+    FluidListRow(title = title, subtitle = text)
+    FlowRow(
+      modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) { actions() }
   }
 }
 
