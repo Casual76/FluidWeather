@@ -409,6 +409,35 @@ class Ondata2bNotificationsAndBatteryTest {
     assertFalse(controller.isFollowing())
   }
 
+  @Test fun seguiLaPioggiaRiconciliaLaTendinaAlPrimoGiroDelProcesso() {
+    var stored: Long? = noon
+    val memory = object : RainFollowMemory {
+      override fun load() = stored
+      override fun save(startedAtMillis: Long?) { stored = startedAtMillis }
+    }
+    var removed = 0
+    var checks = 0
+    fun controller(visible: () -> Boolean?) = RainFollowController(
+      { null }, texts, { 10_000L }, { noon }, memory,
+      inTray = { checks++; visible() }, cancelPrevious = { removed++ },
+    )
+    val dismissed = controller { false }
+    assertFalse(dismissed.isFollowing())
+    assertEquals(null, stored)
+    stored = noon
+    val live = controller { true }
+    assertTrue(live.isFollowing())
+    live.finishEpisode()
+    assertEquals(1, removed)
+    assertEquals(null, stored)
+    stored = noon
+    val unknown = controller { error("servizio indisponibile") }
+    assertTrue(unknown.isFollowing())
+    assertTrue(unknown.isFollowing())
+    assertEquals(3, checks)
+    assertEquals(noon, stored)
+  }
+
   @Test
   fun `Segui la pioggia sopravvive alla morte del processo e si chiude da sola dopo sei ore`() {
     var stored: Long? = null
