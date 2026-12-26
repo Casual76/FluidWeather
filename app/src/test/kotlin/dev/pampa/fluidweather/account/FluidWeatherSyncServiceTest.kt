@@ -282,6 +282,20 @@ class FluidWeatherSyncServiceTest {
   }
 
   @Test
+  fun invalidLocalPlaceStopsBeforePublishingADeletion() = runTest {
+    val now = 1_788_000_000_000L
+    val keys = AppKeyResult.Ok(1, mapOf(1 to PampaCrypto.random(32)))
+    val cloud = MemorySyncRelay(now = { now })
+    val dev = TestDevice("dev_read", tempRoot, cloud, signedIn("acc-1"), keys, { now })
+    dev.gateway.places.add(Place(1L, "Prova", null, 0.0, 0.0))
+    assertTrue(dev.service.runSync() is SyncRunOutcome.Synced)
+    val before = cloud.counts(FluidWeatherSyncSpaces.PLACES)
+    dev.gateway.places[0] = dev.gateway.places.single().copy(name = "")
+    assertEquals(SyncRunOutcome.RetryableStorageIo, dev.service.runSync())
+    assertEquals(before, cloud.counts(FluidWeatherSyncSpaces.PLACES))
+  }
+
+  @Test
   fun coldStartPullFirstPreservesCloudPreferencesAndMergesPreSignInPlacesWithE2eEncryption() = runTest {
     var now = 1_788_000_000_000L
     val sharedKey = PampaCrypto.random(32)

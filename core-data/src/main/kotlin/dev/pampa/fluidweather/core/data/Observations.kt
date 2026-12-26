@@ -10,6 +10,7 @@ import androidx.room.Transaction
 import dev.pampa.fluidweather.core.model.DataAge
 import dev.pampa.fluidweather.core.model.ObservedCondition
 import dev.pampa.fluidweather.core.model.Observation
+import java.io.IOException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -166,6 +167,10 @@ class ObservationRepository(
 
   suspend fun since(sinceMillis: Long, untilMillis: Long = until()): List<Observation> =
     dao.since(sinceMillis, untilMillis).mapNotNull { it.toModel() }
+
+  suspend fun allForBackup(): List<Observation> = dao.since(0L, Long.MAX_VALUE).map {
+    it.toModel() ?: throw IOException("Segnalazione illeggibile")
+  }
 
   suspend fun snapshotWipeGeneration(): Long? = wipeGuard?.snapshotGeneration()
 

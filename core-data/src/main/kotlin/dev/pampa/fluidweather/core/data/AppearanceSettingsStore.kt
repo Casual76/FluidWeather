@@ -2,11 +2,9 @@ package dev.pampa.fluidweather.core.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
-import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.pampa.fluidweather.core.model.AppearanceSettings
@@ -19,10 +17,7 @@ import kotlinx.coroutines.flow.map
 
 private val Context.appearanceStore: DataStore<Preferences> by preferencesDataStore(
   name = "appearance",
-  // Corrotto = si riparte da vuoto. Senza, ogni lettura E ogni scrittura falliscono per
-  // sempre, in silenzio (i chiamanti hanno tutti un runCatching), e l'unico rimedio resta
-  // cancellare i dati dell'app.
-  corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+  corruptionHandler = syncCorruptionHandler,
 )
 
 /** La persistenza delle scelte d'aspetto; il modello e la politica vivono in core-model. */
@@ -36,6 +31,13 @@ class AppearanceSettingsStore(
   val settings: Flow<AppearanceSettings> = rawSettings.gatedByProvisional(provisionalGate)
 
   suspend fun current(): AppearanceSettings = rawSettings.first()
+
+  suspend fun currentForSync(): AppearanceSettings = context.appearanceStore.readForSync { prefs ->
+    decodeSettings(prefs).also { value ->
+      prefs.checkSaved(Keys.ManualLevel, value.manualLevel.name)
+      prefs.checkSaved(Keys.WidgetStyle, value.widgetStyle.name)
+    }
+  }
 
   suspend fun setAutoGlass(enabled: Boolean) {
     context.appearanceStore.edit { it[Keys.AutoGlass] = enabled }
@@ -64,6 +66,7 @@ class AppearanceSettingsStore(
   /** Scrive tutte le preferenze d'aspetto in una sola transazione (ripristino backup). */
   suspend fun replace(settings: AppearanceSettings) {
     context.appearanceStore.edit {
+      it.remove(recoveredFromCorruption)
       it[Keys.AutoGlass] = settings.autoGlass
       it[Keys.ManualLevel] = settings.manualLevel.name
       it[Keys.ReduceOnPowerSave] = settings.reduceOnPowerSave
@@ -164,13 +167,18 @@ class HomeLayoutStore(
   provisionalGate: StateFlow<Boolean>? = null,
 ) {
 
-  private val rawOrder: Flow<List<String>> = context.appearanceStore.data.map { preferences ->
+  private fun decodeOrder(preferences: Preferences): List<String> =
     preferences[Keys.Order]?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
-  }
+
+  private val rawOrder: Flow<List<String>> = context.appearanceStore.data.map(::decodeOrder)
 
   val order: Flow<List<String>> = rawOrder.gatedByProvisional(provisionalGate)
 
   suspend fun current(): List<String> = rawOrder.first()
+
+  suspend fun currentForSync(): List<String> = context.appearanceStore.readForSync { prefs ->
+    decodeOrder(prefs).also { prefs.checkSaved(Keys.Order, it.joinToString(",")) }
+  }
 
   suspend fun setOrder(ids: List<String>) {
     context.appearanceStore.edit { it[Keys.Order] = ids.joinToString(",") }

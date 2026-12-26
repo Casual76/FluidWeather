@@ -833,11 +833,11 @@ class AppGraph internal constructor(
         )
       }
 
-      override suspend fun readRoutines() = routineWindowStore.current()
+      override suspend fun readRoutines() = routineWindowStore.currentForSync()
       override suspend fun replaceRoutines(routines: List<dev.pampa.fluidweather.core.model.RoutineWindow>) =
         routineWindowStore.replaceAll(routines)
 
-      override suspend fun readObservations() = observationRepository.since(0L, Long.MAX_VALUE)
+      override suspend fun readObservations() = observationRepository.allForBackup()
       override suspend fun readMaxObservationId() = observationRepository.maxId()
       override suspend fun mergeObservations(observations: List<dev.pampa.fluidweather.core.model.Observation>) =
         observationRepository.mergeAll(observations)
@@ -845,30 +845,32 @@ class AppGraph internal constructor(
       override suspend fun replaceObservations(observations: List<dev.pampa.fluidweather.core.model.Observation>) =
         observationRepository.replaceAll(observations)
 
-      override suspend fun readUnitOverrides() = unitsStore.currentOverrides()
+      override suspend fun readUnitOverrides() = unitsStore.currentOverridesForSync()
       override suspend fun replaceUnitOverrides(overrides: dev.pampa.fluidweather.core.model.UnitOverrides) =
         unitsStore.replaceOverrides(overrides)
 
-      override suspend fun readNotificationSettings() = notificationSettingsStore.current()
+      override suspend fun readNotificationSettings() = notificationSettingsStore.currentForSync()
       override suspend fun replaceNotificationSettings(settings: dev.pampa.fluidweather.core.model.NotificationSettings) =
         notificationSettingsStore.replace(settings)
 
-      override suspend fun readHomeLayoutOrder() = homeLayoutStore.current()
+      override suspend fun readHomeLayoutOrder() = homeLayoutStore.currentForSync()
       override suspend fun replaceHomeLayoutOrder(order: List<String>) = homeLayoutStore.setOrder(order)
 
-      override suspend fun readAppearanceSettings() = appearanceSettingsStore.current()
+      override suspend fun readAppearanceSettings() = appearanceSettingsStore.currentForSync()
       override suspend fun replaceAppearanceSettings(settings: dev.pampa.fluidweather.core.model.AppearanceSettings) =
         appearanceSettingsStore.replace(settings)
 
-      override suspend fun readSamplingSettings() = samplingSettingsStore.current()
+      override suspend fun readSamplingSettings() = samplingSettingsStore.currentForSync()
       override suspend fun replaceSamplingSettings(settings: dev.pampa.fluidweather.core.data.SamplingSettings) =
         samplingSettingsStore.replace(settings)
 
-      override suspend fun readFusionOnlyProviderId() = fusionSettingsStore.currentOnlyProviderId()
+      override suspend fun readFusionOnlyProviderId() = fusionSettingsStore.currentOnlyProviderIdForSync()?.let {
+        FluidWeatherBackupSource.sanitizeProviderId(it) ?: throw IOException("Fonte non riconosciuta")
+      }
       override suspend fun replaceFusionOnlyProviderId(providerId: String?) =
         fusionSettingsStore.setOnlyProvider(providerId)
 
-      override suspend fun readAriaIncludePageByDefault() = aiAssistant.preferences.current().includePageByDefault
+      override suspend fun readAriaIncludePageByDefault() = aiAssistant.preferences.currentForSync().includePageByDefault
       override suspend fun replaceAriaIncludePageByDefault(include: Boolean) =
         aiAssistant.preferences.setIncludePageByDefault(include)
 

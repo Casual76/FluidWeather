@@ -2158,6 +2158,10 @@ internal class FluidWeatherSyncService(
     if (currentState.archive != observedWipeState.archive) return@withWipeState null
     if (!isStorageAndGenValid(round)) return@withWipeState null
     val places = gateway.readPlaces().filterNot { it.isGps }
+    // Saltare una riga qui equivale a cancellarla sul relay.
+    if (places.any { it.name.isBlank() || it.latitude !in -90.0..90.0 || it.longitude !in -180.0..180.0 }) {
+      throw IOException("Localita' illeggibile")
+    }
     val selectionSnapshot = gateway.readSelectionSnapshot()
     val routines = gateway.readRoutines()
     val prefs = readLocalPrefs()
@@ -2352,7 +2356,6 @@ internal class FluidWeatherSyncService(
       val aliveLocalRecIds = HashSet<String>()
 
       local.places.forEachIndexed { index, place ->
-        if (place.name.isBlank() || !place.latitude.isFinite() || !place.longitude.isFinite()) return@forEachIndexed
         val snapshot = SyncedPlaceSnapshot(
           name = place.name.trim().take(MAX_NAME_CHARS),
           region = place.region?.trim()?.takeIf { it.isNotEmpty() }?.take(MAX_NAME_CHARS),

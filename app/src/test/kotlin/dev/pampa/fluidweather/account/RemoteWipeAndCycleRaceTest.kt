@@ -44,6 +44,7 @@ import dev.pampa.fluidweather.core.data.LearningStore
 import dev.pampa.fluidweather.core.data.NotificationLedgerStore
 import dev.pampa.fluidweather.core.data.NotificationSettingsStore
 import dev.pampa.fluidweather.core.data.NowcastHistoryStore
+import dev.pampa.fluidweather.core.data.ObservationEntity
 import dev.pampa.fluidweather.core.data.ObservationRepository
 import dev.pampa.fluidweather.core.data.PressureRepository
 import dev.pampa.fluidweather.core.data.RoomRainEventStore
@@ -148,6 +149,39 @@ class RemoteWipeAndCycleRaceTest {
   fun tearDown() {
     db.close()
     tempDir.deleteRecursively()
+  }
+
+  @Test
+  fun unreadableObservationStopsBackupInsteadOfDisappearing() = runBlocking {
+    val dao = db.observationDao()
+    val repo = ObservationRepository(dao)
+    dao.insert(ObservationEntity(timestampMillis = 1L, condition = "FUTURE", latitude = null, longitude = null, placeName = null))
+    assertTrue(repo.since(0L, Long.MAX_VALUE).isEmpty())
+    assertTrue(runCatching { repo.allForBackup() }.exceptionOrNull() is IOException)
+  }
+
+  @Test
+  fun damagedFilesNeverBecomeEmptyCloudData() = runBlocking {
+    for (name in listOf("routine_windows", "units", "aria_preferences")) {
+      val file = File(app.filesDir, "datastore/$name.preferences_pb")
+      file.parentFile!!.mkdirs()
+      file.writeBytes(byteArrayOf(0x0a, 0x7f))
+    }
+    val graph = AppGraph(app)
+    try {
+      val gateway = graph.backupGateway
+      assertTrue(graph.routineWindowStore.current().isEmpty())
+      assertTrue(runCatching { gateway.readRoutines() }.exceptionOrNull() is IOException)
+      assertTrue(runCatching { graph.backupSource.collect() }.exceptionOrNull() is IOException)
+      graph.routineWindowStore.clear()
+      assertTrue(gateway.readRoutines().isEmpty())
+      assertTrue(runCatching { gateway.readUnitOverrides() }.exceptionOrNull() is IOException)
+      graph.unitsStore.resetAll()
+      assertEquals(UnitOverrides(), gateway.readUnitOverrides())
+      assertTrue(runCatching { gateway.readAriaIncludePageByDefault() }.exceptionOrNull() is IOException)
+    } finally {
+      graph.applicationScope.cancel()
+    }
   }
 
   @Test

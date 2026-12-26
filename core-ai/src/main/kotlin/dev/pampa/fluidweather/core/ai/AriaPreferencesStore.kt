@@ -64,8 +64,13 @@ class AriaPreferencesStore internal constructor(
     }
   }
 
-  /** Lettura diretta dello stato DataStore senza gate UI (usata da backup/sync dentro `DataWipeGuard`). */
   suspend fun current(): AriaPreferences = rawPreferences.first()
+
+  suspend fun currentForSync(): AriaPreferences = try {
+    AriaPreferences(includePageByDefault = dataStore.data.first()[KEY_INCLUDE_PAGE] ?: true)
+  } catch (error: ClassCastException) {
+    throw IOException("Preferenza di Aria illeggibile", error)
+  }
 
   suspend fun setIncludePageByDefault(include: Boolean) {
     dataStore.edit { it[KEY_INCLUDE_PAGE] = include }
