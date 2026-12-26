@@ -7,6 +7,13 @@ guarda solo quello che sul computer non si può provare, cioè il Keystore vero,
 cominciare `pm list packages dev.pampa.fluidweather.debug` deve essere vuoto. I due APK sono di debug, con la stessa firma: `run-as` funziona e
 l'app vera non si tocca.
 
+| File | `versionCode` | Byte | SHA-256 |
+|---|---|---|---|
+| `fluidweather-2.2.0-debug-06221749.apk` | 28 | 90.254.491 | `f18481825cf0f73021f8f4f8c52ec2624c9c074658b08975fd8f8a62a0c190be` |
+| `fluidweather-2.2.1-debug-6efd798d.apk` | 29 | 90.307.463 | `066b4823d9c35f7d489dbaf12bdf94e2bc62fbaecab536eebf4d32c505ffc1ae` |
+
+La 2.2.1 di qui è sull'engine 4.0.0; con la 4.0.1 si rifà e cambiano byte e impronta.
+
 **Chiavi:** solo finte, che cominciano per `FINTA-`. Con una chiave finta i livelli temperatura e vento restano vuoti: è giusto così.
 
 ```bash
