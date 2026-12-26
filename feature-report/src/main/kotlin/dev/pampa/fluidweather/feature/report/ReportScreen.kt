@@ -267,10 +267,13 @@ internal fun ReportContent(deps: ReportDependencies) {
     submitting = true
     pressedHere = true
     failure = null
-    lastRow = recent.maxOfOrNull { it.id } ?: 0L
+    lastRow = null
     val search = lookup
     val row = deps.saveScope.async(start = CoroutineStart.LAZY) {
       try {
+        // L'elenco sullo schermo potrebbe non essere ancora arrivato.
+        val before = deps.observations.maxId()
+        withContext(Dispatchers.Main.immediate) { lastRow = before }
         // Si aspetta la posizione (dieci secondi al massimo): senza, l'osservazione non serve a verificare niente.
         val here = search.await()
         deps.observations.recordIfUnchanged(
@@ -293,15 +296,26 @@ internal fun ReportContent(deps: ReportDependencies) {
 
   LaunchedEffect(submitting) {
     if (!submitting) return@LaunchedEffect
-    val recorded = followed?.row?.await() ?: lastRow?.let { before ->
-      deps.observations.recent(RECENT).first().firstOrNull { it.id > before && it.condition == selected }
+    val attempt = followed
+    // Se l'invio ha risposto null e' fallito. Solo senza l'invio in memoria si cerca la riga.
+    val recorded = when {
+      attempt != null -> attempt.row.await()
+      sent != null -> sent
+      else -> lastRow?.let { before ->
+        try {
+          deps.observations.recent(RECENT).first().firstOrNull { it.id > before && it.condition == selected }
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          null
+        }
+      }
     }
+    // Se il telefono gira durante l'onda l'esito e' gia' noto, anche prima della conferma.
+    sent = recorded
     sending = null
     fun settle() {
-      if (recorded != null) {
-        room.look()
-        sent = recorded
-      }
+      if (recorded != null) room.look()
       submitting = false
     }
     when {
@@ -356,7 +370,7 @@ internal fun ReportContent(deps: ReportDependencies) {
     modifier = Modifier.fillMaxWidth().overSheetMargins(),
   ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = BlackSheetMargin)) {
-      val done = sent
+      val done = if (submitting) null else sent
       if (done != null) Confirmation(done, room) else Column(Modifier.fillMaxWidth().onGloballyPositioned { room.asked = it }) {
         Text(
           stringResource(R.string.report_question),

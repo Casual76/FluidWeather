@@ -89,6 +89,7 @@ class ReportActionsTest {
   private class FakeDao : ObservationDao {
     val rows = MutableStateFlow(emptyList<ObservationEntity>())
     var broken = false
+    var hideRecent = false
     private var next = 1L
     private fun write() { if (broken) throw SQLiteFullException() }
     /** Una scrittura che aspetta: null, subito. */
@@ -102,7 +103,8 @@ class ReportActionsTest {
       return id
     }
     override fun changes(): Flow<Long?> = rows.map { null }
-    override suspend fun recent(limit: Int, untilMillis: Long) = rows.value.takeLast(limit).reversed()
+    override suspend fun recent(limit: Int, untilMillis: Long) =
+      if (hideRecent) emptyList() else rows.value.takeLast(limit).reversed()
     override suspend fun since(sinceMillis: Long, untilMillis: Long) = rows.value.filter { it.timestampMillis in sinceMillis..untilMillis }
     override suspend fun delete(id: Long) { write(); rows.value = rows.value.filterNot { it.id == id } }
     override suspend fun deleteAll() { rows.value = emptyList() }
@@ -368,6 +370,22 @@ class ReportActionsTest {
     assertTrue("nessun errore vecchio", !reads(R.string.report_failed) && reads(R.string.report_thanks))
   }
 
+  @Test fun unInvioFallitoNonOffreDiAnnullareUnaPioggiaArrivataIntanto() {
+    scene()
+    pickRain()
+    dao.held = CompletableDeferred()
+    press(GlassActionTags.Primary)
+    advance(100)
+    val previous = ObservationEntity(7L, 1_700_000_000_000L, ObservedCondition.RAIN.name, null, null, null)
+    dao.rows.value = listOf(previous)
+    dao.broken = true
+    dao.held!!.complete(Unit)
+    advance(2_000)
+    assertTrue(reads(R.string.report_failed) && reads(R.string.common_retry))
+    compose.onNodeWithTag(GlassActionTags.Secondary).assertDoesNotExist()
+    assertEquals(listOf(previous), dao.rows.value)
+  }
+
   @Test fun anUndoThatFailedKeepsTheReportOnScreen() {
     scene()
     pickRain()
@@ -423,6 +441,7 @@ class ReportActionsTest {
       pickRain()
       press(GlassActionTags.Primary)
       advance(after)
+      dao.hideRecent = after > 0
       onScreen = false
       advance(100)
       onScreen = true
@@ -496,6 +515,7 @@ class ReportActionsTest {
   /** Il processo muore durante l'invio: al ritorno il foglio guarda in archivio e dice com'e' andata, senza mandarne un'altra. */
   private fun killedWhileSending(saved: Boolean) {
     var onScreen by mutableStateOf(true)
+    dao.hideRecent = true
     scene(earlier = 3, setContent = { sheet ->
       compose.setContent {
         val holder = rememberSaveableStateHolder()
@@ -507,13 +527,19 @@ class ReportActionsTest {
     dao.skipIds(1)
     advance(100)
     pickRain()
-    if (!saved) dao.held = CompletableDeferred()
+    dao.held = CompletableDeferred()
     press(GlassActionTags.Primary)
     advance(32)
     onScreen = false
     advance(100)
+    // La scrittura finisce dopo il salvataggio dello stato del foglio.
+    if (saved) {
+      dao.held!!.complete(Unit)
+      advance(100)
+    }
     Class.forName("dev.pampa.fluidweather.feature.report.ReportScreenKt").getDeclaredField("sending").apply { isAccessible = true }.set(null, null)
     dao.held = null
+    dao.hideRecent = false
     onScreen = true
     advance(1_500)
   }
