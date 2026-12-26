@@ -12,6 +12,7 @@ import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.OfficialLineageMark
 import dev.pampa.fluidweather.core.model.OnsetNotice
 import dev.pampa.fluidweather.core.model.OnsetWord
+import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.RainLevel
 import dev.pampa.fluidweather.core.model.RainLevels
 import dev.pampa.fluidweather.core.model.RoutineWindowAssessment
@@ -60,6 +61,7 @@ data class AlertInputs(
   val placeZone: ZoneId = zone,
   /** Le ore come le danno i modelli, senza radar e barometro: le stesse che leggeva la 2.1.3. Serve solo a [OnsetWord.HEARD]. */
   val modelHours: List<FusedHour> = fusedHours,
+  val placeId: Long = Place.GPS_ID,
 )
 
 /** Mutazione pura e confrontabile per valore su [NotificationLedger], applicata solo a consegna riuscita. */
@@ -324,7 +326,7 @@ object AlertPolicy {
 
   /** L'impronta di cio' che si legge in tendina, uguale fra un processo e l'altro (gli enum non lo sono). */
   private fun AppNotification.fingerprint(): Int =
-    generateSequence(this) { it.next }.joinToString("\n") { "${it.title}|${it.bigText}|${it.expiresAtMillis}|${it.nextAtMillis}" }.hashCode()
+    generateSequence(this) { it.next }.joinToString("\n") { "${it.openDeepLink}|${it.title}|${it.bigText}|${it.expiresAtMillis}|${it.nextAtMillis}" }.hashCode()
 
   /** L'impronta di un avviso di pioggia: se non cambia non si riscrive. */
   private fun AppNotification.print(): Int = listOf(title, text, expiresAtMillis).hashCode()
@@ -483,6 +485,7 @@ object AlertPolicy {
       fun endNotification(atMillis: Long) = AppNotification(
         channel = NotificationChannelKind.PRECIPITATION,
         id = PRECIPITATION_ID,
+        openDeepLink = WeatherNotifyChannels.deepLinkFor(NotificationChannelKind.PRECIPITATION, inputs.placeId),
         title = titled(texts.endTitle((if (atMillis > now) PrecipitationTransitions.endingKind(outlook, atMillis) else null) ?: rainKind)),
         text = if (atMillis <= now) texts.endedText() else texts.endText(texts.time(atMillis, inputs.placeZone)),
         urgency = NotificationUrgency.CLEAR,
@@ -506,6 +509,7 @@ object AlertPolicy {
         return AppNotification(
           channel = NotificationChannelKind.PRECIPITATION,
           id = PRECIPITATION_ID,
+          openDeepLink = WeatherNotifyChannels.deepLinkFor(NotificationChannelKind.PRECIPITATION, inputs.placeId),
           title = titled(if (!likely) texts.onsetPossibleTitle(onset.kind) else if (heavier) texts.onsetHeavierTitle(onset.kind) else texts.onsetTitle(onset.kind)),
           text = when {
             !likely -> texts.onsetPossibleText(time.takeIf { at > now }, here)
@@ -685,6 +689,7 @@ object AlertPolicy {
           return AppNotification(
             channel = NotificationChannelKind.NOWCAST_ALERT,
             id = NOWCAST_ID,
+            openDeepLink = WeatherNotifyChannels.deepLinkFor(NotificationChannelKind.NOWCAST_ALERT, inputs.placeId),
             title = texts.nowcastTitle(),
             text = texts.nowcastText(strongest.window, (strongest.probability * 100).toInt()),
             bigText = texts.nowcastBigText(
@@ -778,7 +783,7 @@ object AlertPolicy {
           title = titled(texts.routineTitle(routineName)),
           text = texts.routineRainText(routineName, windowLabel),
           urgency = NotificationUrgency.WATCH,
-          openDeepLink = "fluidweather://open/hourly",
+          openDeepLink = WeatherNotifyChannels.placeLink("hourly", inputs.placeId),
           actions = feedbackActions,
           // Il nome della routine e' dell'utente («Palestra», «Scuola di Anna»): non a schermo bloccato.
           sensitive = true,
@@ -865,6 +870,7 @@ object AlertPolicy {
           channel = NotificationChannelKind.OFFICIAL_ALERTS,
           // Per famiglia: l'escalation sostituisce in tendina l'avviso meno grave, non gli si affianca.
           id = officialNotificationId(key, lineages[key]),
+          openDeepLink = WeatherNotifyChannels.deepLinkFor(NotificationChannelKind.OFFICIAL_ALERTS, inputs.placeId),
           title = titled(remoteLine(texts.officialTitle(alert), MAX_REMOTE_LINE) ?: alert.source.label),
           text = whereAndWhen ?: headline ?: alert.source.label,
           bigText = buildString {

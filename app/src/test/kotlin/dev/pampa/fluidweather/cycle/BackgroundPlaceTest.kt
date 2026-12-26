@@ -95,6 +95,8 @@ import dev.pampa.fluidweather.core.weather.ProviderRegistry
 import dev.pampa.fluidweather.core.weather.RoundSource
 import dev.pampa.fluidweather.core.weather.UrlCache
 import dev.pampa.fluidweather.core.weather.WeatherRound
+import dev.pampa.fluidweather.core.ui.AppDeepLink
+import dev.pampa.fluidweather.core.ui.AppDestination
 import dev.pampa.fluidweather.core.weather.WeatherSnapshot
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotRefresher
 import dev.pampa.fluidweather.core.weather.WeatherSnapshotStore
@@ -315,6 +317,7 @@ class BackgroundPlaceTest {
     val here = cycle.run(CycleTrigger.SAMPLING_PASS)
     assertEquals("Pioggia in arrivo", here.delivered.single().title)
     assertTrue("dove sei" in here.delivered.single().text)
+    assertEquals("fluidweather://open/precipitation?placeId=gps", here.delivered.single().openDeepLink)
     assertEquals(WeatherSnapshot.GPS_KEY, ledger.current().lastCyclePlaceKey)
     assertTrue(here.gps?.point != null)
 
@@ -322,6 +325,7 @@ class BackgroundPlaceTest {
     now += 60_000L
     val elsewhere = cycle.run(CycleTrigger.SAMPLING_PASS)
     assertNull("il telefono non sa piu' dov'e'", elsewhere.gps?.point)
+    assertEquals("fluidweather://open/precipitation?placeId=7", elsewhere.delivered.single().openDeepLink)
     // La pioggia gia' annunciata qui e' di un altro posto: a Roma e' una notizia, e ha il suo nome.
     assertEquals("Pioggia in arrivo · Roma", elsewhere.delivered.single().title)
 
@@ -627,6 +631,7 @@ class BackgroundPlaceTest {
     saved("Tokyo", "Asia/Tokyo")
     settings.replace(NotificationSettings(precipitation = false, dailySummary = true))
     val summary = cycle.run(CycleTrigger.DAILY_SUMMARY).delivered.single { it.channel == NotificationChannelKind.DAILY_SUMMARY }
+    assertEquals("fluidweather://open/daily?placeId=7", summary.openDeepLink)
     assertTrue(summary.title, "Tokyo" in summary.title)
     // Alle 19 di Tokyo mancano cinque ore a mezzanotte: la massima e' 14, non i 21 delle 23 di Roma.
     assertTrue(summary.text, "14°" in summary.text)
@@ -1040,7 +1045,7 @@ class BackgroundPlaceTest {
     shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
     val night = AppNotification(
       NotificationChannelKind.OFFICIAL_ALERTS, 300, "Gialla · Vento", "Inizia: 22:00", "Il testo lungo",
-      onlyAlertOnce = true, expiresAtMillis = now + 14 * hour,
+      onlyAlertOnce = true, expiresAtMillis = now + 14 * hour, openDeepLink = "fluidweather://open/home?placeId=7",
     )
     val evening = night.copy(title = "Gialla · Temporali", text = "Inizia: 18:00", next = night, nextAtMillis = now + 11 * hour)
     val notifier = SystemNotifier(app) { phone }
@@ -1059,6 +1064,8 @@ class BackgroundPlaceTest {
     assertEquals(listOf(11 * hour), endsIn())
     ring()
     assertEquals("anche la terza finestra", listOf("Gialla · Vento"), titles())
+    val last = notifications.activeNotifications.single { it.tag == "fluid.msg/fw-300" }.notification
+    assertEquals(AppDestination.Home(7L), AppDeepLink.parse(shadowOf(requireNotNull(last.contentIntent)).savedIntent.data))
     assertEquals(listOf(14 * hour), endsIn())
     ring()
     assertTrue(titles().isEmpty())

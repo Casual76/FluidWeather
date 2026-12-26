@@ -78,10 +78,11 @@ class AlertPlaceAndExpiryTest {
     ledger: NotificationLedger = NotificationLedger(),
     place: String? = null,
     placeZone: ZoneId = rome,
+    placeId: Long = dev.pampa.fluidweather.core.model.Place.GPS_ID,
   ) = AlertPolicy.decide(
     AlertInputs(
       now, rome, NotificationSettings(officialAlerts = true, dailyOrdinaryBudget = 0), ledger, verdict, hours, alerts,
-      shortRangeSteps = steps, routineAssessments = routines, placeName = place, placeZone = placeZone,
+      shortRangeSteps = steps, routineAssessments = routines, placeName = place, placeZone = placeZone, placeId = placeId,
     ),
     ItalianTexts,
   )
@@ -104,6 +105,20 @@ class AlertPlaceAndExpiryTest {
     decide(hours = ending, place = place, ledger = NotificationLedger(rainOnset = OnsetNotice(OnsetWord.LIKELY, now - hour, shown = null))), decide(steps = episode, place = place),
     decide(routines = listOf(gym), place = place), decide(alerts = listOf(alert), place = place),
   ).map { it.notifications.single() }
+
+  @Test fun ilToccoSegueIlPostoAncheNeiMomentiENelleFinestreSuccessive() {
+    val routine = decide(routines = listOf(gym), placeId = -42L).notifications.single()
+    assertEquals("fluidweather://open/hourly?placeId=-42", WeatherNotifyChannels.toMessage(routine).open)
+    val later = alert.copy(id = "a2", onsetMillis = now + 6 * hour, expiresMillis = now + 7 * hour)
+    val feed = listOf(alert, later)
+    val sent = decide(alerts = feed, placeId = 42L)
+    val first = sent.notifications.single()
+    assertEquals("fluidweather://open/home?placeId=42", first.openDeepLink)
+    assertEquals(first.openDeepLink, first.next?.openDeepLink)
+    val update = decide(alerts = feed, ledger = sent.ledger).refreshed.single()
+    assertEquals("fluidweather://open/home?placeId=gps", update.openDeepLink)
+    assertEquals(update.openDeepLink, update.next?.openDeepLink)
+  }
 
   @Test fun `ogni avviso su un altro posto ne porta il nome e non dice mai dove sei`() {
     for (notification in everyKind("Roma")) {

@@ -30,6 +30,7 @@ data class ResolvedPoint(
   val placeName: String? = null,
   /** Il fuso della localita' salvata, se noto. */
   val zoneId: String? = null,
+  val placeId: Long = Place.GPS_ID,
 )
 
 /**
@@ -83,7 +84,7 @@ internal object PointResolver {
     }
     val saved = firstSavedPlace?.takeUnless { it.isGps } ?: return null
     return ResolvedPoint(
-      WeatherSnapshot.keyFor(saved.id), saved.latitude, saved.longitude, PointSource.SAVED_PLACE, saved.name, saved.zoneId,
+      WeatherSnapshot.keyFor(saved.id), saved.latitude, saved.longitude, PointSource.SAVED_PLACE, saved.name, saved.zoneId, saved.id,
     )
   }
 }

@@ -10,6 +10,7 @@ import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.model.FusionVariables
 import dev.pampa.fluidweather.core.model.NotificationActionSpec
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
+import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.model.ProviderCurrent
 import dev.pampa.fluidweather.core.model.RainLevels
 import dev.pampa.fluidweather.core.model.overlapping
@@ -62,6 +63,7 @@ object DailySummary {
     yesterdayMaxTempC: Double? = null,
     /** La temperatura attuale dell'istantanea: rientra in massima e minima, come in tutta l'app. */
     current: ProviderCurrent? = null,
+    placeId: Long = Place.GPS_ID,
   ): AppNotification? {
     val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
     val todayHours = hours.filter { Instant.ofEpochMilli(it.timestampMillis).atZone(zone).toLocalDate() == today }
@@ -117,6 +119,7 @@ object DailySummary {
     return AppNotification(
       channel = NotificationChannelKind.DAILY_SUMMARY,
       id = AlertPolicy.SUMMARY_ID,
+      openDeepLink = WeatherNotifyChannels.deepLinkFor(NotificationChannelKind.DAILY_SUMMARY, placeId),
       title = texts.summaryTitle(locationName),
       text = text,
       bigText = if (tail.isNotBlank()) "$text\n$tail" else text,

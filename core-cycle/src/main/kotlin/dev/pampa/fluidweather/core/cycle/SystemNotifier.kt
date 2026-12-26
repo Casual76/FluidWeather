@@ -26,6 +26,7 @@ import dev.antigravity.fluidengine.notify.FluidNotifyLabels
 import dev.antigravity.fluidengine.notify.FluidNotifyMessage
 import dev.pampa.fluidweather.core.model.AppNotification
 import dev.pampa.fluidweather.core.model.NotificationChannelKind
+import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.strings.descriptionRes
 import dev.pampa.fluidweather.strings.labelRes
 
@@ -51,11 +52,21 @@ object WeatherNotifyChannels {
 
   private val LEGACY_SERVICE_CHANNELS = listOf("calibration", "surveillance")
 
-  fun deepLinkFor(kind: NotificationChannelKind): String = when (kind) {
-    NotificationChannelKind.NOWCAST_ALERT -> "fluidweather://open/nowcast"
-    NotificationChannelKind.PRECIPITATION -> "fluidweather://open/precipitation"
-    NotificationChannelKind.OFFICIAL_ALERTS -> "fluidweather://open/home"
-    NotificationChannelKind.DAILY_SUMMARY -> "fluidweather://open/daily"
+  fun deepLinkFor(kind: NotificationChannelKind, placeId: Long? = null): String = placeLink(
+    when (kind) {
+      NotificationChannelKind.NOWCAST_ALERT -> "nowcast"
+      NotificationChannelKind.PRECIPITATION -> "precipitation"
+      NotificationChannelKind.OFFICIAL_ALERTS -> "home"
+      NotificationChannelKind.DAILY_SUMMARY -> "daily"
+    },
+    placeId,
+  )
+
+  /** Come AppDeepLink dei widget: numero vero del posto, oppure «gps». */
+  internal fun placeLink(page: String, placeId: Long?): String {
+    val address = "fluidweather://open/$page"
+    if (placeId == null) return address
+    return "$address?placeId=" + if (placeId == Place.GPS_ID) "gps" else placeId.toString()
   }
 
   fun threadFor(kind: NotificationChannelKind): String? = when (kind) {
@@ -283,13 +294,14 @@ class NotificationExpiryReceiver : BroadcastReceiver() {
   }
 }
 
-/** Solo cio' che serve a una finestra successiva: aggiorna in silenzio, senza azioni ne' destinazione propria. */
+/** Solo cio' che serve a una finestra successiva: aggiorna in silenzio, senza azioni. */
 private fun AppNotification.toBundle(): Bundle = Bundle().apply {
   putString("channel", channel.name)
   putInt("id", id)
   putString("title", title)
   putString("text", text)
   putString("big", bigText)
+  putString("open", openDeepLink)
   expiresAtMillis?.let { putLong("expires", it) }
   nextAtMillis?.let { putLong("nextAt", it) }
   next?.let { putBundle("next", it.toBundle()) }
@@ -303,6 +315,7 @@ private fun Bundle.toNotification(): AppNotification? {
     title = getString("title") ?: return null,
     text = getString("text").orEmpty(),
     bigText = getString("big"),
+    openDeepLink = getString("open"),
     onlyAlertOnce = true,
     expiresAtMillis = time("expires"),
     next = getBundle("next")?.toNotification(),
