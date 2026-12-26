@@ -90,7 +90,7 @@ data class AppWidgetModel(
   }
 
   /** Niente istantanea: il widget dice che non c'e' ancora niente e al tocco apre l'app. */
-  val isEmpty: Boolean get() = temperatureC == null && hours.isEmpty() && dataAtMillis == null && brief == null
+  val isEmpty: Boolean get() = temperatureC == null && hours.isEmpty() && dataAtMillis == null && headline == BriefRainHeadline.UNAVAILABLE
 }
 
 /** Cache-only presentation; fused hours are forecast details, never current observations. */

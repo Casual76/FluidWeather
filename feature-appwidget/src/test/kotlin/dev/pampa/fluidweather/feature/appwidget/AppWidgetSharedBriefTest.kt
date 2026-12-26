@@ -26,6 +26,12 @@ class AppWidgetSharedBriefTest {
   private fun model(brief: WeatherBrief?, at: Long = now) = AppWidgetModelBuilder.of(
     null, place.name, null, at, AppWidgetTier.LARGE, ZoneId.of("Europe/Rome"), brief, false)
 
+  @Test fun senzaDatiIlWidgetRestaVuotoMaIlRadarDaSoloBasta() {
+    assertTrue(model(WeatherBrief(LocalPrecipitationAssessment(PrecipitationState.UNAVAILABLE, now, place, point))).isEmpty)
+    assertFalse(model(brief(PrecipitationState.WET, WeatherEvidenceType.RADAR_ESTIMATE)).isEmpty)
+    assertFalse(model(brief(PrecipitationState.DRY, WeatherEvidenceType.RADAR_ESTIMATE)).isEmpty)
+  }
+
   @Test fun `shared known states and qualifications survive widget presentation`() {
     val cases = listOf(
       brief(PrecipitationState.WET), brief(PrecipitationState.DRY),
