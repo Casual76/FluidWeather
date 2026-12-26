@@ -1058,7 +1058,8 @@ class BackgroundPlaceTest {
   private fun shown() = shadowOf(Looper.getMainLooper()).idle().let { notifications.activeNotifications.map { it.tag }.filter { "fw-" in it.orEmpty() } }
   /** Fra quanto scatta la sveglia che toglie l'avviso, al minuto, se nessuno tocca piu' l'ora. */
   private fun endsIn() = shadowOf(alarms).scheduledAlarms.map {
-    (it.triggerAtMs - (if (it.type == AlarmManager.RTC) phone else SystemClock.elapsedRealtime()) + 30_000L) / 60_000L * 60_000L
+    val remaining = it.triggerAtMs - (if (it.type == AlarmManager.RTC) phone else SystemClock.elapsedRealtime())
+    (remaining + 30_000L).floorDiv(60_000L) * 60_000L
   }
   private fun rain(expires: Long?, text: String = "Inizia verso le 13.") =
     AppNotification(NotificationChannelKind.PRECIPITATION, 200, "Pioggia in arrivo", text, expiresAtMillis = expires)
