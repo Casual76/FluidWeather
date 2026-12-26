@@ -43,7 +43,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.material3.LocalContentColor
@@ -106,7 +106,9 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -979,6 +981,8 @@ internal fun HomeGrid(
   modifier: Modifier = Modifier,
 ) {
   val haptics = rememberFluidHaptics()
+  val moveBefore = stringResource(R.string.a11y_move_before)
+  val moveAfter = stringResource(R.string.a11y_move_after)
   val visible = remember(order, state.barometerApplies) {
     HomeWidget.visibleIds(order, state.barometerApplies)
   }
@@ -1117,15 +1121,21 @@ internal fun HomeGrid(
       }
     }
 
-    items(
+    itemsIndexed(
       items = visible,
-      key = { it },
-      span = { id ->
+      key = { _, id -> id },
+      span = { _, id ->
         val span = HomeWidget.entries.firstOrNull { it.id == id }?.spanIn(maxLineSpan) ?: maxLineSpan
         GridItemSpan(if (span == 1 && !gridShape.halvesFit) 2 else span)
       },
-    ) { id ->
-      val widget = HomeWidget.entries.firstOrNull { it.id == id } ?: return@items
+    ) { index, id ->
+      val widget = HomeWidget.entries.firstOrNull { it.id == id } ?: return@itemsIndexed
+      fun moveTo(target: String): Boolean {
+        if (drag.draggingKey != null) return false
+        onMove(id, target)
+        onDrop()
+        return true
+      }
       val dragging = drag.draggingKey == id
       // La prima tessera fa da ancora ai due suggerimenti della griglia (fase 21).
       val anchor = if (order.firstOrNull() == id) Modifier.fluidTutorialAnchor("home_first_tile") else Modifier
@@ -1134,7 +1144,13 @@ internal fun HomeGrid(
         onClickLabel = stringResource(R.string.a11y_open_widget, stringResource(widget.titleRes)),
         highlighted = selectedPane != null && widget == selectedPane,
         modifier = anchor
-          .then(if (selectedPane != null) Modifier.semantics { selected = widget == selectedPane } else Modifier)
+          .semantics {
+            if (selectedPane != null) selected = widget == selectedPane
+            if (visible.size > 1) customActions = buildList {
+              visible.getOrNull(index - 1)?.let { add(CustomAccessibilityAction(moveBefore) { moveTo(it) }) }
+              visible.getOrNull(index + 1)?.let { add(CustomAccessibilityAction(moveAfter) { moveTo(it) }) }
+            }
+          }
           .zIndex(if (dragging) 1f else 0f)
           .then(if (dragging || LocalFluidMotionPolicy.current.reducedMotion) Modifier else Modifier.animateItem())
           .graphicsLayer {

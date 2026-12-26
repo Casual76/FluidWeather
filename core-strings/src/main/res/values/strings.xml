@@ -16,6 +16,8 @@
   <string name="appwidget_preview_condition">Partly cloudy</string>
   <string name="appwidget_preview_range">↑24°  ↓14°</string>
   <string name="appwidget_preview_temp">21°</string>
+  <string name="a11y_move_before">Move earlier</string>
+  <string name="a11y_move_after">Move later</string>
   <string name="a11y_open_widget">Open %1$s</string>
   <string name="a11y_progress">Progress %1$s%%</string>
   <string name="a11y_radar_frame">Radar frame: %1$s</string>
