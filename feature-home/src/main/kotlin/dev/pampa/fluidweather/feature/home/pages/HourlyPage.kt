@@ -72,6 +72,7 @@ import dev.pampa.fluidweather.strings.formatNumber
 import dev.pampa.fluidweather.strings.UnitFormatter
 import dev.pampa.fluidweather.strings.labelRes
 import dev.pampa.fluidweather.strings.spokenWindFrom
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -394,9 +395,11 @@ internal fun rememberHourlyModel(state: HomeUiState): HourlyModel? {
   val units = rememberUnitFormatter()
   val resources = LocalContext.current.resources
   val todayLabel = stringResource(R.string.common_today)
-  val hourStamp = (LocalHomeNow.current ?: rememberHomeNow(state)) / 3_600_000L
-  return remember(state.fusedHours, state.providersResponding, state.placeZone, units, hourStamp, todayLabel) {
-    HourlyModel.of(state, hourStamp * 3_600_000L, units, resources, todayLabel)
+  // L'ora del posto, non quella di Greenwich: a Delhi il giorno comincia a meta' della sua.
+  val now = LocalHomeNow.current ?: rememberHomeNow(state)
+  val hourStart = Instant.ofEpochMilli(now).atZone(state.placeZone).truncatedTo(ChronoUnit.HOURS).toInstant().toEpochMilli()
+  return remember(state.fusedHours, state.providersResponding, state.placeZone, units, hourStart, todayLabel) {
+    HourlyModel.of(state, hourStart, units, resources, todayLabel)
   }
 }
 

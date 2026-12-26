@@ -513,7 +513,7 @@ class ReportActionsTest {
   }
 
   /** Il processo muore durante l'invio: al ritorno il foglio guarda in archivio e dice com'e' andata, senza mandarne un'altra. */
-  private fun killedWhileSending(saved: Boolean) {
+  private fun killedWhileSending(saved: Boolean, arrivedMeanwhile: ObservationEntity? = null) {
     var onScreen by mutableStateOf(true)
     dao.hideRecent = true
     scene(earlier = 3, setContent = { sheet ->
@@ -540,8 +540,15 @@ class ReportActionsTest {
     Class.forName("dev.pampa.fluidweather.feature.report.ReportScreenKt").getDeclaredField("sending").apply { isAccessible = true }.set(null, null)
     dao.held = null
     dao.hideRecent = false
+    arrivedMeanwhile?.let { dao.rows.value += it }
     onScreen = true
     advance(1_500)
+  }
+
+  /** Un ripristino, nel frattempo, porta una pioggia vecchia con un numero nuovo: non e' quella appena mandata. */
+  @Test fun aRestoredReportIsNotTakenForTheLostOne() {
+    killedWhileSending(saved = false, arrivedMeanwhile = ObservationEntity(9L, 1_700_000_100_000L, ObservedCondition.RAIN.name, null, null, null))
+    assertTrue(reads(R.string.report_failed) && reads(R.string.common_retry))
   }
 
   @Test fun aReportSavedJustBeforeTheProcessDiedIsConfirmed() {

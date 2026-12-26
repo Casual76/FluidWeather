@@ -510,9 +510,11 @@ internal fun aqiColor(band: AqiBand): Color = WeatherColors.aqi(band)
 
 @Composable
 private fun AirQualityTile(state: HomeUiState) {
-  val air = state.airQuality
+  val now = LocalHomeNow.current
+  // Un'aria di ore fa non e' quella di adesso: la pagina la mostra con la sua ora.
+  val air = state.airQuality?.takeIf { now == null || it.isCurrentAt(now) }
   if (air == null) {
-    EmptyTileBody(stringResource(R.string.tile_air_unavailable))
+    EmptyTileBody(stringResource(if (state.airQuality == null) R.string.tile_air_unavailable else R.string.widget_no_recent_data))
     return
   }
   Spacer(Modifier.height(4.dp))

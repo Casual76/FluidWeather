@@ -51,6 +51,7 @@ import dev.pampa.fluidweather.core.model.WeatherZones
 import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.nearestHour
 import dev.pampa.fluidweather.core.model.nearestHourToday
+import dev.pampa.fluidweather.core.model.overlapping
 import dev.pampa.fluidweather.core.model.todayRange
 import dev.pampa.fluidweather.core.sensor.CalibrationController
 import dev.pampa.fluidweather.core.sensor.LocationProvider
@@ -299,11 +300,13 @@ internal fun HomeUiState.withOfficialAlerts(found: CapResolution, nowMillis: Lon
 }
 
 /**
- * La Home sta in quel punto. Le allerte trovate altrove non lo seguono: a Milano si leggerebbe quella di Bologna finche' il servizio tace.
+ * La Home sta in quel punto. L'aria e le allerte trovate altrove non lo seguono: a Milano si leggerebbe quella di Bologna finche' il servizio tace.
  * Tre chilometri: la posizione approssimata di Android salta da una cella all'altra di due (2,83 in diagonale) anche a chi sta fermo.
  */
 internal fun HomeUiState.at(latitude: Double, longitude: Double): HomeUiState {
-  val here = copy(latitude = latitude, longitude = longitude, hasLocation = true)
+  val moved = homePoint(this.latitude, this.longitude)
+    ?.let { haversineKm(it.latitude, it.longitude, latitude, longitude) > WeatherSnapshotRefresher.MAX_DISTANCE_KM } == true
+  val here = copy(latitude = latitude, longitude = longitude, hasLocation = true, airQuality = airQuality.takeUnless { moved })
   val found = officialAlertsPoint ?: return here
   if (haversineKm(found.latitude, found.longitude, latitude, longitude) <= WeatherSnapshotRefresher.MAX_DISTANCE_KM) return here
   return here.copy(officialAlerts = emptyList(), officialAlertsUnverified = false, officialAlertsSource = null, officialAlertsPoint = null)
@@ -407,16 +410,19 @@ internal val HomeUiState.providerMessageRes: Int
   get() = when {
     loading -> R.string.common_waiting_providers
     !hasLocation -> R.string.tile_needs_location
-    fusedHours.isNotEmpty() -> R.string.widget_no_recent_data
     providerFailure == FetchFailureKind.NETWORK -> R.string.radar_trouble_network
-    else -> R.string.common_providers_unavailable
+    providerFailure == FetchFailureKind.PROVIDER -> R.string.common_providers_unavailable
+    else -> R.string.widget_no_recent_data
   }
+
+/** C'e' ancora qualcosa da dire da adesso in avanti: le sole ore passate, conservate dal giro prima, sono una Home vuota. */
+private fun HomeUiState.hasHoursAhead(): Boolean = fusedHours.overlapping(System.currentTimeMillis()).isNotEmpty()
 
 internal fun HomeUiState.finishLoad(error: Throwable?, online: Boolean): HomeUiState = copy(
   loading = false,
   refreshing = false,
   providerFailure = when {
-    fusedHours.isNotEmpty() -> null
+    hasHoursAhead() -> null
     !online -> FetchFailureKind.NETWORK
     error != null -> failureKindOf(error)
     else -> FetchFailureKind.PROVIDER
@@ -426,7 +432,7 @@ internal fun HomeUiState.finishLoad(error: Throwable?, online: Boolean): HomeUiS
 /** Il primo valore e' la rete all'apertura. Al ritorno si aspetta l'esito del giro gia' in corso. */
 internal suspend fun retryHomeOnReconnect(online: Flow<Boolean>, home: Flow<HomeUiState>, retry: () -> Unit) {
   online.distinctUntilChanged().drop(1).collectLatest { connected ->
-    if (connected && home.first { !it.loading }.fusedHours.isEmpty()) retry()
+    if (connected && !home.first { !it.loading }.hasHoursAhead()) retry()
   }
 }
 

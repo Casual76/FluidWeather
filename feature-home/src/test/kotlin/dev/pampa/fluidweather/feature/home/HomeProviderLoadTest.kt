@@ -2,6 +2,7 @@ package dev.pampa.fluidweather.feature.home
 
 import dev.pampa.fluidweather.core.model.FusedHour
 import dev.pampa.fluidweather.core.weather.EmptyRoundException
+import dev.pampa.fluidweather.core.weather.FetchFailureKind
 import dev.pampa.fluidweather.core.weather.ProviderFetchSummary
 import dev.pampa.fluidweather.core.weather.failureTextOf
 import dev.pampa.fluidweather.strings.R
@@ -56,10 +57,17 @@ class HomeProviderLoadTest {
     runCurrent()
     assertEquals(2, attempts)
 
-    home.value = HomeUiState(loading = false, fusedHours = listOf(FusedHour(0L, emptyMap(), null)))
+    fun hourAt(millis: Long) = HomeUiState(loading = false, fusedHours = listOf(FusedHour(millis, emptyMap(), null)))
+    home.value = hourAt(System.currentTimeMillis())
     network(false)
     network(true)
     assertEquals(2, attempts)
+    // Solo ore gia' passate: la pagina e' vuota lo stesso.
+    home.value = hourAt(0L)
+    assertEquals(FetchFailureKind.NETWORK, home.value.finishLoad(null, online = false).providerFailure)
+    network(false)
+    network(true)
+    assertEquals(3, attempts)
     job.cancel()
   }
 }

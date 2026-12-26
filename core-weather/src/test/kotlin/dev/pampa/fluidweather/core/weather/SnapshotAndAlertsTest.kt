@@ -443,6 +443,25 @@ class SnapshotAndAlertsTest {
   fun `il GPS spostato non eredita il contesto ancora fresco del posto precedente`() =
     contextAfter(60_000L, spostamento = 0.1)
 
+  /** Due passi da due chilometri e mezzo: ognuno e' vicino al precedente, ma non al posto del contesto. */
+  @Test
+  fun `il contesto non segue chi si allontana un pezzo alla volta`() = runTest {
+    val store = WeatherSnapshotStore(Files.createTempDirectory("snapshots").toFile())
+    var clock = now
+    val hours = (-24..24).map { HourlyPoint(now + it * 3_600_000L, temperatureC = 20.0) }
+    suspend fun round(latitude: Double, openMeteo: Boolean) = WeatherSnapshotRefresher(roundSourceOf({ at ->
+      val fetches = if (openMeteo) listOf(fetchOf(latitude, 0.0, at, hourly = hours))
+      else listOf(failureOf(ProviderRegistry.OPEN_METEO), fetchOf(latitude, 0.0, at, providerId = "met-norway"))
+      WeatherRound(fetches, FusedForecast(emptyList(), emptyMap()))
+    }) { clock }, store) { clock }.refresh("gps", latitude, 0.0)
+
+    round(0.0, openMeteo = true)
+    clock += 60_000L
+    assertNotNull(round(0.0225, openMeteo = false).context)
+    clock += 60_000L
+    assertNull(round(0.045, openMeteo = false).context)
+  }
+
   private fun contextAfter(passedMillis: Long, spostamento: Double = 0.0) = runTest {
     val store = WeatherSnapshotStore(Files.createTempDirectory("snapshots").toFile())
     var clock = now

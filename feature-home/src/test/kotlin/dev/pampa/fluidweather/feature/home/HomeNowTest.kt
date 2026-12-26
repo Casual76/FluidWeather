@@ -8,6 +8,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import dev.pampa.fluidweather.core.model.*
 import dev.pampa.fluidweather.feature.home.pages.HourlyModel
 import dev.pampa.fluidweather.feature.home.pages.rememberHourlyModel
+import java.time.LocalDate
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertSame
@@ -65,6 +67,26 @@ class HomeNowTest {
     zone = "Etc/GMT-3"
     compose.waitForIdle()
     assertNotEquals(label, first().hour)
+  }
+
+  /** Mezzanotte e dieci a Delhi: a Greenwich sono le 18:40, e l'ora intera di la' e' ancora ieri. */
+  @Test fun laPaginaOrarioCambiaGiornoAMezzanotteAncheDoveIlFusoHaLaMezzOra() {
+    val hour = 3_600_000L
+    val midnight = LocalDate.of(2026, 6, 2).atStartOfDay(ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli()
+    val hours = (-2..30).map { FusedHour(midnight - hour / 2 + it * hour, emptyMap(), null) }
+    var clock by mutableStateOf(midnight - 10 * 60_000L)
+    var shown: HourlyModel? = null
+    compose.setContent {
+      CompositionLocalProvider(LocalHomeNow provides clock) {
+        shown = rememberHourlyModel(HomeUiState(fusedHours = hours, snapshotZoneId = "Asia/Kolkata"))
+      }
+    }
+    fun today() = shown!!.days.single { it.rows.any { row -> row.timestampMillis == midnight + 12 * hour + hour / 2 } }.label
+    compose.waitForIdle()
+    val tomorrow = today()
+    clock = midnight + 10 * 60_000L
+    compose.waitForIdle()
+    assertNotEquals("il 2 giugno adesso e' oggi", tomorrow, today())
   }
 
   @Test fun `la temperatura attuale appena scaricata si vede subito`() {

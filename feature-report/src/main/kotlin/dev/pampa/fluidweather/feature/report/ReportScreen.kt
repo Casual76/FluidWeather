@@ -235,8 +235,8 @@ internal fun ReportContent(deps: ReportDependencies) {
   var selected by rememberSaveable { mutableStateOf(followed?.condition) }
   var sent by rememberSaveable(stateSaver = SentSaver) { mutableStateOf<Observation?>(null) }
   var submitting by rememberSaveable { mutableStateOf(followed != null) }
-  // L'ultima riga che c'era prima di premere: se il processo muore durante l'invio, quella nuova si riconosce da qui.
-  var lastRow by rememberSaveable { mutableStateOf<Long?>(null) }
+  // Quando si e' premuto: se il processo muore durante l'invio, la riga di questo foglio e' quella scritta da allora in poi.
+  var pressedAt by rememberSaveable { mutableStateOf<Long?>(null) }
   // Chi ha premuto e' questo foglio: l'onda parte da qui. Dopo una rotazione c'e' solo da dire com'e' andata.
   var pressedHere by remember { mutableStateOf(false) }
   // Il posto della domanda, che la conferma prende quando la segnalazione e' partita.
@@ -276,14 +276,11 @@ internal fun ReportContent(deps: ReportDependencies) {
     submitting = true
     pressedHere = true
     failure = null
-    lastRow = null
+    pressedAt = System.currentTimeMillis()
     checkPosition()
     val search = lookup
     val row = deps.saveScope.async(start = CoroutineStart.LAZY) {
       try {
-        // L'elenco sullo schermo potrebbe non essere ancora arrivato.
-        val before = deps.observations.maxId()
-        withContext(Dispatchers.Main.immediate) { lastRow = before }
         // Si aspetta la posizione (dieci secondi al massimo): senza, l'osservazione non serve a verificare niente.
         val here = search.await()
         val now = System.currentTimeMillis()
@@ -313,9 +310,9 @@ internal fun ReportContent(deps: ReportDependencies) {
     val recorded = when {
       attempt != null -> attempt.row.await()
       sent != null -> sent
-      else -> lastRow?.let { before ->
+      else -> pressedAt?.let { since ->
         try {
-          deps.observations.recent(RECENT).first().firstOrNull { it.id > before && it.condition == selected }
+          deps.observations.recent(RECENT).first().firstOrNull { it.timestampMillis >= since && it.condition == selected }
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (_: Exception) {
