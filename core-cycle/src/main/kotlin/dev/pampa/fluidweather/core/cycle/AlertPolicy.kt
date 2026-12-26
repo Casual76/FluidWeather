@@ -82,6 +82,7 @@ sealed interface LedgerMutation {
     override fun apply(ledger: NotificationLedger): NotificationLedger = incrementOrdinary(
       ledger.copy(
         precipitationOnsetMillis = atMillis,
+        rainTrayPlaceKey = ledger.rainPlaceKey,
         // La fine detta vale se viene prima di quest'inizio; altrimenti non era la fine, e quella di questa pioggia resta da dire.
         // Anche se nel frattempo e' asciutto: annunciata per l'ora in cui doveva smettere, e' un'altra pioggia.
         precipitationEndMillis = ledger.precipitationEndMillis?.takeUnless { it >= atMillis },
@@ -100,6 +101,7 @@ sealed interface LedgerMutation {
   data class PrecipitationEnd(val atMillis: Long, val over: Boolean = false) : LedgerMutation {
     override fun apply(ledger: NotificationLedger): NotificationLedger = ledger.copy(
       precipitationEndMillis = atMillis,
+      rainTrayPlaceKey = ledger.rainPlaceKey,
       rainOpenAtMillis = ledger.rainOpenAtMillis.takeUnless { over },
       rainEndSaid = !over,
       rainOnset = ledger.rainOnset?.copy(shown = null),
@@ -408,6 +410,11 @@ object AlertPolicy {
   fun decide(inputs: AlertInputs, texts: NotificationTexts): AlertDecision =
     decideNow(if (inputs.ledger.rainOnset?.word == OnsetWord.HEARD) inputs.copy(ledger = heardFromOldApp(inputs)) else inputs, texts)
 
+  internal fun ownsRainAlert(ledger: NotificationLedger): Boolean {
+    val owner = ledger.rainTrayPlaceKey ?: return true
+    return BackgroundCycle.sameRainPlace(owner, ledger.rainPlaceKey ?: return false)
+  }
+
   private fun decideNow(inputs: AlertInputs, texts: NotificationTexts): AlertDecision {
     val planned = mutableListOf<PlannedNotification>()
     var baseLedger = inputs.ledger
@@ -662,6 +669,14 @@ object AlertPolicy {
       // Precipitazioni spento a episodio aperto: l'episodio si chiude qui. Restando aperto, alla
       // riaccensione il primo episodio nuovo non si annuncerebbe finche' non passano 20 minuti asciutti.
       baseLedger = baseLedger.copy(rainOpenAtMillis = null, rainEndSaid = false, rainOnset = null, rainEpisodeActive = false, rainEpisodeClearSinceMillis = null, rainEpisodeEtaMillis = null)
+    }
+
+    // L'episodio evolve anche se la tendina nel frattempo parla di un altro posto.
+    if (!ownsRainAlert(inputs.ledger)) {
+      cancelPrecipitation = false
+      refreshed.removeAll { it.id == PRECIPITATION_ID }
+    } else if (cancelPrecipitation) {
+      baseLedger = baseLedger.copy(rainTrayPlaceKey = NotificationLedger.NO_PLACE)
     }
 
     // ------------------------------------------------------------- 2) allerta del barometro

@@ -133,6 +133,8 @@ data class NotificationLedger(
   val rainEpisodeEtaMillis: Long? = null,
   /** Di quale posto e' la memoria della pioggia qui sopra; non cambia nei giri senza posto. */
   val rainPlaceKey: String? = null,
+  /** L'unico avviso in tendina, indipendente dal posto dell'ultimo giro. Null nei registri vecchi. */
+  val rainTrayPlaceKey: String? = null,
   /** L'ultimo giro che ha potuto guardare la pioggia di quel posto: quelli senza posizione o senza dati non contano. */
   val rainSeenAtMillis: Long? = null,
   /** La stessa memoria per gli altri posti: tornandoci la si ritrova. */
@@ -161,6 +163,9 @@ data class NotificationLedger(
     val left = (if (rainPlaceKey == null) rain.saidByOldApp(lastCycleAtMillis) else rain).copy(seenAtMillis = rainSeenAtMillis ?: lastCycleAtMillis)
     return with((if (here) left else back?.let(rainElsewhere::get) ?: RainMemory()).stillOpenAt(nowMillis)).copy(
       rainPlaceKey = placeKey,
+      // Se il registro vecchio ricorda piu' avvisi non si indovina quale sia rimasto in tendina.
+      rainTrayPlaceKey = rainTrayPlaceKey ?: (rainElsewhere + (known to left))
+        .filterValues { it.onset?.shown != null || it.endMillis != null }.keys.singleOrNull() ?: NO_PLACE,
       rainElsewhere = if (here) rainElsewhere else {
         (rainElsewhere - setOfNotNull(back, known) + (known to left)).entries.toList().takeLast(MAX_RAIN_PLACES).associate { it.key to it.value }
       },

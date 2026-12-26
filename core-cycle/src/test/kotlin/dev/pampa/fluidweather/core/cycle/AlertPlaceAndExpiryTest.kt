@@ -190,6 +190,30 @@ class AlertPlaceAndExpiryTest {
     assertTrue(decide(alerts = listOf(longer), ledger = second.ledger).refreshed.isEmpty())
   }
 
+  @Test fun soloIlPostoInTendinaCorreggeORitiraLaFine() = runTest {
+    val first = NotificationLedger(
+      rainPlaceKey = "place-1", rainEndSaid = true, precipitationEndMillis = now + 2 * hour,
+      rainSeenAtMillis = now,
+    )
+    val other = decide(hours = starting, ledger = first.forPlace("place-2", now))
+    assertEquals("place-2", other.ledger.rainTrayPlaceKey)
+    val rejected = BackgroundCycle.deliverDecision(other, deliver = { false }, cancel = {}).ledger
+    assertEquals("place-1", rejected.rainTrayPlaceKey)
+    val wet = listOf(rain(0, 90.0), rain(1, 90.0))
+    val back = other.ledger.forPlace("place-1", now)
+    assertTrue(decide(hours = ending, ledger = back).refreshed.isEmpty())
+    assertFalse(decide(hours = wet, ledger = back).cancelPrecipitationAlert)
+    val owner = rejected.forPlace("place-1", now)
+    assertEquals(1, decide(hours = ending, ledger = owner).refreshed.size)
+    assertTrue(decide(hours = wet, ledger = owner).cancelPrecipitationAlert)
+  }
+
+  @Test fun ilGpsConservaIlSuoAvvisoSoloVicinoAlPuntoDiPartenza() {
+    val sent = decide(hours = starting, ledger = NotificationLedger().forPlace("gps@0.00,0.00", now)).ledger
+    assertTrue(AlertPolicy.ownsRainAlert(sent.copy(rainPlaceKey = "gps@0.01,0.00")))
+    assertFalse(AlertPolicy.ownsRainAlert(sent.copy(rainPlaceKey = "gps@1.00,0.00")))
+  }
+
   @Test fun `la pioggia annunciata altrove non zittisce quella di qui`() {
     val inRome = decide(hours = starting, place = "Roma", ledger = NotificationLedger().forPlace("place-7", now)).ledger
     assertTrue(decide(hours = starting, ledger = inRome.forPlace("place-7", now), place = "Roma").notifications.isEmpty())

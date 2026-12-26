@@ -34,6 +34,7 @@ class NotificationLedgerCodecTest {
       nowcastShownWindow = "1-3h",
       nowcastShownUntilMillis = 1_781_521_200_000L,
       rainPlaceKey = "gps",
+      rainTrayPlaceKey = "place-7",
       rainElsewhere = mapOf("place-7" to RainMemory(1L, null, true, null, 5L, 6L, 7L, true, WeatherKind.SNOW, OnsetNotice(OnsetWord.HEAVIER, 8L, null)), "gps@43.77,11.25" to RainMemory()),
       rainEndSaid = true,
       rainKind = WeatherKind.THUNDERSTORM,

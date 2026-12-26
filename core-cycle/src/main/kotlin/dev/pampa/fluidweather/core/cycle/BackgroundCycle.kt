@@ -556,10 +556,18 @@ class BackgroundCycle(
     // Il registro di ciascuna notifica si aggiorna SOLO se `deliver(...)` ha confermato la consegna:
     // un invio rifiutato o fallito non deve mai bruciare la memoria dell'evento ne' silenziare un
     // ripiego ad alta priorita' (es. allerta barometro se il canale Precipitazioni e' spento in Android).
+    var rainBannerOnly = false
+    suspend fun send(notification: AppNotification) = deliver(notification) { banner ->
+      if (banner.id == AlertPolicy.PRECIPITATION_ID && !AlertPolicy.ownsRainAlert(ledger)) {
+        rainBannerOnly = true
+      } else {
+        notifier.refresh(banner)
+      }
+    }
     val delivery = deliverDecision(
       decision = decision,
       deliver = { notification ->
-        if (epoch != null) epoch.write { deliver(notification) } else deliver(notification)
+        if (epoch != null) epoch.write { send(notification) } else send(notification)
       },
       cancel = { id ->
         if (epoch != null) epoch.write { notifier.cancel(id) } else notifier.cancel(id)
@@ -573,7 +581,7 @@ class BackgroundCycle(
       },
     )
     val delivered = delivery.delivered.toMutableList()
-    var nextLedger = delivery.ledger
+    var nextLedger = if (rainBannerOnly) delivery.ledger.copy(rainTrayPlaceKey = ledger.rainTrayPlaceKey) else delivery.ledger
     // Aggiorna il Live Update «Segui la pioggia» SOLO se gia' avviato esplicitamente dall'utente. Dice cio' che dice la Home:
     // lo stesso titolo, con la lettura del radar appena fatta, e le stesse ore ([RainOutlook]).
     rainFollowController?.takeIf { it.isFollowing() }?.let { controller ->
@@ -795,10 +803,10 @@ class BackgroundCycle(
   }
 
   /** In primo piano il banner in-app, altrimenti la tendina (decisione 2026-09-02). */
-  private suspend fun deliver(notification: AppNotification): Boolean {
+  private suspend fun deliver(notification: AppNotification, refresh: (AppNotification) -> Unit = notifier::refresh): Boolean {
     if (!appVisibility.inForeground.value || !inAppAlerts.emit(notification)) return notifier.post(notification)
     // La tendina non ne riceve una nuova, ma quella che c'e' gia' non deve restare al livello di prima.
-    notifier.refresh(notification.copy(onlyAlertOnce = true))
+    refresh(notification.copy(onlyAlertOnce = true))
     return true
   }
 

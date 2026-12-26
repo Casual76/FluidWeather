@@ -332,6 +332,7 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
         rainEpisodeClearSinceMillis = this[Keys.RainEpisodeClearSince],
         rainEpisodeEtaMillis = this[Keys.RainEpisodeEta],
         rainPlaceKey = this[Keys.RainPlaceKey],
+        rainTrayPlaceKey = this[Keys.RainTrayPlaceKey],
         rainSeenAtMillis = this[Keys.RainSeenAt],
         rainElsewhere = rain,
         routineNotifiedKeys = this[Keys.RoutineKeys]?.split('\n')?.filter { it.isNotBlank() } ?: emptyList(),
@@ -388,6 +389,7 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
       set(Keys.RainEpisodeClearSince, ledger.rainEpisodeClearSinceMillis)
       set(Keys.RainEpisodeEta, ledger.rainEpisodeEtaMillis)
       set(Keys.RainPlaceKey, ledger.rainPlaceKey)
+      set(Keys.RainTrayPlaceKey, ledger.rainTrayPlaceKey)
       set(Keys.RainSeenAt, ledger.rainSeenAtMillis)
       this[Keys.RainElsewhere] = ledger.rainElsewhere.entries.joinToString("\n") { (key, rain) ->
         listOf(
@@ -431,6 +433,7 @@ class NotificationLedgerStore(private val context: Context, private val clock: (
     val RainEpisodeActive = booleanPreferencesKey("ledger_rain_episode_active")
     val RainEpisodeClearSince = longPreferencesKey("ledger_rain_episode_clear_since")
     val RainEpisodeEta = longPreferencesKey("ledger_rain_episode_eta")
+    val RainTrayPlaceKey = stringPreferencesKey("ledger_rain_tray_place")
     val RainPlaceKey = stringPreferencesKey("ledger_rain_place")
     val RainSeenAt = longPreferencesKey("ledger_rain_seen_at")
     val RainElsewhere = stringPreferencesKey("ledger_rain_elsewhere")
