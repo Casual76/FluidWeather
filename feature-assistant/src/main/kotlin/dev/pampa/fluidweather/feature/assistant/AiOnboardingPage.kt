@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -61,15 +62,17 @@ fun AiOnboardingPage(assistant: AiAssistant) {
 
   val entry = remember(status, language) { AiAssistEntry.of(status, language.tag) }
   val white = Color.White
+  // Come le altre pagine del primo avvio: sul cielo il bianco pieno sta a 4,5:1, un bianco velato no.
+  val shadow = Shadow(color = Color.Black.copy(alpha = 0.35f), blurRadius = 12f)
   val dim = Color.White.copy(alpha = 0.75f)
 
-  Text(stringResource(R.string.onb_step_ai).uppercase(), style = MaterialTheme.typography.labelMedium, color = dim)
+  Text(stringResource(R.string.onb_step_ai).uppercase(), style = MaterialTheme.typography.labelMedium.copy(shadow = shadow), color = white)
   Spacer(Modifier.height(10.dp))
   FluidAriaMark(state = FluidAriaState.Idle, size = 36.dp)
   Spacer(Modifier.height(10.dp))
-  Text(stringResource(R.string.onb_ai_title), style = MaterialTheme.typography.headlineLarge, color = white)
+  Text(stringResource(R.string.onb_ai_title), style = MaterialTheme.typography.headlineLarge.copy(shadow = shadow), color = white)
   Spacer(Modifier.height(14.dp))
-  Text(stringResource(R.string.onb_ai_text), style = MaterialTheme.typography.bodyLarge, color = Color.White.copy(alpha = 0.9f))
+  Text(stringResource(R.string.onb_ai_text), style = MaterialTheme.typography.bodyLarge.copy(shadow = shadow), color = white)
   Spacer(Modifier.height(22.dp))
 
   GlassTile(
