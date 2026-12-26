@@ -613,6 +613,118 @@ class SyncCopiesMishapTest {
     assertEquals(0, alive(FluidWeatherSyncSpaces.ROUTINES))
   }
 
+  // --- L'ordine ---
+
+  /** Uno ne mostra due uguali, l'altro una: ognuno tiene le sue, e nessuno riscrive l'ordine dell'altro. */
+  @Test fun chiNeMostraDueEChiUnaNonSiRiscrivonoLOrdine() = runTest {
+    val (a, b) = phone("a") to phone("b")
+    sync(a, b)
+    a.gateway.places.addAll(listOf(roma(10L), roma(11L), milano(12L)))
+    a.gateway.routines.addAll(listOf(gym(id = "m1"), gym(id = "m2"), gym("Piscina", from = 7, id = "nuoto")))
+    sync(a, b, a, b)
+    fun versions() = listOf(FluidWeatherSyncSpaces.PLACES, FluidWeatherSyncSpaces.ROUTINES).flatMap { space -> relay.rows(space).map { it.version } }
+    val settled = versions()
+    sync(a, b, a, b)
+    assertEquals(settled, versions())
+    assertEquals(listOf("Roma", "Milano"), b.names())
+    assertEquals(listOf("Roma", "Roma", "Milano"), a.names())
+  }
+
+  /** Tolta la prima, i numeri nel cloud hanno un buco: spostarne due vale lo stesso su tutti, copie nascoste comprese. */
+  @Test fun riordinareDopoAverneToltaUnaValePerTutti() = runTest {
+    val (a, b, c) = Triple(phone("a"), phone("b"), phone("c"))
+    val pisa = Place(13L, "Pisa", "Toscana", 43.7228, 10.4017)
+    a.gateway.places.addAll(listOf(torino(10L), milano(11L), roma(12L), pisa))
+    sync(a, b)
+    c.gateway.places.add(roma(30L))
+    sync(c, a, b)
+    a.gateway.places.removeAll { it.name == "Torino" }
+    sync(a, b, c)
+    val settled = relay.rows(FluidWeatherSyncSpaces.PLACES).map { it.version }
+    sync(a, b, c, a)
+    assertEquals(settled, relay.rows(FluidWeatherSyncSpaces.PLACES).map { it.version })
+    b.gateway.places = listOf("Milano", "Pisa", "Roma").map { name -> b.gateway.places.single { it.name == name } }.toMutableList()
+    sync(b, a, c, b)
+    for (phone in listOf(a, b, c)) assertEquals(listOf("Milano", "Pisa", "Roma"), phone.names())
+  }
+
+  /** Un Momento aggiunto mentre ne arriva un altro con lo stesso id: sono due, e chi toglie il suo toglie il suo. */
+  @Test fun aggiungereUnMomentoMentreNeArrivaUnoConLoStessoIdNonLoCopre() = runTest {
+    for ((name, from) in listOf("Nuoto" to 19, "Palestra" to 18)) {
+      val cloud = MemorySyncRelay(now = { now })
+      val b = phone("b$from", cloud)
+      sync(b)
+      b.gateway.routines.add(gym(name, from))
+      sync(b)
+      // Mentre lo scarica, la persona ne aggiunge uno suo.
+      val racing = object : SyncRelay by cloud {
+        var once = true
+        override suspend fun pull(space: SyncSpaceId, since: Long, limit: Int) = cloud.pull(space, since, limit).also {
+          if (space == FluidWeatherSyncSpaces.ROUTINES && once) { once = false; phone.gateway.routines.add(gym()) }
+        }
+        lateinit var phone: TestDevice
+      }
+      val a = phone("a$from", racing).also { racing.phone = it }
+      sync(a, a)
+      assertEquals(2, cloud.rows(FluidWeatherSyncSpaces.ROUTINES).count { !it.deleted })
+      b.gateway.routines.removeAll { it.name == name }
+      sync(b, a, b)
+      assertEquals(1, cloud.rows(FluidWeatherSyncSpaces.ROUTINES).count { !it.deleted })
+      assertEquals(setOf("Palestra"), a.routineNames())
+    }
+  }
+
+  /** Tolta mentre si scaricava, e ripresa prima che il cloud lo sappia: la riga e' quella di prima. */
+  @Test fun riprendereQuelloAppenaToltoTieneLaSuaRiga() = runTest {
+    val places = Line(FluidWeatherSyncSpaces.PLACES)
+    val a = phone("a", places)
+    val b = phone("b")
+    a.gateway.places.add(roma(10L))
+    sync(a, b)
+    val row = a.service.syncIds().places.getValue(10L)
+    val backup = source(a).buildPackage(now)
+    places.afterPull = { a.gateway.places.clear() }
+    sync(a)
+    restore(a, backup)
+    sync(a, b, a)
+    assertEquals(listOf("Roma"), b.names())
+    assertEquals(row, b.service.syncIds().places.values.single())
+  }
+
+  /** Di due uguali che si vedevano qui, nel backup ce n'e' una: l'altra se ne va. */
+  @Test fun riprendereUnaDiDueUgualiToglieLAltra() = runTest {
+    val (a, b) = phone("a") to phone("b")
+    a.gateway.places.add(roma(10L))
+    sync(a, b)
+    val backup = source(a).buildPackage(now)
+    b.gateway.places.add(roma(20L))
+    sync(b)
+    assertEquals(2, b.gateway.places.size)
+    restore(b, backup)
+    sync(b, a, b)
+    assertEquals(1, alive(FluidWeatherSyncSpaces.PLACES))
+    for (phone in listOf(a, b)) assertEquals(listOf("Roma"), phone.names())
+  }
+
+  /** Tre a catena, tolte e riprese due volte: ognuna ritrova la sua, e non una vicina. */
+  @Test fun riprendereDueVolteUnaCatenaToltaNonAggiungeRighe() = runTest {
+    repeat(12) { turn ->
+      val cloud = MemorySyncRelay(now = { now })
+      val a = phone("a$turn", cloud)
+      a.gateway.places.addAll(listOf(roma(10L, lat = 41.9028), roma(11L, lat = 41.9036), roma(12L, lat = 41.9044)))
+      sync(a)
+      val backup = source(a).buildPackage(now)
+      a.gateway.places.clear()
+      sync(a)
+      for (name in listOf("b", "c")) {
+        val again = phone("$name$turn", cloud)
+        restore(again, backup)
+        sync(again)
+        assertEquals(3, cloud.rows(FluidWeatherSyncSpaces.PLACES).count { !it.deleted })
+      }
+    }
+  }
+
   /** Se il primo giro di uno spazio si ripete, le copie nascoste non sembrano tolte. */
   @Test fun rifareIlPrimoGiroNonCancellaLeCopie() = runTest {
     val (a, b) = phone("a") to phone("b")

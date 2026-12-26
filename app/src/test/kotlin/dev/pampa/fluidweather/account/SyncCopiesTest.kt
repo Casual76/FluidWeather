@@ -199,9 +199,19 @@ class SyncCopiesTest {
     fun shown(vararg mapped: String) = FluidWeatherSyncService.groupCopies(rows, mapped.toSet(), FluidWeatherSyncService.Companion::looksTheSame)
       .map { it.recordId to it.copies.map { copy -> copy.first } }
     assertEquals(listOf("r1" to listOf("r3", "r4"), "r2" to emptyList()), shown())
-    assertEquals(listOf("r3" to listOf("r1", "r4"), "r2" to emptyList()), shown("r3"))
-    // Ognuna al suo posto, e le copie nascoste con la prima.
+    // Al suo posto, non a quello di una copia.
+    assertEquals(listOf("r2" to emptyList(), "r3" to listOf("r1", "r4")), shown("r3"))
+    // Le copie nascoste stanno con la prima.
     assertEquals(listOf("r1" to listOf("r3"), "r2" to emptyList(), "r4" to emptyList()), shown("r4", "r1"))
+  }
+
+  @Test fun lOrdineSiRiscriveSoloSeQualcunoLHaCambiato() {
+    fun of(vararg rows: Pair<String, Int?>) = FluidWeatherSyncService.sortOrdersOf(rows.toList())
+    assertEquals(listOf(1, 4, 4) to false, of("a" to 1, "b" to 4, "c" to 4))
+    assertEquals(listOf(1, 5, 6) to false, of("a" to 1, "b" to 5, "nuova" to null))
+    assertEquals(listOf(0, 1, 2) to true, of("a" to 1, "c" to 3, "b" to 2))
+    assertEquals(listOf(0, 1) to true, of("b" to 4, "a" to 4))
+    assertEquals(listOf(0, 1, 2) to true, of("a" to 1, "nuova" to null, "b" to 2))
   }
 
   /** Un pacchetto manomesso o di un altro formato: l'identificativo che non ne ha la forma, o ripetuto, si salta. */

@@ -28,6 +28,7 @@ data class RoutinesSyncMergeResult(
   val written: List<RoutineWindow>,
   val needsFollowupSync: Boolean,
   val concurrentlyDeletedIds: Set<String> = emptySet(),
+  val concurrentlyAddedIds: Set<String> = emptySet(),
 )
 
 /** Dedicated personal settings; archive-only deletion must not clear this store. */
@@ -375,6 +376,7 @@ class RoutineWindowStore internal constructor(
         written = if (changed) capped else current,
         needsFollowupSync = needsFollowup,
         concurrentlyDeletedIds = if (replaceForeignLocal) emptySet() else concurrentlyDeletedIds,
+        concurrentlyAddedIds = concurrentlyAddedById.keys,
       )
     }
   }
