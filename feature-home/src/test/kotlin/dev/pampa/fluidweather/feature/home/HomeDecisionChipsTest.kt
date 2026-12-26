@@ -30,6 +30,14 @@ class HomeDecisionChipsTest {
   private val noon = 1_781_517_600_000L
   private val hour = 3_600_000L
 
+  @Test fun dopoTreOreLaHomeNonAvvisaPiuPerLAria() {
+    val air = AirQualityNow(85, AqiBand.VERY_POOR, null, null, null, noon)
+    val state = HomeUiState(airQuality = air)
+    fun warns(now: Long) = HomeDecisionChips.evaluate(state, now, zone).any { it is DecisionChipSpec.PoorAir }
+    assertTrue(warns(noon + 3 * hour))
+    assertFalse(warns(noon + 3 * hour + 1))
+  }
+
   private fun fusedHour(
     offsetHours: Int,
     tempC: Double? = 22.0,
@@ -91,6 +99,7 @@ class HomeDecisionChipsTest {
         fusedHour(2, tempC = 9.0, windKmh = 25.0, pop = 80.0, mm = 1.0, uv = 6.5),
       ),
       airQuality = AirQualityNow(
+        observedAtMillis = noon,
         europeanAqi = 75,
         band = AqiBand.POOR,
         dominantPollutant = "PM2.5",
@@ -247,6 +256,7 @@ class HomeDecisionChipsTest {
         fusedHour(2, uv = 7.5),
       ),
       airQuality = AirQualityNow(
+        observedAtMillis = noon,
         europeanAqi = 60,
         band = AqiBand.of(60), // MODERATE (maxInclusive = 60)
         dominantPollutant = "PM10",
@@ -260,6 +270,7 @@ class HomeDecisionChipsTest {
     val poorAirState = state.copy(
       fusedHours = listOf(fusedHour(0, uv = 2.0)),
       airQuality = AirQualityNow(
+        observedAtMillis = noon,
         europeanAqi = 61,
         band = AqiBand.of(61), // POOR
         dominantPollutant = "PM2.5",

@@ -26,6 +26,7 @@ class AirQualityClientTest {
     val air = client.now(43.83, 11.2)
     assertNotNull(air)
     assertEquals(root["current"]["european_aqi"].double()!!.toInt(), air!!.europeanAqi)
+    assertEquals(root["current"]["time"].double()!!.toLong() * 1_000L, air.observedAtMillis)
     // Tanti inquinanti quanti il servizio ne ha davvero riportati (un null nel fixture non e' uno zero).
     val reported = listOf("pm2_5", "pm10", "ozone", "nitrogen_dioxide", "sulphur_dioxide")
       .count { root["current"][it].double() != null }

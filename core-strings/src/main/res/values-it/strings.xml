@@ -97,6 +97,8 @@
   <string name="aq_pollen">Pollini</string>
   <string name="aq_pollen_europe">I pollini sono serviti solo in Europa dal modello CAMS.</string>
   <string name="aq_pollen_thresholds">Soglie generiche: basso sotto 10 grani/m³, moderato fino a 50, alto fino a 100, oltre molto alto. La sensibilità è personale.</string>
+  <string name="aq_pollutants">Inquinanti</string>
+  <string name="aq_reading_time">Lettura del %1$s</string>
   <string name="aq_pollutants_now">Inquinanti adesso</string>
   <string name="aq_unavailable_point">Qualità dell\'aria non disponibile per questo punto.</string>
   <string name="aq_worst_ahead">Peggiore in arrivo</string>

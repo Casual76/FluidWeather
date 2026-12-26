@@ -97,6 +97,8 @@
   <string name="aq_pollen">Pollen</string>
   <string name="aq_pollen_europe">Pollen is served only in Europe, by the CAMS model.</string>
   <string name="aq_pollen_thresholds">Generic thresholds: low under 10 grains/m³, moderate up to 50, high up to 100, very high beyond. Sensitivity is personal.</string>
+  <string name="aq_pollutants">Pollutants</string>
+  <string name="aq_reading_time">Reading from %1$s</string>
   <string name="aq_pollutants_now">Pollutants now</string>
   <string name="aq_unavailable_point">Air quality not available for this point.</string>
   <string name="aq_worst_ahead">Worst ahead</string>

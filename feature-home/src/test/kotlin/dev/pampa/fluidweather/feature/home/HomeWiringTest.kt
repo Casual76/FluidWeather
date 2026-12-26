@@ -37,6 +37,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Density
@@ -67,6 +68,7 @@ import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.feature.home.pages.hourlyPage
 import dev.pampa.fluidweather.feature.home.pages.rememberHourlyModel
 import dev.pampa.fluidweather.strings.R
+import dev.pampa.fluidweather.strings.TimeFormats
 import dev.pampa.fluidweather.strings.UnitFormatter
 import dev.pampa.fluidweather.strings.WeatherBriefFormatter
 import dev.pampa.fluidweather.testing.pixels
@@ -207,6 +209,23 @@ class HomeWiringTest {
     tiles = listOf(HomeWidget.DETAILS, HomeWidget.PRESSURE)
     compose.waitForIdle()
     assertEquals(0, compose.activity.pixels().count(WeatherColors.Rain))
+  }
+
+  @Test fun lAriaDiPrimaDiceLaDataEIlPeggioInArrivoEscludeLeOrePassate() {
+    val now = HomeScenes.now
+    val air = HomeScenes.state.airQuality!!.copy(
+      observedAtMillis = now - 4 * 3_600_000L,
+      forecast = listOf(AqiPoint(now - 3_600_000L, 121), AqiPoint(now, 110), AqiPoint(now + 3_600_000L, 23)),
+    )
+    val state = HomeScenes.state.copy(airQuality = air)
+    show {
+      CompositionLocalProvider(LocalHomeNow provides now) {
+        Column { WidgetPageBody(HomeWidget.AIR_QUALITY, state, HomeScenes.deps) }
+      }
+    }
+    compose.onNodeWithText(TimeFormats.dayTime(air.observedAtMillis, state.placeZone), substring = true).assertExists()
+    compose.onNodeWithText(text(R.string.aq_pollutants_now).uppercase()).assertDoesNotExist()
+    compose.onNodeWithText("23 ·", substring = true).assertExists()
   }
 
   @Test fun `l'aria ha il colore della sua fascia nell'etichetta e nella curva`() {

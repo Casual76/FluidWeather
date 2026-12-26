@@ -130,6 +130,7 @@ internal object HomeScenes {
     weatherBrief = brief,
     snapshotZoneId = zone.id,
     airQuality = AirQualityNow(
+      observedAtMillis = now,
       europeanAqi = 118, band = AqiBand.EXTREMELY_POOR, dominantPollutant = "PM2.5", dominantValue = 82.4,
       pollen = PollenLevels(alder = 120.0, birch = 34.0, grass = 0.0, olive = 8.0, ragweed = 60.0),
       pollutants = listOf(

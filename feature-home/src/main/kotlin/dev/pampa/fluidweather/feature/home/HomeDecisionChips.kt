@@ -235,7 +235,7 @@ object HomeDecisionChips {
 
     // 4. Qualita' aria scarsa (`AqiBand.POOR` o peggiore, EAQI >= 61).
     val air = state.airQuality
-    if (air != null && air.band >= AqiBand.POOR) {
+    if (air != null && air.isCurrentAt(nowMillis) && air.band >= AqiBand.POOR) {
       chips += DecisionChipSpec.PoorAir(air.europeanAqi, air.band)
     }
 
