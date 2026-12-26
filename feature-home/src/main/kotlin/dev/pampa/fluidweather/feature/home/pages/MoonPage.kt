@@ -36,6 +36,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -258,6 +259,9 @@ private const val ScrubberDays = 30
 
 @Composable
 private fun MonthCalendar(month: YearMonth, selected: LocalDate, today: LocalDate, zone: ZoneId) {
+  val locale = LocalConfiguration.current.locales[0]
+  val todayLabel = stringResource(R.string.common_today)
+  val selectedLabel = stringResource(R.string.a11y_selected)
   val first = month.atDay(1)
   val leading = first.dayOfWeek.value - 1 // lunedi' = 0
   val cells = List(leading) { null } + (1..month.lengthOfMonth()).map { month.atDay(it) }
@@ -271,10 +275,16 @@ private fun MonthCalendar(month: YearMonth, selected: LocalDate, today: LocalDat
   cells.chunked(7).forEach { week ->
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
       week.forEach { day ->
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-          if (day != null) {
-            val noon = day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
-            val age = Moon.ageDays(noon)
+        if (day == null) {
+          Box(Modifier.weight(1f).height(18.dp))
+        } else {
+          val noon = day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+          val age = Moon.ageDays(noon)
+          val spoken = listOfNotNull(
+            TimeFormats.longDate(day, locale), moonPhaseLabel(Moon.phase(noon)),
+            todayLabel.takeIf { day == today }, selectedLabel.takeIf { day == selected },
+          ).joinToString(", ")
+          Column(Modifier.weight(1f).clearAndSetSemantics { contentDescription = spoken }, horizontalAlignment = Alignment.CenterHorizontally) {
             Charts.MoonDisc(
               illuminatedFraction = Moon.illuminatedFraction(noon),
               waxing = age < Moon.SYNODIC_MONTH_DAYS / 2,
@@ -289,8 +299,6 @@ private fun MonthCalendar(month: YearMonth, selected: LocalDate, today: LocalDat
                 else -> Faint
               },
             )
-          } else {
-            Box(Modifier.size(18.dp))
           }
         }
       }
