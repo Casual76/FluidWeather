@@ -59,6 +59,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
@@ -66,6 +67,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -179,7 +181,7 @@ class FluidWeatherSyncServiceTest {
     var accountState: AccountState,
     var appKeys: AppKeyResult,
     var clockMillis: () -> Long,
-    var liveRefreshState: (() -> AccountState?)? = null,
+    var liveRefreshState: (suspend () -> AccountState?)? = null,
     /** Che cosa dice lo Store all'avvio; di serie quello che direbbe [liveRefreshState], e «non risponde» se tace. */
     val startupAnswer: (() -> StartupAnswer)? = null,
     val startupAnswerLimitMillis: Long = 60L,
@@ -466,6 +468,37 @@ class FluidWeatherSyncServiceTest {
     assertEquals(listOf("OrigineLocale"), devA2.gateway.places.map { it.name })
     assertEquals(TemperatureUnit.CELSIUS, devA2.gateway.units.temperature)
     assertNotEquals(SyncState.SYNCING, devA2.service.state.value.status.state)
+  }
+
+  @Test
+  fun latePostCommitConfirmationRollsBackAndReleasesSyncMutex() = runTest {
+    val now = 1_788_000_000_000L
+    val keys = AppKeyResult.Ok(1, mapOf(1 to PampaCrypto.random(32)))
+    val cloud = MemorySyncRelay(now = { now })
+    val peer = TestDevice("peer_slow", tempRoot, cloud, signedIn("acc-1"), keys, { now })
+    peer.gateway.places.add(Place(1L, "Prova", null, 0.0, 0.0))
+    assertTrue(peer.service.runSync() is SyncRunOutcome.Synced)
+    val dev = TestDevice("dev_slow", tempRoot, cloud, signedIn("acc-1"), keys, { now },
+      dispatcher = StandardTestDispatcher(testScheduler), startupAnswerLimitMillis = 100L)
+    var late = false
+    dev.gateway.onReplacePlaces = {
+      dev.liveRefreshState = {
+        withContext(NonCancellable) { delay(5_000L); late = true }
+        signedIn("acc-1")
+      }
+    }
+
+    assertEquals(SyncRunOutcome.WipedOrSwitched, dev.service.runSync())
+    assertTrue(dev.gateway.places.isEmpty())
+    assertFalse(dev.service.isSyncProvisional())
+    dev.gateway.onReplacePlaces = null
+    dev.liveRefreshState = null
+    dev.accountState = signedIn("acc-2")
+    assertTrue(dev.service.completeAccountSwitchLocallyIfNeeded("acc-2"))
+    assertFalse(late)
+    testScheduler.advanceUntilIdle()
+    assertTrue(late)
+    assertTrue(dev.gateway.places.isEmpty())
   }
 
   @Test

@@ -67,11 +67,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -84,7 +84,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
 /**
@@ -531,8 +530,7 @@ internal class FluidWeatherSyncService(
     } catch (_: Exception) {
       StartupAnswer.None
     }
-    // In un compito a parte: una chiamata allo Store rimasta appesa non si interrompe, ma si puo' smettere di aspettarla.
-    val asking = CoroutineScope(dispatcher + SupervisorJob()).async {
+    return awaitStoreAnswer(dispatcher, startupAnswerLimitMillis) {
       var answer = once()
       var pauseMillis = 200L
       while (answer == StartupAnswer.None) {
@@ -541,12 +539,7 @@ internal class FluidWeatherSyncService(
         answer = once()
       }
       answer
-    }
-    return try {
-      withTimeoutOrNull(startupAnswerLimitMillis) { asking.await() } ?: StartupAnswer.None
-    } finally {
-      asking.cancel()
-    }
+    } ?: StartupAnswer.None
   }
 
   /**
@@ -2125,6 +2118,7 @@ internal class FluidWeatherSyncService(
     if (!isStorageAndGenValid(round)) return false
     val liveBefore = liveRefreshAccountStateOrNull()
     if (liveBefore !is AccountState.SignedIn || liveBefore.profile.id != accountId) return false
+    currentCoroutineContext().ensureActive()
     val liveKeys = try {
       account.appKeys()
     } catch (ce: CancellationException) {
@@ -2135,6 +2129,7 @@ internal class FluidWeatherSyncService(
     val keyOk = liveKeys is AppKeyResult.Ok &&
       liveKeys.keys[expectedEpoch]?.let { MessageDigest.isEqual(it, expectedKeyBytes) } == true
     if (!keyOk) return false
+    currentCoroutineContext().ensureActive()
     val liveAfter = liveRefreshAccountStateOrNull()
     return liveAfter is AccountState.SignedIn && liveAfter.profile.id == accountId && isStorageAndGenValid(round)
   }
@@ -3344,7 +3339,9 @@ internal class FluidWeatherSyncService(
       var rollbackFailedIo: IOException? = null
       val confirmedPostCommit = withContext(NonCancellable) {
         val stillValid = try {
-          confirmLiveSessionAndKey(accountId, roundGuard, roundKeyEpoch, roundKeyBytes)
+          awaitStoreAnswer(dispatcher, startupAnswerLimitMillis) {
+            confirmLiveSessionAndKey(accountId, roundGuard, roundKeyEpoch, roundKeyBytes)
+          } == true
         } catch (_: Throwable) {
           false
         }
