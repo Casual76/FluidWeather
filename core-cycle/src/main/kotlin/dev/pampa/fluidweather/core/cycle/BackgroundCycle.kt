@@ -305,15 +305,24 @@ class BackgroundCycle(
     runLocked(trigger, gpsOnly, retry)
   }
 
+  /** Ricontrolla dopo la coda del ciclo e, se il giro va in rete, subito prima della consegna. */
+  internal suspend fun runScheduledSummary(slot: SummarySlot, retry: Boolean): Boolean = mutex.withLock {
+    val scheduled = slot.takeIf { it.atMillis > 0L }
+    if (scheduled != null && !scheduled.matches(notificationSettings.summaryChoice(), ledgerStore.current().summaryEpochDay, clock(), zone())) {
+      return@withLock false
+    }
+    runLocked(CycleTrigger.DAILY_SUMMARY, gpsOnly = false, retry = retry, slot = scheduled).summaryMissing
+  }
+
   /** Durante l'attesa può essere finito proprio il giro che serviva al polso. */
   suspend fun manualGps(reuse: suspend () -> GpsCycle?): GpsCycle? = mutex.withLock {
     reuse() ?: runLocked(CycleTrigger.MANUAL, gpsOnly = true).gps
   }
 
-  private suspend fun runLocked(trigger: CycleTrigger, gpsOnly: Boolean, retry: Boolean = false): CycleOutcome =
+  private suspend fun runLocked(trigger: CycleTrigger, gpsOnly: Boolean, retry: Boolean = false, slot: SummarySlot? = null): CycleOutcome =
     try {
       withWeatherWipeEpoch(wipeGuard) { epoch ->
-        val outcome = runInEpoch(trigger, epoch, gpsOnly, retry)
+        val outcome = runInEpoch(trigger, epoch, gpsOnly, retry, slot)
         epoch?.checkCurrent()
         outcome.gps?.let {
           rememberGps(it)
@@ -327,7 +336,7 @@ class BackgroundCycle(
       CycleOutcome(texts.cycleNoPosition(), null, null, emptyList())
     }
 
-  private suspend fun runInEpoch(trigger: CycleTrigger, epoch: WeatherWipeEpoch?, gpsOnly: Boolean, retry: Boolean): CycleOutcome {
+  private suspend fun runInEpoch(trigger: CycleTrigger, epoch: WeatherWipeEpoch?, gpsOnly: Boolean, retry: Boolean, slot: SummarySlot?): CycleOutcome {
     val now = clock()
     epoch?.checkCurrent()
     val point = resolvePoint(now, epoch, gpsOnly, asked = trigger == CycleTrigger.MANUAL)
@@ -641,7 +650,11 @@ class BackgroundCycle(
         summaryMissing = summary == null || disturbs
         if (summary != null && !disturbs) {
           val enriched = enrichDailySummaryWithAria(summary, now, morningAriaEnricher)
-          val posted = if (epoch != null) epoch.write { deliver(enriched) } else deliver(enriched)
+          suspend fun postSummary(): Boolean {
+            if (slot != null && !slot.matches(notificationSettings.summaryChoice(), nextLedger.summaryEpochDay, clock(), zone())) return false
+            return deliver(enriched)
+          }
+          val posted = if (epoch != null) epoch.write { postSummary() } else postSummary()
           if (posted) {
             delivered += enriched
             val todayMax = summaryHours.todayRange(now, placeZone, snapshot?.context?.current).second

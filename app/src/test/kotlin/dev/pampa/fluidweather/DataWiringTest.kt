@@ -30,6 +30,7 @@ import dev.pampa.fluidweather.core.ai.tools.ActionSink
 import dev.pampa.fluidweather.core.ai.tools.RadarAroundTool
 import dev.pampa.fluidweather.core.ai.tools.ToolContext
 import dev.pampa.fluidweather.core.cycle.CycleRuntime
+import dev.pampa.fluidweather.core.cycle.DailySummaryAlarm
 import dev.pampa.fluidweather.core.cycle.DailySummaryWorker
 import dev.pampa.fluidweather.core.model.ActivityKind
 import dev.pampa.fluidweather.core.model.ArchivedHour
@@ -97,7 +98,7 @@ import org.robolectric.shadows.ShadowSystemClock
 internal class SummaryApplication : Application(), CycleRuntime {
   val graph by lazy { AppGraph(this) }
   override val backgroundCycle get() = graph.backgroundCycle
-  override suspend fun rescheduleDailySummary() = Unit
+  override suspend fun rescheduleDailySummary(recoverToday: Boolean) = Unit
 }
 
 /** Taratura, pulizia, riepilogo e radar attaccati davvero all'app: i pezzi si provano altrove, qui si vede che si parlano. */
@@ -135,6 +136,28 @@ class DataWiringTest {
     graph.calibrationStore.setPendingBurst(burst)
     assertTrue(graph.calibrationController.retryPendingEstimate())
     assertEquals(1.0, graph.calibrationStore.current()!!.biasHpa, 0.3)
+  }
+
+  @Test fun ilRiarmoDistingueLaSceltaAppenaFattaDaQuellaDiIeri() = runBlocking {
+    val zone = ZoneOffset.UTC
+    val at = Instant.parse("2026-06-15T07:30:00Z").toEpochMilli()
+    var phone = at - hour
+    graph = withBarometer { phone }
+    val store = graph.notificationSettingsStore
+    val kind = dev.pampa.fluidweather.core.model.NotificationChannelKind.DAILY_SUMMARY
+    store.replace(NotificationSettings())
+    store.setEnabled(kind, true)
+    phone = at + hour
+    store.setSummaryTime(7, 30)
+    assertEquals(at, DailySummaryAlarm.dueToday(store.summaryChoice(), null, phone, zone))
+    store.setEnabled(kind, false)
+    store.setEnabled(kind, true)
+    assertNull(DailySummaryAlarm.dueToday(store.summaryChoice(), null, phone, zone))
+    store.setSummaryTime(9, 0)
+    phone = at + 2 * hour
+    assertEquals(at + 90 * 60_000L, DailySummaryAlarm.dueToday(store.summaryChoice(), null, phone, zone))
+    store.setSummaryTime(8, 0)
+    assertNull(DailySummaryAlarm.dueToday(store.summaryChoice(), null, phone, zone))
   }
 
   @Test @Config(application = SummaryApplication::class)

@@ -35,10 +35,14 @@ private val Context.notificationStore: DataStore<Preferences> by preferencesData
   corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 
+/** Quando e' stato attivato o spostato il riepilogo su questo telefono. Le versioni prima non lo scrivevano. */
+data class SummaryChoice(val settings: NotificationSettings, val sinceMillis: Long?)
+
 /** Le scelte sui canali; i default sono quelli di [NotificationChannelKind]. */
 class NotificationSettingsStore(
   private val context: Context,
   provisionalGate: StateFlow<Boolean>? = null,
+  private val clock: () -> Long = System::currentTimeMillis,
 ) {
 
   private val rawSettings: Flow<NotificationSettings> = context.notificationStore.data.map(::decodeSettings)
@@ -47,12 +51,29 @@ class NotificationSettingsStore(
 
   suspend fun current(): NotificationSettings = rawSettings.first()
 
+  suspend fun summaryChoice(): SummaryChoice {
+    val prefs = context.notificationStore.data.first()
+    return SummaryChoice(decodeSettings(prefs), prefs[Keys.SummarySince])
+  }
+
+  private suspend fun editSummaryChoice(change: (MutablePreferences) -> Unit) {
+    context.notificationStore.edit { prefs ->
+      val before = decodeSettings(prefs)
+      change(prefs)
+      val after = decodeSettings(prefs)
+      if (!after.dailySummary) prefs.remove(Keys.SummarySince)
+      else if (!before.dailySummary || before.summaryHour != after.summaryHour || before.summaryMinute != after.summaryMinute) {
+        prefs[Keys.SummarySince] = clock()
+      }
+    }
+  }
+
   suspend fun setEnabled(kind: NotificationChannelKind, enabled: Boolean) {
-    context.notificationStore.edit { it[Keys.of(kind)] = enabled }
+    editSummaryChoice { it[Keys.of(kind)] = enabled }
   }
 
   suspend fun setSummaryTime(hour: Int, minute: Int) {
-    context.notificationStore.edit {
+    editSummaryChoice {
       it[Keys.SummaryHour] = hour.coerceIn(0, 23)
       it[Keys.SummaryMinute] = minute.coerceIn(0, 59)
     }
@@ -86,7 +107,7 @@ class NotificationSettingsStore(
 
   /** Scrive tutte le preferenze dei canali in una sola transazione (ripristino backup). */
   suspend fun replace(settings: NotificationSettings) {
-    context.notificationStore.edit {
+    editSummaryChoice {
       it[Keys.NowcastAlert] = settings.nowcastAlert
       it[Keys.Precipitation] = settings.precipitation
       it[Keys.OfficialAlerts] = settings.officialAlerts
@@ -110,7 +131,7 @@ class NotificationSettingsStore(
     val expQEnd = expected.quietEndHour.coerceIn(0, 23)
     val expBudget = expected.dailyOrdinaryBudget.coerceIn(0, 10)
     val expBias = expected.tooFrequentBias.coerceIn(0, NotificationSettings.MAX_TOO_FREQUENT_BIAS)
-    context.notificationStore.edit { prefs ->
+    editSummaryChoice { prefs ->
       val current = decodeSettings(prefs)
       if (current.nowcastAlert == expected.nowcastAlert) prefs[Keys.NowcastAlert] = previous.nowcastAlert
       if (current.precipitation == expected.precipitation) prefs[Keys.Precipitation] = previous.precipitation
@@ -148,7 +169,7 @@ class NotificationSettingsStore(
     beforeCommit: (NotificationSettings, NotificationSettings) -> Unit = { _, _ -> },
   ): SyncMergeOutcome<NotificationSettings> {
     var outcome: SyncMergeOutcome<NotificationSettings>? = null
-    context.notificationStore.edit { prefs ->
+    editSummaryChoice { prefs ->
       val live = decodeSettings(prefs)
       var hadConcurrent = false
       fun <T> pick(liveVal: T, capVal: T, remVal: T, baseVal: T?): T {
@@ -244,6 +265,7 @@ class NotificationSettingsStore(
     val Precipitation = booleanPreferencesKey("channel_precipitation")
     val OfficialAlerts = booleanPreferencesKey("channel_official_alerts")
     val DailySummary = booleanPreferencesKey("channel_daily_summary")
+    val SummarySince = longPreferencesKey("summary_since")
     val SummaryHour = intPreferencesKey("summary_hour")
     val SummaryMinute = intPreferencesKey("summary_minute")
     val QuietHoursEnabled = booleanPreferencesKey("quiet_hours_enabled")

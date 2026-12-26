@@ -30,6 +30,7 @@ import dev.pampa.fluidweather.core.cycle.AppVisibility
 import dev.pampa.fluidweather.core.cycle.BackgroundCycle
 import dev.pampa.fluidweather.core.cycle.CycleTrigger
 import dev.pampa.fluidweather.core.cycle.DailySummaryAlarm
+import dev.pampa.fluidweather.core.cycle.DailySummaryWork
 import dev.pampa.fluidweather.core.cycle.InAppAlertBus
 import dev.pampa.fluidweather.core.cycle.PlaceContextResolver
 import dev.pampa.fluidweather.core.cycle.ResolvedPoint
@@ -139,6 +140,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import dev.pampa.fluidweather.feature.settings.ReleaseSettingsStore
 import dev.pampa.fluidweather.feature.radar.RadarDependencies
@@ -569,7 +572,7 @@ class AppGraph internal constructor(
 
   val officialAlertsClient = OfficialAlertsClient(providerHttp, clock)
   val placeContextResolver = PlaceContextResolver(context)
-  val notificationSettingsStore = NotificationSettingsStore(context, provisionalGate = storageProvisional)
+  val notificationSettingsStore = NotificationSettingsStore(context, provisionalGate = storageProvisional, clock = clock)
   val notificationLedgerStore = NotificationLedgerStore(context, clock)
   val systemNotifier = SystemNotifier(context, clock)
   // Le unita' dei testi delle notifiche, tenute pronte da un collettore: la lambda viene
@@ -1450,13 +1453,22 @@ class AppGraph internal constructor(
     }
   }
 
-  /** Il riepilogo giornaliero segue l'impostazione: programmato all'ora scelta, o cancellato. */
-  suspend fun rescheduleDailySummary() {
-    val settings = notificationSettingsStore.current()
-    if (settings.dailySummary) {
-      DailySummaryAlarm.schedule(appContext, settings.summaryHour, settings.summaryMinute)
-    } else {
+  private val summarySchedule = Mutex()
+
+  suspend fun rescheduleDailySummary(recoverToday: Boolean = true): Unit = summarySchedule.withLock {
+    val choice = notificationSettingsStore.summaryChoice()
+    val settings = choice.settings
+    if (!settings.dailySummary) {
       DailySummaryAlarm.cancel(appContext)
+      return@withLock
+    }
+    val now = clock()
+    val zone = java.time.ZoneId.systemDefault()
+    DailySummaryAlarm.schedule(appContext, settings.summaryHour, settings.summaryMinute, zone, now)
+    if (recoverToday) {
+      val sentDay = notificationLedgerStore.current().summaryEpochDay
+      val due = DailySummaryAlarm.dueToday(choice, sentDay, now, zone) ?: return@withLock
+      DailySummaryWork.enqueueRun(appContext, due, zone.id)
     }
   }
 

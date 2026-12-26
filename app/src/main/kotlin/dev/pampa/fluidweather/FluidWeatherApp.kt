@@ -69,7 +69,7 @@ class FluidWeatherApp : Application(), SensorRuntime, CycleRuntime, AppWidgetRun
   override val calibrationController: CalibrationController get() = graph.calibrationController
   override val backgroundCycle: BackgroundCycle get() = graph.backgroundCycle
 
-  override suspend fun rescheduleDailySummary() = graph.rescheduleDailySummary()
+  override suspend fun rescheduleDailySummary(recoverToday: Boolean) = graph.rescheduleDailySummary(recoverToday)
 
   override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
     super.onConfigurationChanged(newConfig)
