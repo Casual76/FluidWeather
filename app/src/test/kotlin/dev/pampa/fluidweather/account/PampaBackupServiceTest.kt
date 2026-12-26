@@ -2485,7 +2485,35 @@ class PampaBackupServiceTest {
   }
 
   @Test
-  fun `profile wipe recovery syncs Store first to avoid duplicate onWiped and stays fail-closed while Store is unreachable`() = runTest {
+  fun profileWipeClearsBeforeWaitingAndKeepsMarkerOnTimeout() = runBlocking {
+    val marker = File(tempDir, "pampa-wipe-in-progress").apply { writeText("profile") }
+    val gateway = FakeBackupGateway()
+    val clearedAtRequest = AtomicBoolean()
+    val account = FakeAccountPort(onSyncPendingRemoteWipe = {
+      clearedAtRequest.set(gateway.places == listOf(Place.gps()) && marker.isFile)
+      delay(2_000L)
+      true
+    })
+    val service = PampaBackupService(
+      FluidWeatherBackupSource(gateway, appVersion = "test"), account, FakeBackupHttp(), tempDir,
+      onCompleteInterruptedWipe = { retire, _ ->
+        gateway.replacePlaces(emptyList())
+        if (retire) marker.delete()
+        true
+      },
+      storeAnswerLimitMillis = 200L,
+    )
+    assertFalse(service.recoverOnStartup())
+    assertTrue(clearedAtRequest.get())
+    assertTrue(marker.isFile)
+    assertFalse(service.startupRecoveryReady.value)
+    account.onSyncPendingRemoteWipe = { true }
+    assertTrue(service.recoverOnStartup())
+    assertFalse(marker.exists())
+  }
+
+  @Test
+  fun profileWipeStaysClosedUntilStableStoreConfirmation() = runTest {
     val stateDir = File(tempDir, "profile-store-sync").apply { mkdirs() }
     val guard = DataWipeGuard()
     val gw = FakeBackupGateway(

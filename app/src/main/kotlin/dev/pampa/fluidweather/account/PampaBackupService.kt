@@ -378,6 +378,7 @@ internal class PampaBackupService(
   private val ensureSharedStoreOwnerForRestore: (suspend (String) -> Boolean)? = null,
   /** Verifica lock-free/foglia che lo store condiviso sia pulitamente legato all'account atteso. */
   private val isSharedPersonalStoreOwnedBy: (String) -> Boolean = { true },
+  private val storeAnswerLimitMillis: Long = FluidWeatherSyncService.STARTUP_ANSWER_LIMIT_MILLIS,
 ) : BackupUiController {
 
   private val fingerprintFile: File get() = File(stateDir, FINGERPRINT_FILE)
@@ -683,70 +684,33 @@ internal class PampaBackupService(
     }
     inStartupRecovery.set(true)
     try {
-      // 1. Se esiste un marker di wipe interrotto:
-      //    - se e' di profilo, sincronizza prima lo Store (`syncPendingRemoteWipe`) cosi' l'eventuale
-      //      `remoteExitAt` pendente completa `onWiped` e persiste `CACHE_WIPED` PRIMA che la UI si
-      //      apra e l'utente possa aggiungere nuovi luoghi che un refresh tardivo cancellerebbe;
-      //    - se e' `"archive"`, `profileStoreSynced` resta `false`: se nel mezzo `onWiped` promuove
-      //      il marker a `"profile"` prima dell'acquisizione di `DataWipeGuard.mutex`, il completer
-      //      NON ha il permesso di ritirare il marker `"profile"` (zero TOCTOU).
-      val markerModeBefore = withContext(Dispatchers.IO) {
-        if (!wipeInProgressFile.exists()) null else readWipeMarkerModeInsideGuard()
-      }
+      val markerModeBefore = withContext(Dispatchers.IO) { readWipeMarkerModeInsideGuard() }
       if (markerModeBefore != null) {
-        var allowRetireProfile = false
-        var stableGenForProfileRetire: Long? = null
-        if (markerModeBefore) {
-          // Per ritirare un marker `"profile"` esigiamo che `wipeGuard.generation()` resti IDENTICA
-          // prima e dopo una chiamata completa `syncPendingRemoteWipe()` (e ancora identica sotto
-          // `DataWipeGuard.mutex` nel completer): se il primo `syncPendingRemoteWipe()` ha eseguito
-          // `onWiped` #1, richiede una conferma stabile successiva; se un wipe #2 si infila prima,
-          // durante o dopo la conferma, la generazione cambia e il marker #2 NON viene mai ritirato.
-          suspend fun attemptStableStoreSync(): Pair<Boolean, Long?> {
-            val genBefore = wipeGuard.generation()
-            val synced = try {
-              account.syncPendingRemoteWipe()
-            } catch (cancelled: CancellationException) {
-              throw cancelled
-            } catch (_: Throwable) {
-              false
-            }
-            val genAfter = wipeGuard.generation()
-            return if (synced && genBefore == genAfter) {
-              true to genBefore
-            } else {
-              false to null
-            }
-          }
-          val firstGenBefore = wipeGuard.generation()
-          val firstSynced = try {
-            account.syncPendingRemoteWipe()
-          } catch (cancelled: CancellationException) {
-            throw cancelled
-          } catch (_: Throwable) {
-            false
-          }
-          val firstGenAfter = wipeGuard.generation()
-          if (firstSynced) {
-            if (firstGenBefore == firstGenAfter) {
-              allowRetireProfile = true
-              stableGenForProfileRetire = firstGenBefore
-            } else {
-              val (reconfirmed, stableGen) = attemptStableStoreSync()
-              allowRetireProfile = reconfirmed
-              stableGenForProfileRetire = stableGen
-            }
-          }
-        }
         val completer = onCompleteInterruptedWipe ?: return@withContext failClosed()
         try {
-          completer(allowRetireProfile, stableGenForProfileRetire)
+          // Prima si svuota il telefono, anche se lo Store non rispondera' mai.
+          // Un segno di profilo (anche promosso nel frattempo) resta sul disco.
+          _startupRecoveryReady.value = false
+          completer(false, null)
+          if (markerModeBefore) {
+            val stableGen = withContext(Dispatchers.IO) {
+              awaitStoreAnswer<Long?>(Dispatchers.IO, storeAnswerLimitMillis) {
+                // Se la prima risposta ha eseguito onWiped, serve una seconda conferma stabile.
+                repeat(2) {
+                  currentCoroutineContext().ensureActive()
+                  val before = wipeGuard.generation()
+                  if (!account.syncPendingRemoteWipe()) return@awaitStoreAnswer null
+                  if (wipeGuard.generation() == before) return@awaitStoreAnswer before
+                }
+                null
+              }
+            } ?: return@withContext failClosed()
+            // Il completer ricontrolla la generazione sotto il mutex prima di togliere il segno.
+            completer(true, stableGen)
+          }
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (_: Throwable) {
-          return@withContext failClosed()
-        }
-        if (markerModeBefore && !allowRetireProfile) {
           return@withContext failClosed()
         }
       }
