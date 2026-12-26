@@ -16,6 +16,7 @@
   <string name="appwidget_preview_condition">Parzialmente nuvoloso</string>
   <string name="appwidget_preview_range">↑24°  ↓14°</string>
   <string name="appwidget_preview_temp">21°</string>
+  <string name="a11y_refresh_home">Aggiorna</string>
   <string name="a11y_move_before">Sposta prima</string>
   <string name="a11y_move_after">Sposta dopo</string>
   <string name="a11y_open_widget">Apri %1$s</string>

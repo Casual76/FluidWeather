@@ -1,7 +1,10 @@
 package dev.pampa.fluidweather.feature.home
 
 import android.os.Looper
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -9,12 +12,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.withKeyDown
 import dev.antigravity.fluidengine.foundation.EngineSettings
 import dev.antigravity.fluidengine.ui.fluid.FluidEdgeOverscrollState
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassQuality
@@ -83,6 +93,35 @@ class HomeGridInteractionTest {
     compose.runOnIdle { assertTrue(before.action()) }
     assertEquals(listOf(hidden, first.id, last.id), saved.last())
     assertEquals(2, saved.size)
+  }
+
+  @OptIn(ExperimentalTestApi::class)
+  @Test fun aggiornaDaTalkBackOCtrlRSenzaSovrapporreDueGiri() {
+    var count = 0
+    val holder = mutableStateOf(state)
+    val home = homeStateHandle(holder) { count++ }
+    compose.setContent {
+      val refresh = home.refresh.takeUnless { home.state.value.refreshing }
+      Box(Modifier.fillMaxSize().testTag("home").homeRefresh(refresh).focusable())
+    }
+    val node = compose.onNodeWithTag("home")
+    fun action() = node.fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions)?.singleOrNull()
+    val first = checkNotNull(action())
+    assertEquals("Aggiorna", first.label)
+    node.requestFocus()
+    node.performKeyInput { pressKey(Key.R) }
+    assertEquals(0, count)
+    compose.runOnIdle {
+      assertTrue(first.action())
+      home.refresh()
+    }
+    assertEquals(1, count)
+    assertTrue(action() == null)
+    node.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.R) } }
+    assertEquals(1, count)
+    compose.runOnIdle { holder.value = state }
+    node.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.R) } }
+    assertEquals(2, count)
   }
 
   @Test fun ilTiroFermoOltreUnSecondoRestaCaricoFinoAlRilascio() {

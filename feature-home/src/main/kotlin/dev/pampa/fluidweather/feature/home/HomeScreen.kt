@@ -72,6 +72,7 @@ import dev.pampa.fluidweather.core.ui.icons.Air
 import dev.pampa.fluidweather.core.ui.icons.WaterDrop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -98,11 +99,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -118,6 +121,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.core.view.ViewCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -162,6 +166,7 @@ import dev.antigravity.fluidengine.ui.fluid.rememberGlassBackdrop
 import dev.antigravity.fluidengine.ui.fluidphysics.FluidMorphMenuHost
 import dev.antigravity.fluidengine.ui.fluidphysics.rememberFluidMorphMenuState
 import dev.antigravity.fluidengine.ui.theme.FluidTheme
+import dev.antigravity.fluidengine.ui.theme.LocalFluidRouteFront
 import dev.pampa.fluidweather.core.model.AirQualityNow
 import dev.pampa.fluidweather.core.model.AppearanceSettings
 import dev.pampa.fluidweather.core.model.GlassLevel
@@ -487,12 +492,13 @@ private fun HomeShell(
     )
   }
   val density = LocalDensity.current
+  val refresh = onRefresh.takeUnless { state.loading || state.refreshing }
   val refreshTriggerPx = with(density) { FluidScreenDefaults.RefreshTrigger.toPx() }
   val refreshHoldPx = with(density) { FluidScreenDefaults.RefreshHold.toPx() }
   SideEffect {
     overscroll.refreshTriggerPx = refreshTriggerPx
     overscroll.refreshHoldPx = refreshHoldPx
-    overscroll.onRefresh = onRefresh
+    overscroll.onRefresh = refresh
   }
   LaunchedEffect(overscroll, state.refreshing) {
     if (!state.refreshing) overscroll.endRefresh()
@@ -616,6 +622,7 @@ private fun HomeShell(
   LaunchedEffect(noAlerts && otherOpen) { if (noAlerts && otherOpen) alertsAsked = false }
   var pillBounds by remember { mutableStateOf<Rect?>(null) }
   val modalHost = rememberFluidGlassModalHostState()
+  val rootModal = LocalFluidGlassModalHostState.current
 
   // Con FluidGlassSheet a detent (D-04), a Medium il foglio e' vetro liquido che rifrange il cielo
   // animato sotto: il cielo si ferma solo quando il foglio sale a Large (opaco) o la Home e'
@@ -674,6 +681,8 @@ private fun HomeShell(
       LocalPrecipitationDetail provides precipitation,
     ) {
       val morphMenu = rememberFluidMorphMenuState()
+      val canRefresh = !otherOpen && !officialAlertsOpen && assistant?.active != true &&
+        !modalHost.isOnScreen && rootModal?.isOnScreen != true && !morphMenu.isOnScreen && LocalFluidRouteFront.current.value
       // Ondata 2c-3 · La Home di oggi: sul telefono a tutta finestra come sempre, sul tablet nel pannello di sinistra.
       // Gli stessi pezzi nello stesso ordine; cambia solo la scatola che li contiene.
       val todayContent: @Composable BoxScope.() -> Unit = {
@@ -715,6 +724,7 @@ private fun HomeShell(
             .fillMaxSize()
             .then(assistant?.pageModifier ?: Modifier)
             .fluidGlassModalObscured()
+            .homeRefresh(refresh.takeIf { canRefresh })
             .glassBackdropSource(contentBackdrop, frozen = frozen),
         )
 
@@ -948,6 +958,36 @@ private const val ALERT_KEY = "alert"
 private const val LOCATION_PROPOSAL_KEY = "location_proposal"
 private const val ROUTINES_KEY = "routines"
 private const val SHARED_WITH_YOU_KEY = "shared_with_you"
+
+// La griglia non e' una FluidScreen e setRefresh e' interno all'engine.
+@Composable
+internal fun Modifier.homeRefresh(onRefresh: (() -> Unit)?): Modifier {
+  val refresh by rememberUpdatedState(onRefresh)
+  fun request(): Boolean {
+    val action = refresh ?: return false
+    action()
+    return true
+  }
+  fun shortcut(event: android.view.KeyEvent): Boolean =
+    event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
+      event.keyCode == android.view.KeyEvent.KEYCODE_R && event.hasModifiers(android.view.KeyEvent.META_CTRL_ON) && request()
+
+  // Dopo un tocco il primo tasto puo' non trovare il fuoco su nessun componente.
+  val view = LocalView.current
+  DisposableEffect(view) {
+    val listener = ViewCompat.OnUnhandledKeyEventListenerCompat { _, event -> shortcut(event) }
+    ViewCompat.addOnUnhandledKeyEventListener(view, listener)
+    onDispose { ViewCompat.removeOnUnhandledKeyEventListener(view, listener) }
+  }
+  val label = stringResource(R.string.a11y_refresh_home)
+  val today = stringResource(R.string.home_pane_today_a11y)
+  return onPreviewKeyEvent { shortcut(it.nativeKeyEvent) }.semantics {
+    if (onRefresh != null) {
+      contentDescription = today
+      customActions = listOf(CustomAccessibilityAction(label, ::request))
+    }
+  }
+}
 
 @Composable
 internal fun HomeGrid(

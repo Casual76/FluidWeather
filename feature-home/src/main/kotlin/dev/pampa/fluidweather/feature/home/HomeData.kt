@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -832,8 +833,18 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
     }
   }
 
-  return remember(holder) { HomeStateHandle(state = holder, refresh = { wiped = false; reloads++ }) }
+  return remember(holder) { homeStateHandle(holder) { wiped = false; reloads++ } }
 }
+
+// Anche due comandi prima della prossima ricomposizione avviano un giro solo.
+internal fun homeStateHandle(holder: MutableState<HomeUiState>, reload: () -> Unit) =
+  HomeStateHandle(state = holder, refresh = {
+    val current = holder.value
+    if (!current.loading && !current.refreshing) {
+      holder.value = current.copy(loading = true, refreshing = true)
+      reload()
+    }
+  })
 
 /** Le ore fuse dell'istantanea dentro lo stato, e l'accento che ne viene. */
 private fun HomeUiState.applySnapshot(
