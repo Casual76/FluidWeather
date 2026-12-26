@@ -383,6 +383,8 @@ internal class PampaBackupService(
   private val storeAnswerLimitMillis: Long = 30_000L,
   private val storeAnswerDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val recoverBeforeRestore: suspend (String) -> FluidWeatherBackupSource.PreparedRestore? = { null },
+  /** Il ripristino e' confermato: la sincronizzazione riconosce le righe riprese dagli identificativi del backup. */
+  private val onRestored: (String, FluidWeatherBackupSource.PreparedRestore) -> Unit = { _, _ -> },
 ) : BackupUiController {
 
   private val fingerprintFile: File get() = File(stateDir, FINGERPRINT_FILE)
@@ -1486,6 +1488,8 @@ internal class PampaBackupService(
             }
             pendingRollback = null
             restoreFinalizedCleanly = true
+            // Ancora nella finestra provvisoria: nessun giro di sincronizzazione parte prima che lo sappia.
+            withContext(NonCancellable + Dispatchers.IO) { runCatching { onRestored(expectedAccountId, prepared) } }
             BackupActionResult.Restored(backup.n)
           }
         }

@@ -1069,6 +1069,7 @@ class AppGraph internal constructor(
     gateway = backupGateway,
     appVersion = BuildConfig.VERSION_NAME,
     appId = appContext.packageName,
+    syncIds = { syncService.syncIds() },
   )
 
   /** Client produzione `sync.backup` (`KeyPurpose.BACKUP` + `GET/PUT /v1/backups`). */
@@ -1100,6 +1101,7 @@ class AppGraph internal constructor(
     },
     storageStateVersion = { syncService.storageStateVersion() },
     recoverBeforeRestore = { accountId -> syncService.recoverBeforeRestore(accountId) },
+    onRestored = { accountId, restored -> syncService.rememberRestored(accountId, restored.placeIds, restored.routineIds) },
   )
 
   /** Client live multi-dispositivo `engine-sync` (`KeyPurpose.APP` + `/v1/sync/{collection}`). */

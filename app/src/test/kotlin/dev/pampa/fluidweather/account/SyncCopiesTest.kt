@@ -3,6 +3,8 @@ package dev.pampa.fluidweather.account
 import dev.antigravity.fluidengine.account.AccountProfile
 import dev.antigravity.fluidengine.account.AccountState
 import dev.antigravity.fluidengine.account.AppKeyResult
+import dev.antigravity.fluidengine.account.backup.BackupFile
+import dev.antigravity.fluidengine.account.backup.BackupPackage
 import dev.antigravity.fluidengine.sync.MemorySyncRelay
 import dev.antigravity.fluidengine.sync.SyncSpaceId
 import dev.pampa.fluidweather.account.FluidWeatherSyncServiceTest.TestDevice
@@ -15,6 +17,7 @@ import java.time.LocalTime
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -152,20 +155,103 @@ class SyncCopiesTest {
     assertEquals(listOf(10L, 11L), a.gateway.places.map { it.id })
   }
 
-  /** App reinstallata e backup ripreso: il telefono non ricorda niente, ma le righe uguali sono le sue. */
+  /** Un telefono nuovo, o la stessa app reinstallata, che riprende [backup] prima di sincronizzarsi. */
+  private suspend fun restored(name: String, backup: BackupPackage): TestDevice = phone(name).also { restore(it, backup) }
+
+  private suspend fun restore(phone: TestDevice, backup: BackupPackage) {
+    val source = source(phone)
+    val prepared = source.prepareRestore(backup)
+    assertTrue(phone.service.ensureOwnerBoundForBackupRestore("acc-1"))
+    source.applyPreparedRestore(prepared)
+    phone.service.rememberRestored("acc-1", prepared.placeIds, prepared.routineIds)
+  }
+
+  private fun source(phone: TestDevice) =
+    FluidWeatherBackupSource(phone.gateway, appVersion = "prova", syncIds = { phone.service.syncIds() })
+
+  /** Il backup porta gli identificativi: le righe riprese sono quelle che l'account conosce gia'. */
   @Test fun riprendereDieciVolteLoStessoBackupNonAggiungeRighe() = runTest {
     bothHaveRoma()
     a.gateway.routines.add(gym())
     sync(a)
+    val backup = source(a).buildPackage(now)
     repeat(10) { turn ->
-      val reinstalled = phone("a$turn")
-      reinstalled.gateway.places.add(roma(10L))
-      reinstalled.gateway.routines.add(gym())
-      sync(reinstalled)
-      assertEquals(listOf("Roma"), reinstalled.names())
-      assertEquals(listOf(gym()), reinstalled.gateway.routines)
+      val again = restored("a$turn", backup)
+      sync(again)
+      assertEquals(listOf("Roma"), again.names())
+      assertEquals(listOf(gym()), again.gateway.routines)
     }
+    // Anche sul telefono da cui e' nato, che ricorda gia' tutto.
+    repeat(3) { restore(a, backup); sync(a) }
+    sync(b)
     assertEquals(2, alive(FluidWeatherSyncSpaces.PLACES))
+    assertEquals(1, alive(FluidWeatherSyncSpaces.ROUTINES))
+    assertEquals(listOf(20L), b.gateway.places.map { it.id })
+  }
+
+  /** Tolta dopo il backup: riprenderlo la riporta, e riprenderlo ancora non ne aggiunge altre. */
+  @Test fun riprendereQuelloCheEraStatoToltoLoRiportaUnaVoltaSola() = runTest {
+    a.gateway.places.add(roma(10L))
+    a.gateway.routines.add(gym())
+    sync(a)
+    val backup = source(a).buildPackage(now)
+    a.gateway.places.clear()
+    a.gateway.routines.clear()
+    sync(a, b)
+    assertEquals(0, alive(FluidWeatherSyncSpaces.PLACES))
+    repeat(5) { sync(restored("a$it", backup)) }
+    sync(b)
+    assertEquals(listOf("Roma"), b.names())
+    assertEquals(listOf(gym()), b.gateway.routines)
+    assertEquals(1, alive(FluidWeatherSyncSpaces.PLACES))
+    assertEquals(1, alive(FluidWeatherSyncSpaces.ROUTINES))
+  }
+
+  /** Su un altro telefono lo stesso id locale puo' essere un altro posto: la sua riga non diventa quella del backup. */
+  @Test fun ilBackupDiUnAltroTelefonoTrovaLaSuaRigaENonNeRiscriveUnAltra() = runTest {
+    a.gateway.places.add(roma(1L))
+    sync(a)
+    val backup = source(a).buildPackage(now)
+    b.gateway.places.add(Place(1L, "Milano", "Lombardia", 45.4642, 9.19))
+    sync(b, a)
+    restore(b, backup)
+    sync(b, a)
+    assertEquals(listOf("Roma"), b.names())
+    assertEquals(source(a).prepareRestore(backup).placeIds!!.places.values.toList(), b.service.syncIds().places.values.toList())
+    assertEquals(listOf(1L), a.gateway.places.map { it.id })
+    assertEquals(1, alive(FluidWeatherSyncSpaces.PLACES))
+  }
+
+  /** Un backup della 2.2.1 non ha identificativi: si riprende lo stesso, e nel dubbio c'e' una copia in piu', non una in meno. */
+  @Test fun ilBackupSenzaIdentificativiSiRiprendeESiVedeUnaVoltaSola() = runTest {
+    a.gateway.places.add(roma(10L))
+    sync(a)
+    val old = FluidWeatherBackupSource(a.gateway, appVersion = "2.2.1").buildPackage(now).let { pkg ->
+      BackupPackage(pkg.app, pkg.appVersion, pkg.schema, pkg.createdAt, pkg.files.map { file ->
+        BackupFile(file.name, file.bytes.toString(Charsets.UTF_8).replace("\"withSyncIds\":true,", "").toByteArray())
+      })
+    }
+    assertNull(source(a).prepareRestore(old).placeIds)
+    val again = restored("vecchio", old)
+    sync(again, a)
+    assertEquals(listOf("Roma"), again.names())
+    assertEquals(listOf(10L), a.gateway.places.map { it.id })
+  }
+
+  /** Entri nell'account con la tua Roma mentre l'altro telefono toglie la sua, uguale: la tua resta. */
+  @Test fun alPrimoIncontroLaTuaRestaAncheSeLAltroToglieLaSua() = runTest {
+    a.gateway.places.add(roma(10L))
+    a.gateway.routines.add(gym())
+    sync(a)
+    b.gateway.places.add(roma(20L))
+    b.gateway.routines.add(gym())
+    a.gateway.places.clear()
+    a.gateway.routines.clear()
+    sync(b, a, b, a)
+    assertEquals(listOf(20L), b.gateway.places.map { it.id })
+    assertEquals(listOf(gym()), b.gateway.routines)
+    assertEquals(listOf("Roma"), a.names())
+    assertEquals(1, alive(FluidWeatherSyncSpaces.PLACES))
     assertEquals(1, alive(FluidWeatherSyncSpaces.ROUTINES))
   }
 

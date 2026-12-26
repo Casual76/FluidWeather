@@ -2099,6 +2099,26 @@ internal class FluidWeatherSyncService(
     }
   }
 
+  /** Gli identificativi con cui l'account conosce le righe di qui: li porta il backup, e chi lo riprende non ne fa di nuove (E-386). */
+  internal fun syncIds(): FluidWeatherBackupSource.SyncIds =
+    syncStore.peekMetadata()?.takeIf { !it.pendingLocalClearForSwitch }
+      ?.let { FluidWeatherBackupSource.SyncIds(it.placeIdToRecordId, it.routineIdToRecordId) } ?: FluidWeatherBackupSource.SyncIds()
+
+  /**
+   * Finito un ripristino, le righe riprese sono quelle che l'account conosce gia' e non se ne fanno di nuove. Gli id locali di un
+   * altro telefono qui possono essere di altre localita': vale solo quello che dice il backup. Se il telefono si spegne prima di
+   * scriverlo resta una copia in piu', mai una in meno.
+   */
+  internal fun rememberRestored(accountId: String, places: FluidWeatherBackupSource.SyncIds?, routines: FluidWeatherBackupSource.SyncIds?) {
+    if (places == null && routines == null) return
+    syncStore.updateMetadata(syncStore.currentGeneration(), accountId) {
+      it.copy(
+        placeIdToRecordId = places?.places ?: it.placeIdToRecordId,
+        routineIdToRecordId = routines?.routines ?: it.routineIdToRecordId,
+      )
+    }
+  }
+
   /**
    * All'avvio, prima di sveglie, backup e Aria: un file di impostazioni ricreato dopo un guasto si riempie subito, senza
    * aspettare un giro di rete. Fino ad allora varrebbero i valori di serie.
@@ -2371,22 +2391,23 @@ internal class FluidWeatherSyncService(
             // Cancellazione remota (o full-rescan compaction) non ancora applicata a Room: NON ricreare!
             return@forEachIndexed
           }
-          if (!existsInSpace && placesSpace.document(recordId)?.isDeleted == true) {
-            if (wasPreviouslyTracked) return@forEachIndexed
+          if (!existsInSpace && recordId !in meta.lastPlaces) {
+            // Ripresa da un backup, e la sua riga non c'e' piu'. Se il cloud ricorda di averla tolta, nell'account c'era gia' stata:
+            // una riga uguale e' lei, o ogni ripristino ne aggiungerebbe una. Se non la ricorda non e' mai arrivata: fa la sua.
+            val wasDelivered = placesSpace.document(recordId)?.isDeleted == true
+            recordId = existingPlaceRecords.entries.takeIf { wasDelivered }?.firstOrNull { (recId, doc) ->
+              recId !in unreadablePlaces && recId !in placeDeletes && recId !in placeIdToRec.values &&
+                decodePlace(doc)?.let { looksTheSame(it, snapshot) } == true
+            }?.key ?: generateOpaqueId("p_")
+            placeIdToRec[place.id] = recordId
+          } else if (!existsInSpace && placesSpace.document(recordId)?.isDeleted == true) {
             recordId = generateOpaqueId("p_")
             placeIdToRec[place.id] = recordId
           }
         } else {
-          // Al primo incontro con l'account (app reinstallata, backup ripreso) la riga uguale che c'e' gia' e' questa: senza
-          // riconoscerla ogni ripristino ne aggiungerebbe una. Da li' in poi ogni localita' aggiunta qui ha la sua: chi la
-          // toglie da un altro telefono, senza sapere di questa, non deve portarsela via.
-          val known = if (meta.isSpaceInitialized(FluidWeatherSyncSpaces.PLACES.value)) null else {
-            existingPlaceRecords.entries.firstOrNull { (recId, doc) ->
-              recId !in aliveLocalRecIds && recId !in unreadablePlaces && recId !in placeDeletes &&
-                decodePlace(doc)?.let { looksTheSame(it, snapshot) } == true
-            }?.key
-          }
-          recordId = known ?: generateOpaqueId("p_")
+          // Mai consegnata: fa la sua riga anche se ce n'e' una uguale. Adottando quella di un altro telefono, che la toglie senza
+          // sapere di questa, se ne andrebbe anche una localita' appena aggiunta.
+          recordId = generateOpaqueId("p_")
           placeIdToRec[place.id] = recordId
         }
         aliveLocalRecIds += recordId
@@ -2462,19 +2483,19 @@ internal class FluidWeatherSyncService(
           if (!existsInSpace && wasPreviouslyTracked) {
             return@forEachIndexed
           }
-          if (!existsInSpace && routinesSpace.document(recordId)?.isDeleted == true) {
-            if (wasPreviouslyTracked) return@forEachIndexed
+          if (!existsInSpace && recordId !in meta.lastRoutines) {
+            val wasDelivered = routinesSpace.document(recordId)?.isDeleted == true
+            recordId = existingRoutineRecords.entries.takeIf { wasDelivered }?.firstOrNull { (recId, doc) ->
+              recId !in unreadableRoutines && recId !in routineDeletes && recId !in routineIdToRec.values &&
+                decodeRoutine(doc)?.let { looksTheSame(it, snapshot) } == true
+            }?.key ?: generateOpaqueId("r_")
+            routineIdToRec[routine.id] = recordId
+          } else if (!existsInSpace && routinesSpace.document(recordId)?.isDeleted == true) {
             recordId = generateOpaqueId("r_")
             routineIdToRec[routine.id] = recordId
           }
         } else {
-          val known = if (meta.isSpaceInitialized(FluidWeatherSyncSpaces.ROUTINES.value)) null else {
-            existingRoutineRecords.entries.firstOrNull { (recId, doc) ->
-              recId !in aliveRoutineRecIds && recId !in unreadableRoutines && recId !in routineDeletes &&
-                decodeRoutine(doc)?.let { looksTheSame(it, snapshot) } == true
-            }?.key
-          }
-          recordId = known ?: generateOpaqueId("r_")
+          recordId = generateOpaqueId("r_")
           routineIdToRec[routine.id] = recordId
         }
         aliveRoutineRecIds += recordId

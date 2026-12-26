@@ -669,7 +669,11 @@ class FluidWeatherBackupSource(
   private val gateway: FluidWeatherBackupGateway,
   private val appVersion: String,
   val appId: String = Release.APPLICATION_ID,
+  private val syncIds: () -> SyncIds = { SyncIds() },
 ) : PampaBackupSource {
+
+  /** Con quale identificativo l'account conosce le localita' e i Momenti di qui, per id locale. */
+  class SyncIds(val places: Map<Long, String> = emptyMap(), val routines: Map<String, String> = emptyMap())
 
   override val schema: Int = SCHEMA_VERSION
 
@@ -720,9 +724,11 @@ class FluidWeatherBackupSource(
     val fusionOnlyProviderId = sanitizeProviderId(gateway.readFusionOnlyProviderId())
     val ariaIncludePage = gateway.readAriaIncludePageByDefault()
 
+    val ids = syncIds()
+
     return listOf(
-      BackupFile(FILE_PLACES, encodePlaces(places).toString().toByteArray(Charsets.UTF_8)),
-      BackupFile(FILE_ROUTINES, encodeRoutines(routines).toString().toByteArray(Charsets.UTF_8)),
+      BackupFile(FILE_PLACES, encodePlaces(places, ids).toString().toByteArray(Charsets.UTF_8)),
+      BackupFile(FILE_ROUTINES, encodeRoutines(routines, ids).toString().toByteArray(Charsets.UTF_8)),
       BackupFile(FILE_OBSERVATIONS, encodeObservations(observations).toString().toByteArray(Charsets.UTF_8)),
       BackupFile(
         FILE_PREFERENCES,
@@ -804,6 +810,9 @@ class FluidWeatherBackupSource(
     val routines: List<RoutineWindow>?,
     val observations: List<Observation>?,
     val preferences: DecodedPreferences?,
+    /** Null se il backup non li ha: e' di una versione che non li scriveva. */
+    val placeIds: SyncIds? = null,
+    val routineIds: SyncIds? = null,
   )
 
   internal fun prepareRestore(backup: BackupPackage): PreparedRestore {
@@ -817,8 +826,10 @@ class FluidWeatherBackupSource(
     val byName = backup.files.associateBy { it.name }
 
     // Validazione completa e verifica dei limiti codec DataStore prima di toccare qualunque store.
-    val parsedPlaces = byName[FILE_PLACES]?.let { decodePlaces(parseJsonObject(it)) }
-    val parsedRoutines = byName[FILE_ROUTINES]?.let { decodeRoutines(parseJsonObject(it)) }
+    val placesJson = byName[FILE_PLACES]?.let(::parseJsonObject)
+    val routinesJson = byName[FILE_ROUTINES]?.let(::parseJsonObject)
+    val parsedPlaces = placesJson?.let { decodePlaces(it) }
+    val parsedRoutines = routinesJson?.let { decodeRoutines(it) }
     val parsedObservations = byName[FILE_OBSERVATIONS]?.let { decodeObservations(parseJsonObject(it)) }
     val parsedPreferences = byName[FILE_PREFERENCES]?.let { decodePreferences(parseJsonObject(it)) }
 
@@ -835,7 +846,22 @@ class FluidWeatherBackupSource(
       routines = parsedRoutines,
       observations = parsedObservations,
       preferences = parsedPreferences,
+      placeIds = placesJson?.let { root -> syncIdsOf(root, "places") { it.requireLong("id") } }?.let { SyncIds(places = it) },
+      routineIds = routinesJson?.let { root -> syncIdsOf(root, "routines") { it.requireString("id").trim() } }?.let { SyncIds(routines = it) },
     )
+  }
+
+  /** Null se il file non li porta. Un identificativo strano o ripetuto si salta: quella riga ne avra' uno nuovo. */
+  private fun <K> syncIdsOf(root: JsonObject, array: String, localId: (JsonObject) -> K): Map<K, String>? {
+    if (root[WITH_SYNC_IDS] == null) return null
+    val taken = HashSet<String>()
+    return buildMap {
+      for (row in root.requireArray(array)) {
+        val o = row as? JsonObject ?: continue
+        val id = (o[SYNC_ID] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: continue
+        if (SYNC_ID_SHAPE.matches(id) && taken.add(id)) put(localId(o), id)
+      }
+    }
   }
 
   /**
@@ -1395,7 +1421,8 @@ class FluidWeatherBackupSource(
     return element as? JsonObject ?: throw IllegalArgumentException("Radice non oggetto in ${file.name}")
   }
 
-  private fun encodePlaces(places: List<Place>): JsonObject = buildJsonObject {
+  private fun encodePlaces(places: List<Place>, ids: SyncIds? = null): JsonObject = buildJsonObject {
+    if (ids != null) put(WITH_SYNC_IDS, true)
     putJsonArray("places") {
       places.forEach { place ->
         add(
@@ -1406,6 +1433,7 @@ class FluidWeatherBackupSource(
             put("lat", place.latitude)
             put("lon", place.longitude)
             WeatherZones.validId(place.zoneId)?.let { put("zoneId", it) }
+            ids?.places?.get(place.id)?.let { put(SYNC_ID, it) }
           },
         )
       }
@@ -1438,7 +1466,8 @@ class FluidWeatherBackupSource(
     return result
   }
 
-  private fun encodeRoutines(routines: List<RoutineWindow>): JsonObject = buildJsonObject {
+  private fun encodeRoutines(routines: List<RoutineWindow>, ids: SyncIds? = null): JsonObject = buildJsonObject {
+    if (ids != null) put(WITH_SYNC_IDS, true)
     putJsonArray("routines") {
       routines.forEach { r ->
         add(
@@ -1450,6 +1479,7 @@ class FluidWeatherBackupSource(
             put("endSec", r.end.toSecondOfDay())
             put("startNano", r.start.toNanoOfDay())
             put("endNano", r.end.toNanoOfDay())
+            ids?.routines?.get(r.id)?.let { put(SYNC_ID, it) }
           },
         )
       }
@@ -1919,6 +1949,9 @@ class FluidWeatherBackupSource(
     optionalBool(key) ?: throw IllegalArgumentException("Campo booleano '$key' mancante")
 
   companion object {
+    private const val WITH_SYNC_IDS = "withSyncIds"
+    private const val SYNC_ID = "syncId"
+    private val SYNC_ID_SHAPE = Regex("[A-Za-z0-9_-]{1,64}")
     const val SCHEMA_VERSION = 1
     const val FILE_PLACES = "places.json"
     const val FILE_ROUTINES = "routines.json"

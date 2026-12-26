@@ -329,6 +329,34 @@ class PampaBackupServiceTest {
     assertEquals(originGw.layout, secondGw.layout)
   }
 
+  /** E-386 · Chi riprende il backup dice alla sincronizzazione quali righe dell'account sono quelle riprese, e solo se riesce. */
+  @Test
+  fun `restore hands the sync ids of the backup over only once it is confirmed`() = runTest {
+    val origin = FakeBackupGateway()
+    val saved = origin.places.first { !it.isGps }
+    val ids = FluidWeatherBackupSource.SyncIds(places = mapOf(saved.id to "p_abc"))
+    val account = FakeAccountPort()
+    val http = FakeBackupHttp()
+    val source = FluidWeatherBackupSource(origin, appVersion = "2.2.0", appId = "dev.pampa.fluidweather", syncIds = { ids })
+    assertEquals(BackupActionResult.Uploaded(1L), PampaBackupService(source, account, http, File(tempDir, "origin")).backupNow())
+
+    val told = mutableListOf<Pair<String, Map<Long, String>?>>()
+    val secondGw = FakeBackupGateway(places = listOf(Place.gps()), layout = emptyList())
+    val second = PampaBackupService(
+      FluidWeatherBackupSource(secondGw, appVersion = "2.2.0", appId = "dev.pampa.fluidweather"), account, http, File(tempDir, "second"),
+      onRestored = { accountId, restored -> told += accountId to restored.placeIds?.places },
+    )
+    val latest = (second.loadStatus() as BackupUiStatus.Available).latest!!
+    http.stored.getValue(1L).let { (epoch, blob) ->
+      http.stored[1L] = epoch to blob.copyOf().also { it[it.lastIndex] = (it.last() + 1).toByte() }
+      assertEquals(BackupActionResult.Failed, second.restore("acct-1", latest))
+      assertEquals(emptyList<Any>(), told)
+      http.stored[1L] = epoch to blob
+    }
+    assertEquals(BackupActionResult.Restored(1L), second.restore("acct-1", latest))
+    assertEquals(listOf("acct-1" to mapOf(saved.id to "p_abc")), told)
+  }
+
   @Test
   fun `restore rejects tampered server blob without modifying destination state`() = runTest {
     val gw = FakeBackupGateway(places = listOf(Place.gps()), layout = listOf("original"))
