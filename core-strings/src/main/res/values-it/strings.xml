@@ -661,6 +661,7 @@
   <string name="level_quiet">Quiete</string>
   <string name="level_watch">Sorveglianza</string>
   <string name="loc_results">Risultati</string>
+  <string name="loc_remove_failed">Impossibile rimuovere questa località</string>
   <string name="loc_saved">Le tue località</string>
   <string name="loc_search_empty">Nessuna località con questo nome.</string>
   <string name="loc_search_failed">Il servizio di ricerca non risponde.</string>

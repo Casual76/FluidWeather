@@ -877,6 +877,15 @@ suspend fun resolveGpsLocationName(context: Context, latitude: Double, longitude
     homeCatching { PhoneGeocoder.placeName(context, latitude, longitude) }.getOrNull()
   }
 
+/** La scelta cambia solo dopo la scrittura in archivio. */
+internal suspend fun changeSavedPlace(
+  write: suspend () -> Boolean,
+  onFailure: suspend () -> Unit,
+  onSuccess: () -> Unit,
+) {
+  if (homeCatching { write() }.getOrDefault(false)) onSuccess() else onFailure()
+}
+
 /** Ordinary failures may degrade gracefully; structured cancellation must always propagate. */
 private inline fun <T> homeCatching(block: () -> T): Result<T> = try {
   Result.success(block())

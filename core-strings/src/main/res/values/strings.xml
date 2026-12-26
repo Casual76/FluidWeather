@@ -661,6 +661,7 @@
   <string name="level_quiet">Quiet</string>
   <string name="level_watch">Watch</string>
   <string name="loc_results">Results</string>
+  <string name="loc_remove_failed">Could not remove this place</string>
   <string name="loc_saved">Your places</string>
   <string name="loc_search_empty">No place with this name.</string>
   <string name="loc_search_failed">The search service isn\'t responding.</string>

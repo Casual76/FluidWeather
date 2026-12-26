@@ -130,12 +130,15 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onSizeChanged
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassQuality
+import dev.antigravity.fluidengine.ui.fluid.FluidNotification
+import dev.antigravity.fluidengine.ui.fluid.FluidNotificationTone
 import dev.antigravity.fluidengine.ui.fluid.FluidPaneScaffold
 import dev.antigravity.fluidengine.ui.fluid.FluidScreenDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidSpinner
 import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidNotificationHostState
 import dev.antigravity.fluidengine.ui.fluid.LocalGlassBackdrop
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.fluidGlassModalObscured
@@ -451,6 +454,18 @@ private fun HomeShell(
 
   val gridState = rememberLazyGridState()
   val scope = rememberCoroutineScope()
+  val notifications = LocalFluidNotificationHostState.current
+  val context = LocalContext.current
+  suspend fun placeWarning(message: Int) {
+    notifications?.show(FluidNotification(
+      id = "place-${System.currentTimeMillis()}",
+      title = context.getString(R.string.loc_title),
+      message = context.getString(message),
+      tone = FluidNotificationTone.Warning,
+      durationMillis = 4_000L,
+    ))
+  }
+
   val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
 
   // Il pull to refresh e' lo stesso bordo elastico che l'engine usa nelle sue schermate
@@ -849,8 +864,10 @@ private fun HomeShell(
         onSelect = { place -> deps.selectedPlaceStore.select(place.id) },
         onSaveAndSelect = { place, expectedWipeGen ->
           scope.launch {
-            val saved = deps.savedLocations.save(place, expectedWipeGeneration = expectedWipeGen)
-            if (saved) {
+            changeSavedPlace(
+              write = { deps.savedLocations.save(place, expectedWipeGeneration = expectedWipeGen) },
+              onFailure = { placeWarning(R.string.shared_forecast_save_failed) },
+            ) {
               deps.selectedPlaceStore.select(place.id)
               haptics.play(FluidHapticEvent.Confirm)
             }
@@ -858,9 +875,13 @@ private fun HomeShell(
         },
         onRemove = { place ->
           scope.launch {
-            deps.savedLocations.remove(place.id)
-            if (place.id == selectedPlace.id) deps.selectedPlaceStore.select(Place.GPS_ID)
-            haptics.play(FluidHapticEvent.Reject)
+            changeSavedPlace(
+              write = { deps.savedLocations.removeIfValid(place.id) },
+              onFailure = { placeWarning(R.string.loc_remove_failed) },
+            ) {
+              if (place.id == deps.selectedPlaceStore.current()) deps.selectedPlaceStore.select(Place.GPS_ID)
+              haptics.play(FluidHapticEvent.Reject)
+            }
           }
         },
       )
