@@ -16,7 +16,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -40,6 +39,7 @@ import dev.antigravity.fluidengine.ui.haptics.FluidHapticEvent
 import dev.antigravity.fluidengine.ui.haptics.rememberFluidHaptics
 import dev.pampa.fluidweather.core.model.Moon
 import dev.pampa.fluidweather.core.model.MoonEphemeris
+import dev.pampa.fluidweather.core.model.Place
 import dev.pampa.fluidweather.core.ui.BesideOrUnder
 import dev.pampa.fluidweather.core.ui.CelestialCurve
 import dev.pampa.fluidweather.strings.TimeFormats
@@ -47,6 +47,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import java.time.Instant
 import dev.pampa.fluidweather.core.ui.Charts
 import dev.pampa.fluidweather.feature.home.HomeUiState
+import dev.pampa.fluidweather.feature.home.LocalHomeNow
+import dev.pampa.fluidweather.feature.home.LocalMoonDay
+import dev.pampa.fluidweather.feature.home.rememberDetailDay
 import dev.pampa.fluidweather.feature.home.moonPhaseLabel
 import java.time.LocalDate
 import java.time.ZoneId
@@ -67,20 +70,22 @@ import kotlin.math.roundToInt
  */
 @Composable
 internal fun MoonPage(state: HomeUiState) {
-  var offsetDays by remember { mutableIntStateOf(0) }
+  var chosenDay by (LocalMoonDay.current ?: rememberDetailDay(state.weatherBrief?.precipitation?.place?.id ?: Place.GPS_ID))
   val units = rememberUnitFormatter()
-  val now = System.currentTimeMillis()
+  val now = LocalHomeNow.current ?: System.currentTimeMillis()
   // Ondata 2c-1 · Il giorno scelto si conta sul calendario del posto (a mezzogiorno): intestazione, calendario, righe e
   // curva parlano dello stesso giorno, anche con la localita' in un altro fuso o col cambio d'ora.
   val zone = celestialZone(state)
   val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+  val offsetDays = chosenDay?.minus(today.toEpochDay())?.takeIf { it in -ScrubberDays.toLong()..ScrubberDays.toLong() }?.toInt() ?: 0
+  fun choose(offset: Int) { chosenDay = today.toEpochDay() + offset }
   val date = today.plusDays(offsetDays.toLong())
   val selected = if (offsetDays == 0) now else date.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
 
   PageSection(if (offsetDays == 0) stringResource(R.string.common_now) else fmtDate(date))
-  DayScrubber(offsetDays = offsetDays, day = if (offsetDays == 0) stringResource(R.string.common_today) else fmtDate(date), onOffsetChange = { offsetDays = it })
+  DayScrubber(offsetDays = offsetDays, day = if (offsetDays == 0) stringResource(R.string.common_today) else fmtDate(date), onOffsetChange = ::choose)
   val quick = listOf(-1, 0, 1, 7)
-  ChipRow(listOf(stringResource(R.string.common_yesterday), stringResource(R.string.common_today), stringResource(R.string.common_tomorrow), stringResource(R.string.moon_plus_7)), quick.indexOf(offsetDays)) { offsetDays = quick[it] }
+  ChipRow(listOf(stringResource(R.string.common_yesterday), stringResource(R.string.common_today), stringResource(R.string.common_tomorrow), stringResource(R.string.moon_plus_7)), quick.indexOf(offsetDays)) { choose(quick[it]) }
   Spacer(Modifier.height(12.dp))
 
   val age = Moon.ageDays(selected)
@@ -167,6 +172,7 @@ private fun nextPhases(nowMillis: Long): List<Pair<String, Long>> {
 @Composable
 private fun DayScrubber(offsetDays: Int, day: String, onOffsetChange: (Int) -> Unit) {
   val current = rememberUpdatedState(offsetDays)
+  val choose by rememberUpdatedState(onOffsetChange)
   // Quanto dista il giorno dopo, col segno: a destra, o a sinistra dove si scrive da destra.
   val stepPx = with(LocalDensity.current) { 22.dp.toPx() } * if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
   var accumulated by remember { mutableFloatStateOf(0f) }
@@ -196,7 +202,7 @@ private fun DayScrubber(offsetDays: Int, day: String, onOffsetChange: (Int) -> U
             accumulated += delta
             val steps = (accumulated / stepPx).toInt()
             if (steps != 0) {
-              onOffsetChange((current.value - steps).coerceIn(-ScrubberDays, ScrubberDays))
+              choose((current.value - steps).coerceIn(-ScrubberDays, ScrubberDays))
               accumulated -= steps * stepPx
               haptics.play(FluidHapticEvent.Tick)
             }

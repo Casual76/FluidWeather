@@ -161,7 +161,7 @@ internal fun HomeDetailPane(
                 val model = rememberHourlyModel(state)
                 LazyColumn(readable, state = rememberLazyListState()) {
                   item(key = "hourly-clock-zone") { DetailClockNote(state) }
-                  hourlyPage(model, onSkyHour)
+                  hourlyPage(model, onSkyHour, state.providerMessageRes)
                   item(key = "home-detail-pane-tail") { Spacer(Modifier.height(28.dp)) }
                 }
               } else {

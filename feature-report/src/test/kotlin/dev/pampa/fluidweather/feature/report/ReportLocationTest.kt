@@ -6,6 +6,7 @@ import android.location.Location
 import android.database.sqlite.SQLiteFullException
 import android.location.LocationManager
 import android.os.Looper
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
@@ -27,6 +28,7 @@ import dev.pampa.fluidweather.core.data.ObservationEntity
 import dev.pampa.fluidweather.core.data.ObservationRepository
 import dev.pampa.fluidweather.core.model.ObservedCondition
 import dev.pampa.fluidweather.core.sensor.LocationProvider
+import dev.pampa.fluidweather.core.sensor.LocationSnapshot
 import dev.pampa.fluidweather.core.ui.GlassActionTags
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.labelRes
@@ -91,26 +93,85 @@ class ReportLocationTest {
 
   private fun shown(id: Int) = compose.onAllNodesWithText(app.getString(id), substring = true).fetchSemanticsNodes().isNotEmpty()
 
-  private fun submit(locating: Boolean = true, send: Boolean = true) {
+  private fun submit(locating: Boolean = true, send: Boolean = true, provider: LocationProvider = LocationProvider(app)) {
     shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
     shadowOf(manager).setProviderEnabled(LocationManager.GPS_PROVIDER, true)
     compose.mainClock.autoAdvance = false
     compose.setContent {
       FluidTheme(settings = EngineSettings(reducedMotion = true), systemBars = false) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-          if (open.value) ReportContent(ReportDependencies(ObservationRepository(dao), LocationProvider(app), saving))
+          if (open.value) ReportContent(ReportDependencies(ObservationRepository(dao), provider, saving))
         }
       }
     }
     advance(600)
     assertEquals("si sta ancora cercando", locating, shown(R.string.report_locating))
     if (!send) return
+    sendRain()
+    if (locating) assertEquals("non si salva una segnalazione senza aspettare la posizione", 0, rows.value.size)
+  }
+
+  private fun sendRain() {
     compose.onNode(hasText(app.getString(ObservedCondition.RAIN.labelRes())) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
       .performSemanticsAction(SemanticsActions.OnClick)
     advance(500)
     compose.onNodeWithTag(GlassActionTags.Primary).performSemanticsAction(SemanticsActions.OnClick)
     advance(500)
-    if (locating) assertEquals("non si salva una segnalazione senza aspettare la posizione", 0, rows.value.size)
+  }
+
+  @Config(instrumentedPackages = ["dev.pampa.fluidweather"])
+  @Test fun unaPosizioneScadutaColFoglioApertoSiRilegge() {
+    SystemClock.setCurrentTimeMillis(1_800_000_000_000L)
+    submit(send = false)
+    shadowOf(manager).simulateLocation(fix(0))
+    advance(500)
+    SystemClock.setCurrentTimeMillis(System.currentTimeMillis() + 3_600_000L)
+    val moved = fix(0).apply { latitude = 0.1 }
+    shadowOf(manager).setLastKnownLocation(LocationManager.GPS_PROVIDER, moved)
+    sendRain()
+    shadowOf(manager).simulateLocation(moved)
+    advance(3_000)
+    assertEquals(0.1, rows.value.single().latitude!!, 1e-6)
+  }
+
+  @Config(instrumentedPackages = ["dev.pampa.fluidweather"])
+  @Test fun unAltraEIlNuovoInvioAspettanoLaStessaRicerca() {
+    SystemClock.setCurrentTimeMillis(1_800_000_000_000L)
+    val next = CompletableDeferred<LocationSnapshot>()
+    var calls = 0
+    val provider = LocationProvider(app, request = { name ->
+      if (name != LocationManager.GPS_PROVIDER) null
+      else if (++calls == 1) LocationSnapshot(0.0, 0.0, null, System.currentTimeMillis())
+      else next.await()
+    })
+    submit(locating = false, provider = provider)
+    advance(3_000)
+    assertEquals(1, calls)
+    SystemClock.setCurrentTimeMillis(System.currentTimeMillis() + 3_600_000L)
+    compose.onNodeWithTag(GlassActionTags.Primary).performSemanticsAction(SemanticsActions.OnClick)
+    advance(1_000)
+    assertTrue(shown(R.string.report_locating))
+    sendRain()
+    assertEquals(2, calls)
+    assertEquals(1, rows.value.size)
+    next.complete(LocationSnapshot(0.1, 0.0, null, System.currentTimeMillis()))
+    advance(3_000)
+    assertEquals(2, calls)
+    assertEquals(0.1, rows.value.last().latitude!!, 1e-6)
+  }
+
+  @Test fun ilPermessoRevocatoValeGiaAllaProssimaSegnalazione() {
+    submit(send = false)
+    shadowOf(manager).simulateLocation(fix(0))
+    advance(500)
+    shadowOf(app).denyPermissions(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+    sendRain()
+    advance(3_000)
+    assertNull(rows.value.single().latitude)
+    assertTrue(shown(R.string.report_saved_without_place))
+    compose.onNodeWithTag(GlassActionTags.Primary).performSemanticsAction(SemanticsActions.OnClick)
+    advance(1_000)
+    assertTrue(shown(R.string.report_no_position))
   }
 
   @Test fun laSegnalazioneAspettaLaPosizione() {

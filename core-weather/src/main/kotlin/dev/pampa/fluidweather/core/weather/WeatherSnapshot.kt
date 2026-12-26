@@ -958,6 +958,8 @@ class WeatherSnapshotRefresher(
   private fun WeatherSnapshot.carryingContextFrom(previous: WeatherSnapshot?, now: Long): WeatherSnapshot {
     if (context != null || previous?.context == null) return this
     val carried = previous.context
+    // Dal posto del contesto, non da quello del giro prima: un pezzo alla volta si arriverebbe ovunque.
+    if (haversineKm(carried.latitude, carried.longitude, latitude, longitude) > MAX_DISTANCE_KM) return this
     if (now - carried.fetchedAtMillis !in -CLOCK_SKEW_MILLIS..CONTEXT_CARRY_MAX_AGE_MILLIS) return this
     // Se non copre piu' "adesso" non serve a nessuno: `at()` restituirebbe null comunque.
     if (carried.at(now) == null) return this

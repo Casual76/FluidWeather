@@ -20,6 +20,7 @@ import dev.pampa.fluidweather.core.ui.BesideOrUnder
 import dev.pampa.fluidweather.core.ui.PageCharts
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.feature.home.HomeUiState
+import dev.pampa.fluidweather.feature.home.providerMessageRes
 import kotlin.math.roundToInt
 import dev.pampa.fluidweather.strings.R
 import dev.pampa.fluidweather.strings.spokenMoment
@@ -44,7 +45,7 @@ fun DetailsPage(state: HomeUiState, evaluatedAtMillis: Long = System.currentTime
   val context = LocalContext.current
   val current = state.fusedHours.nearestHour(now)?.first
   if (current == null) {
-    PageNote(stringResource(R.string.common_waiting_providers))
+    PageNote(stringResource(state.providerMessageRes))
     return
   }
   val zone = state.placeZone

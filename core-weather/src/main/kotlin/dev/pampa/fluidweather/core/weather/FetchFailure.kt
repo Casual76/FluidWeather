@@ -25,7 +25,13 @@ enum class FetchFailureKind {
   PROVIDER,
 }
 
+private const val NETWORK_PREFIX = "rete: "
+
 fun failureKindOf(error: Throwable): FetchFailureKind = when (error) {
+  // Se anche un servizio ha risposto, non diamo la colpa alla connessione.
+  is EmptyRoundException -> if (error.attempts.isNotEmpty() && error.attempts.all { it.error?.startsWith(NETWORK_PREFIX) == true }) {
+    FetchFailureKind.NETWORK
+  } else FetchFailureKind.PROVIDER
   is UnknownHostException, is ConnectException, is SocketTimeoutException, is SSLException -> FetchFailureKind.NETWORK
   // `IOException` per ultimo: le quattro sopra ne sono sottoclassi e vanno riconosciute prima.
   is IOException -> FetchFailureKind.NETWORK
@@ -36,7 +42,7 @@ fun failureKindOf(error: Throwable): FetchFailureKind = when (error) {
 fun failureTextOf(error: Throwable): String {
   val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
   return when (failureKindOf(error)) {
-    FetchFailureKind.NETWORK -> "rete: $detail"
+    FetchFailureKind.NETWORK -> NETWORK_PREFIX + detail
     FetchFailureKind.PROVIDER -> detail
   }
 }

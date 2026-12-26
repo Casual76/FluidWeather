@@ -156,6 +156,12 @@ class OfficialAlertsHomeTest {
     assertEquals(45.46, milan.latitude!!, 0.0)
   }
 
+  @Test fun lAriaDiUnAltroPostoNonSegueChiSiSposta() {
+    val bologna = HomeScenes.state.copy(latitude = 44.5, longitude = 11.34)
+    assertEquals(bologna.airQuality, bologna.at(44.509, 11.34).airQuality)
+    assertEquals(null, bologna.at(45.46, 9.19).airQuality)
+  }
+
   @Test fun siMandaAlServizioDelPosto() {
     val italy = HomeUiState().withOfficialAlerts(CapResolution(emptyList(), source = OfficialAlertSource.METEOALARM), now)
     assertEquals("meteoalarm.org", officialAlertsSite(italy.officialAlertsSource))

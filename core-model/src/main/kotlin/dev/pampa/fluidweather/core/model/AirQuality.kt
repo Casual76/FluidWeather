@@ -45,8 +45,12 @@ data class AirQualityNow(
   val dominantValue: Double?,
   /** Solo Europa: fuori, il modello CAMS non serve pollini e il campo resta null. */
   val pollen: PollenLevels?,
+  val observedAtMillis: Long,
   /** Tutti gli inquinanti misurati, col loro sotto-indice: la pagina li elenca uno a uno. */
   val pollutants: List<Pollutant> = emptyList(),
   /** La previsione dell'indice, ora per ora, da adesso in avanti. */
   val forecast: List<AqiPoint> = emptyList(),
-)
+) {
+  fun isCurrentAt(nowMillis: Long): Boolean =
+    nowMillis - observedAtMillis in -DataAge.CLOCK_SKEW_MILLIS..3 * 3_600_000L
+}

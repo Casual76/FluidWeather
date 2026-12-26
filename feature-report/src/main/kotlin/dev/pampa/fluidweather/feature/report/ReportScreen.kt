@@ -81,6 +81,7 @@ import dev.pampa.fluidweather.core.data.ObservationRepository
 import dev.pampa.fluidweather.core.model.Observation
 import dev.pampa.fluidweather.core.model.ObservedCondition
 import dev.pampa.fluidweather.core.sensor.LocationProvider
+import dev.pampa.fluidweather.core.sensor.LocationSnapshot
 import dev.pampa.fluidweather.core.sensor.PhoneGeocoder
 import dev.pampa.fluidweather.core.ui.AnimatedObservedConditionIcon
 import dev.pampa.fluidweather.core.ui.BlackSheet
@@ -149,10 +150,8 @@ private class Sending(val condition: ObservedCondition, val row: Deferred<Observ
 
 private enum class Failure(val text: Int) { SEND(R.string.report_failed), UNDO(R.string.report_undo_failed) }
 
-/** Dove e quando: risolto una volta all'apertura, legato alla generazione di wipe corrente. */
 private data class ReportPlace(
-  val latitude: Double?,
-  val longitude: Double?,
+  val fix: LocationSnapshot?,
   val name: String?,
   val wipeGeneration: Long? = null,
   val permitted: Boolean = true,
@@ -222,7 +221,7 @@ private suspend fun locate(deps: ReportDependencies): ReportPlace {
   } else {
     null
   }
-  return ReportPlace(here?.latitude, here?.longitude, null, wipeGeneration = gen, permitted = permitted)
+  return ReportPlace(here, null, wipeGeneration = gen, permitted = permitted)
 }
 
 @Composable
@@ -236,8 +235,8 @@ internal fun ReportContent(deps: ReportDependencies) {
   var selected by rememberSaveable { mutableStateOf(followed?.condition) }
   var sent by rememberSaveable(stateSaver = SentSaver) { mutableStateOf<Observation?>(null) }
   var submitting by rememberSaveable { mutableStateOf(followed != null) }
-  // L'ultima riga che c'era prima di premere: se il processo muore durante l'invio, quella nuova si riconosce da qui.
-  var lastRow by rememberSaveable { mutableStateOf<Long?>(null) }
+  // Quando si e' premuto: se il processo muore durante l'invio, la riga di questo foglio e' quella scritta da allora in poi.
+  var pressedAt by rememberSaveable { mutableStateOf<Long?>(null) }
   // Chi ha premuto e' questo foglio: l'onda parte da qui. Dopo una rotazione c'e' solo da dire com'e' andata.
   var pressedHere by remember { mutableStateOf(false) }
   // Il posto della domanda, che la conferma prende quando la segnalazione e' partita.
@@ -254,12 +253,22 @@ internal fun ReportContent(deps: ReportDependencies) {
     value = null
     val here = lookup.await()
     value = here
-    if (here.latitude != null && here.longitude != null) {
-      val name = reverseGeocode(context, here.latitude, here.longitude)
+    if (here.fix != null) {
+      val name = reverseGeocode(context, here.fix.latitude, here.fix.longitude)
       if (name != null) value = here.copy(name = name)
     }
   }
   val haptics = rememberFluidHaptics()
+
+  fun checkPosition() {
+    // All'invio si aspetta la ricerca gia' partita, anche quella di «Un'altra».
+    if (!lookup.isCompleted) return
+    val current = place ?: return
+    val permitted = deps.locationProvider.hasPermission()
+    if (permitted != current.permitted || (permitted && current.fix?.isFreshAt(System.currentTimeMillis()) != true)) {
+      lookup = deps.saveScope.async { locate(deps) }
+    }
+  }
 
   fun submit() {
     if (submitting) return
@@ -267,18 +276,21 @@ internal fun ReportContent(deps: ReportDependencies) {
     submitting = true
     pressedHere = true
     failure = null
-    lastRow = recent.maxOfOrNull { it.id } ?: 0L
+    pressedAt = System.currentTimeMillis()
+    checkPosition()
     val search = lookup
     val row = deps.saveScope.async(start = CoroutineStart.LAZY) {
       try {
         // Si aspetta la posizione (dieci secondi al massimo): senza, l'osservazione non serve a verificare niente.
         val here = search.await()
+        val now = System.currentTimeMillis()
+        val fix = here.fix?.takeIf { deps.locationProvider.hasPermission() && it.isFreshAt(now) }
         deps.observations.recordIfUnchanged(
           condition = condition,
-          timestampMillis = System.currentTimeMillis(),
-          latitude = here.latitude,
-          longitude = here.longitude,
-          placeName = place?.name,
+          timestampMillis = now,
+          latitude = fix?.latitude,
+          longitude = fix?.longitude,
+          placeName = place?.takeIf { fix != null && it.fix == fix }?.name,
           expectedWipeGeneration = here.wipeGeneration ?: deps.observations.snapshotWipeGeneration(),
         )?.also { sending = null }
       } catch (cancelled: CancellationException) {
@@ -293,15 +305,26 @@ internal fun ReportContent(deps: ReportDependencies) {
 
   LaunchedEffect(submitting) {
     if (!submitting) return@LaunchedEffect
-    val recorded = followed?.row?.await() ?: lastRow?.let { before ->
-      deps.observations.recent(RECENT).first().firstOrNull { it.id > before && it.condition == selected }
+    val attempt = followed
+    // Se l'invio ha risposto null e' fallito. Solo senza l'invio in memoria si cerca la riga.
+    val recorded = when {
+      attempt != null -> attempt.row.await()
+      sent != null -> sent
+      else -> pressedAt?.let { since ->
+        try {
+          deps.observations.recent(RECENT).first().firstOrNull { it.timestampMillis >= since && it.condition == selected }
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          null
+        }
+      }
     }
+    // Se il telefono gira durante l'onda l'esito e' gia' noto, anche prima della conferma.
+    sent = recorded
     sending = null
     fun settle() {
-      if (recorded != null) {
-        room.look()
-        sent = recorded
-      }
+      if (recorded != null) room.look()
       submitting = false
     }
     when {
@@ -356,7 +379,7 @@ internal fun ReportContent(deps: ReportDependencies) {
     modifier = Modifier.fillMaxWidth().overSheetMargins(),
   ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = BlackSheetMargin)) {
-      val done = sent
+      val done = if (submitting) null else sent
       if (done != null) Confirmation(done, room) else Column(Modifier.fillMaxWidth().onGloballyPositioned { room.asked = it }) {
         Text(
           stringResource(R.string.report_question),
@@ -367,7 +390,7 @@ internal fun ReportContent(deps: ReportDependencies) {
           when {
             place == null -> stringResource(R.string.report_locating)
             place?.name != null -> "${place!!.name} · ${fmtTime(System.currentTimeMillis())}"
-            place?.latitude != null -> stringResource(R.string.report_phone_position, fmtTime(System.currentTimeMillis()))
+            place?.fix != null -> stringResource(R.string.report_phone_position, fmtTime(System.currentTimeMillis()))
             place?.permitted == true -> stringResource(R.string.report_no_fix)
             else -> stringResource(R.string.report_no_position)
           },
@@ -377,7 +400,7 @@ internal fun ReportContent(deps: ReportDependencies) {
         )
 
         TutorialSlot(screen = TutorialScreen.REPORT)
-        val night = isNight(System.currentTimeMillis(), place?.latitude, place?.longitude)
+        val night = isNight(System.currentTimeMillis(), place?.fix?.latitude, place?.fix?.longitude)
         WordGrid(most = 3, modifier = Modifier.fillMaxWidth().selectableGroup()) {
           ObservedCondition.entries.forEachIndexed { index, condition ->
             ConditionTile(
@@ -406,7 +429,12 @@ internal fun ReportContent(deps: ReportDependencies) {
         FluidGlassContainer(Modifier.fillMaxWidth().fluidSweepOrigin(sweep, key = SubmitOriginKey).testTag(ReportActionsTag)) {
           GlassActionRow(
             primary = if (done != null) {
-              GlassAction(stringResource(R.string.report_another)) { sent = null; selected = null; failure = null }
+              GlassAction(stringResource(R.string.report_another)) {
+                checkPosition()
+                sent = null
+                selected = null
+                failure = null
+              }
             } else {
               GlassAction(
                 label = when {

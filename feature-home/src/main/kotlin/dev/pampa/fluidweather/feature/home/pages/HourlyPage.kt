@@ -61,6 +61,9 @@ import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.core.ui.rememberUnitFormatter
 import dev.pampa.fluidweather.core.ui.BlackSheetLazy
 import dev.pampa.fluidweather.feature.home.HomeUiState
+import dev.pampa.fluidweather.feature.home.providerMessageRes
+import dev.pampa.fluidweather.feature.home.LocalHomeNow
+import dev.pampa.fluidweather.feature.home.rememberHomeNow
 import dev.pampa.fluidweather.feature.home.DetailClockNote
 import dev.pampa.fluidweather.feature.home.WeatherKindIcon
 import dev.pampa.fluidweather.feature.home.isNightAt
@@ -69,6 +72,7 @@ import dev.pampa.fluidweather.strings.formatNumber
 import dev.pampa.fluidweather.strings.UnitFormatter
 import dev.pampa.fluidweather.strings.labelRes
 import dev.pampa.fluidweather.strings.spokenWindFrom
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -231,12 +235,16 @@ internal class HourlyModel(
  * ~2.400 nodi si componevano tutti all'apertura e venivano ri-posizionati tutti a ogni fotogramma
  * di scorrimento — misurato su un Galaxy S25, 89 ms per fotogramma in apertura e 85 scorrendo.
  */
-internal fun LazyListScope.hourlyPage(model: HourlyModel?, onSkyHour: (Long?) -> Unit = {}) {
+internal fun LazyListScope.hourlyPage(
+  model: HourlyModel?,
+  onSkyHour: (Long?) -> Unit = {},
+  emptyMessage: Int = R.string.common_providers_unavailable,
+) {
   // Ondata 2c-2 · «Il cielo nel tempo»: il punto sotto il dito (con due dita il secondo) diventa l'ora che il cielo
   // della Home mostra; al rilascio null, e il cielo torna adesso. Per TalkBack non cambia niente: il cielo e' decorativo.
   val onScrub: (IntRange?) -> Unit = { range -> onSkyHour(LiveSkyTimeline.scrubbedInstant(range, model?.chartTimes.orEmpty())) }
   if (model == null) {
-    item(key = "hourly-empty") { PageNote(stringResource(R.string.common_waiting_providers)) }
+    item(key = "hourly-empty") { PageNote(stringResource(emptyMessage)) }
     return
   }
   if (model.chartTemps.size >= 2 && model.chartTemps.size == model.chartLabels.size) {
@@ -377,7 +385,7 @@ fun HourlyWeatherSheet(
     contentMaxWidth = contentMaxWidth,
   ) {
     item(key = "hourly-clock-zone") { DetailClockNote(state) }
-    hourlyPage(model, onSkyHour)
+    hourlyPage(model, onSkyHour, state.providerMessageRes)
   }
 }
 
@@ -387,11 +395,11 @@ internal fun rememberHourlyModel(state: HomeUiState): HourlyModel? {
   val units = rememberUnitFormatter()
   val resources = LocalContext.current.resources
   val todayLabel = stringResource(R.string.common_today)
-  // L'ora al passo dell'ora: `System.currentTimeMillis()` in composizione rendeva la chiave
-  // sempre nuova, e con lei si rifaceva tutto.
-  val hourStamp = remember(state.fusedHours) { System.currentTimeMillis() / 3_600_000L }
-  return remember(state.fusedHours, state.providersResponding, units, hourStamp, todayLabel) {
-    HourlyModel.of(state, hourStamp * 3_600_000L, units, resources, todayLabel)
+  // L'ora del posto, non quella di Greenwich: a Delhi il giorno comincia a meta' della sua.
+  val now = LocalHomeNow.current ?: rememberHomeNow(state)
+  val hourStart = Instant.ofEpochMilli(now).atZone(state.placeZone).truncatedTo(ChronoUnit.HOURS).toInstant().toEpochMilli()
+  return remember(state.fusedHours, state.providersResponding, state.placeZone, units, hourStart, todayLabel) {
+    HourlyModel.of(state, hourStart, units, resources, todayLabel)
   }
 }
 

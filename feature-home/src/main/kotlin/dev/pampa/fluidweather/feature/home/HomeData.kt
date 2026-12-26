@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -16,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import dev.antigravity.fluidengine.foundation.FluidDeviceConditions
 import dev.antigravity.fluidengine.ui.theme.AccentPreset
 import dev.pampa.fluidweather.core.data.AppearanceSettingsStore
 import dev.pampa.fluidweather.core.data.CalibrationStore
@@ -49,6 +51,7 @@ import dev.pampa.fluidweather.core.model.WeatherZones
 import dev.pampa.fluidweather.core.model.hourContaining
 import dev.pampa.fluidweather.core.model.nearestHour
 import dev.pampa.fluidweather.core.model.nearestHourToday
+import dev.pampa.fluidweather.core.model.overlapping
 import dev.pampa.fluidweather.core.model.todayRange
 import dev.pampa.fluidweather.core.sensor.CalibrationController
 import dev.pampa.fluidweather.core.sensor.LocationProvider
@@ -60,7 +63,9 @@ import dev.pampa.fluidweather.strings.WeatherGlanceSummary
 import dev.pampa.fluidweather.core.weather.AirQualityClient
 import dev.pampa.fluidweather.core.weather.AlertCoverage
 import dev.pampa.fluidweather.core.weather.CapResolution
+import dev.pampa.fluidweather.core.weather.FetchFailureKind
 import dev.pampa.fluidweather.core.weather.GeocodingClient
+import dev.pampa.fluidweather.core.weather.failureKindOf
 import dev.pampa.fluidweather.core.weather.NextHoursRainPolicy
 import dev.pampa.fluidweather.core.weather.NextHoursTimeline
 import dev.pampa.fluidweather.core.weather.NextHoursTimelineModel
@@ -82,7 +87,10 @@ import dev.pampa.fluidweather.core.model.OfficialAlert
 import dev.pampa.fluidweather.core.model.OfficialAlertSource
 import dev.pampa.fluidweather.core.model.WeatherBrief
 import dev.pampa.fluidweather.core.data.RoutineWindowStore
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -269,6 +277,8 @@ data class HomeUiState(
   val nextHours: NextHoursTimeline? = null,
   /** La pioggia delle prossime ore, la stessa delle notifiche: la calcola [atTime], la leggono i chip. */
   val rainOutlook: RainOutlook? = null,
+  /** Il motivo del vuoto solo quando manca la previsione. */
+  val providerFailure: FetchFailureKind? = null,
 ) {
   /** Il fuso del posto in scena, uno per tutta la Home: «oggi» e gli orari sono i suoi, non quelli del telefono. */
   val placeZone: ZoneId get() = resolvedZone.zoneId
@@ -290,11 +300,13 @@ internal fun HomeUiState.withOfficialAlerts(found: CapResolution, nowMillis: Lon
 }
 
 /**
- * La Home sta in quel punto. Le allerte trovate altrove non lo seguono: a Milano si leggerebbe quella di Bologna finche' il servizio tace.
+ * La Home sta in quel punto. L'aria e le allerte trovate altrove non lo seguono: a Milano si leggerebbe quella di Bologna finche' il servizio tace.
  * Tre chilometri: la posizione approssimata di Android salta da una cella all'altra di due (2,83 in diagonale) anche a chi sta fermo.
  */
 internal fun HomeUiState.at(latitude: Double, longitude: Double): HomeUiState {
-  val here = copy(latitude = latitude, longitude = longitude, hasLocation = true)
+  val moved = homePoint(this.latitude, this.longitude)
+    ?.let { haversineKm(it.latitude, it.longitude, latitude, longitude) > WeatherSnapshotRefresher.MAX_DISTANCE_KM } == true
+  val here = copy(latitude = latitude, longitude = longitude, hasLocation = true, airQuality = airQuality.takeUnless { moved })
   val found = officialAlertsPoint ?: return here
   if (haversineKm(found.latitude, found.longitude, latitude, longitude) <= WeatherSnapshotRefresher.MAX_DISTANCE_KM) return here
   return here.copy(officialAlerts = emptyList(), officialAlertsUnverified = false, officialAlertsSource = null, officialAlertsPoint = null)
@@ -372,6 +384,9 @@ internal fun HomeUiState.headerWeather(nowMillis: Long): HomeHeaderWeather {
   )
 }
 
+/** Il foglio e il pannello del tablet seguono lo stesso orologio della Home. */
+internal val LocalHomeNow = compositionLocalOf<Long?> { null }
+
 /**
  * L'ora della Home: scatta ogni minuto e quando arriva qualcosa di nuovo. Senza il secondo scatto quello che si e' appena
  * scaricato sarebbe «del futuro» fino al minuto dopo, e la testata passerebbe dalla temperatura attuale a quella dell'ora.
@@ -384,11 +399,41 @@ internal fun rememberHomeNow(arrived: HomeUiState): Long {
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
       while (true) {
         minute = System.currentTimeMillis()
-        delay(60_000L)
+        delay(60_000L - minute % 60_000L)
       }
     }
   }
   return remember(minute, arrived.weatherBrief, arrived.dataAtMillis) { System.currentTimeMillis() }
+}
+
+internal val HomeUiState.providerMessageRes: Int
+  get() = when {
+    loading -> R.string.common_waiting_providers
+    !hasLocation -> R.string.tile_needs_location
+    providerFailure == FetchFailureKind.NETWORK -> R.string.radar_trouble_network
+    providerFailure == FetchFailureKind.PROVIDER -> R.string.common_providers_unavailable
+    else -> R.string.widget_no_recent_data
+  }
+
+/** C'e' ancora qualcosa da dire da adesso in avanti: le sole ore passate, conservate dal giro prima, sono una Home vuota. */
+private fun HomeUiState.hasHoursAhead(): Boolean = fusedHours.overlapping(System.currentTimeMillis()).isNotEmpty()
+
+internal fun HomeUiState.finishLoad(error: Throwable?, online: Boolean): HomeUiState = copy(
+  loading = false,
+  refreshing = false,
+  providerFailure = when {
+    hasHoursAhead() -> null
+    !online -> FetchFailureKind.NETWORK
+    error != null -> failureKindOf(error)
+    else -> FetchFailureKind.PROVIDER
+  },
+)
+
+/** Il primo valore e' la rete all'apertura. Al ritorno si aspetta l'esito del giro gia' in corso. */
+internal suspend fun retryHomeOnReconnect(online: Flow<Boolean>, home: Flow<HomeUiState>, retry: () -> Unit) {
+  online.distinctUntilChanged().drop(1).collectLatest { connected ->
+    if (connected && !home.first { !it.loading }.hasHoursAhead()) retry()
+  }
 }
 
 /** Quanto si aspetta al massimo un fix per un giro silenzioso: la ripresa non deve inchiodarsi. */
@@ -434,15 +479,21 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   // Cresce a ogni pull to refresh, ed e' la chiave che fa ripartire il caricamento da capo.
   var reloads by remember { mutableIntStateOf(0) }
+  var reconnects by remember { mutableIntStateOf(0) }
 
-  LaunchedEffect(deps, place, reloads, active, lifecycle, wiped) {
+  LaunchedEffect(deps, place, reloads, reconnects, active, lifecycle, wiped) {
     if (!active || wiped) return@LaunchedEffect
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
       coroutineScope {
         // Il corpo qui sotto scrive in `value` come prima: e' lo stesso caricamento, spostato.
         val loadGeneration = deps.dataGeneration()
         var value by GenerationHomeState(holder, deps.dataGeneration, loadGeneration, currentCoroutineContext())
-        value = value.copy(loading = true, refreshing = reloads > 0)
+        value = value.copy(loading = true, refreshing = reloads > 0, providerFailure = null)
+        launch {
+          retryHomeOnReconnect(FluidDeviceConditions.state.map { it.online }, snapshotFlow { holder.value }) {
+            if (!wiped && deps.dataGeneration() == loadGeneration) reconnects++
+          }
+        }
         val now = System.currentTimeMillis()
         val key = if (place.isGps) WeatherSnapshot.GPS_KEY else WeatherSnapshot.keyFor(place.id)
 
@@ -536,12 +587,12 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
             officialAlertsSource = value.officialAlertsSource, officialAlertsPoint = value.officialAlertsPoint)
           briefSnapshot = null
         }
-        val snapshotCandidate = if (canRefresh && (cached == null || cached.ageMillis(now) !in -WeatherSnapshotRefresher.CLOCK_SKEW_MILLIS..cadenceMillis)) {
-          homeCatching { deps.snapshotRefresher.refresh(key, latitude, longitude, registerPredictions = registerHere) }.getOrNull()
-            ?: cached
-        } else {
-          cached
-        }
+        val needsRefresh = cached == null || cached.fused.hours.isEmpty() ||
+          cached.ageMillis(now) !in -WeatherSnapshotRefresher.CLOCK_SKEW_MILLIS..cadenceMillis
+        val attempt = if (canRefresh && needsRefresh) {
+          homeCatching { deps.snapshotRefresher.refresh(key, latitude, longitude, registerPredictions = registerHere) }
+        } else null
+        val snapshotCandidate = attempt?.getOrNull() ?: cached
         val snapshot = homeCatching { deps.snapshotRefresher.lastKnown(key) }.getOrNull()
           ?.takeIf { homeSnapshotMatches(place, homePoint(latitude, longitude), it) && (invalidatedBefore == null || it.fetchedAtMillis > invalidatedBefore!!) }
           ?: snapshotCandidate?.takeIf { homeSnapshotMatches(place, homePoint(latitude, longitude), it) && (invalidatedBefore == null || it.fetchedAtMillis > invalidatedBefore!!) }
@@ -582,7 +633,6 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
               verdictHistory = history,
               nowcastExplanation = nowcast.explanation,
               readiness = nowcast.readiness,
-              loading = false,
             )
           }
         } else {
@@ -594,13 +644,12 @@ fun rememberHomeState(deps: HomeDependencies, place: Place, active: Boolean = tr
             verdictHistory = emptyList(),
             nowcastExplanation = null,
             readiness = null,
-            loading = false,
           )
         }
 
         // Forecast/local acquisition is complete even if local acquisition failed.
         // Auxiliary air/name lookups must not hold the refresh indicator open.
-        value = value.copy(loading = false, refreshing = false)
+        value = value.finishLoad(attempt?.exceptionOrNull(), FluidDeviceConditions.current.online)
 
         val air = homeCatching { deps.airQualityClient.now(latitude, longitude) }.getOrNull()
         if (air != null && homeReadIsCurrent(deps.dataGeneration, loadGeneration)) {
@@ -831,14 +880,16 @@ fun HomeUiState.withSnapshot(snapshot: WeatherSnapshot, nowMillis: Long): HomeUi
     providerCurrent = snapshot.context?.current,
     cloudCover = nowValues?.get(FusionVariables.CLOUD_COVER)?.value,
     providersResponding = snapshot.providersResponding,
+    providerFailure = null,
     fusedHours = fused.hours,
     rain = snapshot.rain,
     dayArchive = snapshot.dayArchive,
     snapshotZoneId = snapshot.zoneId,
-    observedPrecipitation = snapshot.context?.hourly
-      ?.filter { it.timestampMillis <= nowMillis }
-      ?.mapNotNull { point -> point.precipitationMm?.let { point.timestampMillis to it } }
-      ?: observedPrecipitation,
+    observedPrecipitation = snapshot.context?.let { context ->
+      val until = minOf(nowMillis, context.fetchedAtMillis)
+      context.hourly.filter { it.timestampMillis <= until }
+        .mapNotNull { point -> point.precipitationMm?.let { point.timestampMillis to it } }
+    } ?: observedPrecipitation,
   )
 }
 
@@ -875,6 +926,15 @@ suspend fun resolveGpsLocationName(context: Context, latitude: Double, longitude
   withContext(Dispatchers.IO) {
     homeCatching { PhoneGeocoder.placeName(context, latitude, longitude) }.getOrNull()
   }
+
+/** La scelta cambia solo dopo la scrittura in archivio. */
+internal suspend fun changeSavedPlace(
+  write: suspend () -> Boolean,
+  onFailure: suspend () -> Unit,
+  onSuccess: () -> Unit,
+) {
+  if (homeCatching { write() }.getOrDefault(false)) onSuccess() else onFailure()
+}
 
 /** Ordinary failures may degrade gracefully; structured cancellation must always propagate. */
 private inline fun <T> homeCatching(block: () -> T): Result<T> = try {

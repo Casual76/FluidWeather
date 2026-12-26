@@ -27,7 +27,7 @@ class AirQualityClient(
       "&current=european_aqi,pm2_5,pm10,ozone,nitrogen_dioxide,sulphur_dioxide" +
       "&hourly=european_aqi,alder_pollen,birch_pollen,grass_pollen,olive_pollen,ragweed_pollen" +
       "&timeformat=unixtime&timezone=UTC&forecast_days=2"
-    val root = runCatching { http.readJson(url, FORECAST_TTL_MILLIS) }.getOrNull() ?: return null
+    val (root, downloadedAt) = runCatching { http.readJsonTimed(url, FORECAST_TTL_MILLIS) }.getOrNull() ?: return null
 
     val current = root["current"]
     val aqi = current["european_aqi"].double()?.toInt() ?: return null
@@ -47,6 +47,7 @@ class AirQualityClient(
     val dominant = pollutants.maxByOrNull { it.subIndex }
 
     return AirQualityNow(
+      observedAtMillis = current["time"].double()?.toLong()?.times(1_000L) ?: downloadedAt,
       europeanAqi = aqi,
       band = AqiBand.of(aqi),
       dominantPollutant = dominant?.name,

@@ -116,22 +116,18 @@ internal fun LocationPaneContent(
 ) {
   var query by rememberSaveable { mutableStateOf("") }
   var attempt by remember { mutableIntStateOf(0) }
-  var results by remember { mutableStateOf<List<Place>>(emptyList()) }
-  var searching by remember { mutableStateOf(false) }
-  var trouble by remember { mutableStateOf<SearchTrouble?>(null) }
+  val term = query
+  var results by remember(term, attempt) { mutableStateOf<List<Place>>(emptyList()) }
+  var searching by remember(term, attempt) { mutableStateOf(false) }
+  var trouble by remember(term, attempt) { mutableStateOf<SearchTrouble?>(null) }
 
   // Debounce: si cerca quando le dita si fermano, non a ogni lettera.
-  LaunchedEffect(query, attempt) {
-    trouble = null
-    searching = false
-    if (query.trim().length < 2) {
-      results = emptyList()
-      return@LaunchedEffect
-    }
+  LaunchedEffect(term, attempt) {
+    if (term.trim().length < 2) return@LaunchedEffect
     delay(350)
     searching = true
     val found = try {
-      search(query)
+      search(term)
     } catch (cancelled: CancellationException) {
       throw cancelled
     } catch (error: Exception) {
@@ -170,8 +166,10 @@ internal fun LocationPaneContent(
             selected = false,
             onRemove = null,
             onClick = {
-              onSaveAndSelect(place, null)
-              onDismiss()
+              if (query == term) {
+                onSaveAndSelect(place, null)
+                onDismiss()
+              }
             },
           )
         }

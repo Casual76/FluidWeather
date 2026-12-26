@@ -97,6 +97,8 @@
   <string name="aq_pollen">Pollen</string>
   <string name="aq_pollen_europe">Pollen is served only in Europe, by the CAMS model.</string>
   <string name="aq_pollen_thresholds">Generic thresholds: low under 10 grains/m³, moderate up to 50, high up to 100, very high beyond. Sensitivity is personal.</string>
+  <string name="aq_pollutants">Pollutants</string>
+  <string name="aq_reading_time">Reading from %1$s</string>
   <string name="aq_pollutants_now">Pollutants now</string>
   <string name="aq_unavailable_point">Air quality not available for this point.</string>
   <string name="aq_worst_ahead">Worst ahead</string>
@@ -240,6 +242,7 @@
   <string name="common_tomorrow">Tomorrow</string>
   <string name="common_verifications_count">%1$s verifications</string>
   <string name="common_visibility">Visibility</string>
+  <string name="common_providers_unavailable">Weather services are not responding.</string>
   <string name="common_waiting_providers">Waiting for the weather services…</string>
   <string name="common_wind">Wind</string>
   <string name="common_yesterday">Yesterday</string>
@@ -661,6 +664,7 @@
   <string name="level_quiet">Quiet</string>
   <string name="level_watch">Watch</string>
   <string name="loc_results">Results</string>
+  <string name="loc_remove_failed">Could not remove this place</string>
   <string name="loc_saved">Your places</string>
   <string name="loc_search_empty">No place with this name.</string>
   <string name="loc_search_failed">The search service isn\'t responding.</string>

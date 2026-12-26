@@ -27,6 +27,8 @@ import dev.pampa.fluidweather.core.model.AqiBand
 import dev.pampa.fluidweather.core.ui.SideOrBelow
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.feature.home.HomeUiState
+import dev.pampa.fluidweather.feature.home.LocalHomeNow
+import dev.pampa.fluidweather.feature.home.rememberHomeNow
 import dev.pampa.fluidweather.feature.home.aqiColor
 import dev.pampa.fluidweather.strings.R
 import androidx.compose.ui.res.stringResource
@@ -47,7 +49,11 @@ internal fun AirQualityPage(state: HomeUiState) {
     return
   }
 
+  val now = LocalHomeNow.current ?: rememberHomeNow(state)
+  val current = air.isCurrentAt(now)
+  val zone = state.placeZone
   PageSection(stringResource(R.string.aq_index_title))
+  if (!current) PageNote(stringResource(R.string.aq_reading_time, TimeFormats.dayTime(air.observedAtMillis, zone)))
   val aqiBandLabel = stringResource(air.band.labelRes())
   val aqiThresholds = listOf(
     FluidGaugeThreshold(21f, color = WeatherColors.aqi(AqiBand.FAIR)),
@@ -75,7 +81,7 @@ internal fun AirQualityPage(state: HomeUiState) {
   ThresholdNames(listOf(0 to AqiBand.GOOD, 21 to AqiBand.FAIR, 41 to AqiBand.MODERATE, 61 to AqiBand.POOR, 81 to AqiBand.VERY_POOR, 101 to AqiBand.EXTREMELY_POOR)
     .map { (from, band) -> Triple(from, stringResource(band.labelRes()), WeatherColors.aqi(band)) })
 
-  PageSection(stringResource(R.string.aq_pollutants_now))
+  PageSection(stringResource(if (current) R.string.aq_pollutants_now else R.string.aq_pollutants))
   if (air.pollutants.isEmpty()) {
     PageNote(stringResource(R.string.aq_no_concentrations))
   } else {
@@ -122,8 +128,8 @@ internal fun AirQualityPage(state: HomeUiState) {
 
   PageSection(stringResource(R.string.aq_forecast))
   val forecast = air.forecast
-  if (forecast.size >= 2) {
-    val zone = state.placeZone
+  val worst = forecast.filter { it.timestampMillis > now }.maxByOrNull { it.europeanAqi }
+  if (worst != null) {
     val aqiSeries = remember(forecast, zone) {
       buildRegularChartSeries(
         samples = forecast.map { it.timestampMillis to it.europeanAqi.toDouble() },
@@ -150,10 +156,7 @@ internal fun AirQualityPage(state: HomeUiState) {
         },
       )
     }
-    val worst = forecast.maxByOrNull { it.europeanAqi }
-    if (worst != null) {
-      StatRow(stringResource(R.string.aq_worst_ahead), "${worst.europeanAqi} · ${stringResource(AqiBand.of(worst.europeanAqi).labelRes())}", TimeFormats.day(worst.timestampMillis, zone) + " " + TimeFormats.time(worst.timestampMillis, zone))
-    }
+    StatRow(stringResource(R.string.aq_worst_ahead), "${worst.europeanAqi} · ${stringResource(AqiBand.of(worst.europeanAqi).labelRes())}", TimeFormats.day(worst.timestampMillis, zone) + " " + TimeFormats.time(worst.timestampMillis, zone))
   } else {
     PageNote(stringResource(R.string.aq_no_forecast))
   }

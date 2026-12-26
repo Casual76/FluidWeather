@@ -439,22 +439,45 @@ class SnapshotAndAlertsTest {
   @Test
   fun `un contesto di domani non si riporta`() = contextAfter(-3_600_000L)
 
-  private fun contextAfter(passedMillis: Long) = runTest {
+  @Test
+  fun `il GPS spostato non eredita il contesto ancora fresco del posto precedente`() =
+    contextAfter(60_000L, spostamento = 0.1)
+
+  /** Due passi da due chilometri e mezzo: ognuno e' vicino al precedente, ma non al posto del contesto. */
+  @Test
+  fun `il contesto non segue chi si allontana un pezzo alla volta`() = runTest {
     val store = WeatherSnapshotStore(Files.createTempDirectory("snapshots").toFile())
     var clock = now
-    // Le ore coprono tutte e due le volte: a non riportarlo dev'essere la sua eta'.
     val hours = (-24..24).map { HourlyPoint(now + it * 3_600_000L, temperatureC = 20.0) }
-    val conContesto = roundSourceOf({ at -> WeatherRound(listOf(fetchOf(43.8, 11.2, at, hourly = hours)), FusedForecast(emptyList(), emptyMap())) }) { clock }
-    WeatherSnapshotRefresher(conContesto, store) { clock }.refresh("gps", 43.8, 11.2)
+    suspend fun round(latitude: Double, openMeteo: Boolean) = WeatherSnapshotRefresher(roundSourceOf({ at ->
+      val fetches = if (openMeteo) listOf(fetchOf(latitude, 0.0, at, hourly = hours))
+      else listOf(failureOf(ProviderRegistry.OPEN_METEO), fetchOf(latitude, 0.0, at, providerId = "met-norway"))
+      WeatherRound(fetches, FusedForecast(emptyList(), emptyMap()))
+    }) { clock }, store) { clock }.refresh("gps", latitude, 0.0)
+
+    round(0.0, openMeteo = true)
+    clock += 60_000L
+    assertNotNull(round(0.0225, openMeteo = false).context)
+    clock += 60_000L
+    assertNull(round(0.045, openMeteo = false).context)
+  }
+
+  private fun contextAfter(passedMillis: Long, spostamento: Double = 0.0) = runTest {
+    val store = WeatherSnapshotStore(Files.createTempDirectory("snapshots").toFile())
+    var clock = now
+    // Le ore coprono tutte e due le volte: contano solo eta' e distanza.
+    val hours = (-24..24).map { HourlyPoint(now + it * 3_600_000L, temperatureC = 20.0) }
+    val conContesto = roundSourceOf({ at -> WeatherRound(listOf(fetchOf(0.0, 0.0, at, hourly = hours)), FusedForecast(emptyList(), emptyMap())) }) { clock }
+    WeatherSnapshotRefresher(conContesto, store) { clock }.refresh("gps", 0.0, 0.0)
 
     clock += passedMillis
     val senzaOpenMeteo = roundSourceOf({ at ->
       WeatherRound(
-        listOf(failureOf(ProviderRegistry.OPEN_METEO), fetchOf(43.8, 11.2, at, providerId = "met-norway")),
+        listOf(failureOf(ProviderRegistry.OPEN_METEO), fetchOf(spostamento, 0.0, at, providerId = "met-norway")),
         FusedForecast(emptyList(), emptyMap()),
       )
     }) { clock }
-    val dopo = WeatherSnapshotRefresher(senzaOpenMeteo, store) { clock }.refresh("gps", 43.8, 11.2)
+    val dopo = WeatherSnapshotRefresher(senzaOpenMeteo, store) { clock }.refresh("gps", spostamento, 0.0)
 
     assertNull(dopo.context)
     assertNull(dopo.contextCarriedFromMillis)

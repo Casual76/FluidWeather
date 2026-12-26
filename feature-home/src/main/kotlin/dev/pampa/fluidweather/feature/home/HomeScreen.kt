@@ -75,6 +75,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.State
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -130,12 +131,15 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onSizeChanged
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassModalHost
 import dev.antigravity.fluidengine.ui.fluid.FluidGlassQuality
+import dev.antigravity.fluidengine.ui.fluid.FluidNotification
+import dev.antigravity.fluidengine.ui.fluid.FluidNotificationTone
 import dev.antigravity.fluidengine.ui.fluid.FluidPaneScaffold
 import dev.antigravity.fluidengine.ui.fluid.FluidScreenDefaults
 import dev.antigravity.fluidengine.ui.fluid.FluidSpinner
 import dev.antigravity.fluidengine.ui.fluid.GlassBackdropState
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.LocalFluidMotionPolicy
+import dev.antigravity.fluidengine.ui.fluid.LocalFluidNotificationHostState
 import dev.antigravity.fluidengine.ui.fluid.LocalGlassBackdrop
 import dev.antigravity.fluidengine.ui.fluid.rememberFluidGlassModalHostState
 import dev.antigravity.fluidengine.ui.fluid.fluidGlassModalObscured
@@ -364,6 +368,7 @@ fun HomeScreen(
   ) {
     HomeShell(
       state = state,
+      nowMillis = nowMillis,
       headerWeather = headerWeather,
       sceneBudget = sceneBudget,
       deps = deps,
@@ -400,6 +405,7 @@ fun HomeScreen(
 @Composable
 private fun HomeShell(
   state: HomeUiState,
+  nowMillis: Long,
   headerWeather: HomeHeaderWeather,
   sceneBudget: SceneBudget,
   deps: HomeDependencies,
@@ -451,6 +457,18 @@ private fun HomeShell(
 
   val gridState = rememberLazyGridState()
   val scope = rememberCoroutineScope()
+  val notifications = LocalFluidNotificationHostState.current
+  val context = LocalContext.current
+  suspend fun placeWarning(message: Int) {
+    notifications?.show(FluidNotification(
+      id = "place-${System.currentTimeMillis()}",
+      title = context.getString(R.string.loc_title),
+      message = context.getString(message),
+      tone = FluidNotificationTone.Warning,
+      durationMillis = 4_000L,
+    ))
+  }
+
   val reducedMotion = LocalFluidMotionPolicy.current.reducedMotion
 
   // Il pull to refresh e' lo stesso bordo elastico che l'engine usa nelle sue schermate
@@ -533,6 +551,8 @@ private fun HomeShell(
   val labModel = rememberHomeLabModel(state, deps, labPages)
   val labSheetOpen = detail.labSheet != null
   val selectedWidget: HomeWidget? = detail.sheet
+  val moonDay = rememberDetailDay(chosenPlaceId)
+  val dailyDay = rememberDetailDay(chosenPlaceId)
   // I fogli che si aprono con un tocco restano aperti quando l'Activity rinasce (il tablet che gira), come quelli delle tessere.
   // Prima di aver letto le localita' la Home sta sul GPS, che ha le sue allerte: fin li' il foglio aspetta.
   var alertsAsked by rememberSaveable(chosenPlaceId, saver = savedFor(chosenPlaceId, false)) { mutableStateOf(false) }
@@ -643,6 +663,9 @@ private fun HomeShell(
       LocalWeatherGlassLevel provides glassLevel,
       LocalFluidGlassQuality provides glassQuality,
       LocalFluidGlassModalHostState provides modalHost,
+      LocalHomeNow provides nowMillis,
+      LocalMoonDay provides moonDay,
+      LocalDailyDay provides dailyDay,
     ) {
       val morphMenu = rememberFluidMorphMenuState()
       // Ondata 2c-3 · La Home di oggi: sul telefono a tutta finestra come sempre, sul tablet nel pannello di sinistra.
@@ -849,8 +872,10 @@ private fun HomeShell(
         onSelect = { place -> deps.selectedPlaceStore.select(place.id) },
         onSaveAndSelect = { place, expectedWipeGen ->
           scope.launch {
-            val saved = deps.savedLocations.save(place, expectedWipeGeneration = expectedWipeGen)
-            if (saved) {
+            changeSavedPlace(
+              write = { deps.savedLocations.save(place, expectedWipeGeneration = expectedWipeGen) },
+              onFailure = { placeWarning(R.string.shared_forecast_save_failed) },
+            ) {
               deps.selectedPlaceStore.select(place.id)
               haptics.play(FluidHapticEvent.Confirm)
             }
@@ -858,9 +883,13 @@ private fun HomeShell(
         },
         onRemove = { place ->
           scope.launch {
-            deps.savedLocations.remove(place.id)
-            if (place.id == selectedPlace.id) deps.selectedPlaceStore.select(Place.GPS_ID)
-            haptics.play(FluidHapticEvent.Reject)
+            changeSavedPlace(
+              write = { deps.savedLocations.removeIfValid(place.id) },
+              onFailure = { placeWarning(R.string.loc_remove_failed) },
+            ) {
+              if (place.id == deps.selectedPlaceStore.current()) deps.selectedPlaceStore.select(Place.GPS_ID)
+              haptics.play(FluidHapticEvent.Reject)
+            }
           }
         },
       )
@@ -1430,6 +1459,14 @@ private val HeaderGap = 12.dp
 
 /** Quanto si aspettano le allerte per rimettere il loro foglio dov'era. */
 private const val AlertsReturnMillis = 1_500L
+
+// Il giorno di calendario resta lo stesso anche se girando il tablet il foglio diventa il pannello di destra.
+internal val LocalMoonDay = compositionLocalOf<MutableState<Long?>?> { null }
+internal val LocalDailyDay = compositionLocalOf<MutableState<Long?>?> { null }
+
+@Composable
+internal fun rememberDetailDay(placeId: Long): MutableState<Long?> =
+  rememberSaveable(placeId, saver = savedFor<Long?>(placeId, null)) { mutableStateOf<Long?>(null) }
 
 /**
  * Salva uno stato insieme al posto a cui si riferisce. Dopo un processo ucciso la Home riparte da «La mia posizione»: il foglio di

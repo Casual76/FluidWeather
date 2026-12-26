@@ -300,7 +300,7 @@ private fun HourlyTile(state: HomeUiState) {
       .take(24)
   }
   if (hours.isEmpty()) {
-    EmptyTileBody(stringResource(R.string.common_waiting_providers))
+    EmptyTileBody(stringResource(state.providerMessageRes))
     return
   }
   val zone = celestialZone(state)
@@ -436,7 +436,7 @@ private fun DailyTile(state: HomeUiState) {
     DailyAggregate.of(state.fusedHours, zone, state.latitude, state.longitude, today, 10, state.providerCurrent)
   }
   if (days.isEmpty()) {
-    EmptyTileBody(stringResource(R.string.common_waiting_providers))
+    EmptyTileBody(stringResource(state.providerMessageRes))
     return
   }
   val locale = LocalConfiguration.current.locales[0]
@@ -471,7 +471,7 @@ private fun PressureTile(state: HomeUiState) {
   if (!state.barometerApplies) {
     val hour = state.fusedHours.nearestHour(System.currentTimeMillis())?.first
     val forecast = hour?.values?.get(FusionVariables.PRESSURE_MSL)?.value?.takeIf { it.isFinite() }
-    if (forecast == null) EmptyTileBody(stringResource(R.string.common_waiting_providers))
+    if (forecast == null) EmptyTileBody(stringResource(state.providerMessageRes))
     else PressureReading(forecast, stringResource(R.string.widget_baro_source_providers), stringResource(state.providerPressureNoteRes))
     return
   }
@@ -510,9 +510,11 @@ internal fun aqiColor(band: AqiBand): Color = WeatherColors.aqi(band)
 
 @Composable
 private fun AirQualityTile(state: HomeUiState) {
-  val air = state.airQuality
+  val now = LocalHomeNow.current
+  // Un'aria di ore fa non e' quella di adesso: la pagina la mostra con la sua ora.
+  val air = state.airQuality?.takeIf { now == null || it.isCurrentAt(now) }
   if (air == null) {
-    EmptyTileBody(stringResource(R.string.tile_air_unavailable))
+    EmptyTileBody(stringResource(if (state.airQuality == null) R.string.tile_air_unavailable else R.string.widget_no_recent_data))
     return
   }
   Spacer(Modifier.height(4.dp))
@@ -739,7 +741,7 @@ private fun DetailsTile(state: HomeUiState) {
   val now = System.currentTimeMillis()
   val hour = state.fusedHours.nearestHour(now)?.first
   if (hour == null) {
-    EmptyTileBody(stringResource(R.string.common_waiting_providers))
+    EmptyTileBody(stringResource(state.providerMessageRes))
     return
   }
   fun value(variable: String): Double? = hour.values[variable]?.value

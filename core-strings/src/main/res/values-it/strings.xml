@@ -97,6 +97,8 @@
   <string name="aq_pollen">Pollini</string>
   <string name="aq_pollen_europe">I pollini sono serviti solo in Europa dal modello CAMS.</string>
   <string name="aq_pollen_thresholds">Soglie generiche: basso sotto 10 grani/m³, moderato fino a 50, alto fino a 100, oltre molto alto. La sensibilità è personale.</string>
+  <string name="aq_pollutants">Inquinanti</string>
+  <string name="aq_reading_time">Lettura del %1$s</string>
   <string name="aq_pollutants_now">Inquinanti adesso</string>
   <string name="aq_unavailable_point">Qualità dell\'aria non disponibile per questo punto.</string>
   <string name="aq_worst_ahead">Peggiore in arrivo</string>
@@ -240,6 +242,7 @@
   <string name="common_tomorrow">Domani</string>
   <string name="common_verifications_count">%1$s verifiche</string>
   <string name="common_visibility">Visibilità</string>
+  <string name="common_providers_unavailable">I servizi meteo non rispondono.</string>
   <string name="common_waiting_providers">In attesa dei servizi meteo…</string>
   <string name="common_wind">Vento</string>
   <string name="common_yesterday">Ieri</string>
@@ -661,6 +664,7 @@
   <string name="level_quiet">Quiete</string>
   <string name="level_watch">Sorveglianza</string>
   <string name="loc_results">Risultati</string>
+  <string name="loc_remove_failed">Impossibile rimuovere questa località</string>
   <string name="loc_saved">Le tue località</string>
   <string name="loc_search_empty">Nessuna località con questo nome.</string>
   <string name="loc_search_failed">Il servizio di ricerca non risponde.</string>

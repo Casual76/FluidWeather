@@ -25,6 +25,7 @@ import dev.pampa.fluidweather.core.ui.TutorialScreen
 import dev.pampa.fluidweather.core.ui.TutorialSlot
 import dev.pampa.fluidweather.core.ui.WeatherColors
 import dev.pampa.fluidweather.feature.home.HomeUiState
+import dev.pampa.fluidweather.feature.home.providerMessageRes
 import dev.pampa.fluidweather.feature.home.providerPressureNoteRes
 import dev.pampa.fluidweather.nowcast.cleaning.AltitudeSource
 import dev.pampa.fluidweather.nowcast.cleaning.CleaningResult
@@ -206,7 +207,7 @@ fun ProviderPressurePage(state: HomeUiState) {
 
   if (series.isEmpty()) {
     PageSection(stringResource(R.string.quality_hourly_value))
-    PageNote(stringResource(R.string.common_waiting_providers))
+    PageNote(stringResource(state.providerMessageRes))
     PageSection(stringResource(R.string.pressure_provider_title))
     PageNote(stringResource(state.providerPressureNoteRes))
     return
