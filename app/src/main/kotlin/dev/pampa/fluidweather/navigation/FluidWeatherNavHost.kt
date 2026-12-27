@@ -57,6 +57,7 @@ import dev.antigravity.fluidengine.ui.navigation.composable
 import dev.antigravity.fluidengine.ui.page.FluidBackSwipe
 import dev.pampa.fluidweather.AppGraph
 import dev.pampa.fluidweather.BuildConfig
+import dev.pampa.fluidweather.DamagedKeysOnPageEffect
 import dev.pampa.fluidweather.MainActivity
 import dev.pampa.fluidweather.account.HomeForecastShareHost
 import dev.pampa.fluidweather.account.SaveSharedPlaceOutcome
@@ -657,6 +658,7 @@ private fun FluidWeatherRoutes(
       val deps = remember(graph) {
         ProvidersDependencies(providerKeys = graph.providerKeysStore, fusionSettings = graph.fusionSettingsStore)
       }
+      DamagedKeysOnPageEffect(graph)
       ProvidersScreen(deps = deps, onBack = { navController.popBackStack() })
     }
     composable(Routes.Ai) {

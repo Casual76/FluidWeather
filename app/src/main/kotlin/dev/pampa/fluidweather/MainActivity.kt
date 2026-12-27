@@ -523,7 +523,7 @@ private fun CrashNoticeEffect(graph: AppGraph, host: FluidNotificationHostState)
 
 /** 2.2.1 · Il file delle chiavi era rovinato e adesso e' da parte: chi le aveva inserite lo deve sapere. */
 @Composable
-private fun DamagedKeysNoticeEffect(graph: AppGraph, host: FluidNotificationHostState) {
+internal fun DamagedKeysNoticeEffect(graph: AppGraph, host: FluidNotificationHostState) {
   val title = stringResource(R.string.prov_keys_lost_title)
   val text = stringResource(R.string.prov_keys_lost_banner)
   LaunchedEffect(graph, host) {
@@ -531,7 +531,7 @@ private fun DamagedKeysNoticeEffect(graph: AppGraph, host: FluidNotificationHost
     if (!graph.keysNoticeShown.compareAndSet(false, true)) return@LaunchedEffect
     host.show(
       FluidNotification(
-        id = "provider-keys-damaged",
+        id = DAMAGED_KEYS_NOTICE,
         title = title,
         message = text,
         tone = FluidNotificationTone.Warning,
@@ -540,6 +540,19 @@ private fun DamagedKeysNoticeEffect(graph: AppGraph, host: FluidNotificationHost
     )
   }
 }
+
+/** «Servizi e chiavi» lo dice gia' in cima: li' l'avviso non deve comparire sopra, e se c'e' se ne va. */
+@Composable
+internal fun DamagedKeysOnPageEffect(graph: AppGraph) {
+  val host = LocalFluidNotificationHostState.current
+  LaunchedEffect(graph, host) {
+    graph.providerKeysStore.damaged.first { it }
+    graph.keysNoticeShown.set(true)
+    host?.cancel(DAMAGED_KEYS_NOTICE)
+  }
+}
+
+private const val DAMAGED_KEYS_NOTICE = "provider-keys-damaged"
 
 /** Le notifiche decise dal ciclo mentre l'app e' aperta, come banner dell'engine. */
 @Composable
