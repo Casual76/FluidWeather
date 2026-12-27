@@ -2115,9 +2115,13 @@ internal class FluidWeatherSyncService(
     val routines = restored.routines?.let { restored.routineIds?.routines.orEmpty() }
     if (places == null && routines == null) return
     syncStore.updateMetadata(syncStore.currentGeneration(), accountId) {
-      // Una che si vedeva qui e nel backup non c'e' se ne va, anche se e' uguale a una ripresa.
-      val keptPlaces = places?.values?.toSet()?.let { ids -> it.lastPlaces.withCopies(ids, it.placeIdToRecordId.values.toSet() - ids, ::looksTheSame) }.orEmpty()
-      val keptRoutines = routines?.values?.toSet()?.let { ids -> it.lastRoutines.withCopies(ids, it.routineIdToRecordId.values.toSet() - ids, ::looksTheSame) }.orEmpty()
+      // Una che si vedeva qui, o appena tolta, e nel backup non c'e' se ne va, anche se e' uguale a una ripresa.
+      val keptPlaces = places?.values?.toSet()?.let { ids ->
+        it.lastPlaces.withCopies(ids, it.placeIdToRecordId.values.toSet() + it.pendingPlaceDeletes - ids, ::looksTheSame)
+      }.orEmpty()
+      val keptRoutines = routines?.values?.toSet()?.let { ids ->
+        it.lastRoutines.withCopies(ids, it.routineIdToRecordId.values.toSet() + it.pendingRoutineDeletes - ids, ::looksTheSame)
+      }.orEmpty()
       it.copy(
         placeIdToRecordId = places ?: it.placeIdToRecordId,
         routineIdToRecordId = routines ?: it.routineIdToRecordId,
@@ -2438,7 +2442,9 @@ internal class FluidWeatherSyncService(
         aliveLocalRecIds += recordId
         captured += PendingPlaceEdit(place.id, recordId, snapshot, meta.lastPlaces[recordId], existingPlaceRecords.containsKey(recordId))
       }
-      val (sortOrders, reordered) = sortOrdersOf(captured.map { it.recordId to it.prev?.sortOrder })
+      val (sortOrders, reordered) = sortOrdersOf(captured.map { row ->
+        row.recordId to row.prev?.sortOrder.takeIf { row.existsInSpace && row.recordId !in meta.pendingPlaceCaptures }
+      })
       for ((row, sortOrder) in captured.zip(sortOrders)) {
         val snapshot = row.snapshot.copy(sortOrder = sortOrder)
         if (!row.existsInSpace) {
@@ -2451,11 +2457,13 @@ internal class FluidWeatherSyncService(
       val shownRecIds = aliveLocalRecIds.toSet()
       val removedRecIds = meta.placeIdToRecordId.removedFrom(local.places.map { it.id })
       aliveLocalRecIds += meta.lastPlaces.withCopies(shownRecIds, removedRecIds, ::looksTheSame)
-      // Cambiare la riga che si vede cambia anche le copie, o quella di prima tornerebbe fuori accanto alla nuova.
-      for (edit in placeEdits.toList()) {
+      // Cambiare la riga che si vede cambia anche le copie, o quella di prima tornerebbe fuori accanto alla nuova. Se qui ne resta
+      // un'altra uguale a prima le copie stanno con lei: ognuna segue una riga sola.
+      val followed = HashSet<String>()
+      for (edit in placeEdits.sortedBy { it.prev == null || !looksTheSame(it.prev, it.snapshot) }) {
         val before = edit.prev?.takeIf { edit.existsInSpace } ?: continue
         for (copy in meta.lastPlaces.copiesOf(edit.recordId, shownRecIds + removedRecIds, ::looksTheSame)) {
-          if (copy in unreadablePlaces || copy !in existingPlaceRecords) continue
+          if (copy in unreadablePlaces || copy !in existingPlaceRecords || !followed.add(copy)) continue
           val copyBefore = meta.lastPlaces.getValue(copy)
           val copyAfter = copyBefore.changedLike(before, edit.snapshot).copy(sortOrder = if (reordered) edit.snapshot.sortOrder else copyBefore.sortOrder)
           postCaptureLastPlaces[copy] = copyAfter
@@ -2524,7 +2532,9 @@ internal class FluidWeatherSyncService(
         aliveRoutineRecIds += recordId
         captured += PendingRoutineEdit(routine.id, recordId, snapshot, meta.lastRoutines[recordId], existingRoutineRecords.containsKey(recordId))
       }
-      val (sortOrders, reordered) = sortOrdersOf(captured.map { it.recordId to it.prev?.sortOrder })
+      val (sortOrders, reordered) = sortOrdersOf(captured.map { row ->
+        row.recordId to row.prev?.sortOrder.takeIf { row.existsInSpace && row.recordId !in meta.pendingRoutineCaptures }
+      })
       for ((row, sortOrder) in captured.zip(sortOrders)) {
         val snapshot = row.snapshot.copy(sortOrder = sortOrder)
         if (!row.existsInSpace) {
@@ -2537,10 +2547,11 @@ internal class FluidWeatherSyncService(
       val shownRecIds = aliveRoutineRecIds.toSet()
       val removedRecIds = meta.routineIdToRecordId.removedFrom(local.routines.map { it.id })
       aliveRoutineRecIds += meta.lastRoutines.withCopies(shownRecIds, removedRecIds, ::looksTheSame)
-      for (edit in routineEdits.toList()) {
+      val followed = HashSet<String>()
+      for (edit in routineEdits.sortedBy { it.prev == null || !looksTheSame(it.prev, it.snapshot) }) {
         val before = edit.prev?.takeIf { edit.existsInSpace } ?: continue
         for (copy in meta.lastRoutines.copiesOf(edit.recordId, shownRecIds + removedRecIds, ::looksTheSame)) {
-          if (copy in unreadableRoutines || copy !in existingRoutineRecords) continue
+          if (copy in unreadableRoutines || copy !in existingRoutineRecords || !followed.add(copy)) continue
           val copyBefore = meta.lastRoutines.getValue(copy)
           // Uguali in quello che si legge: id e ordine sono di ognuna, e si copiano solo se sono cambiati qui.
           val copyAfter = edit.snapshot.copy(
@@ -4307,12 +4318,16 @@ internal class FluidWeatherSyncService(
     /**
      * L'ordine delle righe che si vedono, da [rows] (identificativo e ordine che avevano nel cloud, null se sono nuove). Se stanno
      * gia' in fila restano i numeri che hanno, anche coi buchi di quelle tolte: chi non ha spostato niente non riscrive niente.
-     * Se qualcuno le ha spostate si rinumerano tutte, e il secondo valore e' vero.
+     * Se qualcuno le ha spostate, o ne ha messa una nuova prima di un'altra, si rinumerano tutte e il secondo valore e' vero:
+     * anche dove i numeri basterebbero qui, le copie che vedono gli altri ne hanno di diversi.
      */
     internal fun sortOrdersOf(rows: List<Pair<String, Int?>>): Pair<List<Int>, Boolean> {
       val kept = ArrayList<Int>()
       for ((index, row) in rows.withIndex()) kept += row.second ?: maxOf(index, (kept.lastOrNull() ?: -1) + 1)
-      val inOrder = rows.indices.drop(1).all { compareValuesBy(it - 1, it, { i -> kept[i] }, { i -> rows[i].first }) < 0 }
+      val inOrder = rows.indices.drop(1).all {
+        val newBeforeOld = rows[it - 1].second == null && rows[it].second != null
+        !newBeforeOld && compareValuesBy(it - 1, it, { i -> kept[i] }, { i -> rows[i].first }) < 0
+      }
       return if (inOrder) kept to false else rows.indices.toList() to true
     }
 

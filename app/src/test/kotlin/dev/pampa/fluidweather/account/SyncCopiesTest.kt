@@ -211,7 +211,10 @@ class SyncCopiesTest {
     assertEquals(listOf(1, 5, 6) to false, of("a" to 1, "b" to 5, "nuova" to null))
     assertEquals(listOf(0, 1, 2) to true, of("a" to 1, "c" to 3, "b" to 2))
     assertEquals(listOf(0, 1) to true, of("b" to 4, "a" to 4))
-    assertEquals(listOf(0, 1, 2) to true, of("a" to 1, "nuova" to null, "b" to 2))
+    // Una nuova prima di un'altra e' uno spostamento, qualunque id le sia toccato e anche se il numero ci starebbe.
+    assertEquals(listOf(0, 1, 2) to true, of("a" to 1, "ab" to null, "b" to 2))
+    assertEquals(listOf(0, 1, 2) to true, of("a" to 1, "nuova" to null, "b" to 3))
+    assertEquals(listOf(0, 1) to true, of("a" to null, "b" to 0))
   }
 
   /** Un pacchetto manomesso o di un altro formato: l'identificativo che non ne ha la forma, o ripetuto, si salta. */

@@ -648,6 +648,90 @@ class SyncCopiesMishapTest {
     for (phone in listOf(a, b, c)) assertEquals(listOf("Milano", "Pisa", "Roma"), phone.names())
   }
 
+  /** Una nuova messa in mezzo, dove i numeri hanno gia' un buco: gli altri la vedono li', anche chi di Roma mostra la copia. */
+  @Test fun unaNuovaMessaInMezzoStaInMezzoPerTutti() = runTest {
+    val (a, b) = phone("a") to phone("b")
+    a.gateway.places.addAll(listOf(torino(10L), milano(11L), roma(12L)))
+    sync(a)
+    b.gateway.places.add(roma(20L))
+    sync(b, a)
+    a.gateway.places.removeAll { it.name == "Milano" }
+    sync(a, b)
+    a.gateway.places.add(1, milano(13L))
+    sync(a, b, a)
+    for (phone in listOf(a, b)) assertEquals(listOf("Torino", "Milano", "Roma"), phone.names())
+  }
+
+  // --- Due uguali che si vedono qui, piu' una copia nascosta che si vede altrove ---
+
+  /** A ne mostra due, C una terza uguale che A tiene nascosta. */
+  private suspend fun twoHereOneElsewhere(line: Line, turn: String = ""): Pair<TestDevice, TestDevice> {
+    val (a, c) = phone("a$turn", line) to phone("c$turn")
+    sync(a, c)
+    a.gateway.places.addAll(listOf(roma(10L), milano(11L), roma(12L)))
+    a.gateway.routines.addAll(listOf(gym(id = "m1"), gym(id = "m2")))
+    c.gateway.places.add(roma(30L))
+    c.gateway.routines.add(gym(id = "di-c"))
+    sync(a, c, a)
+    return a to c
+  }
+
+  /** Cambiata una delle due, l'invio cade, e la persona ci ripensa: di quel cambio non resta niente, nemmeno sulla copia. */
+  @Test fun ripensarciDopoUnInvioCadutoNonLasciaTracce() = runTest {
+    for (space in listOf(FluidWeatherSyncSpaces.PLACES, FluidWeatherSyncSpaces.ROUTINES)) {
+      val line = Line(space)
+      val (a, c) = twoHereOneElsewhere(line, turn = space.value.substringAfter('_'))
+      a.gateway.places[0] = a.gateway.places[0].copy(name = "Casa")
+      a.gateway.routines[0] = a.gateway.routines[0].copy(name = "Corsa")
+      line.failPush = SyncFailure.Offline
+      now += 5_000L
+      assertEquals(SyncRunOutcome.RetryableOffline, a.service.runSync())
+      a.gateway.places[0] = a.gateway.places[0].copy(name = "Roma")
+      a.gateway.routines[0] = a.gateway.routines[0].copy(name = "Palestra")
+      sync(a, c, a)
+      for (phone in listOf(a, c)) {
+        assertEquals(setOf("Roma", "Milano"), phone.names().toSet())
+        assertEquals(setOf("Palestra"), phone.routineNames())
+      }
+      sync(a, c)
+      a.gateway.places.clear()
+      a.gateway.routines.clear()
+      sync(a, c)
+      assertEquals(0, alive(FluidWeatherSyncSpaces.PLACES))
+      assertEquals(0, alive(FluidWeatherSyncSpaces.ROUTINES))
+    }
+  }
+
+  /** Si rinomina una delle due e intanto si cambia l'ordine: la copia resta tutta con quella rimasta uguale. */
+  @Test fun rinominareUnaDelleDueERiordinareNonMescolaLaCopia() = runTest {
+    val (a, c) = twoHereOneElsewhere(Line(FluidWeatherSyncSpaces.PLACES))
+    val (first, milano, second) = a.gateway.places
+    a.gateway.places = mutableListOf(milano, first.copy(name = "Casa"), second)
+    sync(a, c, a)
+    for (phone in listOf(a, c)) assertEquals(listOf("Milano", "Casa", "Roma"), phone.names())
+    assertTrue("C vede ancora la sua", c.gateway.places.any { it.id == 30L && it.name == "Roma" })
+  }
+
+  /** Tolta una delle due mentre si scarica, e poi ripreso un backup che ha solo l'altra: quella tolta resta tolta. */
+  @Test fun riprendereUnaDelleDueNonRiportaQuellaAppenaTolta() = runTest {
+    val places = Line(FluidWeatherSyncSpaces.PLACES)
+    val a = phone("a")
+    val b = phone("b", places)
+    a.gateway.places.add(roma(10L))
+    sync(a, b)
+    a.gateway.places[0] = a.gateway.places[0].copy(name = "Lavoro")
+    val backup = source(a).buildPackage(now)
+    a.gateway.places[0] = a.gateway.places[0].copy(name = "Roma")
+    b.gateway.places.add(roma(20L))
+    sync(b)
+    places.afterPull = { b.gateway.places.removeAll { it.id == 20L } }
+    sync(b)
+    restore(b, backup)
+    sync(b, a, b)
+    assertEquals(1, alive(FluidWeatherSyncSpaces.PLACES))
+    for (phone in listOf(a, b)) assertEquals(listOf("Lavoro"), phone.names())
+  }
+
   /** Un Momento aggiunto mentre ne arriva un altro con lo stesso id: sono due, e chi toglie il suo toglie il suo. */
   @Test fun aggiungereUnMomentoMentreNeArrivaUnoConLoStessoIdNonLoCopre() = runTest {
     for ((name, from) in listOf("Nuoto" to 19, "Palestra" to 18)) {
