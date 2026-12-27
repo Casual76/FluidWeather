@@ -1395,6 +1395,8 @@ class AppGraph internal constructor(
     runStep { deleteDirectoryStrict(File(appContext.cacheDir, "providers")) }
     runStep { radarTiles.clear() }
     runStep { deleteMapCacheStrict(appContext.filesDir) }
+    // Sempre, non solo uscendo dall'account: chi cancella tutto, magari prima di dare via il telefono, non se le aspetta li'.
+    runStep { providerKeysStore.clear() }
     runStep { aiAssistant.clearOnWipe(strict = effectiveProfile) }
     runStep { sharedForecasts.clear() }
     runStep { FluidDiagnostics.get()?.clear() }
@@ -1408,7 +1410,6 @@ class AppGraph internal constructor(
         recordDomainCleared(WipeDomain.PLACES, requiresSqliteCheckpoint = true)
       }
       if (runStep { routineWindowStore.clear() }) recordDomainCleared(WipeDomain.ROUTINES)
-      runStep { providerKeysStore.clear() }
       if (runStep { fusionSettingsStore.setOnlyProvider(null) }) recordDomainCleared(WipeDomain.FUSION_ONLY)
       if (runStep { homeLayoutStore.setOrder(emptyList()) }) recordDomainCleared(WipeDomain.HOME_LAYOUT)
       if (runStep { unitsStore.resetAll() }) recordDomainCleared(WipeDomain.UNITS)

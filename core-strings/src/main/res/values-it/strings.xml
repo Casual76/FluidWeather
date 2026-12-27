@@ -269,9 +269,9 @@
   <string name="data_create_failed">Impossibile creare il file in Download.</string>
   <string name="data_delete">Cancella</string>
   <string name="data_delete_all">Cancella tutti i dati</string>
-  <string name="data_delete_all_desc">Letture, verifiche, storico, osservazioni, taratura, istantanee, ultima posizione. Le impostazioni restano.</string>
+  <string name="data_delete_all_desc">Letture, verifiche, storico, osservazioni, taratura, istantanee, ultima posizione e chiavi dei servizi. Restano impostazioni, località e Momenti.</string>
   <string name="data_delete_confirm">Cancellare tutto?</string>
-  <string name="data_delete_confirm_desc">La storia del barometro non si ricostruisce: il motore riparte da zero, taratura compresa.</string>
+  <string name="data_delete_confirm_desc">La storia del barometro non si ricostruisce: il motore riparte da zero, taratura compresa. Le chiavi dei servizi andranno incollate di nuovo.</string>
   <string name="data_delete_failed">Cancellazione non completata</string>
   <string name="data_delete_failed_desc">Una parte dei dati è ancora su questo telefono. Riprova.</string>
   <string name="data_export">Esporta</string>

@@ -269,9 +269,9 @@
   <string name="data_create_failed">Could not create the file in Download.</string>
   <string name="data_delete">Delete</string>
   <string name="data_delete_all">Delete all data</string>
-  <string name="data_delete_all_desc">Readings, verifications, history, observations, calibration, snapshots, last position. Settings stay.</string>
+  <string name="data_delete_all_desc">Readings, verifications, history, observations, calibration, snapshots, last position and service keys. Settings, places and Moments stay.</string>
   <string name="data_delete_confirm">Delete everything?</string>
-  <string name="data_delete_confirm_desc">The barometer history cannot be rebuilt: the engine starts from scratch, calibration included.</string>
+  <string name="data_delete_confirm_desc">The barometer history cannot be rebuilt: the engine starts from scratch, calibration included. Service keys will have to be pasted again.</string>
   <string name="data_delete_failed">Not everything was deleted</string>
   <string name="data_delete_failed_desc">Some data is still on this phone. Try again.</string>
   <string name="data_export">Export</string>

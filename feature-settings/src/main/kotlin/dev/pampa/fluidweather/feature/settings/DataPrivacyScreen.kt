@@ -79,7 +79,7 @@ class DataPrivacyDependencies(
   val rainEventStore: RainEventStore,
   /** L'archivio da cui il telefono impara (verdetti, feature, esiti): si esporta come CSV. */
   val learningRepository: LearningRepository,
-  /** Cancella TUTTO l'archivio locale: campioni, verifiche, storico, osservazioni, taratura, istantanee, ultima posizione. */
+  /** Cancella TUTTO l'archivio locale: campioni, verifiche, storico, osservazioni, taratura, istantanee, ultima posizione, chiavi dei servizi. */
   val wipeAll: suspend () -> Unit,
   /** Backup cifrato E2E su Account Pampa (`sync.backup`); null solo nei test senza backup. */
   val backup: BackupUiController? = null,
