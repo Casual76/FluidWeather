@@ -2180,9 +2180,10 @@ internal class FluidWeatherSyncService(
         currentById = current.associateBy { it.id },
         concurrentKept = current,
       )
-      // Come durante il pull, proteggi anche dopo un riavvio le righe che non entrano nel file.
+      // Come durante il pull, proteggi anche dopo un riavvio le righe che non entrano nel file, e quelle di un ripristino che
+      // nessun giro ha ancora letto: qui mancano perche' il file e' rinato, non perche' qualcuno le ha tolte.
       val restoredIds = restored.mapTo(HashSet()) { it.id }
-      if (saved.any { it.id !in restoredIds }) {
+      if (meta.routineIdToRecordId.keys.any { it !in restoredIds }) {
         recoveredMeta = syncStore.updateMetadata(boundGen, meta.accountId) {
           it.copy(routinesApplyInProgress = true)
         } ?: throw SyncStoreInvalidatedException()
@@ -2296,15 +2297,16 @@ internal class FluidWeatherSyncService(
     val placeDeletesToCommit = LinkedHashSet<String>()
     if (FluidWeatherSyncSpaces.PLACES in uninitializedSpaces) {
       placeDeletesToCommit += meta.pendingPlaceDeletes
-      if (!meta.placesApplyInProgress && meta.lastPlaces.isNotEmpty()) {
+      if (!meta.placesApplyInProgress) {
         val existing = placesSpace.state.value.records
         val unreadable = placesSpace.state.value.unreadable.toHashSet()
+        val removed = meta.placeIdToRecordId.removedFrom(local.places.map { it.id })
         val aliveLocalIds = meta.lastPlaces.withCopies(
           shown = local.places.mapNotNullTo(HashSet()) { meta.placeIdToRecordId[it.id] },
-          removed = meta.placeIdToRecordId.removedFrom(local.places.map { it.id }),
+          removed = removed,
           same = ::looksTheSame,
         )
-        for (prevRecId in meta.lastPlaces.keys) {
+        for (prevRecId in meta.lastPlaces.keys + removed) {
           if (prevRecId !in aliveLocalIds && prevRecId !in unreadable && existing.containsKey(prevRecId)) {
             placeDeletesToCommit += prevRecId
           }
@@ -2314,15 +2316,16 @@ internal class FluidWeatherSyncService(
     val routineDeletesToCommit = LinkedHashSet<String>()
     if (FluidWeatherSyncSpaces.ROUTINES in uninitializedSpaces) {
       routineDeletesToCommit += meta.pendingRoutineDeletes
-      if (!meta.routinesApplyInProgress && meta.lastRoutines.isNotEmpty()) {
+      if (!meta.routinesApplyInProgress) {
         val existing = routinesSpace.state.value.records
         val unreadable = routinesSpace.state.value.unreadable.toHashSet()
+        val removed = meta.routineIdToRecordId.removedFrom(local.routines.map { it.id })
         val aliveLocalIds = meta.lastRoutines.withCopies(
           shown = local.routines.mapNotNullTo(HashSet()) { meta.routineIdToRecordId[it.id] },
-          removed = meta.routineIdToRecordId.removedFrom(local.routines.map { it.id }),
+          removed = removed,
           same = ::looksTheSame,
         )
-        for (prevRecId in meta.lastRoutines.keys) {
+        for (prevRecId in meta.lastRoutines.keys + removed) {
           if (prevRecId !in aliveLocalIds && prevRecId !in unreadable && existing.containsKey(prevRecId)) {
             routineDeletesToCommit += prevRecId
           }
@@ -2473,7 +2476,9 @@ internal class FluidWeatherSyncService(
       placeEdits.removeAll { it.existsInSpace && it.prev == it.snapshot }
 
       if (!meta.placesApplyInProgress) {
-        for (prevRecId in meta.lastPlaces.keys) {
+        // Finito un ripristino [lastPlaces] e' vuoto fino al primo giro: una ripresa e subito tolta si conosce solo dal suo id locale.
+        val restoredThenRemoved = if (meta.isSpaceInitialized(FluidWeatherSyncSpaces.PLACES.value)) emptySet() else removedRecIds
+        for (prevRecId in meta.lastPlaces.keys + restoredThenRemoved) {
           if (prevRecId !in aliveLocalRecIds && prevRecId !in unreadablePlaces) {
             if (existingPlaceRecords.containsKey(prevRecId)) {
               placeDeletes += prevRecId
@@ -2565,7 +2570,8 @@ internal class FluidWeatherSyncService(
       routineEdits.removeAll { it.existsInSpace && it.prev == it.snapshot }
 
       if (!meta.routinesApplyInProgress) {
-        for (prevRecId in meta.lastRoutines.keys) {
+        val restoredThenRemoved = if (meta.isSpaceInitialized(FluidWeatherSyncSpaces.ROUTINES.value)) emptySet() else removedRecIds
+        for (prevRecId in meta.lastRoutines.keys + restoredThenRemoved) {
           if (prevRecId !in aliveRoutineRecIds && prevRecId !in unreadableRoutines) {
             if (existingRoutineRecords.containsKey(prevRecId)) {
               routineDeletes += prevRecId

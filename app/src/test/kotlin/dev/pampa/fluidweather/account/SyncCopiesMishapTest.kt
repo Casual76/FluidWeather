@@ -542,6 +542,43 @@ class SyncCopiesMishapTest {
     assertEquals(2, alive(FluidWeatherSyncSpaces.PLACES))
   }
 
+  /** Ripreso un backup e tolto subito qualcosa, prima di ogni giro: resta tolto, su questo telefono e sugli altri. */
+  @Test fun togliereSubitoDopoUnRipristinoVale() = runTest {
+    val (a, b) = phone("a") to phone("b")
+    a.gateway.places.addAll(listOf(roma(10L), milano(11L)))
+    a.gateway.routines.addAll(listOf(gym(), gym("Piscina", from = 7, id = "nuoto")))
+    sync(a, b)
+    val backup = source(a).buildPackage(now)
+    // Sullo stesso telefono; poi su uno nuovo, che del cloud non sa ancora niente e toglie proprio quelle rimaste.
+    for ((phone, keptPlace, keptRoutine) in listOf(Triple(a, "Milano", "Piscina"), Triple(phone("nuovo"), "Roma", "Palestra"))) {
+      restore(phone, backup)
+      phone.gateway.places.removeAll { it.name != keptPlace }
+      phone.gateway.routines.removeAll { it.name != keptRoutine }
+      sync(phone, b, phone)
+      for (each in listOf(phone, b)) {
+        assertEquals(listOf(keptPlace), each.names())
+        assertEquals(setOf(keptRoutine), each.routineNames())
+      }
+      assertEquals(1, alive(FluidWeatherSyncSpaces.PLACES))
+      assertEquals(1, alive(FluidWeatherSyncSpaces.ROUTINES))
+    }
+  }
+
+  /** Ripreso un backup, il file dei Momenti si rovina prima di ogni giro: non e' la persona ad averli tolti. */
+  @Test fun ilFileRovinatoSubitoDopoUnRipristinoNonCancellaIMomenti() = runTest {
+    val file = DamagedGateway()
+    val a = phone("a", gateway = file)
+    val b = phone("b")
+    a.gateway.routines.addAll(listOf(gym(), gym("Piscina", from = 7, id = "nuoto")))
+    sync(a, b)
+    restore(a, source(a).buildPackage(now))
+    file.damaged = true
+    a.service.recoverRecreatedFilesAtStartup()
+    sync(a, b, a)
+    for (phone in listOf(a, b)) assertEquals(setOf("Palestra", "Piscina"), phone.routineNames())
+    assertEquals(2, alive(FluidWeatherSyncSpaces.ROUTINES))
+  }
+
   /** Quello che c'era qui e non e' nel backup se ne va, con le sue copie: riprendere un backup e' tornare com'era. */
   @Test fun riprendereUnBackupToglieQuelloCheNonCE() = runTest {
     val (a, b) = phone("a") to phone("b")
