@@ -67,6 +67,15 @@ class SyncCopiesMishapTest {
     }
   }
 
+  /** Il cloud che al primo giro risponde fino a [stops], e li' chiede di aspettare: quello prima e' scaricato, ma non si manda niente. */
+  private fun busyOnce(stops: SyncSpaceId) = object : SyncRelay by relay {
+    var once = true
+    override suspend fun pull(space: SyncSpaceId, since: Long, limit: Int): SyncPullResult {
+      if (space == stops && once) { once = false; throw SyncRelayException(SyncFailure.RetryLater(30_000L)) }
+      return relay.pull(space, since, limit)
+    }
+  }
+
   private fun phone(name: String, line: SyncRelay = relay, gateway: InMemoryGateway = InMemoryGateway(), account: String = "acc-1") = TestDevice(
     name, root, line, AccountState.SignedIn(AccountProfile(account, "$account@pampa.test", account, recovery = true)), oldKey, { now },
     gateway = gateway,
@@ -562,6 +571,81 @@ class SyncCopiesMishapTest {
       assertEquals(1, alive(FluidWeatherSyncSpaces.PLACES))
       assertEquals(1, alive(FluidWeatherSyncSpaces.ROUTINES))
     }
+  }
+
+  /** Come sopra, ma dell'altro telefono c'era una copia: chi la riprende l'ha dimenticata, quindi torna fuori. Tolta di nuovo, basta. */
+  @Test fun laCopiaDimenticataDaUnRipristinoTornaUnaVoltaENonSiPerde() = runTest {
+    val (a, b) = phone("a") to phone("b")
+    a.gateway.places.addAll(listOf(roma(10L), milano(11L)))
+    b.gateway.places.add(roma(20L))
+    sync(a, b, a)
+    restore(a, source(a).buildPackage(now))
+    a.gateway.places.removeAll { it.name == "Roma" }
+    sync(a, b)
+    assertEquals(setOf("Milano", "Roma"), a.names().toSet())
+    assertTrue(b.gateway.places.any { it.id == 20L })
+    a.gateway.places.removeAll { it.name == "Roma" }
+    sync(a, b, a)
+    for (phone in listOf(a, b)) assertEquals(listOf("Milano"), phone.names())
+    assertEquals(1, alive(FluidWeatherSyncSpaces.PLACES))
+  }
+
+  /** Su un telefono nuovo il primo giro si ferma dopo aver scaricato: la copia di un altro, che qui nessuno ha visto, non si tocca. */
+  @Test fun dopoUnGiroInterrottoNonSiToglieLaCopiaMaiVista() = runTest {
+    val (a, b) = phone("a") to phone("b")
+    a.gateway.places.addAll(listOf(roma(10L), milano(11L)))
+    sync(a)
+    val backup = source(a).buildPackage(now)
+    b.gateway.places.add(roma(20L))
+    sync(b)
+    val phone = phone("nuovo", busyOnce(FluidWeatherSyncSpaces.ROUTINES))
+    restore(phone, backup)
+    phone.gateway.places.removeAll { it.name == "Roma" }
+    now += 5_000L
+    assertTrue(phone.service.runSync() is SyncRunOutcome.RetryableLater)
+    now += 60_000L
+    sync(phone, b)
+    assertTrue("la Roma di B e' ancora la sua", b.gateway.places.any { it.id == 20L })
+    assertEquals(2, alive(FluidWeatherSyncSpaces.PLACES))
+  }
+
+  /** Su un telefono nuovo si riprende un backup e si toglie tutto; al primo giro il cloud risponde solo a meta'. */
+  @Test fun togliereTuttoDopoUnRipristinoValeAncheSeIlPrimoGiroSiFermaAMeta() = runTest {
+    for ((stops, turn) in listOf(FluidWeatherSyncSpaces.ROUTINES to 1, FluidWeatherSyncSpaces.PREFERENCES to 2)) {
+      val (a, b) = phone("a$turn") to phone("b$turn")
+      a.gateway.places.add(roma(10L))
+      a.gateway.routines.add(gym())
+      sync(a, b)
+      val phone = phone("nuovo$turn", busyOnce(stops))
+      restore(phone, source(a).buildPackage(now))
+      phone.gateway.places.clear()
+      phone.gateway.routines.clear()
+      now += 5_000L
+      assertTrue(phone.service.runSync() is SyncRunOutcome.RetryableLater)
+      now += 60_000L
+      sync(phone, b, phone)
+      assertEquals(emptyList<String>(), phone.names() + b.names())
+      assertEquals(emptySet<String>(), phone.routineNames() + b.routineNames())
+      assertEquals(0, alive(FluidWeatherSyncSpaces.PLACES) + alive(FluidWeatherSyncSpaces.ROUTINES))
+    }
+  }
+
+  /** Il file dei Momenti si e' rovinato, la persona li riprende dal backup e ne toglie uno: vale. */
+  @Test fun togliereDopoAverRipresoUnFileRovinatoVale() = runTest {
+    val file = DamagedGateway()
+    val a = phone("a", gateway = file)
+    val b = phone("b")
+    a.gateway.routines.addAll(listOf(gym(), gym("Piscina", from = 7, id = "nuoto")))
+    sync(a, b)
+    val backup = source(a).buildPackage(now)
+    restore(a, backup)
+    file.damaged = true
+    a.service.recoverRecreatedFilesAtStartup()
+    restore(a, backup)
+    a.gateway.routines.removeAll { it.name == "Palestra" }
+    sync(a, b, a)
+    for (phone in listOf(a, b)) assertEquals(setOf("Piscina"), phone.routineNames())
+    assertEquals(1, alive(FluidWeatherSyncSpaces.ROUTINES))
   }
 
   /** Ripreso un backup, il file dei Momenti si rovina prima di ogni giro: non e' la persona ad averli tolti. */

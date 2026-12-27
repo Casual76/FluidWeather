@@ -1493,14 +1493,15 @@ internal class FluidWeatherSyncService(
         //
         //    Nel primo giro il cloud si legge PRIMA di mandare i dati del telefono. Se in mezzo arriva un 429 su un
         //    altro spazio, la cattura salta: la lista letta non sa niente di quello che c'e' qui (al primo accesso e'
-        //    vuota), e applicarla cancellerebbe i luoghi e i Momenti salvati. Si aspetta il giro dopo.
-        fun neverSent(space: SyncSpaceId, captured: Boolean, hasLocal: Boolean): Boolean =
-          hasLocal && !captured && workingMeta.adoptLocalOnInitialSync && !workingMeta.isSpaceInitialized(space.value)
+        //    vuota), e applicarla cancellerebbe i luoghi e i Momenti salvati. Si aspetta il giro dopo. Lo stesso se di
+        //    quello che si e' ripreso da un backup non c'e' piu' niente: l'ha tolto la persona, e il cloud non lo sa ancora.
+        fun neverSent(space: SyncSpaceId, captured: Boolean, toSend: Boolean): Boolean =
+          toSend && !captured && workingMeta.adoptLocalOnInitialSync && !workingMeta.isSpaceInitialized(space.value)
 
         val placesSucceeded = latestReports[FluidWeatherSyncSpaces.PLACES]?.let { it.failure == null } == true &&
-          !neverSent(FluidWeatherSyncSpaces.PLACES, placesCaptured, initialLocal.places.isNotEmpty())
+          !neverSent(FluidWeatherSyncSpaces.PLACES, placesCaptured, initialLocal.places.isNotEmpty() || workingMeta.placeIdToRecordId.isNotEmpty())
         val routinesSucceeded = latestReports[FluidWeatherSyncSpaces.ROUTINES]?.let { it.failure == null } == true &&
-          !neverSent(FluidWeatherSyncSpaces.ROUTINES, routinesCaptured, initialLocal.routines.isNotEmpty())
+          !neverSent(FluidWeatherSyncSpaces.ROUTINES, routinesCaptured, initialLocal.routines.isNotEmpty() || workingMeta.routineIdToRecordId.isNotEmpty())
         val prefsSucceeded = latestReports[FluidWeatherSyncSpaces.PREFERENCES]?.let { it.failure == null } == true
 
         var appliedLocally = false
@@ -2108,7 +2109,9 @@ internal class FluidWeatherSyncService(
    * Finito un ripristino, le righe riprese sono quelle che l'account conosce gia' e non se ne fanno di nuove. Gli id locali di un
    * altro telefono qui possono essere di altre localita': vale solo quello che dice il backup, e se non dice niente (2.2.1) fanno
    * tutte la loro. Una ripresa puo' essere stata tolta altrove senza che qui si sappia: si dimentica com'era e si rilegge prima
-   * il cloud, o la cancellazione che arriva dopo se la porterebbe via.
+   * il cloud, o la cancellazione che arriva dopo se la porterebbe via. Si dimenticano anche le copie nascoste: se una ripresa si
+   * toglie prima di quel giro, la copia di un altro telefono torna fuori e va tolta anche lei. Cercarla fra le righe gia'
+   * scaricate non si puo': dopo un giro interrotto ce ne sono che qui non ha mai visto nessuno, e si perderebbero.
    */
   internal fun rememberRestored(accountId: String, restored: FluidWeatherBackupSource.PreparedRestore) {
     val places = restored.places?.let { restored.placeIds?.places.orEmpty() }
@@ -2129,6 +2132,9 @@ internal class FluidWeatherSyncService(
         lastRoutines = it.lastRoutines - keptRoutines,
         pendingPlaceDeletes = it.pendingPlaceDeletes - keptPlaces,
         pendingRoutineDeletes = it.pendingRoutineDeletes - keptRoutines,
+        // Il ripristino ha riscritto tutto: qui non manca piu' niente.
+        placesApplyInProgress = places == null && it.placesApplyInProgress,
+        routinesApplyInProgress = routines == null && it.routinesApplyInProgress,
         initialSyncedSpaces = it.initialSyncedSpaces -
           setOfNotNull(FluidWeatherSyncSpaces.PLACES.value.takeIf { places != null }, FluidWeatherSyncSpaces.ROUTINES.value.takeIf { routines != null }),
       )
@@ -2300,12 +2306,9 @@ internal class FluidWeatherSyncService(
       if (!meta.placesApplyInProgress) {
         val existing = placesSpace.state.value.records
         val unreadable = placesSpace.state.value.unreadable.toHashSet()
+        val shown = local.places.mapNotNullTo(HashSet()) { meta.placeIdToRecordId[it.id] }
         val removed = meta.placeIdToRecordId.removedFrom(local.places.map { it.id })
-        val aliveLocalIds = meta.lastPlaces.withCopies(
-          shown = local.places.mapNotNullTo(HashSet()) { meta.placeIdToRecordId[it.id] },
-          removed = removed,
-          same = ::looksTheSame,
-        )
+        val aliveLocalIds = meta.lastPlaces.withCopies(shown, removed, ::looksTheSame)
         for (prevRecId in meta.lastPlaces.keys + removed) {
           if (prevRecId !in aliveLocalIds && prevRecId !in unreadable && existing.containsKey(prevRecId)) {
             placeDeletesToCommit += prevRecId
@@ -2319,12 +2322,9 @@ internal class FluidWeatherSyncService(
       if (!meta.routinesApplyInProgress) {
         val existing = routinesSpace.state.value.records
         val unreadable = routinesSpace.state.value.unreadable.toHashSet()
+        val shown = local.routines.mapNotNullTo(HashSet()) { meta.routineIdToRecordId[it.id] }
         val removed = meta.routineIdToRecordId.removedFrom(local.routines.map { it.id })
-        val aliveLocalIds = meta.lastRoutines.withCopies(
-          shown = local.routines.mapNotNullTo(HashSet()) { meta.routineIdToRecordId[it.id] },
-          removed = removed,
-          same = ::looksTheSame,
-        )
+        val aliveLocalIds = meta.lastRoutines.withCopies(shown, removed, ::looksTheSame)
         for (prevRecId in meta.lastRoutines.keys + removed) {
           if (prevRecId !in aliveLocalIds && prevRecId !in unreadable && existing.containsKey(prevRecId)) {
             routineDeletesToCommit += prevRecId
